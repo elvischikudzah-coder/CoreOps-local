@@ -1,0 +1,397 @@
+//! First-run bootstrap (Super Admin) and optional demo data for local use.
+
+use chrono::{Datelike, Duration, Utc};
+use serde_json::{Map, Value, json};
+use sqlx::SqlitePool;
+
+use crate::{
+    auth::{self, Realm},
+    routes::ops::TEMPLATE,
+    state::AppState,
+    util::*,
+};
+
+type G = (&'static str, &'static str, &'static [(&'static str, &'static [&'static str])], &'static [&'static str], bool);
+
+const ALL_EMP: &[(&str, &[&str])] = &[
+    ("emp.expenses", &["view", "create", "submit"]),
+    ("emp.receipts", &["view", "create"]),
+    ("emp.requests", &["view", "create", "submit"]),
+    ("emp.petty_cash", &["view", "create", "submit"]),
+    ("emp.meals", &["view"]),
+    ("emp.assets", &["view"]),
+];
+
+pub static DEFAULT_GROUPS: &[G] = &[
+    ("General Employees", "Everyday employee features: expenses, receipts, requests, petty cash, meals and assigned devices.", ALL_EMP, &["employee"], false),
+    ("Finance Team", "Finance portal: exceptions, approvals, payments, reports and Finance Stats.", &[
+        ("fin.dashboard", &["view"]), ("fin.exceptions", &["view", "approve"]), ("fin.expenses", &["view", "approve"]),
+        ("fin.receipts", &["view", "verify"]), ("fin.payments", &["view", "manage"]), ("fin.petty_cash", &["view", "approve"]),
+        ("fin.garage_invoices", &["view", "approve"]), ("fin.reports", &["view"]), ("fin.stats", &["view"]), ("fin.ocr", &["view", "approve"]), ("emp.ocr", &["view", "create"]),
+    ], &["finance", "employee"], false),
+    ("Fleet Managers", "Fleet vehicles and service records.", &[("ops.fleet", &["view", "create", "edit"])], &["employee"], false),
+    ("Compliance Officers", "Provincial Managers: Booths and Branches, location capture and checklists.", &[("ops.compliance", &["view", "create", "edit"])], &["employee"], false),
+    ("Kitchen Staff", "Daily meal marking, monthly summary and Excel downloads.", &[("ops.kitchen", &["view", "create", "manage"])], &["employee"], false),
+    ("IT Asset Managers", "IT Assets Registry.", &[("ops.it_assets", &["view", "create", "edit", "manage"])], &["employee"], false),
+    ("Garage Staff", "Garage portal: jobs, vehicles and invoices.", &[("gar.jobs", &["view", "create", "edit"]), ("gar.vehicles", &["view"]), ("gar.invoices", &["view", "create", "submit"])], &["garage"], false),
+    ("Guests", "Time-limited access. Access ends automatically on the expiry date.", &[("emp.expenses", &["view", "create", "submit"]), ("emp.receipts", &["view", "create"])], &["employee"], true),
+];
+
+pub async fn default_groups(db: &SqlitePool, tenant: &str) -> sqlx::Result<()> {
+    for (name, desc, perms, portals, guest) in DEFAULT_GROUPS {
+        let gid = new_id();
+        sqlx::query("INSERT INTO groups (id, tenant_id, name, description, is_guest, guest_days, created_at) VALUES (?,?,?,?,?,?,?)")
+            .bind(&gid).bind(tenant).bind(name).bind(desc).bind(*guest as i64).bind(guest.then_some(14)).bind(now())
+            .execute(db).await?;
+        for (f, acts) in *perms {
+            for a in *acts {
+                sqlx::query("INSERT INTO group_permissions (group_id, tenant_id, feature, action) VALUES (?,?,?,?)")
+                    .bind(&gid).bind(tenant).bind(f).bind(a).execute(db).await?;
+            }
+        }
+        for p in *portals {
+            sqlx::query("INSERT INTO group_portals (group_id, tenant_id, portal) VALUES (?,?,?)").bind(&gid).bind(tenant).bind(p).execute(db).await?;
+        }
+        if *name == "General Employees" {
+            sqlx::query("INSERT INTO group_policies (group_id, tenant_id, limit_per_claim, monthly_limit, auto_approve_up_to, receipt_required_above) VALUES (?,?,?,?,?,?)")
+                .bind(&gid).bind(tenant).bind(50000).bind(150000).bind(5000).bind(2000).execute(db).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn group_id(db: &SqlitePool, tenant: &str, name: &str) -> sqlx::Result<String> {
+    sqlx::query_scalar("SELECT id FROM groups WHERE tenant_id = ? AND name = ?").bind(tenant).bind(name).fetch_one(db).await
+}
+
+/// Creates the first Super Admin if none exists. They receive a set-password email (local inbox).
+pub async fn bootstrap(st: &AppState, email: &str) -> anyhow::Result<()> {
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM platform_users").fetch_one(&st.db).await?;
+    if n > 0 {
+        return Ok(());
+    }
+    let id = new_id();
+    let email = normalize_email(email);
+    sqlx::query("INSERT INTO platform_users (id, email, name, status, created_at) VALUES (?,?, 'Platform Super Admin', 'invited', ?)")
+        .bind(&id).bind(&email).bind(now()).execute(&st.db).await?;
+    auth::issue_password_link(st, Realm::Platform, &id, &email, "Platform Super Admin", "CoreOps Platform", true)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    let link: Option<String> = sqlx::query_scalar("SELECT link FROM outbox_emails WHERE to_addr = ? ORDER BY created_at DESC LIMIT 1")
+        .bind(&email).fetch_optional(&st.db).await?.flatten();
+    tracing::info!("==========================================================");
+    tracing::info!("Super Admin created: {email}");
+    tracing::info!("Set the Super Admin password here: {}", link.unwrap_or_default());
+    tracing::info!("==========================================================");
+    Ok(())
+}
+
+pub const DEMO_PASSWORD: &str = "CoreOps2026!";
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn pick<'a, T>(&mut self, v: &'a [T]) -> &'a T {
+        &v[(self.next() % v.len() as u64) as usize]
+    }
+    fn range(&mut self, a: i64, b: i64) -> i64 {
+        a + (self.next() % (b - a) as u64) as i64
+    }
+}
+
+pub async fn demo(st: &AppState) -> anyhow::Result<()> {
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tenants").fetch_one(&st.db).await?;
+    if n > 0 {
+        return Ok(());
+    }
+    let db = &st.db;
+    let pw = hash_password(DEMO_PASSWORD).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+
+    // ---------------------------------------------------------------- tenant 1
+    let t = new_id();
+    sqlx::query("INSERT INTO tenants (id, name, email_domain, plan, currency, created_at) VALUES (?, 'Demo Holdings', 'demo.co.zw', 'enterprise', 'USD', ?)")
+        .bind(&t).bind(now()).execute(db).await?;
+    for m in ["compliance", "kitchen", "fleet_garage", "it_assets"] {
+        sqlx::query("INSERT INTO tenant_modules (tenant_id, module, enabled_at) VALUES (?,?,?)").bind(&t).bind(m).bind(now()).execute(db).await?;
+    }
+    default_groups(db, &t).await?;
+    let mut depts = vec![];
+    for (name, code) in [("Finance", "FIN"), ("Operations", "OPS"), ("Sales", "SAL"), ("Information Technology", "IT"), ("Human Resources", "HR")] {
+        let id = new_id();
+        sqlx::query("INSERT INTO departments (id, tenant_id, name, code, created_at) VALUES (?,?,?,?,?)").bind(&id).bind(&t).bind(name).bind(code).bind(now()).execute(db).await?;
+        depts.push(id);
+    }
+    // (email, name, number, dept idx, title, role, groups, has password)
+    let people: &[(&str, &str, &str, usize, &str, &str, &[&str], bool)] = &[
+        ("admin@demo.co.zw", "Rudo Moyo", "E001", 4, "HR & Systems Administrator", "company_admin", &["General Employees"], true),
+        ("tariro@demo.co.zw", "Tariro Ncube", "E002", 2, "Sales Representative", "employee", &["General Employees"], true),
+        ("finance@demo.co.zw", "Farai Chikwanha", "E003", 0, "Finance Officer", "finance", &["Finance Team", "General Employees"], true),
+        ("fleet@demo.co.zw", "Tendai Sibanda", "E004", 1, "Fleet Manager", "employee", &["General Employees", "Fleet Managers"], true),
+        ("compliance@demo.co.zw", "Nyasha Mutasa", "E005", 1, "Provincial Manager — Manicaland", "employee", &["General Employees", "Compliance Officers"], true),
+        ("compliance2@demo.co.zw", "Blessing Dube", "E006", 1, "Provincial Manager — Harare", "employee", &["General Employees", "Compliance Officers"], true),
+        ("kitchen@demo.co.zw", "Grace Mapfumo", "E007", 1, "Head Cook", "employee", &["Kitchen Staff"], true),
+        ("garage@demo.co.zw", "Kuda Banda", "G001", 1, "Workshop Technician", "garage", &["Garage Staff"], true),
+        ("it@demo.co.zw", "Simba Zhou", "E008", 3, "IT Support", "employee", &["General Employees", "IT Asset Managers"], true),
+        ("chipo@demo.co.zw", "Chipo Marufu", "E009", 2, "Sales Representative", "employee", &["General Employees"], true),
+        ("finance2@demo.co.zw", "Rumbidzai Chari", "E011", 0, "Accounts Clerk", "finance", &["Finance Team", "General Employees"], true),
+        ("new.starter@demo.co.zw", "Tapiwa Gumbo", "E010", 2, "Sales Trainee", "employee", &["General Employees"], false),
+        ("auditor@demo.co.zw", "External Auditor", "X001", 0, "Visiting auditor", "employee", &["Guests"], true),
+    ];
+    let mut ids = std::collections::HashMap::new();
+    for (email, name, num, d, title, role, groups, has_pw) in people {
+        let id = new_id();
+        let guest = groups.contains(&"Guests").then(|| in_future(Duration::days(14)));
+        sqlx::query("INSERT INTO users (id, tenant_id, email, name, employee_number, department_id, job_title, role, status, password_hash, guest_expires_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+            .bind(&id).bind(&t).bind(email).bind(name).bind(num).bind(&depts[*d]).bind(title).bind(role)
+            .bind(if *has_pw { "active" } else { "invited" }).bind(has_pw.then(|| pw.clone())).bind(guest).bind(now())
+            .execute(db).await?;
+        for g in *groups {
+            let gid = group_id(db, &t, g).await?;
+            sqlx::query("INSERT INTO group_members (group_id, user_id, tenant_id) VALUES (?,?,?)").bind(gid).bind(&id).bind(&t).execute(db).await?;
+        }
+        ids.insert(*email, id);
+    }
+    // Small modules given to single people (shown as "Direct" in Company Admin → Module access).
+    for (email, feature, actions) in [
+        ("admin@demo.co.zw", "ops.heatmap", &["view"][..]),
+        ("admin@demo.co.zw", "emp.ocr", &["view", "create"][..]),
+        ("compliance@demo.co.zw", "ops.heatmap", &["view"][..]),
+        ("tariro@demo.co.zw", "emp.ocr", &["view", "create"][..]),
+    ] {
+        for a in actions {
+            sqlx::query("INSERT INTO user_overrides (tenant_id, user_id, feature, action, effect) VALUES (?,?,?,?, 'allow')")
+                .bind(&t).bind(&ids[email]).bind(feature).bind(a).execute(db).await?;
+        }
+    }
+    let starter = &ids["new.starter@demo.co.zw"];
+    auth::issue_password_link(st, Realm::User, starter, "new.starter@demo.co.zw", "Tapiwa Gumbo", "Demo Holdings", true)
+        .await.map_err(|e| anyhow::anyhow!("{e:?}"))?;
+
+    // ---------------------------------------------------------------- expenses
+    let mut rng = Rng(0x9E3779B97F4A7C15);
+    let claimants = ["tariro@demo.co.zw", "chipo@demo.co.zw", "fleet@demo.co.zw", "compliance@demo.co.zw", "compliance2@demo.co.zw", "it@demo.co.zw", "finance@demo.co.zw"];
+    let merchants = [("OK Zimbabwe", "Meals"), ("Zuva Petroleum", "Fuel"), ("Total Energies", "Fuel"), ("Meikles Hotel", "Accommodation"), ("Pick n Pay Borrowdale", "Meals"), ("Econet Shop", "Communication"), ("Kingdom Stationers", "Office supplies"), ("Vaya Africa", "Transport"), ("Rainbow Towers", "Accommodation"), ("Bon Marche", "Meals")];
+    let finance_id = ids["finance@demo.co.zw"].clone();
+    let today_d = Utc::now().date_naive();
+    for i in 0..70 {
+        let who = rng.pick(&claimants);
+        let uid = &ids[who];
+        let (merchant, cat) = rng.pick(&merchants);
+        let days_ago = rng.range(1, 150);
+        let date = (today_d - Duration::days(days_ago)).format("%Y-%m-%d").to_string();
+        let amount = match *cat { "Accommodation" => rng.range(8000, 32000), "Fuel" => rng.range(2000, 9000), _ => rng.range(500, 6000) };
+        let roll = rng.range(0, 100);
+        let (status, processing, reason) = if days_ago > 20 {
+            if roll < 45 { ("Paid", "Auto", None) } else if roll < 80 { ("Paid", "Manual", if roll < 60 { Some("Missing receipt") } else { None }) } else if roll < 92 { ("Approved", "Manual", None) } else { ("Rejected", "Manual", Some("Over limit per claim")) }
+        } else if roll < 35 {
+            ("Auto-approved", "Auto", None)
+        } else if roll < 70 {
+            ("Pending approval", "Manual", Some(*rng.pick(&["Missing receipt", "Over limit per claim", "Possible duplicate", "Over monthly limit"])))
+        } else {
+            ("Pending approval", "Manual", None)
+        };
+        let id = new_id();
+        let created = format!("{date}T{:02}:{:02}:00Z", rng.range(7, 18), rng.range(0, 59));
+        let decided = matches!(status, "Paid" | "Approved" | "Rejected") && processing == "Manual";
+        sqlx::query("INSERT INTO expenses (id, tenant_id, user_id, reference, merchant, expense_date, category, amount, currency, tax, description, status, processing, exception_reason, decided_by, decided_at, decision_note, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?, 'USD', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            .bind(&id).bind(&t).bind(uid).bind(format!("EXP-{:05}", 1001 + i)).bind(merchant).bind(&date).bind(cat).bind(amount)
+            .bind(amount * 15 / 115).bind(format!("{cat} — client visit")).bind(status).bind(processing).bind(reason)
+            .bind(decided.then(|| finance_id.clone())).bind(decided.then(|| created.clone()))
+            .bind(if status == "Rejected" { Some("Above the per-claim limit without prior approval.") } else if decided && reason.is_some() { Some("Approved as exception — receipt confirmed by email.") } else { None })
+            .bind(&created).bind(&created).execute(db).await?;
+        let name: String = sqlx::query_scalar("SELECT name FROM users WHERE id = ?").bind(uid).fetch_one(db).await?;
+        ev(db, &t, "expense", &id, "Submitted", &name, None, &created).await?;
+        match status {
+            "Auto-approved" | "Paid" if processing == "Auto" => ev(db, &t, "expense", &id, "Auto-approved within policy", "CoreOps", None, &created).await?,
+            "Pending approval" => ev(db, &t, "expense", &id, if reason.is_some() { "Sent to Finance exceptions" } else { "Waiting for Finance approval" }, "CoreOps", reason, &created).await?,
+            "Rejected" => ev(db, &t, "expense", &id, "Rejected by Finance", "Farai Chikwanha", Some("Above the per-claim limit without prior approval."), &created).await?,
+            _ => ev(db, &t, "expense", &id, "Approved by Finance", "Farai Chikwanha", None, &created).await?,
+        }
+        if matches!(status, "Paid" | "Approved" | "Auto-approved") {
+            let paid = status == "Paid";
+            sqlx::query("INSERT INTO payments (id, tenant_id, source_type, source_id, payee, amount, currency, status, reference, paid_at, created_at) VALUES (?,?, 'expense', ?, ?, ?, 'USD', ?, ?, ?, ?)")
+                .bind(new_id()).bind(&t).bind(&id).bind(&name).bind(amount).bind(if paid { "Paid" } else { "Scheduled" })
+                .bind(paid.then(|| format!("PAY-{:05}", 5000 + i))).bind(paid.then(|| created.clone())).bind(&created).execute(db).await?;
+            if paid { ev(db, &t, "expense", &id, "Paid", "Farai Chikwanha", None, &created).await?; }
+        }
+    }
+
+    // ---------------------------------------------------------------- requests & petty cash
+    let reqs: &[(&str, &str, &str, &str, i64, &str)] = &[
+        ("tariro@demo.co.zw", "general", "Travel", "Bulawayo client visit — bus fare and lodging", 18000, "Pending approval"),
+        ("chipo@demo.co.zw", "general", "Purchase", "Replacement laptop charger", 4500, "Approved"),
+        ("fleet@demo.co.zw", "general", "Vehicle service", "Service for AEZ 4512 at 60,000 km", 32000, "Pending approval"),
+        ("tariro@demo.co.zw", "petty_cash", "Petty cash", "Office refreshments for client meeting", 4000, "Pending approval"),
+        ("compliance@demo.co.zw", "petty_cash", "Petty cash", "Mutare branch signage repair", 12000, "Fulfilled"),
+        ("chipo@demo.co.zw", "petty_cash", "Petty cash", "Courier fees for contracts", 2500, "Approved"),
+    ];
+    for (i, (who, kind, rt, title, amt, status)) in reqs.iter().enumerate() {
+        let id = new_id();
+        let created = in_future(Duration::days(-(i as i64 * 3 + 1)));
+        let prefix = if *kind == "petty_cash" { "PC" } else { "REQ" };
+        sqlx::query("INSERT INTO requests (id, tenant_id, user_id, reference, kind, req_type, title, description, needed_by, amount, currency, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?, 'USD', ?, ?, ?)")
+            .bind(&id).bind(&t).bind(&ids[who]).bind(format!("{prefix}-{:05}", 1001 + i)).bind(kind).bind(rt).bind(title).bind("")
+            .bind((today_d + Duration::days(7)).format("%Y-%m-%d").to_string()).bind(amt).bind(status).bind(&created).bind(&created).execute(db).await?;
+        let name: String = sqlx::query_scalar("SELECT name FROM users WHERE id = ?").bind(&ids[who]).fetch_one(db).await?;
+        ev(db, &t, "request", &id, "Submitted", &name, None, &created).await?;
+        if *status != "Pending approval" { ev(db, &t, "request", &id, "Approved by Finance", "Farai Chikwanha", None, &created).await?; }
+        if *status == "Fulfilled" { ev(db, &t, "request", &id, "Float issued", "Farai Chikwanha", None, &created).await?; }
+        if *kind == "petty_cash" && *status != "Pending approval" {
+            sqlx::query("INSERT INTO payments (id, tenant_id, source_type, source_id, payee, amount, currency, status, paid_at, created_at) VALUES (?,?, 'petty_cash', ?, ?, ?, 'USD', ?, ?, ?)")
+                .bind(new_id()).bind(&t).bind(&id).bind(&name).bind(amt).bind(if *status == "Fulfilled" { "Paid" } else { "Scheduled" })
+                .bind((*status == "Fulfilled").then(|| created.clone())).bind(&created).execute(db).await?;
+        }
+    }
+
+    // ---------------------------------------------------------------- compliance locations
+    let pm1 = &ids["compliance@demo.co.zw"];
+    let pm2 = &ids["compliance2@demo.co.zw"];
+    let all_yes = |no: &[&str], na: &[&str]| -> Map<String, Value> {
+        let mut m = Map::new();
+        for (_, items) in TEMPLATE {
+            for (k, _) in *items {
+                let a = if no.contains(k) { "No" } else if na.contains(k) { "N/A" } else { "Yes" };
+                m.insert(k.to_string(), json!({"answer": a}));
+            }
+        }
+        m
+    };
+    // HUKUNCHIPS 1ST from the brief (directional sign treated as N/A until clarified).
+    let mut huku = all_yes(&["rate_board", "cameras", "alarm", "panic", "guard", "safe_bolted"], &["directional_sign"]);
+    for k in ["aml", "cft", "cpf"] {
+        huku.insert(k.into(), json!({"answer": "Yes", "note": "Training done for staff members"}));
+    }
+    let locs: Vec<(&str, &str, &str, &str, Option<&str>, f64, f64, &str, Vec<&String>, Vec<(&str, bool)>, Map<String, Value>)> = vec![
+        ("HUKUNCHIPS 1ST", "Lite Branch", "Manicaland", "Third-Party Partner", Some("Hukunchips Retail"), -18.9707, 32.6709, "Device GPS", vec![pm1], vec![("Teller 1", true), ("Teller 2", false)], huku),
+        ("Mutare Main Branch", "Branch", "Manicaland", "Stand-alone", None, -18.9750, 32.6500, "Map pin", vec![pm1], vec![("Rufaro Chari", true), ("Joseph Nyoni", false), ("Ellen Mazvita", false), ("Peter Chiweshe", false)], all_yes(&[], &["solar"])),
+        ("Sakubva Booth", "Booth", "Manicaland", "Stand-alone", None, -18.9900, 32.6350, "Typed coordinates", vec![pm1], vec![("Agnes Moyo", true)], all_yes(&["solar", "guard", "rate_board"], &["safe_bolted"])),
+        ("Harare CBD Branch", "Branch", "Harare", "Stand-alone", None, -17.8292, 31.0522, "Device GPS", vec![pm2, pm1], vec![("Lovemore Tembo", true), ("Sarah Phiri", false), ("Tinashe Mhlanga", false)], all_yes(&[], &[])),
+        ("Avondale Booth", "Booth", "Harare", "Third-Party Partner", Some("Avondale Pharmacy"), -17.8000, 31.0390, "Map pin", vec![pm2], vec![("Memory Ndlovu", true)], all_yes(&["cameras", "alarm"], &["solar"])),
+        ("Mbare Lite Branch", "Lite Branch", "Harare", "Third-Party Partner", Some("Mbare Traders Co-op"), -17.8580, 31.0400, "Map pin", vec![pm2], vec![("Kudzai Moyo", true), ("Shingai Dube", false)], all_yes(&["cameras", "alarm", "panic", "guard", "safe_bolted", "rate_board", "aml", "cft", "cpf", "compliance_pack"], &[])),
+        ("Bulawayo City Branch", "Branch", "Bulawayo", "Stand-alone", None, -20.1500, 28.5833, "Device GPS", vec![pm2], vec![("Thabo Ncube", true), ("Nomsa Khumalo", false)], all_yes(&["solar"], &[])),
+        ("Gweru Booth", "Booth", "Midlands", "Stand-alone", None, -19.4500, 29.8167, "Typed coordinates", vec![pm1], vec![("Precious Hove", true)], all_yes(&["guard", "panic", "rate_board"], &[])),
+        ("Masvingo Lite Branch", "Lite Branch", "Masvingo", "Third-Party Partner", Some("Great Zim Stores"), -20.0744, 30.8328, "Map pin", vec![pm1], vec![("Fadzai Mutema", true), ("Owen Chirwa", false)], all_yes(&["directional_sign"], &["solar"])),
+    ];
+    for (name, lt, prov, partner, pname, lat, lng, method, mgrs, tellers, answers) in locs {
+        let id = new_id();
+        let (mut y, mut n) = (0, 0);
+        let mut na = 0;
+        for v in answers.values() {
+            match v["answer"].as_str() { Some("Yes") => y += 1, Some("No") => n += 1, _ => na += 1 }
+        }
+        let score = ((y as f64 / (y + n) as f64) * 100.0).round() as i64;
+        let creator = mgrs[0];
+        sqlx::query("INSERT INTO locations (id, tenant_id, name, loc_type, province, partner_status, partner_name, lat, lng, position_method, gps_verified, score, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+            .bind(&id).bind(&t).bind(name).bind(lt).bind(prov).bind(partner).bind(pname).bind(lat).bind(lng).bind(method)
+            .bind((method == "Device GPS") as i64).bind(score).bind(creator).bind(now()).bind(now()).execute(db).await?;
+        for (i, m) in mgrs.iter().enumerate() {
+            sqlx::query("INSERT INTO location_managers (location_id, user_id, tenant_id, is_primary) VALUES (?,?,?,?)").bind(&id).bind(*m).bind(&t).bind((i == 0) as i64).execute(db).await?;
+        }
+        for (i, (tn, head)) in tellers.iter().enumerate() {
+            sqlx::query("INSERT INTO tellers (id, location_id, tenant_id, name, is_head, position) VALUES (?,?,?,?,?,?)").bind(new_id()).bind(&id).bind(&t).bind(*tn).bind(*head as i64).bind(i as i64).execute(db).await?;
+        }
+        // A previous inspection 40 days earlier (slightly lower score) to give a trend.
+        let prev = (score - 10).max(0);
+        sqlx::query("INSERT INTO inspections (id, tenant_id, location_id, submitted_by, score, yes_count, no_count, na_count, answers, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+            .bind(new_id()).bind(&t).bind(&id).bind(creator).bind(prev).bind(y - 2).bind(n + 2).bind(na).bind(Value::Object(answers.clone()).to_string()).bind(in_future(Duration::days(-40))).execute(db).await?;
+        sqlx::query("INSERT INTO inspections (id, tenant_id, location_id, submitted_by, score, yes_count, no_count, na_count, answers, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+            .bind(new_id()).bind(&t).bind(&id).bind(creator).bind(score).bind(y).bind(n).bind(na).bind(Value::Object(answers).to_string()).bind(in_future(Duration::days(-3))).execute(db).await?;
+    }
+
+    // ---------------------------------------------------------------- fleet & garage
+    let vehicles = [("AEZ 4512", "Toyota", "Hilux", 2019, "Pickup", 61200), ("AFB 1023", "Toyota", "Corolla", 2021, "Car", 38900), ("AEK 7780", "Isuzu", "D-Max", 2018, "Pickup", 102300), ("AGC 3301", "Nissan", "NP200", 2022, "Pickup", 21000), ("ADX 9087", "Mazda", "BT-50", 2017, "Pickup", 143800)];
+    let mut vids = vec![];
+    for (reg, make, model, year, vt, km) in vehicles {
+        let id = new_id();
+        sqlx::query("INSERT INTO vehicles (id, tenant_id, registration, make, model, year, vtype, department, mileage, next_service, created_at) VALUES (?,?,?,?,?,?,?, 'Operations', ?, ?, ?)")
+            .bind(&id).bind(&t).bind(reg).bind(make).bind(model).bind(year).bind(vt).bind(km)
+            .bind((today_d + Duration::days(rng.range(-10, 60))).format("%Y-%m-%d").to_string()).bind(now()).execute(db).await?;
+        vids.push(id);
+    }
+    let jobs: &[(usize, &str, &str, &str, i64, i64, Option<&str>, i64)] = &[
+        (0, "Service", "60,000 km service, oil and filters", "Completed", 14500, 8000, Some("Paid"), 60),
+        (2, "Repair", "Front brake pads and discs worn", "Completed", 22000, 9500, Some("Submitted"), 12),
+        (4, "Repair", "Clutch slipping under load", "In progress", 0, 0, None, 4),
+        (1, "Inspection", "Pre-trip roadworthiness inspection", "Open", 0, 0, None, 1),
+        (3, "Service", "First service at 20,000 km", "Completed", 6000, 4500, Some("Approved"), 20),
+        (2, "Accident", "Rear bumper damage — minor collision", "Waiting for parts", 0, 6000, None, 6),
+    ];
+    for (i, (v, jt, desc, status, parts, labour, inv, ago)) in jobs.iter().enumerate() {
+        let id = new_id();
+        let opened = in_future(Duration::days(-ago));
+        sqlx::query("INSERT INTO garage_jobs (id, tenant_id, job_number, vehicle_id, job_type, description, status, technician, parts_total, labour_total, invoice_status, opened_at, due_at, completed_at) VALUES (?,?,?,?,?,?,?, 'Kuda Banda', ?,?,?,?,?,?)")
+            .bind(&id).bind(&t).bind(format!("JOB-{:04}", 101 + i)).bind(&vids[*v]).bind(jt).bind(desc).bind(status).bind(parts).bind(labour).bind(inv)
+            .bind(&opened).bind((today_d + Duration::days(3)).format("%Y-%m-%d").to_string()).bind((*status == "Completed").then(|| in_future(Duration::days(-ago + 2))))
+            .execute(db).await?;
+        if matches!(*inv, Some("Paid") | Some("Approved")) {
+            sqlx::query("INSERT INTO payments (id, tenant_id, source_type, source_id, payee, amount, currency, status, paid_at, created_at) VALUES (?,?, 'garage_invoice', ?, ?, ?, 'USD', ?, ?, ?)")
+                .bind(new_id()).bind(&t).bind(&id).bind(format!("Garage JOB-{:04}", 101 + i)).bind(parts + labour)
+                .bind(if *inv == Some("Paid") { "Paid" } else { "Scheduled" }).bind((*inv == Some("Paid")).then(now)).bind(&opened).execute(db).await?;
+        }
+    }
+
+    // ---------------------------------------------------------------- IT assets
+    let assets: &[(&str, &str, &str, &str, Option<&str>)] = &[
+        ("Laptop", "Dell", "Latitude 5440", "DL5440-ZW-0193", Some("tariro@demo.co.zw")),
+        ("Laptop", "HP", "ProBook 450 G10", "HP450-5CD3301", Some("finance@demo.co.zw")),
+        ("Phone", "Samsung", "Galaxy A55", "R58W30ABCD1", Some("compliance@demo.co.zw")),
+        ("Phone", "Samsung", "Galaxy A35", "R58W30ABCD2", Some("compliance2@demo.co.zw")),
+        ("Desktop", "Lenovo", "ThinkCentre M70q", "MJ0K3XYZ", None),
+        ("Printer", "HP", "LaserJet M404dn", "PHBBK12345", None),
+        ("Tablet", "Lenovo", "Tab M10", "HA1KX9AB", Some("kitchen@demo.co.zw")),
+        ("Laptop", "Dell", "Latitude 3540", "DL3540-ZW-0021", Some("chipo@demo.co.zw")),
+    ];
+    for (i, (dt, make, model, serial, who)) in assets.iter().enumerate() {
+        sqlx::query("INSERT INTO it_assets (id, tenant_id, asset_tag, device_type, make, model, serial, status, assigned_to, purchase_date, cost, currency, warranty_end, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?, 'USD', ?, ?)")
+            .bind(new_id()).bind(&t).bind(format!("AST-{:05}", i + 1)).bind(dt).bind(make).bind(model).bind(serial)
+            .bind(if who.is_some() { "Assigned" } else { "In stock" }).bind(who.map(|w| ids[w].clone()))
+            .bind((today_d - Duration::days(200 + i as i64 * 30)).format("%Y-%m-%d").to_string()).bind(rng.range(30000, 140000))
+            .bind((today_d + Duration::days(365 - i as i64 * 40)).format("%Y-%m-%d").to_string()).bind(now()).execute(db).await?;
+    }
+
+    // ---------------------------------------------------------------- meals (this month up to today)
+    let kitchen = &ids["kitchen@demo.co.zw"];
+    let eaters: Vec<&String> = ids.iter().filter(|(e, _)| !["garage@demo.co.zw", "new.starter@demo.co.zw", "auditor@demo.co.zw"].contains(e)).map(|(_, v)| v).collect();
+    for d in 1..=today_d.day() {
+        let date = today_d.with_day(d).unwrap();
+        if date.weekday().number_from_monday() > 5 { continue; }
+        for uid in &eaters {
+            if rng.range(0, 100) < 78 {
+                sqlx::query("INSERT INTO meal_entries (tenant_id, user_id, meal_date, marked_by, created_at) VALUES (?,?,?,?,?)")
+                    .bind(&t).bind(*uid).bind(date.format("%Y-%m-%d").to_string()).bind(kitchen).bind(now()).execute(db).await?;
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- tenant 2 (for isolation checks)
+    let t2 = new_id();
+    sqlx::query("INSERT INTO tenants (id, name, email_domain, plan, currency, created_at) VALUES (?, 'Acme Mining', 'acme.co.zw', 'standard', 'USD', ?)")
+        .bind(&t2).bind(now()).execute(db).await?;
+    default_groups(db, &t2).await?;
+    for (email, name, role, groups) in [("admin@acme.co.zw", "Acme Admin", "company_admin", vec![]), ("worker@acme.co.zw", "Acme Worker", "employee", vec!["General Employees"])] {
+        let id = new_id();
+        sqlx::query("INSERT INTO users (id, tenant_id, email, name, role, status, password_hash, created_at) VALUES (?,?,?,?,?, 'active', ?, ?)")
+            .bind(&id).bind(&t2).bind(email).bind(name).bind(role).bind(&pw).bind(now()).execute(db).await?;
+        for g in groups {
+            let gid = group_id(db, &t2, g).await?;
+            sqlx::query("INSERT INTO group_members (group_id, user_id, tenant_id) VALUES (?,?,?)").bind(gid).bind(&id).bind(&t2).execute(db).await?;
+        }
+        if role == "employee" {
+            sqlx::query("INSERT INTO expenses (id, tenant_id, user_id, reference, merchant, expense_date, category, amount, currency, status, processing, created_at, updated_at) VALUES (?,?,?, 'EXP-01001', 'Acme Secret Supplier', ?, 'Other', 99900, 'USD', 'Pending approval', 'Manual', ?, ?)")
+                .bind(new_id()).bind(&t2).bind(&id).bind(today()).bind(now()).bind(now()).execute(db).await?;
+        }
+    }
+    tracing::info!("Demo data created. Demo password for demo users: {DEMO_PASSWORD}");
+    Ok(())
+}
+
+async fn ev(db: &SqlitePool, t: &str, et: &str, id: &str, event: &str, actor: &str, comment: Option<&str>, at: &str) -> sqlx::Result<()> {
+    sqlx::query("INSERT INTO entity_events (tenant_id, entity_type, entity_id, event, actor_name, comment, created_at) VALUES (?,?,?,?,?,?,?)")
+        .bind(t).bind(et).bind(id).bind(event).bind(actor).bind(comment).bind(at).execute(db).await?;
+    Ok(())
+}

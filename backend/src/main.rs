@@ -1,0 +1,183 @@
+//! CoreOps — local PC build.
+//!
+//! Two listeners, both bound to this computer only (127.0.0.1):
+//!   * Company app   http://localhost:8080  — Employee, Finance, Company Admin, Garage portals
+//!   * Operator console http://localhost:8090 — Platform Super Admin + local email inbox
+//! The company app has no platform routes at all, so company users cannot reach the Super Admin site.
+
+mod audit;
+mod auth;
+mod db;
+mod error;
+mod mail;
+mod perms;
+mod routes;
+mod seed;
+mod state;
+mod util;
+
+use std::{net::SocketAddr, path::PathBuf};
+
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, State},
+    http::{HeaderValue, StatusCode, header},
+    response::IntoResponse,
+    routing::{any, get},
+};
+use serde_json::json;
+use tower_http::{
+    services::{ServeDir, ServeFile},
+    set_header::SetResponseHeaderLayer,
+};
+
+use crate::state::{AppState, Config, SmtpConfig};
+
+fn env(k: &str, d: &str) -> String {
+    std::env::var(k).ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| d.to_string())
+}
+
+async fn api_not_found() -> impl IntoResponse {
+    (StatusCode::NOT_FOUND, Json(json!({"error": "not_found", "message": "Not found."})))
+}
+
+async fn health() -> impl IntoResponse {
+    Json(json!({"ok": true}))
+}
+
+async fn mailbox(State(st): State<AppState>) -> Result<impl IntoResponse, error::AppError> {
+    let items = db::all(
+        sqlx::query("SELECT id, to_addr, subject, body_text, link, delivered_via, created_at FROM outbox_emails ORDER BY created_at DESC LIMIT 200"),
+        &st.db,
+    )
+    .await?;
+    Ok(Json(json!({"items": items})))
+}
+
+/// Strict CSP for the operator console.
+const CONSOLE_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';     img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+
+/// Company app CSP: also allows the Google Maps JavaScript API (per Google's CSP guide)
+/// and the map tile hosts used when no Google key is configured.
+const APP_CSP: &str = "default-src 'self';     script-src 'self' https://*.googleapis.com https://*.gstatic.com https://*.google.com https://*.ggpht.com https://*.googleusercontent.com blob:;     style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;     img-src 'self' data: blob: https://*.tile.openstreetmap.org https://server.arcgisonline.com       https://*.googleapis.com https://*.gstatic.com https://*.google.com https://*.googleusercontent.com https://*.ggpht.com;     font-src 'self' data: https://fonts.gstatic.com;     connect-src 'self' https://*.googleapis.com https://*.google.com https://*.gstatic.com data: blob:;     worker-src blob:; frame-src https://*.google.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+
+fn security_headers(r: Router, csp: &'static str) -> Router {
+    r.layer(SetResponseHeaderLayer::overriding(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY")))
+        .layer(SetResponseHeaderLayer::overriding(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")))
+        .layer(SetResponseHeaderLayer::overriding(header::REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin")))
+        .layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(csp)))
+        // Web files: always revalidate, so a rebuilt app shows up on the next visit
+        // (API responses already set no-store, which this leaves alone).
+        .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-cache")))
+}
+
+pub fn app_router(st: AppState) -> Router {
+    let dist = st.cfg.web_dir.join("app");
+    let spa = ServeDir::new(&dist).fallback(ServeFile::new(dist.join("index.html")));
+    let api = Router::new()
+        .merge(auth::user_routes())
+        .merge(routes::me::routes())
+        .merge(routes::admin::routes(st.clone()))
+        .merge(routes::employee::routes())
+        .merge(routes::finance::routes())
+        .merge(routes::ops::routes())
+        .merge(routes::ocr::routes())
+        .merge(routes::stats::routes())
+        .merge(routes::review::routes())
+        .route("/api/health", get(health))
+        .route("/api/{*rest}", any(api_not_found))
+        .layer(DefaultBodyLimit::max(60 * 1024 * 1024))
+        .layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
+        .with_state(st);
+    security_headers(api.fallback_service(spa), APP_CSP)
+}
+
+pub fn console_router(st: AppState) -> Router {
+    let dist = st.cfg.web_dir.join("console");
+    let spa = ServeDir::new(&dist).fallback(ServeFile::new(dist.join("index.html")));
+    let api = Router::new()
+        .merge(auth::console_routes())
+        .merge(routes::platform::routes())
+        .route("/api/dev/mailbox", get(mailbox))
+        .route("/api/health", get(health))
+        .route("/api/{*rest}", any(api_not_found))
+        .layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
+        .with_state(st);
+    security_headers(api.fallback_service(spa), CONSOLE_CSP)
+}
+
+fn loopback_only(addr: &SocketAddr, name: &str) -> anyhow::Result<()> {
+    if !addr.ip().is_loopback() && env("ALLOW_LAN", "false") != "true" {
+        anyhow::bail!("{name} must bind to 127.0.0.1 (this build is for local PC use only). Set ALLOW_LAN=true to override.");
+    }
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let _ = dotenvy::dotenv();
+    tracing_subscriber::fmt().with_target(false).init();
+
+    let data_dir = PathBuf::from(env("DATA_DIR", "./data"));
+    std::fs::create_dir_all(&data_dir)?;
+    let app_bind: SocketAddr = env("APP_BIND", "127.0.0.1:8080").parse()?;
+    let console_bind: SocketAddr = env("CONSOLE_BIND", "127.0.0.1:8090").parse()?;
+    loopback_only(&app_bind, "APP_BIND")?;
+    loopback_only(&console_bind, "CONSOLE_BIND")?;
+
+    let smtp = std::env::var("SMTP_HOST").ok().filter(|h| !h.is_empty()).map(|host| SmtpConfig {
+        host,
+        port: env("SMTP_PORT", "587").parse().unwrap_or(587),
+        user: env("SMTP_USER", ""),
+        pass: env("SMTP_PASS", ""),
+        from: env("SMTP_FROM", "CoreOps <no-reply@coreops.local>"),
+    });
+    let cfg = Config {
+        app_url: env("APP_URL", &format!("http://localhost:{}", app_bind.port())),
+        console_url: env("CONSOLE_URL", &format!("http://localhost:{}", console_bind.port())),
+        web_dir: PathBuf::from(env("WEB_DIR", "../web/dist")),
+        data_dir: data_dir.clone(),
+        smtp,
+        secure_cookies: false, // local http only
+        google_maps_key: std::env::var("GOOGLE_MAPS_API_KEY").ok().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()),
+        ocr: routes::ocr::detect_tools(),
+    };
+    let pool = db::connect(&data_dir.join("coreops.db")).await?;
+    let st = AppState { db: pool, cfg };
+
+    if env("SEED_DEMO", "true") == "true" {
+        seed::demo(&st).await?;
+    }
+    seed::bootstrap(&st, &env("SUPERADMIN_EMAIL", "superadmin@coreops.local")).await?;
+    // Pick up OCR documents that were queued or mid-processing when CoreOps last stopped.
+    routes::ocr::resume(&st).await;
+    match &st.cfg.ocr {
+        Some(t) => tracing::info!("Receipt scanner: {} at {}{}", t.version, t.tesseract.display(), if t.pdftoppm.is_some() { " (PDF support on)" } else { " (no pdftoppm: PDFs disabled)" }),
+        None => tracing::warn!("Tesseract was not found: the Receipt scanner (OCR) will refuse uploads. Install it or set TESSERACT_PATH."),
+    }
+    if st.cfg.google_maps_key.is_none() { tracing::warn!("GOOGLE_MAPS_API_KEY is not set: maps use the OpenStreetMap fallback."); }
+
+    // Housekeeping: drop expired sessions and links every hour.
+    let hk = st.clone();
+    tokio::spawn(async move {
+        loop {
+            let n = util::now();
+            let _ = sqlx::query("DELETE FROM sessions WHERE expires_at < ?").bind(&n).execute(&hk.db).await;
+            let _ = sqlx::query("DELETE FROM platform_sessions WHERE expires_at < ?").bind(&n).execute(&hk.db).await;
+            let _ = sqlx::query("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE guest_expires_at < ?)").bind(&n).execute(&hk.db).await;
+            tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+        }
+    });
+
+    let app = app_router(st.clone());
+    let console = console_router(st.clone());
+    let l1 = tokio::net::TcpListener::bind(app_bind).await?;
+    let l2 = tokio::net::TcpListener::bind(console_bind).await?;
+    tracing::info!("Company app:      {}", st.cfg.app_url);
+    tracing::info!("Operator console: {} (Super Admin + local email inbox at /mailbox)", st.cfg.console_url);
+    tokio::try_join!(axum::serve(l1, app), axum::serve(l2, console))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

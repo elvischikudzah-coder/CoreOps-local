@@ -1,0 +1,550 @@
+//! Central permission engine. One place computes a user's effective permissions;
+//! the API, the sidebar, dashboards and route guards all use the result.
+//!
+//! Evaluation order (later steps can only remove, except group grants and allow overrides):
+//! 1. Tenant active, user active, guest not expired (checked by the session extractor)
+//! 2. Union of group feature permissions
+//! 3. Per-person overrides: allow adds, deny removes (deny always wins)
+//! 4. Module gate: features of modules the tenant has not enabled are removed
+//! 5. Portal gate: features in portals the user may not use are removed
+//! 6. Role restrictions: Garage users only keep Garage features; Company Admin features
+//!    exist only for the company_admin role and can never be granted through groups.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Serialize;
+use sqlx::SqlitePool;
+
+pub const ACTIONS: &[&str] = &["view", "create", "edit", "submit", "approve", "verify", "manage"];
+
+pub const MODULES: &[(&str, &str)] = &[
+    ("compliance", "Compliance (Booths and Branches)"),
+    ("kitchen", "Kitchen / Canteen"),
+    ("fleet_garage", "Fleet and Garage"),
+    ("it_assets", "IT Asset Management"),
+];
+
+/// Portals. "admin" is never grantable through groups; "platform" is a separate app.
+pub const PORTALS: &[(&str, &str)] = &[
+    ("employee", "Employee"),
+    ("finance", "Finance"),
+    ("admin", "Company Admin"),
+    ("garage", "Garage"),
+];
+pub const GRANTABLE_PORTALS: &[&str] = &["employee", "finance", "garage"];
+
+pub struct Feature {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub portal: &'static str,
+    pub module: Option<&'static str>,
+    pub actions: &'static [&'static str],
+}
+
+macro_rules! f {
+    ($k:expr, $l:expr, $p:expr, $m:expr, [$($a:expr),*]) => {
+        Feature { key: $k, label: $l, portal: $p, module: $m, actions: &[$($a),*] }
+    };
+}
+
+pub static FEATURES: &[Feature] = &[
+    // Employee portal
+    f!("emp.expenses", "Expenses", "employee", None, ["view", "create", "submit"]),
+    f!("emp.receipts", "Receipts", "employee", None, ["view", "create"]),
+    f!("emp.requests", "Requests", "employee", None, ["view", "create", "submit"]),
+    f!("emp.petty_cash", "Petty Cash", "employee", None, ["view", "create", "submit"]),
+    f!("emp.meals", "My Meals", "employee", Some("kitchen"), ["view"]),
+    f!("emp.assets", "My Assets", "employee", Some("it_assets"), ["view"]),
+    f!("emp.ocr", "Receipt scanner (OCR)", "employee", None, ["view", "create"]),
+    // Booths and Branches is an umbrella: granting it grants the small modules below
+    // (see EXPANDS). Each small module can also be given to — or taken from — one person.
+    f!("ops.compliance", "Booths and Branches (all location modules)", "employee", Some("compliance"), ["view", "create", "edit", "manage"]),
+    f!("ops.map", "Locations map", "employee", Some("compliance"), ["view"]),
+    f!("ops.loc_add", "Add locations", "employee", Some("compliance"), ["create"]),
+    f!("ops.loc_edit", "Edit locations", "employee", Some("compliance"), ["edit", "manage"]),
+    f!("ops.inspections", "Inspections and checklists", "employee", Some("compliance"), ["view", "create"]),
+    f!("ops.heatmap", "Demographic heat map", "employee", Some("compliance"), ["view"]),
+    f!("ops.kitchen", "Kitchen (meal marking)", "employee", Some("kitchen"), ["view", "create", "manage"]),
+    f!("ops.fleet", "Fleet", "employee", Some("fleet_garage"), ["view", "create", "edit"]),
+    f!("ops.it_assets", "IT Assets Registry", "employee", Some("it_assets"), ["view", "create", "edit", "manage"]),
+    // Finance portal
+    f!("fin.dashboard", "Finance Dashboard", "finance", None, ["view"]),
+    f!("fin.exceptions", "Exceptions", "finance", None, ["view", "approve"]),
+    f!("fin.expenses", "All Expenses", "finance", None, ["view", "approve"]),
+    f!("fin.receipts", "All Receipts from All Users", "finance", None, ["view", "verify"]),
+    f!("fin.payments", "Payments", "finance", None, ["view", "manage"]),
+    f!("fin.petty_cash", "Petty Cash (Finance)", "finance", None, ["view", "approve"]),
+    f!("fin.garage_invoices", "Garage Invoices", "finance", Some("fleet_garage"), ["view", "approve"]),
+    f!("fin.reports", "Reports", "finance", None, ["view"]),
+    f!("fin.stats", "Finance Stats", "finance", None, ["view"]),
+    f!("fin.ocr", "OCR results and receipt review", "finance", None, ["view", "approve"]),
+    // Garage portal
+    f!("gar.jobs", "Garage Jobs", "garage", Some("fleet_garage"), ["view", "create", "edit"]),
+    f!("gar.vehicles", "Vehicles and Service Records", "garage", Some("fleet_garage"), ["view"]),
+    f!("gar.invoices", "Garage Invoicing", "garage", Some("fleet_garage"), ["view", "create", "submit"]),
+    // Company Admin portal (role-bound, never granted by groups)
+    f!("adm.users", "Users", "admin", None, ["view", "create", "edit", "manage"]),
+    f!("adm.departments", "Departments", "admin", None, ["view", "manage"]),
+    f!("adm.groups", "Roles and Groups", "admin", None, ["view", "manage"]),
+    f!("adm.policies", "Policies", "admin", None, ["view", "manage"]),
+    f!("adm.modules", "Modules and Features", "admin", None, ["view"]),
+    f!("adm.settings", "Company Settings", "admin", None, ["view", "manage"]),
+    f!("adm.audit", "Audit Log", "admin", None, ["view"]),
+];
+
+/// Umbrella grants: (umbrella feature, action) also grants (small module, action).
+/// Applied after per-person denies on the umbrella and before per-person denies on
+/// the small module, so "Compliance Officers minus Add locations" works.
+pub const EXPANDS: &[(&str, &str, &str, &str)] = &[
+    ("ops.compliance", "view", "ops.map", "view"),
+    ("ops.compliance", "view", "ops.inspections", "view"),
+    ("ops.compliance", "create", "ops.loc_add", "create"),
+    ("ops.compliance", "create", "ops.inspections", "create"),
+    ("ops.compliance", "edit", "ops.loc_edit", "edit"),
+    ("ops.compliance", "manage", "ops.loc_edit", "manage"),
+];
+
+/// Umbrella features are shown in Roles and Groups but not as their own card in
+/// Module access (their small modules are listed instead).
+pub fn is_umbrella(key: &str) -> bool {
+    EXPANDS.iter().any(|(u, ..)| *u == key)
+}
+
+pub fn feature(key: &str) -> Option<&'static Feature> {
+    FEATURES.iter().find(|f| f.key == key)
+}
+
+pub fn home_portal(role: &str) -> &'static str {
+    match role {
+        "finance" => "finance",
+        "company_admin" => "admin",
+        "garage" => "garage",
+        _ => "employee",
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Perms {
+    /// feature -> set of actions
+    pub features: BTreeMap<String, BTreeSet<String>>,
+    pub portals: Vec<String>,
+    pub modules: Vec<String>,
+}
+
+impl Perms {
+    pub fn can(&self, feature: &str, action: &str) -> bool {
+        self.features
+            .get(feature)
+            .map(|a| a.contains(action))
+            .unwrap_or(false)
+    }
+    #[allow(dead_code)]
+    pub fn has(&self, feature: &str) -> bool {
+        self.features.contains_key(feature)
+    }
+}
+
+pub async fn effective(
+    db: &SqlitePool,
+    tenant_id: &str,
+    user_id: &str,
+    role: &str,
+) -> sqlx::Result<Perms> {
+    let modules: Vec<String> =
+        sqlx::query_scalar("SELECT module FROM tenant_modules WHERE tenant_id = ?")
+            .bind(tenant_id)
+            .fetch_all(db)
+            .await?;
+
+    let grants: Vec<(String, String)> = sqlx::query_as(
+        "SELECT gp.feature, gp.action FROM group_permissions gp
+         JOIN group_members gm ON gm.group_id = gp.group_id
+         WHERE gm.user_id = ? AND gp.tenant_id = ? AND gm.tenant_id = ?",
+    )
+    .bind(user_id)
+    .bind(tenant_id)
+    .bind(tenant_id)
+    .fetch_all(db)
+    .await?;
+
+    let portal_grants: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT gpo.portal FROM group_portals gpo
+         JOIN group_members gm ON gm.group_id = gpo.group_id
+         WHERE gm.user_id = ? AND gpo.tenant_id = ?",
+    )
+    .bind(user_id)
+    .bind(tenant_id)
+    .fetch_all(db)
+    .await?;
+
+    let overrides: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT feature, action, effect FROM user_overrides WHERE user_id = ? AND tenant_id = ?",
+    )
+    .bind(user_id)
+    .bind(tenant_id)
+    .fetch_all(db)
+    .await?;
+
+    Ok(compute(role, &modules, &grants, &portal_grants, &overrides))
+}
+
+/// Pure function so it can be unit tested.
+pub fn compute(
+    role: &str,
+    modules: &[String],
+    grants: &[(String, String)],
+    portal_grants: &[String],
+    overrides: &[(String, String, String)],
+) -> Perms {
+    let mut set: BTreeSet<(String, String)> = BTreeSet::new();
+    for (f, a) in grants {
+        set.insert((f.clone(), a.clone()));
+    }
+    // Role defaults: Company Admin gets the whole admin portal.
+    if role == "company_admin" {
+        for f in FEATURES.iter().filter(|f| f.portal == "admin") {
+            for a in f.actions {
+                set.insert((f.key.to_string(), a.to_string()));
+            }
+        }
+    }
+    for (f, a, e) in overrides {
+        if e == "allow" {
+            set.insert((f.clone(), a.clone()));
+        }
+    }
+    let deny = |set: &mut BTreeSet<(String, String)>| {
+        for (f, a, e) in overrides {
+            if e == "deny" {
+                set.remove(&(f.clone(), a.clone()));
+            }
+        }
+    };
+    deny(&mut set);
+    for (uf, ua, mf, ma) in EXPANDS {
+        if set.contains(&(uf.to_string(), ua.to_string())) {
+            set.insert((mf.to_string(), ma.to_string()));
+        }
+    }
+    deny(&mut set);
+
+    // Allowed portals.
+    let home = home_portal(role);
+    let mut portals: BTreeSet<&str> = BTreeSet::new();
+    portals.insert(home);
+    if role != "garage" {
+        for p in portal_grants {
+            if let Some(gp) = GRANTABLE_PORTALS.iter().find(|g| **g == p.as_str()) {
+                portals.insert(gp);
+            }
+        }
+    }
+
+    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (fk, a) in set {
+        let Some(f) = feature(&fk) else { continue };
+        if !f.actions.contains(&a.as_str()) {
+            continue;
+        }
+        if let Some(m) = f.module {
+            if !modules.iter().any(|x| x == m) {
+                continue;
+            }
+        }
+        if !portals.contains(f.portal) {
+            continue;
+        }
+        if f.portal == "admin" && role != "company_admin" {
+            continue;
+        }
+        if role == "garage" && f.portal != "garage" {
+            continue;
+        }
+        out.entry(fk).or_default().insert(a);
+    }
+
+    // A portal is only offered if the user has at least one feature in it
+    // (the employee portal always has Home and Profile for non-garage roles).
+    let final_portals: Vec<String> = PORTALS
+        .iter()
+        .map(|(k, _)| *k)
+        .filter(|p| portals.contains(p))
+        .filter(|p| {
+            *p == "employee" && role != "garage"
+                || out.keys().any(|k| feature(k).map(|f| f.portal == *p).unwrap_or(false))
+        })
+        .map(String::from)
+        .collect();
+
+    Perms {
+        features: out,
+        portals: final_portals,
+        modules: modules.to_vec(),
+    }
+}
+
+// ---------------------------------------------------------------- navigation
+
+#[derive(Serialize, Clone)]
+pub struct NavChild {
+    pub label: &'static str,
+    pub path: &'static str,
+}
+
+#[derive(Serialize, Clone)]
+pub struct NavItem {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub icon: &'static str,
+    pub path: &'static str,
+    pub group: &'static str,
+    pub children: Vec<NavChild>,
+}
+
+#[derive(Serialize)]
+pub struct PortalNav {
+    pub key: String,
+    pub name: &'static str,
+    pub home: &'static str,
+    pub items: Vec<NavItem>,
+}
+
+/// (portal, group label, key, label, icon, base path, required (feature, action) or None = always,
+///  children: (label, path, required action on the same feature))
+type Child = (&'static str, &'static str, &'static str);
+type Def = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+    &'static [Child],
+);
+
+const V: &str = "view";
+const C: &str = "create";
+
+static NAV: &[Def] = &[
+    // ---- Employee
+    ("employee", "Main", "home", "Home", "house", "/e/home", None, &[]),
+    ("employee", "Main", "expenses", "Expenses", "receipt", "/e/expenses", Some("emp.expenses"), &[
+        ("Overview", "/e/expenses", V), ("New expense", "/e/expenses/new", C),
+        ("All expenses", "/e/expenses/all", V), ("Pending", "/e/expenses/pending", V),
+        ("Approved", "/e/expenses/approved", V), ("Rejected", "/e/expenses/rejected", V)]),
+    ("employee", "Main", "receipts", "Receipts", "scan-line", "/e/receipts", Some("emp.receipts"), &[
+        ("Overview", "/e/receipts", V), ("Upload receipt", "/e/receipts/upload", C),
+        ("All receipts", "/e/receipts/all", V)]),
+    ("employee", "Main", "requests", "Requests", "file-text", "/e/requests", Some("emp.requests"), &[
+        ("Overview", "/e/requests", V), ("New request", "/e/requests/new", C),
+        ("My requests", "/e/requests/mine", V)]),
+    ("employee", "Main", "petty", "Petty Cash", "wallet", "/e/petty-cash", Some("emp.petty_cash"), &[
+        ("Overview", "/e/petty-cash", V), ("Request petty cash", "/e/petty-cash/new", C),
+        ("My petty cash", "/e/petty-cash/mine", V)]),
+    ("employee", "Main", "meals", "Meals", "utensils", "/e/meals", Some("emp.meals"), &[
+        ("Overview", "/e/meals", V), ("Monthly summary", "/e/meals/summary", V)]),
+    ("employee", "Main", "myassets", "My Assets", "laptop", "/e/my-assets", Some("emp.assets"), &[]),
+    ("employee", "Main", "ocr", "Receipt scanner", "scan-text", "/e/ocr", Some("emp.ocr"), &[
+        ("Scan and review", "/e/ocr", V), ("Extracted receipts", "/e/ocr/receipts", V)]),
+    // Child actions written "feature:action" are checked against that feature instead of the item's.
+    ("employee", "Operations", "compliance", "Booths and Branches", "map-pin", "/e/compliance", Some("ops.map"), &[
+        ("Overview (map and list)", "/e/compliance", V), ("Add location", "/e/compliance/new", "ops.loc_add:create"),
+        ("Checklists", "/e/compliance/checklists", "ops.inspections:view")]),
+    ("employee", "Operations", "heatmap", "Demographic map", "flame", "/e/heatmap", Some("ops.heatmap"), &[]),
+    ("employee", "Operations", "kitchen", "Kitchen", "chef-hat", "/e/kitchen", Some("ops.kitchen"), &[
+        ("Overview", "/e/kitchen", V), ("Daily meals", "/e/kitchen/daily", C),
+        ("Monthly summary", "/e/kitchen/summary", V)]),
+    ("employee", "Operations", "fleet", "Fleet", "car", "/e/fleet", Some("ops.fleet"), &[
+        ("Overview", "/e/fleet", V), ("Vehicles", "/e/fleet/vehicles", V),
+        ("Service records", "/e/fleet/records", V)]),
+    ("employee", "Operations", "itassets", "IT Assets", "monitor-smartphone", "/e/it-assets", Some("ops.it_assets"), &[
+        ("Overview", "/e/it-assets", V), ("Registry", "/e/it-assets/registry", V),
+        ("Add device", "/e/it-assets/new", C)]),
+    ("employee", "Account", "profile", "Profile", "user", "/e/profile", None, &[]),
+    // ---- Finance
+    ("finance", "Main", "fdash", "Dashboard", "layout-dashboard", "/f/dashboard", Some("fin.dashboard"), &[]),
+    ("finance", "Main", "exceptions", "Exceptions", "triangle-alert", "/f/exceptions", Some("fin.exceptions"), &[
+        ("Overview", "/f/exceptions", V), ("Needs review", "/f/exceptions/review", V),
+        ("Resolved", "/f/exceptions/resolved", V)]),
+    ("finance", "Main", "fexpenses", "Expenses", "receipt", "/f/expenses", Some("fin.expenses"), &[
+        ("Overview", "/f/expenses", V), ("All expenses", "/f/expenses/all", V),
+        ("By department", "/f/expenses/by-department", V), ("By employee", "/f/expenses/by-employee", V)]),
+    ("finance", "Main", "freceipts", "Receipts", "scan-line", "/f/receipts", Some("fin.receipts"), &[]),
+    ("finance", "Main", "payments", "Payments", "banknote", "/f/payments", Some("fin.payments"), &[
+        ("Overview", "/f/payments", V), ("Pending", "/f/payments/pending", V), ("Paid", "/f/payments/paid", V)]),
+    ("finance", "Main", "fpetty", "Petty Cash", "wallet", "/f/petty-cash", Some("fin.petty_cash"), &[]),
+    ("finance", "Main", "finvoices", "Garage Invoices", "file-check", "/f/garage-invoices", Some("fin.garage_invoices"), &[]),
+    ("finance", "Main", "focr", "Receipt review", "scan-text", "/f/ocr", Some("fin.ocr"), &[
+        ("Review by person", "/f/ocr/review", "approve"), ("All OCR results", "/f/ocr", V)]),
+    ("finance", "Insights", "reports", "Reports", "file-bar-chart", "/f/reports", Some("fin.reports"), &[]),
+    ("finance", "Insights", "stats", "Finance Stats", "chart-line", "/f/stats", Some("fin.stats"), &[]),
+    // ---- Company Admin
+    ("admin", "Main", "adash", "Dashboard", "layout-dashboard", "/a/dashboard", Some("adm.users"), &[]),
+    ("admin", "Main", "users", "Users", "users", "/a/users", Some("adm.users"), &[
+        ("All users", "/a/users", V), ("Invite user", "/a/users/invite", C), ("Guests", "/a/users/guests", V)]),
+    ("admin", "Main", "departments", "Departments", "building-2", "/a/departments", Some("adm.departments"), &[]),
+    ("admin", "Main", "groups", "Roles and Groups", "shield-check", "/a/groups", Some("adm.groups"), &[
+        ("Groups", "/a/groups", V), ("Cross-portal access", "/a/groups/portals", V)]),
+    ("admin", "Main", "policies", "Policies", "scale", "/a/policies", Some("adm.policies"), &[]),
+    ("admin", "Main", "access", "Module access", "blocks", "/a/access", Some("adm.groups"), &[]),
+    ("admin", "Main", "modules", "Modules and Features", "puzzle", "/a/modules", Some("adm.modules"), &[]),
+    ("admin", "Settings", "audit", "Audit log", "history", "/a/audit", Some("adm.audit"), &[]),
+    ("admin", "Settings", "settings", "Company Settings", "settings", "/a/settings", Some("adm.settings"), &[]),
+    // ---- Garage
+    ("garage", "Main", "jobs", "Jobs", "wrench", "/g/jobs", Some("gar.jobs"), &[
+        ("Overview", "/g/jobs", V), ("Open", "/g/jobs/open", V), ("In progress", "/g/jobs/in-progress", V),
+        ("Completed", "/g/jobs/completed", V)]),
+    ("garage", "Main", "gvehicles", "Vehicles and Service Records", "car", "/g/vehicles", Some("gar.vehicles"), &[]),
+    ("garage", "Main", "ginvoices", "Invoices", "file-text", "/g/invoices", Some("gar.invoices"), &[]),
+];
+
+pub fn build_nav(p: &Perms) -> Vec<PortalNav> {
+    let mut out = Vec::new();
+    for (pk, pname) in PORTALS {
+        if !p.portals.iter().any(|x| x == pk) {
+            continue;
+        }
+        let mut items = Vec::new();
+        for (portal, group, key, label, icon, path, req, children) in NAV.iter() {
+            if portal != pk {
+                continue;
+            }
+            let child_ok = |act: &str| match act.split_once(':') {
+                Some((f, a)) => p.can(f, a),
+                None => req.map(|fk| p.can(fk, act)).unwrap_or(true),
+            };
+            let kids: Vec<NavChild> = children
+                .iter()
+                .filter(|(_, _, act)| child_ok(act))
+                .map(|(l, path, _)| NavChild { label: l, path })
+                .collect();
+            let own = req.map(|fk| p.can(fk, "view")).unwrap_or(true);
+            // An item is shown if the person can open it, or any of its small modules.
+            if !own && kids.is_empty() {
+                continue;
+            }
+            items.push(NavItem {
+                key,
+                label,
+                icon,
+                path: if own { path } else { kids[0].path },
+                group,
+                children: kids,
+            });
+        }
+        if items.is_empty() {
+            continue;
+        }
+        let home = items[0].path;
+        out.push(PortalNav {
+            key: pk.to_string(),
+            name: pname,
+            home,
+            items,
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn g(v: &[(&str, &str)]) -> Vec<(String, String)> {
+        v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
+    }
+
+    #[test]
+    fn deny_override_wins() {
+        let p = compute(
+            "employee",
+            &[],
+            &g(&[("emp.expenses", "view")]),
+            &[],
+            &[("emp.expenses".into(), "view".into(), "deny".into())],
+        );
+        assert!(!p.has("emp.expenses"));
+    }
+
+    #[test]
+    fn admin_features_never_granted_by_groups() {
+        let p = compute("employee", &[], &g(&[("adm.users", "view")]), &["admin".into()], &[]);
+        assert!(!p.has("adm.users"));
+        assert!(!p.portals.contains(&"admin".to_string()));
+    }
+
+    #[test]
+    fn garage_role_is_fenced() {
+        let p = compute(
+            "garage",
+            &["fleet_garage".into()],
+            &g(&[("gar.jobs", "view"), ("fin.dashboard", "view"), ("emp.expenses", "view")]),
+            &["finance".into(), "employee".into()],
+            &[],
+        );
+        assert!(p.has("gar.jobs"));
+        assert!(!p.has("fin.dashboard"));
+        assert!(!p.has("emp.expenses"));
+        assert_eq!(p.portals, vec!["garage".to_string()]);
+    }
+
+    #[test]
+    fn module_gate_removes_features() {
+        let p = compute("employee", &[], &g(&[("ops.kitchen", "view")]), &[], &[]);
+        assert!(!p.has("ops.kitchen"));
+        let p = compute("employee", &["kitchen".into()], &g(&[("ops.kitchen", "view")]), &[], &[]);
+        assert!(p.has("ops.kitchen"));
+    }
+
+    #[test]
+    fn umbrella_expands_into_small_modules() {
+        let mods = ["compliance".to_string()];
+        let p = compute("employee", &mods, &g(&[("ops.compliance", "view"), ("ops.compliance", "create")]), &[], &[]);
+        assert!(p.can("ops.map", "view") && p.can("ops.loc_add", "create") && p.can("ops.inspections", "create"));
+        assert!(!p.has("ops.heatmap") && !p.has("ops.loc_edit"));
+    }
+
+    #[test]
+    fn small_module_deny_beats_umbrella() {
+        let mods = ["compliance".to_string()];
+        let p = compute(
+            "employee",
+            &mods,
+            &g(&[("ops.compliance", "view"), ("ops.compliance", "create")]),
+            &[],
+            &[("ops.loc_add".into(), "create".into(), "deny".into())],
+        );
+        assert!(p.can("ops.map", "view"));
+        assert!(!p.has("ops.loc_add"));
+        // Nav keeps the item but drops the "Add location" child.
+        let nav = build_nav(&p);
+        let item = nav[0].items.iter().find(|i| i.key == "compliance").unwrap();
+        assert!(!item.children.iter().any(|c| c.path == "/e/compliance/new"));
+    }
+
+    #[test]
+    fn umbrella_deny_removes_its_modules() {
+        let mods = ["compliance".to_string()];
+        let p = compute("employee", &mods, &g(&[("ops.compliance", "view")]), &[], &[("ops.compliance".into(), "view".into(), "deny".into())]);
+        assert!(!p.has("ops.map"));
+    }
+
+    #[test]
+    fn single_small_module_by_person() {
+        let mods = ["compliance".to_string()];
+        let p = compute("employee", &mods, &[], &[], &[("ops.heatmap".into(), "view".into(), "allow".into())]);
+        assert!(p.can("ops.heatmap", "view") && !p.has("ops.map"));
+        let nav = build_nav(&p);
+        assert!(nav[0].items.iter().any(|i| i.path == "/e/heatmap"));
+        assert!(!nav[0].items.iter().any(|i| i.key == "compliance"));
+    }
+
+    #[test]
+    fn finance_portal_needs_link_for_employee() {
+        let p = compute("employee", &[], &g(&[("fin.dashboard", "view")]), &[], &[]);
+        assert!(!p.has("fin.dashboard"));
+        let p = compute("employee", &[], &g(&[("fin.dashboard", "view")]), &["finance".into()], &[]);
+        assert!(p.has("fin.dashboard"));
+    }
+}

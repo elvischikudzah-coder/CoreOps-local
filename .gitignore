@@ -1,0 +1,9 @@
+node_modules/
+backend/target/
+backend/data/
+backend/.env
+backend/.env.example
+backend/data
+*.db
+*.db-wal
+*.db-shm

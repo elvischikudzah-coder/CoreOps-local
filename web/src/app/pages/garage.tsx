@@ -1,0 +1,153 @@
+import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
+import { CheckCircle2, Clock, FileText, Plus, Wrench } from 'lucide-react'
+import { api } from '@/shared/api'
+import { ChartCard, ChartGrid } from '@/shared/charts'
+import { Badge, DataTable, DetailList, Drawer, Field, Modal, Notice, PageHeader, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate } from '@/shared/ui'
+import { date, money, num, relative } from '@/shared/format'
+import { useCan } from '../session'
+import { vehicleCols } from './shared'
+
+const usd = (v: number) => money(v)
+const JOB_TYPES = ['Service', 'Repair', 'Inspection', 'Accident']
+const STATUSES = ['Open', 'In progress', 'Waiting for parts', 'Completed']
+
+function NewJob({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { data } = useApi<any>(open ? '/api/fleet/vehicles' : null)
+  const qc = useQueryClient()
+  const { busy, run } = useMutate()
+  const [f, setF] = useState({ vehicle_id: '', job_type: 'Service', description: '', due_at: '', technician: '' })
+  const save = async () => { const r = await run(() => api<any>('/api/garage/jobs', { body: f }), 'Job opened.'); if (r) { qc.invalidateQueries(); onClose() } }
+  return (
+    <Modal open={open} onClose={onClose} title="New job" footer={<><button className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy || !f.vehicle_id || !f.description} onClick={save}>Open job</button></>}>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <Field label="Vehicle" required className="sm:col-span-2">{(id) => <select id={id} className="input" value={f.vehicle_id} onChange={(e) => setF({ ...f, vehicle_id: e.target.value })}><option value="">Choose…</option>{data?.items.map((v: any) => <option key={v.id} value={v.id}>{v.registration} · {v.make} {v.model}</option>)}</select>}</Field>
+        <Field label="Job type" required>{(id) => <select id={id} className="input" value={f.job_type} onChange={(e) => setF({ ...f, job_type: e.target.value })}>{JOB_TYPES.map((t) => <option key={t}>{t}</option>)}</select>}</Field>
+        <Field label="Due date">{(id) => <input id={id} type="date" className="input" value={f.due_at} onChange={(e) => setF({ ...f, due_at: e.target.value })} />}</Field>
+        <Field label="Reported issue" required className="sm:col-span-2">{(id) => <textarea id={id} className="input h-20 py-2" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />}</Field>
+        <Field label="Technician">{(id) => <input id={id} className="input" value={f.technician} onChange={(e) => setF({ ...f, technician: e.target.value })} />}</Field>
+      </div>
+    </Modal>
+  )
+}
+
+function JobDrawer({ job, onClose }: { job: any; onClose: () => void }) {
+  const can = useCan()
+  const qc = useQueryClient()
+  const { busy, run } = useMutate()
+  const [f, setF] = useState<any>(null)
+  const j = job
+  const editable = j && (!j.invoice_status || j.invoice_status === 'Draft') && can('gar.jobs', 'edit')
+  const cur = f ?? (j ? { status: j.status, parts: j.parts, labour: j.labour, technician: j.technician ?? '' } : null)
+  const save = async () => { const ok = await run(() => api(`/api/garage/jobs/${j.id}`, { body: { ...cur, parts: Number(cur.parts) || 0, labour: Number(cur.labour) || 0 } }), 'Job updated.'); if (ok) { setF(null); qc.invalidateQueries(); onClose() } }
+  const invoice = async () => { const ok = await run(() => api(`/api/garage/jobs/${j.id}/invoice`, { method: 'POST' }), 'Invoice submitted to Finance.'); if (ok) { qc.invalidateQueries(); onClose() } }
+  return (
+    <Drawer open={!!j} onClose={() => { setF(null); onClose() }} title={j ? `${j.job_number} · ${j.registration}` : ''} subtitle={j && <span className="flex gap-2"><StatusBadge status={j.status} />{j.invoice_status && <Badge tone="blue">Invoice: {j.invoice_status}</Badge>}</span>}
+      footer={j && <>
+        {editable && <button className="btn-secondary" disabled={busy} onClick={save}>Save changes</button>}
+        {j.status === 'Completed' && ['Draft', 'Disputed'].includes(j.invoice_status) && can('gar.invoices', 'submit') && <button className="btn-primary" disabled={busy} onClick={invoice}><FileText aria-hidden className="h-4 w-4" />Submit invoice</button>}
+      </>}>
+      {j && (
+        <div className="space-y-6">
+          <DetailList items={[['Vehicle', `${j.registration} · ${j.vehicle}`], ['Job type', j.job_type], ['Reported issue', j.description], ['Opened', date(j.opened_at)], ['Due', date(j.due_at)], ['Completed', date(j.completed_at)]]} />
+          {j.invoice_status === 'Disputed' && <Notice tone="warning">Finance disputed this invoice. Update the amounts if needed, then resubmit.</Notice>}
+          {editable ? (
+            <div className="grid grid-cols-2 gap-4">
+              <Field label="Status" required className="col-span-2">{(id) => <select id={id} className="input" value={cur.status} onChange={(e) => setF({ ...cur, status: e.target.value })}>{STATUSES.map((s) => <option key={s}>{s}</option>)}</select>}</Field>
+              <Field label="Parts total (USD)">{(id) => <input id={id} inputMode="decimal" className="input tabular" value={cur.parts} onChange={(e) => setF({ ...cur, parts: e.target.value.replace(/[^\d.]/g, '') })} />}</Field>
+              <Field label="Labour total (USD)">{(id) => <input id={id} inputMode="decimal" className="input tabular" value={cur.labour} onChange={(e) => setF({ ...cur, labour: e.target.value.replace(/[^\d.]/g, '') })} />}</Field>
+              <Field label="Technician" className="col-span-2">{(id) => <input id={id} className="input" value={cur.technician} onChange={(e) => setF({ ...cur, technician: e.target.value })} />}</Field>
+            </div>
+          ) : <DetailList items={[['Parts', usd(j.parts)], ['Labour', usd(j.labour)], ['Total', usd(j.total)], ['Technician', j.technician]]} />}
+        </div>
+      )}
+    </Drawer>
+  )
+}
+
+const jobCols = [
+  { key: 'job_number', header: 'Job', className: 'font-medium' }, { key: 'registration', header: 'Vehicle' }, { key: 'vehicle', header: 'Make and model' },
+  { key: 'job_type', header: 'Type' }, { key: 'description', header: 'Description' }, { key: 'opened_at', header: 'Opened', render: (r: any) => relative(r.opened_at) },
+  { key: 'due_at', header: 'Due', render: (r: any) => date(r.due_at) }, { key: 'technician', header: 'Technician' },
+  { key: 'status', header: 'Status', render: (r: any) => <StatusBadge status={r.status} /> }, { key: 'total', header: 'Total', align: 'right' as const, render: (r: any) => usd(r.total) },
+]
+
+export function JobsOverview() {
+  const { data, isLoading } = useApi<any>('/api/garage/jobs')
+  const can = useCan()
+  const nav = useNavigate()
+  const [open, setOpen] = useState(false)
+  const [sel, setSel] = useState<any>(null)
+  const items = data?.items ?? []
+  const n = (s: string) => items.filter((j: any) => j.status === s).length
+  const month = new Date().toISOString().slice(0, 7)
+  return (
+    <>
+      <PageHeader title="Jobs" description="Repair and service jobs for the company fleet." actions={can('gar.jobs', 'create') && <button className="btn-primary" onClick={() => setOpen(true)}><Plus aria-hidden className="h-4 w-4" />New job</button>} />
+      <StatGrid source={items}>
+        <StatCard label="Open" of={(j) => j.status === 'Open'} value={num(n('Open'))} icon={Wrench} onClick={() => nav('/g/jobs/open')} />
+        <StatCard label="In progress" of={(j) => j.status === 'In progress'} value={num(n('In progress'))} icon={Clock} onClick={() => nav('/g/jobs/in-progress')} />
+        <StatCard label="Waiting for parts" of={(j) => j.status === 'Waiting for parts'} value={num(n('Waiting for parts'))} icon={Clock} tone="warning" />
+        <StatCard label="Completed this month" of={(j) => j.status === 'Completed'} value={num(items.filter((j: any) => j.completed_at?.startsWith(month)).length)} icon={CheckCircle2} tone="success" onClick={() => nav('/g/jobs/completed')} />
+      </StatGrid>
+      <ChartGrid>
+        <ChartCard title="Jobs over time" data={data?.over_time} loading={isLoading} />
+        <ChartCard title="Jobs by status" data={data?.by_status} kind="hbar" loading={isLoading} />
+      </ChartGrid>
+      <DataTable loading={isLoading} rows={items.filter((j: any) => j.status !== 'Completed')} columns={jobCols} onRowClick={setSel} emptyTitle="No active jobs" />
+      <NewJob open={open} onClose={() => setOpen(false)} />
+      <JobDrawer job={sel} onClose={() => setSel(null)} />
+    </>
+  )
+}
+
+export function JobList({ status }: { status: string }) {
+  const { data, isLoading } = useApi<any>(`/api/garage/jobs?status=${status}`)
+  const [sel, setSel] = useState<any>(null)
+  const title = { open: 'Open jobs', 'in-progress': 'Jobs in progress', completed: 'Completed jobs' }[status]
+  const cols = status === 'completed' ? [...jobCols.slice(0, 5), { key: 'completed_at', header: 'Completed', render: (r: any) => date(r.completed_at) }, { key: 'invoice_status', header: 'Invoice', render: (r: any) => <StatusBadge status={r.invoice_status} /> }, jobCols[9]] : jobCols
+  return (
+    <>
+      <PageHeader title={title ?? 'Jobs'} />
+      <DataTable loading={isLoading} rows={data?.items} columns={cols} onRowClick={setSel} searchKeys={['job_number', 'registration', 'description']} exportName={`jobs-${status}`} />
+      <JobDrawer job={sel} onClose={() => setSel(null)} />
+    </>
+  )
+}
+
+export function Vehicles() {
+  const { data, isLoading } = useApi<any>('/api/fleet/vehicles')
+  return (
+    <>
+      <PageHeader title="Vehicles and service records" description="Service and maintenance information only." />
+      <DataTable loading={isLoading} rows={data?.items} columns={vehicleCols} searchKeys={['registration', 'make', 'model']} exportName="vehicles" />
+    </>
+  )
+}
+
+export function Invoices() {
+  const { data, isLoading } = useApi<any>('/api/garage/jobs?status=completed')
+  const [tab, setTab] = useState('Draft')
+  const [sel, setSel] = useState<any>(null)
+  const items = data?.items ?? []
+  const sum = (s: string) => items.filter((j: any) => j.invoice_status === s).reduce((a: number, j: any) => a + j.total, 0)
+  return (
+    <>
+      <PageHeader title="Invoices" description="Invoices are generated from each completed job's parts and labour. You see only your own invoice status." />
+      <StatGrid source={items} dateOf={(j) => j.completed_at ?? j.opened_at}>
+        <StatCard label="Draft" of={(j) => j.invoice_status === 'Draft'} measure={(j) => j.total} money value={usd(sum('Draft'))} icon={FileText} />
+        <StatCard label="Submitted" of={(j) => j.invoice_status === 'Submitted'} measure={(j) => j.total} money value={usd(sum('Submitted'))} icon={Clock} />
+        <StatCard label="Approved" of={(j) => j.invoice_status === 'Approved'} measure={(j) => j.total} money value={usd(sum('Approved'))} icon={CheckCircle2} />
+        <StatCard label="Paid" of={(j) => j.invoice_status === 'Paid'} measure={(j) => j.total} money value={usd(sum('Paid'))} icon={CheckCircle2} tone="success" />
+      </StatGrid>
+      <Tabs label="Invoice status" value={tab} onChange={setTab} tabs={['Draft', 'Submitted', 'Approved', 'Paid', 'Disputed'].map((t) => ({ value: t, label: t, count: items.filter((j: any) => j.invoice_status === t).length }))} />
+      <DataTable loading={isLoading} rows={items.filter((j: any) => j.invoice_status === tab)} onRowClick={setSel} columns={[
+        { key: 'job_number', header: 'Job', className: 'font-medium' }, { key: 'registration', header: 'Vehicle' }, { key: 'parts', header: 'Parts', align: 'right', render: (r) => usd(r.parts) },
+        { key: 'labour', header: 'Labour', align: 'right', render: (r) => usd(r.labour) }, { key: 'total', header: 'Total', align: 'right', render: (r) => <b>{usd(r.total)}</b> },
+        { key: 'invoice_status', header: 'Status', render: (r) => <StatusBadge status={r.invoice_status} /> },
+      ]} />
+      <JobDrawer job={sel} onClose={() => setSel(null)} />
+    </>
+  )
+}

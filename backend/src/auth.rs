@@ -1,0 +1,669 @@
+//! Authentication: sessions, extractors, password links.
+//!
+//! Company users and platform staff are completely separate: different tables,
+//! different session cookies, different listeners (ports). The company app has
+//! no platform routes at all.
+
+use axum::{
+    Json, Router,
+    extract::{FromRequestParts, Query, State},
+    http::request::Parts,
+    routing::{get, post},
+};
+use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
+use chrono::Duration;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{
+    audit,
+    error::{AppError, AppResult, bad},
+    mail,
+    perms::{self, Perms},
+    state::AppState,
+    util::*,
+};
+
+pub const USER_COOKIE: &str = "coreops_session";
+pub const CONSOLE_COOKIE: &str = "coreops_console";
+const SESSION_HOURS: i64 = 12;
+const LINK_HOURS: i64 = 24;
+const MAX_FAILED: i64 = 5;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Realm {
+    User,
+    Platform,
+}
+
+impl Realm {
+    fn users_table(self) -> &'static str {
+        match self {
+            Realm::User => "users",
+            Realm::Platform => "platform_users",
+        }
+    }
+    fn sessions_table(self) -> &'static str {
+        match self {
+            Realm::User => "sessions",
+            Realm::Platform => "platform_sessions",
+        }
+    }
+    fn subject(self) -> &'static str {
+        match self {
+            Realm::User => "user",
+            Realm::Platform => "platform",
+        }
+    }
+    fn cookie(self) -> &'static str {
+        match self {
+            Realm::User => USER_COOKIE,
+            Realm::Platform => CONSOLE_COOKIE,
+        }
+    }
+    fn base_url(self, st: &AppState) -> String {
+        match self {
+            Realm::User => st.cfg.app_url.clone(),
+            Realm::Platform => st.cfg.console_url.clone(),
+        }
+    }
+}
+
+// ------------------------------------------------------------------ extractors
+
+#[derive(Clone)]
+pub struct AuthUser {
+    pub id: String,
+    pub tenant_id: String,
+    pub tenant_name: String,
+    pub email: String,
+    pub name: String,
+    pub role: String,
+    pub must_change: bool,
+    pub guest_expires_at: Option<String>,
+    pub perm_version: i64,
+    pub perms: Perms,
+}
+
+impl AuthUser {
+    pub fn require(&self, feature: &str, action: &str) -> AppResult<()> {
+        if self.perms.can(feature, action) {
+            Ok(())
+        } else {
+            Err(AppError::Forbidden)
+        }
+    }
+    pub fn require_any(&self, list: &[(&str, &str)]) -> AppResult<()> {
+        if list.iter().any(|(f, a)| self.perms.can(f, a)) {
+            Ok(())
+        } else {
+            Err(AppError::Forbidden)
+        }
+    }
+    pub async fn audit(&self, st: &AppState, action: &str, target: Option<&str>, detail: Option<&str>) {
+        audit::log(
+            &st.db,
+            Some(&self.tenant_id),
+            "user",
+            Some(&self.id),
+            Some(&self.email),
+            action,
+            target,
+            detail,
+        )
+        .await;
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct SessionRow {
+    id: String,
+    tenant_id: String,
+    tenant_name: String,
+    tenant_status: String,
+    email: String,
+    name: String,
+    role: String,
+    status: String,
+    must_change_password: i64,
+    guest_expires_at: Option<String>,
+    perm_version: i64,
+}
+
+const PW_CHANGE_ALLOWED: &[&str] = &["/api/me", "/api/auth/change-password", "/api/auth/logout"];
+
+impl FromRequestParts<AppState> for AuthUser {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, st: &AppState) -> Result<Self, Self::Rejection> {
+        let jar = CookieJar::from_headers(&parts.headers);
+        let token = jar
+            .get(USER_COOKIE)
+            .map(|c| c.value().to_string())
+            .ok_or_else(|| AppError::Unauthorized("Please sign in.".into()))?;
+        let th = sha256_hex(token.as_bytes());
+        let row: Option<SessionRow> = sqlx::query_as(
+            "SELECT u.id, u.tenant_id, t.name AS tenant_name, t.status AS tenant_status, u.email, u.name,
+                    u.role, u.status, u.must_change_password, u.guest_expires_at, t.perm_version
+             FROM sessions s JOIN users u ON u.id = s.user_id JOIN tenants t ON t.id = u.tenant_id
+             WHERE s.token_hash = ? AND s.expires_at > ?",
+        )
+        .bind(&th)
+        .bind(now())
+        .fetch_optional(&st.db)
+        .await?;
+        let Some(r) = row else {
+            return Err(AppError::Unauthorized("Your session has ended. Please sign in.".into()));
+        };
+        let guest_expired = r.guest_expires_at.as_deref().map(is_past).unwrap_or(false);
+        if r.status != "active" || r.tenant_status != "active" || guest_expired {
+            sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+                .bind(&r.id)
+                .execute(&st.db)
+                .await?;
+            return Err(AppError::Unauthorized("Your access has ended.".into()));
+        }
+        let must_change = r.must_change_password != 0;
+        if must_change && !PW_CHANGE_ALLOWED.contains(&parts.uri.path()) {
+            return Err(AppError::PasswordChangeRequired);
+        }
+        let perms = perms::effective(&st.db, &r.tenant_id, &r.id, &r.role).await?;
+        Ok(AuthUser {
+            id: r.id,
+            tenant_id: r.tenant_id,
+            tenant_name: r.tenant_name,
+            email: r.email,
+            name: r.name,
+            role: r.role,
+            must_change,
+            guest_expires_at: r.guest_expires_at,
+            perm_version: r.perm_version,
+            perms,
+        })
+    }
+}
+
+#[derive(Clone)]
+pub struct PlatformUser {
+    pub id: String,
+    pub email: String,
+    pub name: String,
+}
+
+impl PlatformUser {
+    pub async fn audit(&self, st: &AppState, tenant: Option<&str>, action: &str, target: Option<&str>, detail: Option<&str>) {
+        audit::log(&st.db, tenant, "platform", Some(&self.id), Some(&self.email), action, target, detail).await;
+    }
+}
+
+impl FromRequestParts<AppState> for PlatformUser {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, st: &AppState) -> Result<Self, Self::Rejection> {
+        let jar = CookieJar::from_headers(&parts.headers);
+        let token = jar
+            .get(CONSOLE_COOKIE)
+            .map(|c| c.value().to_string())
+            .ok_or_else(|| AppError::Unauthorized("Please sign in.".into()))?;
+        let row: Option<(String, String, String, String)> = sqlx::query_as(
+            "SELECT p.id, p.email, p.name, p.status FROM platform_sessions s
+             JOIN platform_users p ON p.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?",
+        )
+        .bind(sha256_hex(token.as_bytes()))
+        .bind(now())
+        .fetch_optional(&st.db)
+        .await?;
+        match row {
+            Some((id, email, name, status)) if status == "active" => Ok(PlatformUser { id, email, name }),
+            _ => Err(AppError::Unauthorized("Please sign in.".into())),
+        }
+    }
+}
+
+// ------------------------------------------------------------------ links
+
+/// Creates a single-use set/reset password link and emails it. Older unused links are revoked.
+pub async fn issue_password_link(
+    st: &AppState,
+    realm: Realm,
+    subject_id: &str,
+    to_email: &str,
+    name: &str,
+    company: &str,
+    invited: bool,
+) -> AppResult<()> {
+    sqlx::query("DELETE FROM auth_tokens WHERE subject_type = ? AND subject_id = ? AND used_at IS NULL")
+        .bind(realm.subject())
+        .bind(subject_id)
+        .execute(&st.db)
+        .await?;
+    let token = random_token();
+    let kind = if invited { "set_password" } else { "reset_password" };
+    sqlx::query(
+        "INSERT INTO auth_tokens (token_hash, kind, subject_type, subject_id, expires_at, created_at)
+         VALUES (?,?,?,?,?,?)",
+    )
+    .bind(sha256_hex(token.as_bytes()))
+    .bind(kind)
+    .bind(realm.subject())
+    .bind(subject_id)
+    .bind(in_future(Duration::hours(LINK_HOURS)))
+    .bind(now())
+    .execute(&st.db)
+    .await?;
+    let link = format!("{}/set-password?token={}", realm.base_url(st), token);
+    let subject = if invited {
+        format!("Set your CoreOps password — {company}")
+    } else {
+        "Reset your CoreOps password".to_string()
+    };
+    mail::send(st, to_email, &subject, &mail::set_password_body(name, company, &link, invited), Some(&link)).await;
+    Ok(())
+}
+
+async fn recent_links(st: &AppState, realm: Realm, subject_id: &str) -> AppResult<i64> {
+    let since = in_future(Duration::minutes(-15));
+    Ok(sqlx::query_scalar(
+        "SELECT COUNT(*) FROM auth_tokens WHERE subject_type = ? AND subject_id = ? AND created_at > ?",
+    )
+    .bind(realm.subject())
+    .bind(subject_id)
+    .bind(since)
+    .fetch_one(&st.db)
+    .await?)
+}
+
+fn session_cookie(st: &AppState, realm: Realm, token: String) -> Cookie<'static> {
+    let mut c = Cookie::new(realm.cookie(), token);
+    c.set_http_only(true);
+    c.set_same_site(SameSite::Strict);
+    c.set_path("/");
+    c.set_secure(st.cfg.secure_cookies);
+    c.set_max_age(time::Duration::hours(SESSION_HOURS));
+    c
+}
+
+async fn create_session(st: &AppState, realm: Realm, user_id: &str, tenant_id: Option<&str>) -> AppResult<String> {
+    let token = random_token();
+    let th = sha256_hex(token.as_bytes());
+    let exp = in_future(Duration::hours(SESSION_HOURS));
+    match realm {
+        Realm::User => {
+            sqlx::query("INSERT INTO sessions (token_hash, user_id, tenant_id, expires_at, created_at) VALUES (?,?,?,?,?)")
+                .bind(th).bind(user_id).bind(tenant_id.unwrap_or("")).bind(exp).bind(now())
+                .execute(&st.db).await?;
+        }
+        Realm::Platform => {
+            sqlx::query("INSERT INTO platform_sessions (token_hash, user_id, expires_at, created_at) VALUES (?,?,?,?)")
+                .bind(th).bind(user_id).bind(exp).bind(now())
+                .execute(&st.db).await?;
+        }
+    }
+    Ok(token)
+}
+
+// ------------------------------------------------------------------ handlers
+
+#[derive(Deserialize)]
+pub struct LoginBody {
+    email: String,
+    password: String,
+}
+
+#[derive(Deserialize)]
+pub struct EmailBody {
+    email: String,
+}
+
+#[derive(Deserialize)]
+pub struct SetPwBody {
+    token: String,
+    password: String,
+}
+
+#[derive(Deserialize)]
+pub struct TokenQuery {
+    token: String,
+}
+
+#[derive(Deserialize)]
+pub struct ChangePwBody {
+    current_password: String,
+    new_password: String,
+}
+
+const BAD_LOGIN: &str = "Email or password is incorrect.";
+
+#[derive(sqlx::FromRow)]
+struct LoginRow {
+    id: String,
+    tenant_id: Option<String>,
+    email: String,
+    password_hash: Option<String>,
+    status: String,
+    failed_logins: i64,
+    locked_until: Option<String>,
+    guest_expires_at: Option<String>,
+    tenant_status: Option<String>,
+    email_domain: Option<String>,
+}
+
+async fn login_impl(st: &AppState, realm: Realm, jar: CookieJar, body: LoginBody) -> AppResult<(CookieJar, Json<Value>)> {
+    let email = normalize_email(&body.email);
+    if !valid_email(&email) {
+        return Err(bad("Enter your company email address."));
+    }
+    let row: Option<LoginRow> = match realm {
+        Realm::User => sqlx::query_as(
+            "SELECT u.id, u.tenant_id, u.email, u.password_hash, u.status, u.failed_logins, u.locked_until,
+                    u.guest_expires_at, t.status AS tenant_status, t.email_domain
+             FROM users u JOIN tenants t ON t.id = u.tenant_id WHERE u.email = ?",
+        ),
+        Realm::Platform => sqlx::query_as(
+            "SELECT id, NULL AS tenant_id, email, password_hash, status, failed_logins, locked_until,
+                    NULL AS guest_expires_at, 'active' AS tenant_status, NULL AS email_domain
+             FROM platform_users WHERE email = ?",
+        ),
+    }
+    .bind(&email)
+    .fetch_optional(&st.db)
+    .await?;
+
+    let Some(u) = row else {
+        dummy_verify();
+        return Err(AppError::Unauthorized(BAD_LOGIN.into()));
+    };
+    if let Some(l) = &u.locked_until {
+        if !is_past(l) {
+            return Err(AppError::Unauthorized(
+                "Too many attempts. Try again in 15 minutes, or reset your password.".into(),
+            ));
+        }
+    }
+    // Company users must sign in with their company email domain.
+    if realm == Realm::User && email_domain(&u.email) != u.email_domain {
+        dummy_verify();
+        return Err(AppError::Unauthorized(BAD_LOGIN.into()));
+    }
+    let ok = match &u.password_hash {
+        Some(h) => verify_password(&body.password, h),
+        None => {
+            dummy_verify();
+            false
+        }
+    };
+    let tbl = realm.users_table();
+    if !ok {
+        let fails = u.failed_logins + 1;
+        let lock = (fails >= MAX_FAILED).then(|| in_future(Duration::minutes(15)));
+        sqlx::query(&format!("UPDATE {tbl} SET failed_logins = ?, locked_until = ? WHERE id = ?"))
+            .bind(if lock.is_some() { 0 } else { fails })
+            .bind(lock)
+            .bind(&u.id)
+            .execute(&st.db)
+            .await?;
+        audit::log(&st.db, u.tenant_id.as_deref(), realm.subject(), Some(&u.id), Some(&u.email), "auth.login_failed", None, None).await;
+        return Err(AppError::Unauthorized(BAD_LOGIN.into()));
+    }
+    let guest_expired = u.guest_expires_at.as_deref().map(is_past).unwrap_or(false);
+    if u.status != "active" || u.tenant_status.as_deref() != Some("active") || guest_expired {
+        return Err(AppError::Unauthorized(
+            "This account is not active. Contact your company admin.".into(),
+        ));
+    }
+    sqlx::query(&format!("UPDATE {tbl} SET failed_logins = 0, locked_until = NULL, last_login = ? WHERE id = ?"))
+        .bind(now())
+        .bind(&u.id)
+        .execute(&st.db)
+        .await?;
+    let token = create_session(st, realm, &u.id, u.tenant_id.as_deref()).await?;
+    audit::log(&st.db, u.tenant_id.as_deref(), realm.subject(), Some(&u.id), Some(&u.email), "auth.login", None, None).await;
+    Ok((jar.add(session_cookie(st, realm, token)), Json(json!({ "ok": true }))))
+}
+
+async fn request_link_impl(st: &AppState, realm: Realm, body: EmailBody) -> AppResult<Json<Value>> {
+    let email = normalize_email(&body.email);
+    let generic = Json(json!({
+        "ok": true,
+        "message": "If this email belongs to an account, a link to set a new password has been sent to it."
+    }));
+    if !valid_email(&email) {
+        return Err(bad("Enter your company email address."));
+    }
+    let row: Option<(String, String, String, String, String, Option<String>)> = match realm {
+        Realm::User => sqlx::query_as(
+            "SELECT u.id, u.name, u.status, t.name, t.status, t.email_domain
+             FROM users u JOIN tenants t ON t.id = u.tenant_id WHERE u.email = ?",
+        ),
+        Realm::Platform => sqlx::query_as(
+            "SELECT id, name, status, 'CoreOps Platform', 'active', NULL FROM platform_users WHERE email = ?",
+        ),
+    }
+    .bind(&email)
+    .fetch_optional(&st.db)
+    .await?;
+    let Some((id, name, status, company, tstatus, domain)) = row else {
+        return Ok(generic);
+    };
+    if status == "suspended" || tstatus != "active" {
+        return Ok(generic);
+    }
+    if realm == Realm::User && email_domain(&email) != domain {
+        return Ok(generic);
+    }
+    if recent_links(st, realm, &id).await? >= 3 {
+        return Ok(generic);
+    }
+    issue_password_link(st, realm, &id, &email, &name, &company, status == "invited").await?;
+    Ok(generic)
+}
+
+async fn find_token(st: &AppState, realm: Realm, token: &str) -> AppResult<Option<(String, String)>> {
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT subject_id, kind FROM auth_tokens
+         WHERE token_hash = ? AND subject_type = ? AND used_at IS NULL AND expires_at > ?",
+    )
+    .bind(sha256_hex(token.as_bytes()))
+    .bind(realm.subject())
+    .bind(now())
+    .fetch_optional(&st.db)
+    .await?;
+    Ok(row)
+}
+
+async fn check_token_impl(st: &AppState, realm: Realm, q: TokenQuery) -> AppResult<Json<Value>> {
+    let Some((sid, kind)) = find_token(st, realm, &q.token).await? else {
+        return Ok(Json(json!({ "valid": false })));
+    };
+    let tbl = realm.users_table();
+    let (email, name): (String, String) =
+        sqlx::query_as(&format!("SELECT email, name FROM {tbl} WHERE id = ?"))
+            .bind(&sid)
+            .fetch_one(&st.db)
+            .await?;
+    Ok(Json(json!({ "valid": true, "email": email, "name": name, "kind": kind })))
+}
+
+async fn set_password_impl(st: &AppState, realm: Realm, body: SetPwBody) -> AppResult<Json<Value>> {
+    check_password_policy(&body.password)?;
+    let Some((sid, _)) = find_token(st, realm, &body.token).await? else {
+        return Err(bad("This link has expired or was already used. Request a new one."));
+    };
+    let hash = hash_password(&body.password)?;
+    let tbl = realm.users_table();
+    let mut tx = st.db.begin().await?;
+    sqlx::query("UPDATE auth_tokens SET used_at = ? WHERE token_hash = ?")
+        .bind(now())
+        .bind(sha256_hex(body.token.as_bytes()))
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(&format!(
+        "UPDATE {tbl} SET password_hash = ?, failed_logins = 0, locked_until = NULL,
+         status = CASE WHEN status = 'invited' THEN 'active' ELSE status END
+         {} WHERE id = ?",
+        if realm == Realm::User { ", must_change_password = 0" } else { "" }
+    ))
+    .bind(hash)
+    .bind(&sid)
+    .execute(&mut *tx)
+    .await?;
+    // Sign out every existing session for this account.
+    sqlx::query(&format!("DELETE FROM {} WHERE user_id = ?", realm.sessions_table()))
+        .bind(&sid)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let tenant: Option<String> = if realm == Realm::User {
+        sqlx::query_scalar("SELECT tenant_id FROM users WHERE id = ?").bind(&sid).fetch_optional(&st.db).await?
+    } else {
+        None
+    };
+    audit::log(&st.db, tenant.as_deref(), realm.subject(), Some(&sid), None, "auth.password_set_via_link", None, None).await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn logout_impl(st: &AppState, realm: Realm, jar: CookieJar) -> AppResult<(CookieJar, Json<Value>)> {
+    if let Some(c) = jar.get(realm.cookie()) {
+        sqlx::query(&format!("DELETE FROM {} WHERE token_hash = ?", realm.sessions_table()))
+            .bind(sha256_hex(c.value().as_bytes()))
+            .execute(&st.db)
+            .await?;
+    }
+    let mut c = Cookie::new(realm.cookie(), "");
+    c.set_path("/");
+    Ok((jar.remove(c), Json(json!({ "ok": true }))))
+}
+
+async fn change_password_impl(st: &AppState, realm: Realm, id: &str, jar: &CookieJar, body: ChangePwBody) -> AppResult<Json<Value>> {
+    let tbl = realm.users_table();
+    let hash: Option<String> = sqlx::query_scalar(&format!("SELECT password_hash FROM {tbl} WHERE id = ?"))
+        .bind(id)
+        .fetch_one(&st.db)
+        .await?;
+    if !hash.map(|h| verify_password(&body.current_password, &h)).unwrap_or(false) {
+        return Err(bad("Your current password is incorrect."));
+    }
+    if body.current_password == body.new_password {
+        return Err(bad("Choose a password different from the current one."));
+    }
+    check_password_policy(&body.new_password)?;
+    sqlx::query(&format!(
+        "UPDATE {tbl} SET password_hash = ? {} WHERE id = ?",
+        if realm == Realm::User { ", must_change_password = 0" } else { "" }
+    ))
+    .bind(hash_password(&body.new_password)?)
+    .bind(id)
+    .execute(&st.db)
+    .await?;
+    // Keep this session, end all others.
+    let current = jar.get(realm.cookie()).map(|c| sha256_hex(c.value().as_bytes())).unwrap_or_default();
+    sqlx::query(&format!("DELETE FROM {} WHERE user_id = ? AND token_hash != ?", realm.sessions_table()))
+        .bind(id)
+        .bind(current)
+        .execute(&st.db)
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+// ---- company app routes
+
+async fn u_login(State(st): State<AppState>, jar: CookieJar, Json(b): Json<LoginBody>) -> AppResult<(CookieJar, Json<Value>)> {
+    login_impl(&st, Realm::User, jar, b).await
+}
+async fn u_request_link(State(st): State<AppState>, Json(b): Json<EmailBody>) -> AppResult<Json<Value>> {
+    request_link_impl(&st, Realm::User, b).await
+}
+async fn u_check(State(st): State<AppState>, Query(q): Query<TokenQuery>) -> AppResult<Json<Value>> {
+    check_token_impl(&st, Realm::User, q).await
+}
+async fn u_set(State(st): State<AppState>, Json(b): Json<SetPwBody>) -> AppResult<Json<Value>> {
+    set_password_impl(&st, Realm::User, b).await
+}
+async fn u_logout(State(st): State<AppState>, jar: CookieJar) -> AppResult<(CookieJar, Json<Value>)> {
+    logout_impl(&st, Realm::User, jar).await
+}
+async fn u_change(State(st): State<AppState>, u: AuthUser, jar: CookieJar, Json(b): Json<ChangePwBody>) -> AppResult<Json<Value>> {
+    let r = change_password_impl(&st, Realm::User, &u.id, &jar, b).await?;
+    u.audit(&st, "auth.password_changed", None, None).await;
+    Ok(r)
+}
+
+pub fn user_routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/auth/login", post(u_login))
+        .route("/api/auth/request-link", post(u_request_link))
+        .route("/api/auth/check-token", get(u_check))
+        .route("/api/auth/set-password", post(u_set))
+        .route("/api/auth/logout", post(u_logout))
+        .route("/api/auth/change-password", post(u_change))
+}
+
+// ---- console routes
+
+async fn p_login(State(st): State<AppState>, jar: CookieJar, Json(b): Json<LoginBody>) -> AppResult<(CookieJar, Json<Value>)> {
+    login_impl(&st, Realm::Platform, jar, b).await
+}
+async fn p_request_link(State(st): State<AppState>, Json(b): Json<EmailBody>) -> AppResult<Json<Value>> {
+    request_link_impl(&st, Realm::Platform, b).await
+}
+async fn p_check(State(st): State<AppState>, Query(q): Query<TokenQuery>) -> AppResult<Json<Value>> {
+    check_token_impl(&st, Realm::Platform, q).await
+}
+async fn p_set(State(st): State<AppState>, Json(b): Json<SetPwBody>) -> AppResult<Json<Value>> {
+    set_password_impl(&st, Realm::Platform, b).await
+}
+async fn p_logout(State(st): State<AppState>, jar: CookieJar) -> AppResult<(CookieJar, Json<Value>)> {
+    logout_impl(&st, Realm::Platform, jar).await
+}
+async fn p_change(State(st): State<AppState>, p: PlatformUser, jar: CookieJar, Json(b): Json<ChangePwBody>) -> AppResult<Json<Value>> {
+    change_password_impl(&st, Realm::Platform, &p.id, &jar, b).await
+}
+async fn p_me(p: PlatformUser) -> Json<Value> {
+    Json(json!({ "id": p.id, "email": p.email, "name": p.name }))
+}
+
+pub fn console_routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/console/auth/login", post(p_login))
+        .route("/api/console/auth/request-link", post(p_request_link))
+        .route("/api/console/auth/check-token", get(p_check))
+        .route("/api/console/auth/set-password", post(p_set))
+        .route("/api/console/auth/logout", post(p_logout))
+        .route("/api/console/auth/change-password", post(p_change))
+        .route("/api/console/me", get(p_me))
+}
+
+/// Used by admins: send a fresh set-password link to a company user.
+pub async fn admin_send_user_link(st: &AppState, user_id: &str) -> AppResult<()> {
+    let (email, name, status, company): (String, String, String, String) = sqlx::query_as(
+        "SELECT u.email, u.name, u.status, t.name FROM users u JOIN tenants t ON t.id = u.tenant_id WHERE u.id = ?",
+    )
+    .bind(user_id)
+    .fetch_one(&st.db)
+    .await?;
+    if status == "suspended" {
+        return Err(bad("Reactivate this user before sending a password link."));
+    }
+    issue_password_link(st, Realm::User, user_id, &email, &name, &company, status == "invited").await
+}
+
+/// Used by admins: set a temporary password directly. The user must change it at next sign-in.
+pub async fn admin_set_user_password(st: &AppState, user_id: &str, password: &str) -> AppResult<()> {
+    check_password_policy(password)?;
+    let mut tx = st.db.begin().await?;
+    sqlx::query(
+        "UPDATE users SET password_hash = ?, must_change_password = 1, failed_logins = 0, locked_until = NULL,
+         status = CASE WHEN status = 'invited' THEN 'active' ELSE status END WHERE id = ?",
+    )
+    .bind(hash_password(password)?)
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM sessions WHERE user_id = ?").bind(user_id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM auth_tokens WHERE subject_type = 'user' AND subject_id = ? AND used_at IS NULL")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}

@@ -1,0 +1,309 @@
+//! Finance portal. Exception-first: only what needs a human reaches these screens.
+
+use axum::{
+    Json, Router,
+    body::Body,
+    extract::{Path, Query, State},
+    http::header,
+    response::Response,
+    routing::{get, post},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{
+    auth::AuthUser,
+    db::{all, one},
+    error::{AppError, AppResult, bad},
+    routes::employee::{EXPENSE_COLS, EXPENSE_FROM, add_event, schedule_payment, status_filter},
+    state::AppState,
+    util::*,
+};
+
+async fn dashboard(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
+    u.require("fin.dashboard", "view")?;
+    let t = &u.tenant_id;
+    let month = &today()[..7];
+    let cards = one(sqlx::query(
+        "SELECT IFNULL(SUM(CASE WHEN status NOT IN ('Draft','Cancelled','Rejected') AND substr(expense_date,1,7)=? THEN amount END),0)/100.0 AS spend_month,
+                IFNULL(SUM(status='Pending approval' AND exception_reason IS NOT NULL),0) AS open_exceptions,
+                IFNULL(SUM(status='Pending approval'),0) AS pending,
+                IFNULL(ROUND(100.0 * SUM(processing='Auto' AND status NOT IN ('Draft','Cancelled')) / NULLIF(SUM(status NOT IN ('Draft','Cancelled')),0)),0) AS auto_rate
+         FROM expenses WHERE tenant_id = ?").bind(month).bind(t), &st.db).await?.unwrap_or_default();
+    let awaiting: f64 = sqlx::query_scalar("SELECT IFNULL(SUM(amount),0)/100.0 FROM payments WHERE tenant_id = ? AND status = 'Scheduled'").bind(t).fetch_one(&st.db).await?;
+    let mut over_time = all(sqlx::query("SELECT substr(expense_date,1,7) AS name, SUM(amount)/100.0 AS value FROM expenses WHERE tenant_id = ? AND status NOT IN ('Draft','Cancelled','Rejected') GROUP BY 1 ORDER BY 1 DESC LIMIT 6").bind(t), &st.db).await?;
+    over_time.reverse();
+    let by_dept = all(sqlx::query("SELECT IFNULL(d.name,'Unassigned') AS name, SUM(e.amount)/100.0 AS value FROM expenses e JOIN users u ON u.id = e.user_id LEFT JOIN departments d ON d.id = u.department_id WHERE e.tenant_id = ? AND e.status NOT IN ('Draft','Cancelled','Rejected') GROUP BY 1 ORDER BY 2 DESC").bind(t), &st.db).await?;
+    let auto_manual = all(sqlx::query("SELECT processing AS name, COUNT(*) AS value FROM expenses WHERE tenant_id = ? AND status NOT IN ('Draft','Cancelled') GROUP BY 1").bind(t), &st.db).await?;
+    let ex_types = all(sqlx::query("SELECT exception_reason AS name, COUNT(*) AS value FROM expenses WHERE tenant_id = ? AND exception_reason IS NOT NULL GROUP BY 1 ORDER BY 2 DESC").bind(t), &st.db).await?;
+    let top = all(sqlx::query(&format!("SELECT {EXPENSE_COLS} {EXPENSE_FROM} WHERE e.tenant_id = ? AND e.status = 'Pending approval' ORDER BY e.exception_reason IS NULL, e.created_at LIMIT 8")).bind(t), &st.db).await?;
+    let payments = all(sqlx::query("SELECT payee, amount/100.0 AS amount, currency, status, paid_at, created_at FROM payments WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 8").bind(t), &st.db).await?;
+    Ok(Json(json!({"cards": cards, "awaiting_payment": awaiting, "over_time": over_time, "by_department": by_dept, "auto_manual": auto_manual, "exception_types": ex_types, "top_exceptions": top, "recent_payments": payments})))
+}
+
+#[derive(Deserialize)]
+struct ExQ { state: Option<String>, status: Option<String>, q: Option<String> }
+
+async fn exceptions(State(st): State<AppState>, u: AuthUser, Query(q): Query<ExQ>) -> AppResult<Json<Value>> {
+    u.require("fin.exceptions", "view")?;
+    let resolved = q.state.as_deref() == Some("resolved");
+    let filter = if resolved {
+        "e.exception_reason IS NOT NULL AND e.status IN ('Approved','Rejected','Paid')"
+    } else {
+        "e.status = 'Pending approval'"
+    };
+    let items = all(sqlx::query(&format!(
+        "SELECT {EXPENSE_COLS}, CAST(julianday('now') - julianday(e.created_at) AS INTEGER) AS age_days {EXPENSE_FROM}
+         WHERE e.tenant_id = ? AND {filter} ORDER BY e.exception_reason IS NULL, e.created_at LIMIT 500")).bind(&u.tenant_id), &st.db).await?;
+    let by_type = all(sqlx::query("SELECT IFNULL(exception_reason,'Approval above auto limit') AS name, COUNT(*) AS value FROM expenses WHERE tenant_id = ? AND status = 'Pending approval' GROUP BY 1").bind(&u.tenant_id), &st.db).await?;
+    let week: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM expenses WHERE tenant_id = ? AND exception_reason IS NOT NULL AND decided_at > datetime('now','-7 days')")
+        .bind(&u.tenant_id).fetch_one(&st.db).await?;
+    let requests = all(sqlx::query(
+        "SELECT r.id, r.reference, r.kind, r.req_type, r.title, r.amount/100.0 AS amount, r.currency, r.status, r.created_at, u.name AS employee
+         FROM requests r JOIN users u ON u.id = r.user_id WHERE r.tenant_id = ? AND r.kind = 'general' AND r.status = 'Pending approval' ORDER BY r.created_at")
+        .bind(&u.tenant_id), &st.db).await?;
+    Ok(Json(json!({"items": items, "by_type": by_type, "resolved_week": week, "requests": requests})))
+}
+
+#[derive(Deserialize)]
+struct Decision { decision: String, note: Option<String> }
+
+async fn decide_expense(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<Decision>) -> AppResult<Json<Value>> {
+    u.require_any(&[("fin.exceptions", "approve"), ("fin.expenses", "approve")])?;
+    let row: Option<(String, String, Option<String>)> = sqlx::query_as("SELECT user_id, reference, exception_reason FROM expenses WHERE id = ? AND tenant_id = ? AND status = 'Pending approval'")
+        .bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
+    let Some((owner, reference, reason)) = row else { return Err(AppError::NotFound) };
+    if owner == u.id { return Err(bad("You cannot approve or reject your own expense.")); }
+    let note = b.note.clone().filter(|s| !s.trim().is_empty());
+    let (status, label) = match b.decision.as_str() {
+        "approve" => {
+            if reason.is_some() && note.is_none() { return Err(bad("Add a note to approve an exception.")); }
+            ("Approved", "Approved by Finance")
+        }
+        "reject" => {
+            if note.is_none() { return Err(bad("A reason is required to reject.")); }
+            ("Rejected", "Rejected by Finance")
+        }
+        _ => return Err(bad("Unknown decision.")),
+    };
+    sqlx::query("UPDATE expenses SET status = ?, decided_by = ?, decided_at = ?, decision_note = ?, updated_at = ? WHERE id = ? AND tenant_id = ?")
+        .bind(status).bind(&u.id).bind(now()).bind(&note).bind(now()).bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
+    add_event(&st, &u.tenant_id, "expense", &id, label, &u.name, note.as_deref()).await?;
+    if status == "Approved" { schedule_payment(&st, &u.tenant_id, "expense", &id).await?; }
+    u.audit(&st, &format!("expense.{}", b.decision), Some(&reference), note.as_deref()).await;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn decide_request(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<Decision>) -> AppResult<Json<Value>> {
+    let row: Option<(String, String, String)> = sqlx::query_as("SELECT user_id, kind, reference FROM requests WHERE id = ? AND tenant_id = ? AND status = 'Pending approval'")
+        .bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
+    let Some((owner, kind, reference)) = row else { return Err(AppError::NotFound) };
+    if kind == "petty_cash" { u.require("fin.petty_cash", "approve")?; } else { u.require("fin.exceptions", "approve")?; }
+    if owner == u.id { return Err(bad("You cannot decide your own request.")); }
+    let note = b.note.clone().filter(|s| !s.trim().is_empty());
+    let status = match b.decision.as_str() {
+        "approve" => "Approved",
+        "reject" => { if note.is_none() { return Err(bad("A reason is required to reject.")); } "Rejected" }
+        _ => return Err(bad("Unknown decision.")),
+    };
+    sqlx::query("UPDATE requests SET status = ?, updated_at = ? WHERE id = ? AND tenant_id = ?").bind(status).bind(now()).bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
+    add_event(&st, &u.tenant_id, "request", &id, &format!("{status} by Finance"), &u.name, note.as_deref()).await?;
+    if status == "Approved" && kind == "petty_cash" {
+        schedule_payment(&st, &u.tenant_id, "petty_cash", &id).await?;
+        add_event(&st, &u.tenant_id, "request", &id, "Float issue scheduled", "CoreOps", None).await?;
+    }
+    u.audit(&st, &format!("request.{}", b.decision), Some(&reference), note.as_deref()).await;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn all_expenses(State(st): State<AppState>, u: AuthUser, Query(q): Query<ExQ>) -> AppResult<Json<Value>> {
+    u.require("fin.expenses", "view")?;
+    let like = format!("%{}%", q.q.unwrap_or_default());
+    let sf = status_filter(q.status.as_deref().unwrap_or("all"));
+    let items = all(sqlx::query(&format!(
+        "SELECT {EXPENSE_COLS} {EXPENSE_FROM} WHERE e.tenant_id = ? AND e.status != 'Draft' AND {sf}
+         AND (e.merchant LIKE ? OR e.reference LIKE ? OR u.name LIKE ?) ORDER BY e.created_at DESC LIMIT 1000"
+    )).bind(&u.tenant_id).bind(&like).bind(&like).bind(&like), &st.db).await?;
+    let t = &u.tenant_id;
+    let cards = all(sqlx::query("SELECT status AS name, COUNT(*) AS count, SUM(amount)/100.0 AS amount FROM expenses WHERE tenant_id = ? AND status != 'Draft' GROUP BY 1").bind(t), &st.db).await?;
+    let mut by_month = all(sqlx::query("SELECT substr(expense_date,1,7) AS name, SUM(amount)/100.0 AS value FROM expenses WHERE tenant_id = ? AND status NOT IN ('Draft','Cancelled','Rejected') GROUP BY 1 ORDER BY 1 DESC LIMIT 6").bind(t), &st.db).await?;
+    by_month.reverse();
+    let by_cat = all(sqlx::query("SELECT category AS name, SUM(amount)/100.0 AS value FROM expenses WHERE tenant_id = ? AND status NOT IN ('Draft','Cancelled','Rejected') GROUP BY 1 ORDER BY 2 DESC").bind(t), &st.db).await?;
+    Ok(Json(json!({"items": items, "cards": cards, "by_month": by_month, "by_category": by_cat})))
+}
+
+async fn by_department(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
+    u.require("fin.expenses", "view")?;
+    let items = all(sqlx::query(
+        "SELECT IFNULL(d.name,'Unassigned') AS department, COUNT(DISTINCT e.user_id) AS employees, COUNT(*) AS claims,
+                SUM(e.amount)/100.0 AS total, ROUND(SUM(e.amount)/100.0 / COUNT(DISTINCT e.user_id), 2) AS avg_per_employee,
+                (SELECT category FROM expenses e2 JOIN users u2 ON u2.id = e2.user_id WHERE e2.tenant_id = e.tenant_id AND IFNULL(u2.department_id,'') = IFNULL(u.department_id,'') GROUP BY category ORDER BY SUM(amount) DESC LIMIT 1) AS top_category
+         FROM expenses e JOIN users u ON u.id = e.user_id LEFT JOIN departments d ON d.id = u.department_id
+         WHERE e.tenant_id = ? AND e.status NOT IN ('Draft','Cancelled','Rejected') GROUP BY u.department_id ORDER BY total DESC"
+    ).bind(&u.tenant_id), &st.db).await?;
+    Ok(Json(json!({"items": items})))
+}
+
+async fn by_employee(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
+    u.require("fin.expenses", "view")?;
+    let items = all(sqlx::query(
+        "SELECT u.name AS employee, IFNULL(d.name,'Unassigned') AS department, COUNT(*) AS claims, SUM(e.amount)/100.0 AS total,
+                ROUND(AVG(e.amount)/100.0, 2) AS average, ROUND(100.0 * SUM(e.status='Rejected') / COUNT(*)) AS rejected_pct, MAX(e.expense_date) AS last_claim
+         FROM expenses e JOIN users u ON u.id = e.user_id LEFT JOIN departments d ON d.id = u.department_id
+         WHERE e.tenant_id = ? AND e.status NOT IN ('Draft','Cancelled') GROUP BY e.user_id ORDER BY total DESC"
+    ).bind(&u.tenant_id), &st.db).await?;
+    Ok(Json(json!({"items": items})))
+}
+
+async fn receipts(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
+    u.require("fin.receipts", "view")?;
+    let items = all(sqlx::query(
+        "SELECT r.id, r.original_name, r.mime, r.status, r.created_at, u.name AS employee, e.reference AS expense, e.merchant, e.amount/100.0 AS amount, e.currency
+         FROM receipts r JOIN users u ON u.id = r.user_id LEFT JOIN expenses e ON e.receipt_id = r.id WHERE r.tenant_id = ? ORDER BY r.created_at DESC LIMIT 500"
+    ).bind(&u.tenant_id), &st.db).await?;
+    let by_status = all(sqlx::query("SELECT status AS name, COUNT(*) AS value FROM receipts WHERE tenant_id = ? GROUP BY 1").bind(&u.tenant_id), &st.db).await?;
+    Ok(Json(json!({"items": items, "by_status": by_status})))
+}
+
+#[derive(Deserialize)]
+struct PayQ { status: Option<String> }
+
+async fn payments(State(st): State<AppState>, u: AuthUser, Query(q): Query<PayQ>) -> AppResult<Json<Value>> {
+    u.require("fin.payments", "view")?;
+    let status = match q.status.as_deref() { Some("paid") => "Paid", Some("pending") => "Scheduled", _ => "%" };
+    let items = all(sqlx::query(
+        "SELECT p.id, p.source_type, p.payee, p.amount/100.0 AS amount, p.currency, p.status, p.reference, p.paid_at, p.created_at,
+           CAST(julianday('now') - julianday(p.created_at) AS INTEGER) AS age_days,
+           COALESCE((SELECT reference FROM expenses WHERE id = p.source_id), (SELECT reference FROM requests WHERE id = p.source_id), (SELECT job_number FROM garage_jobs WHERE id = p.source_id)) AS source_ref
+         FROM payments p WHERE p.tenant_id = ? AND p.status LIKE ? ORDER BY p.created_at DESC"
+    ).bind(&u.tenant_id).bind(status), &st.db).await?;
+    let cards = one(sqlx::query("SELECT IFNULL(SUM(CASE WHEN status='Scheduled' THEN amount END),0)/100.0 AS due, IFNULL(SUM(CASE WHEN status='Paid' AND substr(paid_at,1,7)=substr(?,1,7) THEN amount END),0)/100.0 AS paid_month, IFNULL(SUM(status='Failed'),0) AS failed, IFNULL(SUM(status='Scheduled'),0) AS scheduled_count FROM payments WHERE tenant_id = ?")
+        .bind(today()).bind(&u.tenant_id), &st.db).await?;
+    let mut over_time = all(sqlx::query("SELECT substr(created_at,1,7) AS name, SUM(CASE WHEN status='Paid' THEN amount END)/100.0 AS paid, SUM(CASE WHEN status='Scheduled' THEN amount END)/100.0 AS pending FROM payments WHERE tenant_id = ? GROUP BY 1 ORDER BY 1 DESC LIMIT 6").bind(&u.tenant_id), &st.db).await?;
+    over_time.reverse();
+    Ok(Json(json!({"items": items, "cards": cards, "over_time": over_time})))
+}
+
+#[derive(Deserialize)]
+struct PayBody { reference: Option<String> }
+
+async fn mark_paid(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<PayBody>) -> AppResult<Json<Value>> {
+    u.require("fin.payments", "manage")?;
+    let row: Option<(String, String)> = sqlx::query_as("SELECT source_type, source_id FROM payments WHERE id = ? AND tenant_id = ? AND status = 'Scheduled'")
+        .bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
+    let Some((stype, sid)) = row else { return Err(AppError::NotFound) };
+    let reference = b.reference.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| format!("PAY-{}", &id[..8].to_uppercase()));
+    sqlx::query("UPDATE payments SET status = 'Paid', paid_at = ?, reference = ? WHERE id = ?").bind(now()).bind(&reference).bind(&id).execute(&st.db).await?;
+    match stype.as_str() {
+        "expense" => {
+            sqlx::query("UPDATE expenses SET status = 'Paid', updated_at = ? WHERE id = ? AND tenant_id = ?").bind(now()).bind(&sid).bind(&u.tenant_id).execute(&st.db).await?;
+            add_event(&st, &u.tenant_id, "expense", &sid, "Paid", &u.name, Some(&reference)).await?;
+        }
+        "petty_cash" => {
+            sqlx::query("UPDATE requests SET status = 'Fulfilled', updated_at = ? WHERE id = ? AND tenant_id = ?").bind(now()).bind(&sid).bind(&u.tenant_id).execute(&st.db).await?;
+            add_event(&st, &u.tenant_id, "request", &sid, "Float issued", &u.name, Some(&reference)).await?;
+        }
+        _ => {
+            sqlx::query("UPDATE garage_jobs SET invoice_status = 'Paid' WHERE id = ? AND tenant_id = ?").bind(&sid).bind(&u.tenant_id).execute(&st.db).await?;
+        }
+    }
+    u.audit(&st, "payment.paid", Some(&reference), None).await;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn petty_cash(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
+    u.require("fin.petty_cash", "view")?;
+    let items = all(sqlx::query(
+        "SELECT r.id, r.reference, r.title, r.amount/100.0 AS amount, r.currency, r.needed_by, r.status, r.created_at, u.name AS employee
+         FROM requests r JOIN users u ON u.id = r.user_id WHERE r.tenant_id = ? AND r.kind = 'petty_cash' AND r.status != 'Draft' ORDER BY r.created_at DESC"
+    ).bind(&u.tenant_id), &st.db).await?;
+    let by_emp = all(sqlx::query("SELECT u.name AS name, SUM(r.amount)/100.0 AS value FROM requests r JOIN users u ON u.id = r.user_id WHERE r.tenant_id = ? AND r.kind='petty_cash' AND r.status IN ('Approved','Fulfilled') GROUP BY 1 ORDER BY 2 DESC LIMIT 10").bind(&u.tenant_id), &st.db).await?;
+    Ok(Json(json!({"items": items, "by_custodian": by_emp})))
+}
+
+async fn garage_invoices(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
+    u.require("fin.garage_invoices", "view")?;
+    let items = all(sqlx::query(
+        "SELECT j.id, j.job_number, j.job_type, j.description, j.parts_total/100.0 AS parts, j.labour_total/100.0 AS labour, (j.parts_total + j.labour_total)/100.0 AS total,
+                j.invoice_status, j.completed_at, v.registration, v.make || ' ' || v.model AS vehicle
+         FROM garage_jobs j JOIN vehicles v ON v.id = j.vehicle_id WHERE j.tenant_id = ? AND j.invoice_status IN ('Submitted','Approved','Paid','Disputed') ORDER BY j.completed_at DESC"
+    ).bind(&u.tenant_id), &st.db).await?;
+    let by_vehicle = all(sqlx::query("SELECT v.registration AS name, SUM(j.parts_total + j.labour_total)/100.0 AS value FROM garage_jobs j JOIN vehicles v ON v.id = j.vehicle_id WHERE j.tenant_id = ? AND j.invoice_status IS NOT NULL GROUP BY 1 ORDER BY 2 DESC LIMIT 10").bind(&u.tenant_id), &st.db).await?;
+    Ok(Json(json!({"items": items, "by_vehicle": by_vehicle})))
+}
+
+async fn decide_invoice(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<Decision>) -> AppResult<Json<Value>> {
+    u.require("fin.garage_invoices", "approve")?;
+    let status = match b.decision.as_str() { "approve" => "Approved", "dispute" => "Disputed", _ => return Err(bad("Unknown decision.")) };
+    let r = sqlx::query("UPDATE garage_jobs SET invoice_status = ? WHERE id = ? AND tenant_id = ? AND invoice_status = 'Submitted'")
+        .bind(status).bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
+    if r.rows_affected() == 0 { return Err(AppError::NotFound); }
+    if status == "Approved" { schedule_payment(&st, &u.tenant_id, "garage_invoice", &id).await?; }
+    u.audit(&st, &format!("garage_invoice.{}", b.decision), Some(&id), b.note.as_deref()).await;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn stats(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
+    u.require("fin.stats", "view")?;
+    let t = &u.tenant_id;
+    let cards = one(sqlx::query("SELECT IFNULL(SUM(amount),0)/100.0 AS total, IFNULL(ROUND(AVG(amount)/100.0,2),0) AS average, IFNULL(ROUND(100.0*SUM(processing='Auto')/COUNT(*)),0) AS auto_pct, COUNT(*) AS claims FROM expenses WHERE tenant_id = ? AND status NOT IN ('Draft','Cancelled','Rejected')").bind(t), &st.db).await?;
+    let mut monthly = all(sqlx::query("SELECT substr(expense_date,1,7) AS month, COUNT(*) AS claims, SUM(amount)/100.0 AS total, ROUND(AVG(amount)/100.0,2) AS average FROM expenses WHERE tenant_id = ? AND status NOT IN ('Draft','Cancelled','Rejected') GROUP BY 1 ORDER BY 1 DESC LIMIT 12").bind(t), &st.db).await?;
+    monthly.reverse();
+    let by_status = all(sqlx::query("SELECT status AS name, COUNT(*) AS value FROM expenses WHERE tenant_id = ? AND status != 'Draft' GROUP BY 1").bind(t), &st.db).await?;
+    let by_cat = all(sqlx::query("SELECT category, COUNT(*) AS count, SUM(amount)/100.0 AS total, ROUND(100.0*SUM(amount)/(SELECT SUM(amount) FROM expenses WHERE tenant_id = ?1 AND status NOT IN ('Draft','Cancelled','Rejected')),1) AS share FROM expenses WHERE tenant_id = ?1 AND status NOT IN ('Draft','Cancelled','Rejected') GROUP BY 1 ORDER BY 3 DESC").bind(t), &st.db).await?;
+    Ok(Json(json!({"cards": cards, "monthly": monthly, "by_status": by_status, "by_category": by_cat})))
+}
+
+#[derive(Deserialize)]
+struct RangeQ { from: Option<String>, to: Option<String> }
+
+async fn export_expenses(State(st): State<AppState>, u: AuthUser, Query(q): Query<RangeQ>) -> AppResult<Response> {
+    u.require("fin.reports", "view")?;
+    let from = q.from.unwrap_or_else(|| "0000-01-01".into());
+    let to = q.to.unwrap_or_else(|| "9999-12-31".into());
+    let rows = all(sqlx::query(&format!("SELECT {EXPENSE_COLS} {EXPENSE_FROM} WHERE e.tenant_id = ? AND e.status != 'Draft' AND e.expense_date BETWEEN ? AND ? ORDER BY e.expense_date"))
+        .bind(&u.tenant_id).bind(&from).bind(&to), &st.db).await?;
+    let mut wb = rust_xlsxwriter::Workbook::new();
+    let ws = wb.add_worksheet();
+    let bold = rust_xlsxwriter::Format::new().set_bold();
+    let money = rust_xlsxwriter::Format::new().set_num_format("#,##0.00");
+    let cols = ["reference", "expense_date", "employee", "department", "merchant", "category", "amount", "currency", "status", "processing", "exception_reason"];
+    let heads = ["Reference", "Date", "Employee", "Department", "Merchant", "Category", "Amount", "Currency", "Status", "Processing", "Exception"];
+    for (i, h) in heads.iter().enumerate() {
+        ws.write_with_format(0, i as u16, *h, &bold).map_err(anyhow::Error::from)?;
+    }
+    for (r, row) in rows.iter().enumerate() {
+        for (c, k) in cols.iter().enumerate() {
+            let v = &row[*k];
+            let (rr, cc) = ((r + 1) as u32, c as u16);
+            if let Some(n) = v.as_f64() { ws.write_with_format(rr, cc, n, &money).map_err(anyhow::Error::from)?; }
+            else { ws.write(rr, cc, v.as_str().unwrap_or("")).map_err(anyhow::Error::from)?; }
+        }
+    }
+    ws.autofit();
+    let buf = wb.save_to_buffer().map_err(anyhow::Error::from)?;
+    u.audit(&st, "report.exported", Some("expenses.xlsx"), Some(&format!("{from}..{to}"))).await;
+    Ok(Response::builder()
+        .header(header::CONTENT_TYPE, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"expenses_{from}_{to}.xlsx\""))
+        .body(Body::from(buf)).unwrap())
+}
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/finance/dashboard", get(dashboard))
+        .route("/api/finance/exceptions", get(exceptions))
+        .route("/api/finance/expenses", get(all_expenses))
+        .route("/api/finance/expenses/{id}/decision", post(decide_expense))
+        .route("/api/finance/requests/{id}/decision", post(decide_request))
+        .route("/api/finance/by-department", get(by_department))
+        .route("/api/finance/by-employee", get(by_employee))
+        .route("/api/finance/receipts", get(receipts))
+        .route("/api/finance/payments", get(payments))
+        .route("/api/finance/payments/{id}/pay", post(mark_paid))
+        .route("/api/finance/petty-cash", get(petty_cash))
+        .route("/api/finance/garage-invoices", get(garage_invoices))
+        .route("/api/finance/garage-invoices/{id}/decision", post(decide_invoice))
+        .route("/api/finance/stats", get(stats))
+        .route("/api/finance/reports/expenses.xlsx", get(export_expenses))
+}
