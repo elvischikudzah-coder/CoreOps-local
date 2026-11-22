@@ -439,7 +439,7 @@ function ReviewViewer({ items: initial, start, person, canReview, lockMsg, onDec
                 <a href={fileUrl} target="_blank" rel="noreferrer" className="flex flex-col items-center gap-2 text-center text-sm text-white/70 hover:text-white"><FileText aria-hidden className="h-10 w-10" />Open the uploaded file{r.pages > 1 ? ` (page ${r.page})` : ''}</a>
               ) : (
                 <div className="relative inline-block max-h-full">
-                  <img src={pageUrl} alt={`Uploaded file, page ${r.page ?? 1}`} onError={() => setSentFailed(true)} className="block max-h-[calc(100vh-220px)] w-auto max-w-full rounded-lg bg-white object-contain" />
+                  <img src={pageUrl} alt={`Uploaded file, page ${r.page ?? 1}`} onError={() => setSentFailed(true)} className="block max-h-[calc(100vh-220px)] w-auto max-w-full rounded-lg bg-white" />
                   {region && <span aria-hidden className="pointer-events-none absolute rounded-md border-2 border-secondary shadow-[0_0_0_9999px_rgba(11,29,33,.45)]"
                     style={{ left: `${region[0] * 100}%`, top: `${region[1] * 100}%`, width: `${(region[2] - region[0]) * 100}%`, height: `${(region[3] - region[1]) * 100}%` }} />}
                 </div>
