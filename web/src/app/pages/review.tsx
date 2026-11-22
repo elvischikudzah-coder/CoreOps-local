@@ -3,6 +3,7 @@
 // Approve (or reject) and the viewer slides to the next receipt, like a photo gallery.
 // One finance person reviews a given person at a time: the review task shows who holds it.
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import {
@@ -402,7 +403,8 @@ function ReviewViewer({ items: initial, start, person, canReview, lockMsg, onDec
   const set = (k: string, x: any) => { setV({ ...v, [k]: x }); setEdited(true) }
   const remaining = items.filter((x) => WAITING.has(x.status)).length
 
-  return (
+  // Portal: the page wrapper animates with a transform, which would trap a fixed overlay inside it.
+  return createPortal(
     <div className="fixed inset-0 z-50 flex flex-col bg-[#0B1D21] text-white" role="dialog" aria-modal="true" aria-label={`Review receipts for ${person.name}`}>
       {/* top bar */}
       <header className="flex flex-wrap items-center gap-3 border-b border-white/10 px-4 py-3">
@@ -532,7 +534,8 @@ function ReviewViewer({ items: initial, start, person, canReview, lockMsg, onDec
           </button>
         ))}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 
