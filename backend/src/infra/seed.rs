@@ -6,7 +6,7 @@ use sqlx::SqlitePool;
 
 use crate::{
     auth::{self, Realm},
-    routes::ops::TEMPLATE,
+    routes::operations::TEMPLATE,
     state::AppState,
     util::*,
 };
@@ -18,7 +18,7 @@ const ALL_EMP: &[(&str, &[&str])] = &[
     ("emp.receipts", &["view", "create"]),
     ("emp.requests", &["view", "create", "submit"]),
     ("emp.petty_cash", &["view", "create", "submit"]),
-    ("emp.meals", &["view"]),
+    ("emp.meals", &["view", "create"]),
     ("emp.assets", &["view"]),
 ];
 
@@ -27,12 +27,13 @@ pub static DEFAULT_GROUPS: &[G] = &[
     ("Finance Team", "Finance portal: exceptions, approvals, payments, reports and Finance Stats.", &[
         ("fin.dashboard", &["view"]), ("fin.exceptions", &["view", "approve"]), ("fin.expenses", &["view", "approve"]),
         ("fin.receipts", &["view", "verify"]), ("fin.payments", &["view", "manage"]), ("fin.petty_cash", &["view", "approve"]),
-        ("fin.garage_invoices", &["view", "approve"]), ("fin.reports", &["view"]), ("fin.stats", &["view"]), ("fin.ocr", &["view", "approve"]), ("emp.ocr", &["view", "create"]),
+        ("fin.garage_invoices", &["view", "approve"]), ("fin.reports", &["view"]), ("fin.stats", &["view"]), ("fin.ocr", &["view", "approve"]), ("fin.budgets", &["view", "manage"]), ("emp.ocr", &["view", "create"]),
     ], &["finance", "employee"], false),
     ("Fleet Managers", "Fleet vehicles and service records.", &[("ops.fleet", &["view", "create", "edit"])], &["employee"], false),
     ("Compliance Officers", "Provincial Managers: Booths and Branches, location capture and checklists.", &[("ops.compliance", &["view", "create", "edit"])], &["employee"], false),
     ("Kitchen Staff", "Daily meal marking, monthly summary and Excel downloads.", &[("ops.kitchen", &["view", "create", "manage"])], &["employee"], false),
-    ("IT Asset Managers", "IT Assets Registry.", &[("ops.it_assets", &["view", "create", "edit", "manage"])], &["employee"], false),
+    ("IT Asset Managers", "IT Assets Registry and managed phones (MDM), including lost-phone tracking.", &[("ops.it_assets", &["view", "create", "edit", "manage"]),
+        ("ops.devices", &["view", "manage"]), ("ops.devices_track", &["view", "manage"]), ("ops.devices_wipe", &["manage"])], &["employee"], false),
     ("Garage Staff", "Garage portal: jobs, vehicles and invoices.", &[("gar.jobs", &["view", "create", "edit"]), ("gar.vehicles", &["view"]), ("gar.invoices", &["view", "create", "submit"])], &["garage"], false),
     ("Guests", "Time-limited access. Access ends automatically on the expiry date.", &[("emp.expenses", &["view", "create", "submit"]), ("emp.receipts", &["view", "create"])], &["employee"], true),
 ];
@@ -57,6 +58,115 @@ pub async fn default_groups(db: &SqlitePool, tenant: &str) -> sqlx::Result<()> {
                 .bind(&gid).bind(tenant).bind(50000).bind(150000).bind(5000).bind(2000).execute(db).await?;
         }
     }
+    kitchen_roles(db, tenant).await?;
+    Ok(())
+}
+
+/// Kitchen roles: (role key, group name, description, permissions, portals).
+/// "Kitchen Staff" already exists (meal marking); it becomes the Staff role.
+pub static KITCHEN_ROLES: &[(&str, &str, &str, &[(&str, &[&str])], &[&str])] = &[
+    ("manager", "Kitchen Manager", "Runs the kitchen: dashboard, kitchen staff and roles, kitchen settings, meal marking.",
+        &[("kit.dashboard", &["view"]), ("kit.staff", &["view", "manage"]), ("kit.settings", &["view", "manage"]), ("ops.kitchen", &["view", "create", "manage"])], &["kitchen", "employee"]),
+    ("supervisor", "Kitchen Supervisor", "Supervises daily service: dashboard, kitchen staff list and settings (view), meal marking.",
+        &[("kit.dashboard", &["view"]), ("kit.staff", &["view"]), ("kit.settings", &["view"]), ("ops.kitchen", &["view", "create"])], &["kitchen", "employee"]),
+    ("staff", "Kitchen Staff", "Daily meal marking, monthly summary and Excel downloads.",
+        &[("kit.dashboard", &["view"]), ("ops.kitchen", &["view", "create", "manage"])], &["kitchen", "employee"]),
+    ("inventory", "Kitchen Inventory Officer", "Kitchen dashboard now; stock and receiving when Inventory is delivered.",
+        &[("kit.dashboard", &["view"])], &["kitchen"]),
+    ("procurement", "Kitchen Procurement Officer", "Kitchen dashboard now; suppliers and purchasing when Procurement is delivered.",
+        &[("kit.dashboard", &["view"])], &["kitchen"]),
+];
+
+/// Creates (or completes) the kitchen role groups of a company. Safe to run more than once.
+pub async fn kitchen_roles(db: &SqlitePool, tenant: &str) -> sqlx::Result<()> {
+    for (key, name, desc, perms, portals) in KITCHEN_ROLES {
+        let gid: String = match sqlx::query_scalar("SELECT id FROM groups WHERE tenant_id = ? AND name = ?").bind(tenant).bind(name).fetch_optional(db).await? {
+            Some(id) => id,
+            None => {
+                let id = new_id();
+                sqlx::query("INSERT INTO groups (id, tenant_id, name, description, created_at) VALUES (?,?,?,?,?)")
+                    .bind(&id).bind(tenant).bind(name).bind(desc).bind(now()).execute(db).await?;
+                id
+            }
+        };
+        for (f, acts) in *perms {
+            for a in *acts {
+                sqlx::query("INSERT OR IGNORE INTO group_permissions (group_id, tenant_id, feature, action) VALUES (?,?,?,?)")
+                    .bind(&gid).bind(tenant).bind(f).bind(a).execute(db).await?;
+            }
+        }
+        for p in *portals {
+            sqlx::query("INSERT OR IGNORE INTO group_portals (group_id, tenant_id, portal) VALUES (?,?,?)").bind(&gid).bind(tenant).bind(p).execute(db).await?;
+        }
+        sqlx::query("INSERT OR IGNORE INTO kitchen_roles (group_id, tenant_id, role_key) VALUES (?,?,?)").bind(&gid).bind(tenant).bind(key).execute(db).await?;
+    }
+    Ok(())
+}
+
+/// Demo kitchen: the Head Cook runs the kitchen (Kitchen Manager), with a canteen and meal times.
+/// Only for the demo company; does nothing if it already has meal types.
+pub async fn demo_kitchen(db: &SqlitePool, tenant: &str) -> sqlx::Result<()> {
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM kitchen_meal_types WHERE tenant_id = ?").bind(tenant).fetch_one(db).await?;
+    if n > 0 { return Ok(()); }
+    let cook: Option<String> = sqlx::query_scalar("SELECT id FROM users WHERE tenant_id = ? AND email = 'kitchen@demo.co.zw'").bind(tenant).fetch_optional(db).await?;
+    let Some(cook) = cook else { return Ok(()) };
+    let mgr: Option<String> = sqlx::query_scalar("SELECT group_id FROM kitchen_roles WHERE tenant_id = ? AND role_key = 'manager'").bind(tenant).fetch_optional(db).await?;
+    if let Some(g) = mgr {
+        sqlx::query("INSERT OR IGNORE INTO group_members (group_id, user_id, tenant_id) VALUES (?,?,?)").bind(&g).bind(&cook).bind(tenant).execute(db).await?;
+    }
+    sqlx::query("INSERT OR IGNORE INTO kitchen_locations (id, tenant_id, name, description, created_at) VALUES (?,?, 'Head office canteen', 'Ground floor, Samora Machel Ave', ?)")
+        .bind(new_id()).bind(tenant).bind(now()).execute(db).await?;
+    for (i, (name, s, e, q)) in [("Breakfast", "07:00", "08:30", 6), ("Lunch", "12:30", "14:00", 10)].iter().enumerate() {
+        sqlx::query("INSERT OR IGNORE INTO kitchen_meal_types (id, tenant_id, name, starts_at, ends_at, expected_qty, sort, created_at) VALUES (?,?,?,?,?,?,?,?)")
+            .bind(new_id()).bind(tenant).bind(name).bind(s).bind(e).bind(q).bind(i as i64).bind(now()).execute(db).await?;
+    }
+    sqlx::query("UPDATE tenants SET perm_version = perm_version + 1 WHERE id = ?").bind(tenant).execute(db).await?;
+    Ok(())
+}
+
+/// Demo data for My Vehicle: drivers, vehicle details, readings and one reported issue.
+/// Only for the demo company; does nothing if it already has vehicle assignments.
+pub async fn demo_vehicles(db: &SqlitePool, tenant: &str) -> sqlx::Result<()> {
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM vehicle_assignments WHERE tenant_id = ?").bind(tenant).fetch_one(db).await?;
+    if n > 0 { return Ok(()); }
+    let uid = |e: &'static str| sqlx::query_scalar::<_, String>("SELECT id FROM users WHERE tenant_id = ? AND email = ?").bind(tenant).bind(e).fetch_optional(db);
+    let (Some(tariro), Some(nyasha), Some(fleet)) = (uid("tariro@demo.co.zw").await?, uid("compliance@demo.co.zw").await?, uid("fleet@demo.co.zw").await?) else { return Ok(()) };
+    let vid = |r: &'static str| sqlx::query_scalar::<_, String>("SELECT id FROM vehicles WHERE tenant_id = ? AND registration = ?").bind(tenant).bind(r).fetch_optional(db);
+    let (Some(hilux), Some(corolla), Some(np200)) = (vid("AEZ 4512").await?, vid("AFB 1023").await?, vid("AGC 3301").await?) else { return Ok(()) };
+    let day = |d: i64| (Utc::now() + Duration::days(d)).format("%Y-%m-%d").to_string();
+    let contact = "Tendai Sibanda · fleet@demo.co.zw · +263 77 123 4567";
+    for (v, colour, vin, fuel, engine, km_int, months, last_d, last_km, ins, lic, insp) in [
+        (&hilux, "White", "AHTFR22G406012345", "Diesel", "2.4 GD-6", 10000, 6, day(-58), 60000, day(140), day(21), day(95)),
+        (&corolla, "Silver", "JTDBR32E720056789", "Petrol", "1.8 VVT-i", 10000, 12, day(-200), 30500, day(60), day(200), day(-5)),
+        (&np200, "Red", "ADNHFAB12345678", "Petrol", "1.6", 15000, 12, day(-90), 20000, day(300), day(180), day(120)),
+    ] {
+        sqlx::query("UPDATE vehicles SET colour = ?, vin = ?, fuel_type = ?, engine = ?, service_interval_km = ?, service_interval_months = ?, last_service_date = ?, last_service_km = ?,
+                     insurance_expiry = ?, licence_expiry = ?, inspection_expiry = ?, fleet_contact = ? WHERE id = ?")
+            .bind(colour).bind(vin).bind(fuel).bind(engine).bind(km_int).bind(months).bind(last_d).bind(last_km).bind(ins).bind(lic).bind(insp).bind(contact).bind(v)
+            .execute(db).await?;
+    }
+    sqlx::query("UPDATE garage_jobs SET mileage_at_service = 60000, work_summary = 'Engine oil and oil filter replaced, air filter cleaned, brakes and tyres checked.',
+                 parts_replaced = 'Oil filter, 7 L engine oil 15W-40', recommendations = 'Front tyres at 4 mm — replace at next service.' WHERE vehicle_id = ? AND job_type = 'Service'")
+        .bind(&hilux).execute(db).await?;
+    for (v, u, ago) in [(&hilux, &tariro, 120), (&corolla, &tariro, 30), (&np200, &nyasha, 75)] {
+        sqlx::query("INSERT INTO vehicle_assignments (id, tenant_id, vehicle_id, user_id, assigned_by, assigned_at) VALUES (?,?,?,?,?,?)")
+            .bind(new_id()).bind(tenant).bind(v).bind(u).bind(&fleet).bind(in_future(Duration::days(-ago))).execute(db).await?;
+    }
+    // Weekly readings for the Hilux up to today's odometer.
+    let mut prev: Option<i64> = None;
+    for (i, km) in [58600i64, 59100, 59580, 60020, 60490, 60850, 61200].iter().enumerate() {
+        let d = day(-42 + 7 * i as i64);
+        sqlx::query("INSERT INTO vehicle_mileage_logs (id, tenant_id, vehicle_id, user_id, reading, previous, recorded_on, status, created_at) VALUES (?,?,?,?,?,?,?, 'Accepted', ?)")
+            .bind(new_id()).bind(tenant).bind(&hilux).bind(&tariro).bind(km).bind(prev).bind(&d).bind(format!("{d}T08:00:00Z")).execute(db).await?;
+        prev = Some(*km);
+    }
+    let issue = new_id();
+    let at = in_future(Duration::days(-3));
+    sqlx::query("INSERT INTO vehicle_issues (id, tenant_id, reference, vehicle_id, user_id, category, severity, title, description, safety_risk, drivable, mileage, location, status, created_at, updated_at)
+                 VALUES (?,?, 'VI-0001', ?,?, 'Warning light', 'Medium', 'Engine warning light at idle', 'The check-engine light comes on after a few minutes at idle and goes off when driving.', 0, 1, 61150, 'Mutare', 'Under review', ?, ?)")
+        .bind(&issue).bind(tenant).bind(&hilux).bind(&tariro).bind(&at).bind(&at).execute(db).await?;
+    sqlx::query("INSERT INTO vehicle_issue_updates (id, tenant_id, issue_id, author_id, author_name, status, message, internal, created_at) VALUES (?,?,?,?, 'Tendai Sibanda', 'Under review', 'Thanks — we will book a diagnostic scan this week. Keep driving normally unless the light flashes.', 0, ?)")
+        .bind(new_id()).bind(tenant).bind(&issue).bind(&fleet).bind(in_future(Duration::days(-2))).execute(db).await?;
     Ok(())
 }
 
@@ -167,6 +277,13 @@ pub async fn demo(st: &AppState) -> anyhow::Result<()> {
             sqlx::query("INSERT INTO user_overrides (tenant_id, user_id, feature, action, effect) VALUES (?,?,?,?, 'allow')")
                 .bind(&t).bind(&ids[email]).bind(feature).bind(a).execute(db).await?;
         }
+    }
+    // Cartoon avatars for the demo people, and heads of department.
+    sqlx::query("UPDATE users SET avatar = 'cartoon:' || ((unicode(substr(id, 1, 1)) * 7 + unicode(substr(id, 3, 1)) * 3 + unicode(substr(id, 6, 1))) % 24) WHERE tenant_id = ? AND avatar IS NULL")
+        .bind(&t).execute(db).await?;
+    for (code, email) in [("FIN", "finance@demo.co.zw"), ("OPS", "fleet@demo.co.zw"), ("SAL", "tariro@demo.co.zw"), ("IT", "it@demo.co.zw"), ("HR", "admin@demo.co.zw")] {
+        sqlx::query("UPDATE departments SET head_user_id = (SELECT id FROM users WHERE tenant_id = ? AND email = ?) WHERE tenant_id = ? AND code = ?")
+            .bind(&t).bind(email).bind(&t).bind(code).execute(db).await?;
     }
     let starter = &ids["new.starter@demo.co.zw"];
     auth::issue_password_link(st, Realm::User, starter, "new.starter@demo.co.zw", "Tapiwa Gumbo", "Demo Holdings", true)
@@ -335,6 +452,8 @@ pub async fn demo(st: &AppState) -> anyhow::Result<()> {
         }
     }
 
+    demo_vehicles(db, &t).await?;
+    demo_kitchen(db, &t).await?;
     // ---------------------------------------------------------------- IT assets
     let assets: &[(&str, &str, &str, &str, Option<&str>)] = &[
         ("Laptop", "Dell", "Latitude 5440", "DL5440-ZW-0193", Some("tariro@demo.co.zw")),

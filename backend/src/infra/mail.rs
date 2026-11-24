@@ -37,6 +37,9 @@ pub async fn send(st: &AppState, to: &str, subject: &str, body: &str, link: Opti
     .await;
     if let Err(e) = r {
         tracing::error!("could not store email: {e}");
+    } else {
+        // The console's local inbox updates live.
+        crate::realtime::publish(crate::realtime::Audience::Platform, "mailbox");
     }
     tracing::info!("email to {to}: {subject} (via {via}) — open the local inbox to view it");
 }

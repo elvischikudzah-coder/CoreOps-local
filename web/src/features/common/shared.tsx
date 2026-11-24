@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { FileText, ExternalLink } from 'lucide-react'
-import { api } from '@/shared/api'
-import { Badge, DetailList, Drawer, Field, Notice, Skeleton, StatusBadge, Timeline, useApi, useMutate } from '@/shared/ui'
-import { date, dateTime, money, num, todayISO } from '@/shared/format'
+import { api } from '@/shared/lib/api'
+import { Badge, DetailList, Drawer, Field, Notice, Skeleton, StatusBadge, Timeline, useApi, useMutate } from '@/shared/components/ui'
+import { date, dateTime, money, num, todayISO } from '@/shared/lib/format'
 import { Wrench } from 'lucide-react'
-import { useCan, useMe } from '../session'
+import { useCan, useMe } from '@/app/session'
 
 export function ReceiptPreview({ id, mime }: { id: string; mime: string }) {
   const url = `/api/receipts/${id}/file`
@@ -142,4 +142,13 @@ export const vehicleCols = [
   { key: 'last_service', header: 'Last service', render: (r: any) => date(r.last_service) },
   { key: 'next_service', header: 'Next service due', render: (r: any) => <span className={r.next_service && r.next_service < todayISO() ? 'font-medium text-error' : ''}>{date(r.next_service)}{r.next_service && r.next_service < todayISO() ? ' · Overdue' : ''}</span> },
   { key: 'open_jobs', header: 'Status', render: (r: any) => r.open_jobs > 0 ? <Badge tone="warning" icon={Wrench}>In garage</Badge> : <StatusBadge status={r.status} /> },
+]
+
+/** Fleet register (Fleet Managers): drivers, service status and open driver reports as well. */
+export const fleetVehicleCols = [
+  vehicleCols[0], vehicleCols[1], vehicleCols[4],
+  { key: 'drivers', header: 'Driver', render: (r: any) => r.drivers || <span className="text-ink-3">Unassigned</span> },
+  { key: 'service_status', header: 'Service', render: (r: any) => <span className="inline-flex flex-col"><StatusBadge status={r.service_status} />{r.service_due && <span className="text-[11px] text-ink-3">{date(r.service_due)}</span>}</span> },
+  { key: 'open_issues', header: 'Open reports', align: 'right' as const, render: (r: any) => r.open_issues ? <Badge tone="warning">{r.open_issues}</Badge> : '—' },
+  vehicleCols[7],
 ]

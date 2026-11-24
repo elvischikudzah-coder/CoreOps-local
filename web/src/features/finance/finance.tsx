@@ -1,15 +1,26 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, Banknote, CheckCircle2, Clock, Download, FileCheck, Gauge, Percent, Receipt, Wallet, XCircle } from 'lucide-react'
-import { api, qs } from '@/shared/api'
-import { ChartCard, ChartGrid } from '@/shared/charts'
-import { Badge, Card, Column, DataTable, Field, Modal, PageHeader, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate } from '@/shared/ui'
-import { date, dateTime, money, num, relative, todayISO } from '@/shared/format'
-import { useCan, useMe } from '../session'
-import { ExpenseDrawer, RequestDrawer } from './shared'
+import { AlertTriangle, ArrowLeft, Banknote, ChevronRight, CheckCircle2, Clock, Download, FileCheck, Gauge, Percent, Receipt, Wallet, XCircle } from 'lucide-react'
+import { api, qs } from '@/shared/lib/api'
+import { ChartCard, ChartGrid } from '@/shared/components/charts'
+import { Badge, Card, Column, DataTable, Field, Modal, PageHeader, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate } from '@/shared/components/ui'
+import { date, dateTime, money, num, relative, todayISO } from '@/shared/lib/format'
+import { useCan, useMe } from '@/app/session'
+import { ExpenseDrawer, RequestDrawer } from '@/features/common/shared'
+import { ReviewPerson } from '@/features/receipts/review'
+import { UserAvatar } from '@/shared/components/avatar'
 
 const usd = (v: number) => money(v)
+
+/** Rows counted by a field (for donuts), largest first. */
+const countBy = (rows: any[] | undefined, key: (r: any) => string | null | undefined) =>
+  Object.entries((rows ?? []).reduce((m: Record<string, number>, r) => { const k = key(r) ?? 'Unknown'; m[k] = (m[k] ?? 0) + 1; return m }, {}))
+    .map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value)
+/** Rows counted per month of a date field (oldest first, last 12 months that have data). */
+const perMonth = (rows: any[] | undefined, date: (r: any) => string | null | undefined) =>
+  Object.entries((rows ?? []).reduce((m: Record<string, number>, r) => { const d = date(r); if (d) { const k = d.slice(0, 7); m[k] = (m[k] ?? 0) + 1 } return m }, {}))
+    .sort((a, b) => a[0].localeCompare(b[0])).slice(-12).map(([name, value]) => ({ name, value }))
 
 const finExpenseCols: Column<any>[] = [
   { key: 'reference', header: 'Reference', className: 'font-medium' },
@@ -36,9 +47,9 @@ export function Dashboard() {
       <PageHeader hero title={`Welcome back, ${me.user.name.split(' ')[0]}`} description="Exceptions first: only what needs a person reaches you. Everything within policy is processed automatically." />
       <StatGrid>
         <StatCard label="Open exceptions" value={num(c.open_exceptions)} hint={`${num(c.pending)} awaiting approval in total`} icon={AlertTriangle} tone="warning" onClick={() => nav('/f/exceptions/review')} />
-        <StatCard label="Spend this month" value={usd(c.spend_month)} icon={Receipt} featured trend={months} rows={[['Monthly average', usd(avg)], ['Highest month', usd(months.length ? Math.max(...months) : 0)]]} />
+        <StatCard label="Spend this month" to="/f/expenses" value={usd(c.spend_month)} icon={Receipt} featured trend={months} rows={[['Monthly average', usd(avg)], ['Highest month', usd(months.length ? Math.max(...months) : 0)]]} />
         <StatCard label="Awaiting payment" value={usd(data?.awaiting_payment)} icon={Banknote} onClick={() => nav('/f/payments/pending')} />
-        <StatCard label="Auto-processed rate" value={`${num(c.auto_rate)}%`} icon={Gauge} tone="success" />
+        <StatCard label="Auto-processed rate" to="/f/stats" value={`${num(c.auto_rate)}%`} icon={Gauge} tone="success" />
       </StatGrid>
       <ChartGrid>
         <ChartCard title="Total spend" description="Track company spend over time" panelLabel="Spend by month" data={data?.over_time} kind="line" loading={isLoading} format={usd} />
@@ -75,8 +86,8 @@ export function ExceptionsOverview() {
       <PageHeader title="Exceptions" description="Expenses that broke a policy rule or are above the auto-approve amount." />
       <StatGrid source={items}>
         <StatCard label="Open" of={() => true} value={num(items.length)} icon={AlertTriangle} tone="warning" onClick={() => nav('/f/exceptions/review')} />
-        <StatCard label="Missing receipt" of={(r) => r.exception_reason === 'Missing receipt'} value={num(n((r) => r.exception_reason === 'Missing receipt'))} icon={Receipt} />
-        <StatCard label="Policy limits" of={(r) => r.exception_reason?.startsWith('Over')} value={num(n((r) => r.exception_reason?.startsWith('Over')))} icon={XCircle} tone="error" />
+        <StatCard label="Missing receipt" to="/f/exceptions/review" of={(r) => r.exception_reason === 'Missing receipt'} value={num(n((r) => r.exception_reason === 'Missing receipt'))} icon={Receipt} />
+        <StatCard label="Policy limits" to="/f/exceptions/review" of={(r) => r.exception_reason?.startsWith('Over')} value={num(n((r) => r.exception_reason?.startsWith('Over')))} icon={XCircle} tone="error" />
         <StatCard label="Resolved this week" value={num(data?.resolved_week)} icon={CheckCircle2} tone="success" onClick={() => nav('/f/exceptions/resolved')} />
       </StatGrid>
       <ChartGrid>
@@ -147,10 +158,10 @@ export function ExpensesOverview() {
     <>
       <PageHeader title="Expenses" description="Company-wide expense activity." />
       <StatGrid>
-        <StatCard label="Total (approved and paid)" value={usd(c(['Approved', 'Auto-approved', 'Paid']).amount)} icon={Receipt} />
+        <StatCard label="Total (approved and paid)" to="/f/expenses/all" value={usd(c(['Approved', 'Auto-approved', 'Paid']).amount)} icon={Receipt} />
         <StatCard label="Pending approval" value={num(c(['Pending approval']).count)} hint={usd(c(['Pending approval']).amount)} icon={Clock} tone="warning" onClick={() => nav('/f/exceptions/review')} />
-        <StatCard label="Approved, not paid" value={num(c(['Approved', 'Auto-approved']).count)} icon={CheckCircle2} tone="success" />
-        <StatCard label="Paid" value={num(c(['Paid']).count)} hint={usd(c(['Paid']).amount)} icon={Banknote} />
+        <StatCard label="Approved, not paid" to="/f/payments/pending" value={num(c(['Approved', 'Auto-approved']).count)} icon={CheckCircle2} tone="success" />
+        <StatCard label="Paid" to="/f/payments/paid" value={num(c(['Paid']).count)} hint={usd(c(['Paid']).amount)} icon={Banknote} />
       </StatGrid>
       <ChartGrid>
         <ChartCard title="Spend by month" data={data?.by_month} loading={isLoading} format={usd} />
@@ -177,13 +188,18 @@ export function AllExpenses() {
 }
 
 export function ByDepartment() {
+  const nav = useNavigate()
   const { data, isLoading } = useApi<any>('/api/finance/by-department')
   return (
     <>
-      <PageHeader title="Spend by department" />
-      <ChartGrid><ChartCard title="Total by department" data={(data?.items ?? []).map((r: any) => ({ name: r.department, value: r.total }))} kind="hbar" loading={isLoading} format={usd} /></ChartGrid>
-      <DataTable loading={isLoading} rows={data?.items} rowKey="department" exportName="spend-by-department" columns={[
-        { key: 'department', header: 'Department', className: 'font-medium' }, { key: 'employees', header: 'Employees', align: 'right' }, { key: 'claims', header: 'Claims', align: 'right' },
+      <PageHeader title="Spend by department" description="Open a department to see its people and their receipts." />
+      <ChartGrid>
+        <ChartCard title="Total by department" data={(data?.items ?? []).map((r: any) => ({ name: r.department, value: r.total }))} kind="hbar" loading={isLoading} format={usd} />
+        <ChartCard title="Claims by department" description="Number of claims" data={(data?.items ?? []).map((r: any) => ({ name: r.department, value: r.claims }))} kind="hbar" loading={isLoading} to="/f/expenses/all" />
+      </ChartGrid>
+      <DataTable loading={isLoading} rows={data?.items} rowKey="department_id" exportName="spend-by-department" onRowClick={(r) => nav(`/f/expenses/by-department/${r.department_id}`)} columns={[
+        { key: 'department', header: 'Department', className: 'font-medium', render: (r) => <span className="inline-flex items-center gap-1.5">{r.department}<ChevronRight aria-hidden className="h-3.5 w-3.5 text-ink-3" /></span> },
+        { key: 'employees', header: 'Employees', align: 'right' }, { key: 'claims', header: 'Claims', align: 'right' },
         { key: 'total', header: 'Total', align: 'right', render: (r) => usd(r.total) }, { key: 'avg_per_employee', header: 'Avg per employee', align: 'right', render: (r) => usd(r.avg_per_employee) },
         { key: 'top_category', header: 'Top category' },
       ]} />
@@ -191,19 +207,67 @@ export function ByDepartment() {
   )
 }
 
+/** People columns shared by By employee and a department's page; rows open the person's receipts. */
+const peopleCols = (withDept: boolean): Column<any>[] => [
+  { key: 'employee', header: 'Employee', className: 'font-medium', render: (r) => (
+    <span className="inline-flex items-center gap-2.5">
+      <UserAvatar id={r.id} name={r.employee} avatar={r.avatar} head={r.is_head} size={32} />
+      <span>{r.employee}{r.job_title ? <span className="block text-xs font-normal text-ink-2">{r.job_title}</span> : null}</span>
+    </span>
+  ) },
+  ...(withDept ? [{ key: 'department', header: 'Department' } as Column<any>] : []),
+  { key: 'claims', header: 'Claims', align: 'right' },
+  { key: 'total', header: 'Claimed', align: 'right', render: (r) => usd(r.total) },
+  { key: 'receipts', header: 'Receipts', align: 'right', render: (r) => <span className="tabular">{num(r.receipts)}{r.unread_files ? <span className="text-ink-3"> +{r.unread_files}</span> : null}</span> },
+  { key: 'waiting', header: 'To review', align: 'right', render: (r) => r.waiting ? <Badge tone="warning">{num(r.waiting)}</Badge> : <span className="text-ink-3">—</span> },
+  { key: 'rejected_pct', header: 'Rejected', align: 'right', render: (r) => `${r.rejected_pct}%` },
+  { key: 'last_claim', header: 'Last claim', render: (r) => date(r.last_claim) },
+]
+
 export function ByEmployee() {
+  const nav = useNavigate()
   const { data, isLoading } = useApi<any>('/api/finance/by-employee')
+  const rows: any[] = data?.items ?? []
   return (
     <>
-      <PageHeader title="Spend by employee" />
-      <ChartGrid><ChartCard title="Top 10 spenders" data={(data?.items ?? []).slice(0, 10).map((r: any) => ({ name: r.employee, value: r.total }))} kind="hbar" loading={isLoading} format={usd} /></ChartGrid>
-      <DataTable loading={isLoading} rows={data?.items} rowKey="employee" searchKeys={['employee', 'department']} exportName="spend-by-employee" columns={[
-        { key: 'employee', header: 'Employee', className: 'font-medium' }, { key: 'department', header: 'Department' }, { key: 'claims', header: 'Claims', align: 'right' },
-        { key: 'total', header: 'Total', align: 'right', render: (r) => usd(r.total) }, { key: 'average', header: 'Average claim', align: 'right', render: (r) => usd(r.average) },
-        { key: 'rejected_pct', header: 'Rejected', align: 'right', render: (r) => `${r.rejected_pct}%` }, { key: 'last_claim', header: 'Last claim', render: (r) => date(r.last_claim) },
-      ]} />
+      <PageHeader title="Spend by employee" description="Every employee. Open one to see their receipts month by month and review them." />
+      <ChartGrid>
+        <ChartCard title="Top spenders" data={rows.filter((r) => r.total > 0).slice(0, 10).map((r: any) => ({ name: r.employee, value: r.total }))} kind="hbar" loading={isLoading} format={usd} />
+        <ChartCard title="Spend by department" data={Object.entries(rows.reduce((m: Record<string, number>, r: any) => { m[r.department] = (m[r.department] ?? 0) + (r.total || 0); return m }, {})).map(([name, value]) => ({ name, value }))} kind="hbar" loading={isLoading} format={usd} to="/f/expenses/by-department" />
+      </ChartGrid>
+      <DataTable loading={isLoading} rows={rows} searchKeys={['employee', 'department', 'email']} exportName="spend-by-employee" onRowClick={(r) => nav(`/f/expenses/by-employee/${r.id}`)} columns={peopleCols(true)} />
     </>
   )
+}
+
+export function DepartmentPeople({ id }: { id: string }) {
+  const nav = useNavigate()
+  const { data, isLoading, error } = useApi<any>(`/api/finance/departments/${id}`)
+  const rows: any[] = data?.items ?? []
+  const sum = (k: string) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0)
+  return (
+    <>
+      <div className="mb-4 flex flex-wrap gap-4 text-[13px]">
+        <Link to={`/f/expenses/by-department/${id}`} className="link inline-flex items-center gap-1"><ArrowLeft aria-hidden className="h-3.5 w-3.5" />Department dashboard</Link>
+        <Link to="/f/expenses/by-department" className="link">All departments</Link>
+      </div>
+      <PageHeader title={data?.department?.name ?? 'Department'} description="People in this department. Open someone to see their receipts month by month." />
+      {error && <Card><p className="text-sm text-error">{error.message}</p></Card>}
+      <StatGrid>
+        <StatCard label="People" value={num(rows.length)} featured hint={`${num(rows.filter((r) => r.claims > 0).length)} with claims`} />
+        <StatCard label="Claimed" to="/f/expenses/all" value={usd(sum('total'))} hint={`${num(sum('claims'))} claims`} />
+        <StatCard label="Receipts" to="/f/ocr/review" value={num(sum('receipts'))} hint={sum('unread_files') ? `${num(sum('unread_files'))} files not read yet` : undefined} />
+        <StatCard label="Waiting for review" to="/f/ocr/review" value={num(sum('waiting'))} tone={sum('waiting') ? 'warning' : undefined} />
+      </StatGrid>
+      <DataTable loading={isLoading} rows={rows} searchKeys={['employee', 'email']} exportName={`department-${data?.department?.name ?? id}`} emptyTitle="Nobody in this department"
+        onRowClick={(r) => nav(`/f/expenses/by-employee/${r.id}`)} columns={peopleCols(false)} />
+    </>
+  )
+}
+
+/** Expenses → By employee → one person: their receipts by month, opening the review viewer. */
+export function EmployeeReceipts({ id }: { id: string }) {
+  return <ReviewPerson id={id} from="employees" />
 }
 
 export function Receipts() {
@@ -211,7 +275,10 @@ export function Receipts() {
   return (
     <>
       <PageHeader title="All receipts" description="Receipts from all users. Open a file to view the original evidence." />
-      <ChartGrid><ChartCard title="Receipts by status" data={data?.by_status} kind="hbar" loading={isLoading} /></ChartGrid>
+      <ChartGrid>
+        <ChartCard title="Receipts uploaded" description="By month" data={perMonth(data?.items, (r) => r.created_at)} kind="line" loading={isLoading} />
+        <ChartCard title="Receipts by status" data={data?.by_status} kind="hbar" loading={isLoading} to="/f/ocr/review" />
+      </ChartGrid>
       <DataTable loading={isLoading} error={error} onRetry={refetch} rows={data?.items} searchKeys={['employee', 'merchant', 'original_name', 'expense']} exportName="receipts" columns={[
         { key: 'original_name', header: 'File', render: (r) => <a className="link" href={`/api/receipts/${r.id}/file`} target="_blank" rel="noreferrer">{r.original_name}</a> },
         { key: 'employee', header: 'Employee' }, { key: 'merchant', header: 'Merchant' },
@@ -241,10 +308,10 @@ export function Payments({ status }: { status: 'all' | 'pending' | 'paid' }) {
       {status === 'all' && (
         <>
           <StatGrid source={data?.items} dateOf={(r) => r.paid_at ?? r.created_at}>
-            <StatCard label="Due now" of={(r) => r.status === 'Scheduled'} measure={(r) => r.amount} money value={usd(c.due)} hint={`${num(c.scheduled_count)} payments`} icon={Clock} tone="warning" />
-            <StatCard label="Paid this month" of={(r) => r.status === 'Paid'} measure={(r) => r.amount} money value={usd(c.paid_month)} icon={CheckCircle2} tone="success" />
-            <StatCard label="Failed" of={(r) => r.status === 'Failed'} value={num(c.failed)} icon={XCircle} tone="error" />
-            <StatCard label="Payment queue" of={(r) => r.status === 'Scheduled'} value={num(c.scheduled_count)} icon={Wallet} />
+            <StatCard label="Due now" to="/f/payments/pending" of={(r) => r.status === 'Scheduled'} measure={(r) => r.amount} money value={usd(c.due)} hint={`${num(c.scheduled_count)} payments`} icon={Clock} tone="warning" />
+            <StatCard label="Paid this month" to="/f/payments/paid" of={(r) => r.status === 'Paid'} measure={(r) => r.amount} money value={usd(c.paid_month)} icon={CheckCircle2} tone="success" />
+            <StatCard label="Failed" to="/f/payments" of={(r) => r.status === 'Failed'} value={num(c.failed)} icon={XCircle} tone="error" />
+            <StatCard label="Payment queue" to="/f/payments/pending" of={(r) => r.status === 'Scheduled'} value={num(c.scheduled_count)} icon={Wallet} />
           </StatGrid>
           <ChartGrid>
             <ChartCard title="Paid vs pending over time" data={data?.over_time} series={[{ key: 'paid', label: 'Paid' }, { key: 'pending', label: 'Pending' }]} loading={isLoading} format={usd} />
@@ -279,10 +346,13 @@ export function PettyCash() {
       <StatGrid source={items}>
         <StatCard label="Open requests" of={(r) => r.status === 'Pending approval'} value={num(items.filter((r: any) => r.status === 'Pending approval').length)} icon={Clock} tone="warning" />
         <StatCard label="Approved, not issued" of={(r) => r.status === 'Approved'} measure={(r) => r.amount} money value={usd(sum(['Approved']))} icon={CheckCircle2} />
-        <StatCard label="Issued" of={(r) => r.status === 'Fulfilled'} measure={(r) => r.amount} money value={usd(sum(['Fulfilled']))} icon={Wallet} tone="success" />
+        <StatCard label="Issued" to="/f/payments/paid" of={(r) => r.status === 'Fulfilled'} measure={(r) => r.amount} money value={usd(sum(['Fulfilled']))} icon={Wallet} tone="success" />
         <StatCard label="Rejected" of={(r) => r.status === 'Rejected'} value={num(items.filter((r: any) => r.status === 'Rejected').length)} icon={XCircle} tone="error" />
       </StatGrid>
-      <ChartGrid><ChartCard title="Issued by custodian" data={data?.by_custodian} kind="hbar" loading={isLoading} format={usd} /></ChartGrid>
+      <ChartGrid>
+        <ChartCard title="Issued by custodian" data={data?.by_custodian} kind="hbar" loading={isLoading} format={usd} />
+        <ChartCard title="Requests by status" data={countBy(items, (r) => r.status)} kind="hbar" loading={isLoading} />
+      </ChartGrid>
       <Tabs label="Status" value={tab} onChange={setTab} tabs={['Pending approval', 'Approved', 'Fulfilled', 'Rejected', 'All'].map((t) => ({ value: t, label: t === 'Fulfilled' ? 'Issued' : t }))} />
       <DataTable loading={isLoading} rows={tab === 'All' ? items : items.filter((r: any) => r.status === tab)} onRowClick={(r) => setOpen(r.id)} searchKeys={['reference', 'employee', 'title']} exportName="petty-cash" columns={[
         { key: 'reference', header: 'Reference', className: 'font-medium' }, { key: 'employee', header: 'Employee' }, { key: 'title', header: 'Purpose' },
@@ -312,10 +382,13 @@ export function GarageInvoices() {
       <StatGrid source={items} dateOf={(r) => r.completed_at ?? r.opened_at}>
         <StatCard label="Pending review" of={(r) => r.invoice_status === 'Submitted'} measure={(r) => r.total} money value={usd(sum('Submitted'))} icon={Clock} tone="warning" />
         <StatCard label="Approved" of={(r) => r.invoice_status === 'Approved'} measure={(r) => r.total} money value={usd(sum('Approved'))} icon={CheckCircle2} />
-        <StatCard label="Paid" of={(r) => r.invoice_status === 'Paid'} measure={(r) => r.total} money value={usd(sum('Paid'))} icon={Banknote} tone="success" />
+        <StatCard label="Paid" to="/f/payments/paid" of={(r) => r.invoice_status === 'Paid'} measure={(r) => r.total} money value={usd(sum('Paid'))} icon={Banknote} tone="success" />
         <StatCard label="Total value" of={() => true} measure={(r) => r.total} money value={usd(items.reduce((a: number, r: any) => a + r.total, 0))} icon={FileCheck} />
       </StatGrid>
-      <ChartGrid><ChartCard title="Cost by vehicle" data={data?.by_vehicle} kind="hbar" loading={isLoading} format={usd} /></ChartGrid>
+      <ChartGrid>
+        <ChartCard title="Cost by vehicle" data={data?.by_vehicle} kind="hbar" loading={isLoading} format={usd} />
+        <ChartCard title="Invoices by status" data={countBy(items, (r) => r.invoice_status)} kind="hbar" loading={isLoading} to="/f/payments" />
+      </ChartGrid>
       <Tabs label="Status" value={tab} onChange={setTab} tabs={['Submitted', 'Approved', 'Paid', 'Disputed'].map((t) => ({ value: t, label: t === 'Submitted' ? 'Pending' : t, count: items.filter((r: any) => r.invoice_status === t).length }))} />
       <DataTable loading={isLoading} rows={items.filter((r: any) => r.invoice_status === tab)} exportName="garage-invoices" columns={[
         { key: 'job_number', header: 'Job', className: 'font-medium' }, { key: 'registration', header: 'Vehicle' }, { key: 'job_type', header: 'Type' },
@@ -362,10 +435,10 @@ export function Stats() {
     <>
       <PageHeader title="Finance stats" description="Trends and category breakdown across all approved spend." />
       <StatGrid>
-        <StatCard label="Total spend" value={usd(c.total)} icon={Receipt} />
-        <StatCard label="Claims" value={num(c.claims)} icon={FileCheck} />
-        <StatCard label="Average claim" value={usd(c.average)} icon={Wallet} />
-        <StatCard label="Auto-processed" value={`${num(c.auto_pct)}%`} icon={Percent} tone="success" />
+        <StatCard label="Total spend" to="/f/expenses/all" value={usd(c.total)} icon={Receipt} />
+        <StatCard label="Claims" to="/f/expenses/all" value={num(c.claims)} icon={FileCheck} />
+        <StatCard label="Average claim" to="/f/expenses/by-employee" value={usd(c.average)} icon={Wallet} />
+        <StatCard label="Auto-processed" to="/f/exceptions" value={`${num(c.auto_pct)}%`} icon={Percent} tone="success" />
       </StatGrid>
       <ChartGrid>
         <ChartCard title="Spend trend" data={data?.monthly} xKey="month" series={[{ key: 'total', label: 'Total spend' }]} kind="line" loading={isLoading} format={usd} />

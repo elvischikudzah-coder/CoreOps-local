@@ -2,12 +2,14 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Ban, Building2, CheckCircle2, Clock, KeyRound, Mail, Plus, Puzzle, ShieldCheck, Trash2, UserCheck, UserPlus, Users as UsersIcon } from 'lucide-react'
-import { api } from '@/shared/api'
-import { ChartCard, ChartGrid } from '@/shared/charts'
-import { Badge, Card, DataTable, DetailList, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate, useSnack } from '@/shared/ui'
-import { PasswordRules, pwRules } from '@/shared/auth-pages'
-import { date, dateTime, num, relative, roleLabel } from '@/shared/format'
-import { useMe } from '../session'
+import { api } from '@/shared/lib/api'
+import { ChartCard, ChartGrid } from '@/shared/components/charts'
+import { Badge, Card, DataTable, DetailList, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate, useSnack } from '@/shared/components/ui'
+import { PasswordRules, pwRules } from '@/shared/components/auth-pages'
+import { date, dateTime, num, relative, roleLabel } from '@/shared/lib/format'
+import { useMe } from '@/app/session'
+import { UserTable, UserRowT } from '@/shared/components/user-table'
+import { UserAvatar } from '@/shared/components/avatar'
 
 const ROLES = [
   { value: 'employee', label: 'Employee', hint: 'Employee portal. Extra features come from groups.' },
@@ -28,8 +30,8 @@ export function Dashboard() {
       <PageHeader hero title={`Welcome back, ${me.user.name.split(' ')[0]}`} description="Users, groups and what each person can access — all in one place." actions={<Link to="/a/users/invite" className="btn-primary"><UserPlus aria-hidden className="h-4 w-4" />Invite user</Link>} />
       <StatGrid>
         <StatCard label="Total users" value={num(c.total)} icon={UsersIcon} hint="In your company" onClick={() => nav('/a/users')} featured />
-        <StatCard label="Active" value={num(c.active)} icon={UserCheck} tone="success" />
-        <StatCard label="Waiting to set a password" value={num(c.invited)} icon={Mail} tone="warning" />
+        <StatCard label="Active" to="/a/users" value={num(c.active)} icon={UserCheck} tone="success" />
+        <StatCard label="Waiting to set a password" to="/a/users" value={num(c.invited)} icon={Mail} tone="warning" />
         <StatCard label="Enabled modules" value={num(c.modules)} icon={Puzzle} onClick={() => nav('/a/modules')} />
       </StatGrid>
       <ChartGrid>
@@ -57,24 +59,33 @@ export function Dashboard() {
 }
 
 export function Users({ guests }: { guests: boolean }) {
-  const [status, setStatus] = useState('')
-  const { data, isLoading, error, refetch } = useApi<any>(`/api/admin/users?${guests ? 'guests=true' : ''}${status ? `&status=${status}` : ''}`)
+  const { data, isLoading, error, refetch } = useApi<any>(`/api/admin/users?${guests ? 'guests=true' : ''}`)
   const nav = useNavigate()
-  const items = data?.items ?? []
+  const me = useMe()
+  const snack = useSnack()
+  const qc = useQueryClient()
+  const canManage = !!me.permissions['adm.users']?.includes('manage')
+  const rows: UserRowT[] = (data?.items ?? []).map((u: any) => ({
+    id: u.id, name: u.name, email: u.email, role: roleLabel(u.role), status: u.status, department: u.department,
+    sub: [u.job_title, u.department].filter(Boolean).join(' · ') || null, created_at: u.created_at, last_active: u.last_active,
+    avatar: u.avatar, is_head: u.is_head, guest_expires_at: u.guest_expires_at,
+  }))
+  const access = async (r: UserRowT, on: boolean) => {
+    try {
+      await api(`/api/admin/users/${r.id}/status`, { body: { status: on ? 'active' : 'suspended' } })
+      snack({ tone: 'success', message: on ? `${r.name} can sign in again.` : `${r.name} is suspended and signed out.` })
+      qc.invalidateQueries({ queryKey: [`/api/admin/users?${guests ? 'guests=true' : ''}`] })
+    } catch (e: any) { snack({ tone: 'error', message: e.message }) }
+  }
   return (
     <>
-      <PageHeader title={guests ? 'Guests' : 'Users'} description={guests ? 'Guests have time-limited access that ends automatically on the expiry date.' : 'Everyone in your company. Select a user to manage their access, groups and password.'}
-        actions={<Link to="/a/users/invite" className="btn-primary"><UserPlus aria-hidden className="h-4 w-4" />{guests ? 'Add guest' : 'Invite user'}</Link>} />
-      {!guests && <Tabs label="Status" value={status} onChange={setStatus} tabs={[{ value: '', label: 'All' }, { value: 'active', label: 'Active' }, { value: 'invited', label: 'Invited' }, { value: 'suspended', label: 'Suspended' }]} />}
-      <DataTable loading={isLoading} error={error} onRetry={refetch} rows={items} onRowClick={(r) => nav(`/a/users/${r.id}`)} searchKeys={['name', 'email', 'employee_number', 'department', 'groups']} exportName={guests ? 'guests' : 'users'} columns={[
-        { key: 'name', header: 'Name', render: (r) => <span><span className="block font-medium">{r.name}</span><span className="text-xs text-ink-2">{r.email}</span></span>, value: (r) => r.name },
-        { key: 'employee_number', header: 'Emp. no.' },
-        { key: 'department', header: 'Department' },
-        { key: 'role', header: 'Role', render: (r) => roleLabel(r.role) },
-        { key: 'groups', header: 'Groups', render: (r) => <span className="line-clamp-2 max-w-[220px] text-[13px]">{r.groups ?? <span className="text-ink-3">None</span>}</span> },
-        { key: 'status', header: 'Status', render: (r) => <span className="flex flex-wrap gap-1"><StatusBadge status={r.status} />{r.must_change_password === 1 && <Badge tone="warning">Temp password</Badge>}</span> },
-        guests ? { key: 'guest_expires_at', header: 'Access ends', render: (r) => <span className={new Date(r.guest_expires_at) < new Date() ? 'text-error' : ''}>{date(r.guest_expires_at)}</span> } : { key: 'last_login', header: 'Last sign-in', render: (r) => r.last_login ? relative(r.last_login) : <span className="text-ink-3">Never</span> },
-      ]} />
+      <PageHeader title={guests ? 'Guests' : 'Users'} description={guests ? 'Guests have time-limited access that ends automatically on the expiry date.' : 'Everyone in your company. Open someone to manage their access, groups and password.'} />
+      <UserTable title={guests ? 'Guest details' : 'User details'} rows={rows} loading={isLoading} error={error} onRetry={refetch}
+        onView={(r) => nav(`/a/users/${r.id}`)} onEdit={(r) => nav(`/a/users/${r.id}`)}
+        onAccess={canManage ? access : undefined} canAccess={(r) => r.id !== me.user.id}
+        extra={guests ? { header: 'Access ends', render: (r: any) => <span className={new Date(r.guest_expires_at) < new Date() ? 'text-error' : ''}>{date(r.guest_expires_at)}</span> } : undefined}
+        actions={<Link to="/a/users/invite" className="btn-primary btn-sm"><UserPlus aria-hidden className="h-4 w-4" />{guests ? 'Add guest' : 'Add user'}</Link>}
+        emptyText={guests ? 'No guests yet.' : 'Invite your first colleague.'} />
     </>
   )
 }
@@ -279,17 +290,37 @@ export function Departments() {
   const { busy, run } = useMutate()
   const [open, setOpen] = useState(false)
   const [f, setF] = useState({ name: '', code: '' })
+  const [headFor, setHeadFor] = useState<any>(null)
+  const [head, setHead] = useState('')
+  const people = useApi<any>(headFor ? '/api/admin/users' : null)
+  const me = useMe()
+  const canManage = !!me.permissions['adm.departments']?.includes('manage')
   const items = data?.items ?? []
+  const saveHead = async () => { const ok = await run(() => api(`/api/admin/departments/${headFor.id}/head`, { method: 'PUT', body: { user_id: head || null } }), head ? 'Head of department set.' : 'Head of department removed.'); if (ok) { setHeadFor(null); qc.invalidateQueries() } }
   const save = async () => { const ok = await run(() => api('/api/admin/departments', { body: f }), 'Department added.'); if (ok) { setOpen(false); setF({ name: '', code: '' }); qc.invalidateQueries() } }
   return (
     <>
       <PageHeader title="Departments" actions={<button className="btn-primary" onClick={() => setOpen(true)}><Plus aria-hidden className="h-4 w-4" />Add department</button>} />
       <StatGrid>
         <StatCard label="Departments" value={num(items.length)} icon={Building2} />
-        <StatCard label="Employees assigned" value={num(items.reduce((s: number, d: any) => s + d.employees, 0))} icon={UsersIcon} />
+        <StatCard label="Employees assigned" to="/a/users" value={num(items.reduce((s: number, d: any) => s + d.employees, 0))} icon={UsersIcon} />
       </StatGrid>
       <ChartGrid><ChartCard title="Employees per department" data={items.map((d: any) => ({ name: d.name, value: d.employees }))} kind="hbar" loading={isLoading} /></ChartGrid>
-      <DataTable loading={isLoading} rows={items} columns={[{ key: 'name', header: 'Name', className: 'font-medium' }, { key: 'code', header: 'Code' }, { key: 'employees', header: 'Employees', align: 'right' }, { key: 'created_at', header: 'Created', render: (r) => date(r.created_at) }]} />
+      <DataTable loading={isLoading} rows={items} onRowClick={canManage ? (r) => { setHeadFor(r); setHead(r.head_user_id ?? '') } : undefined} columns={[
+        { key: 'name', header: 'Name', className: 'font-medium' }, { key: 'code', header: 'Code' },
+        { key: 'head_name', header: 'Head of department', filter: false, render: (r) => r.head_user_id
+          ? <span className="flex items-center gap-2.5"><UserAvatar id={r.head_user_id} name={r.head_name} avatar={r.head_avatar} head size={32} /><span className="font-medium text-ink-strong">{r.head_name}</span></span>
+          : <span className="text-ink-3">{canManage ? 'Not set — click to choose' : 'Not set'}</span> },
+        { key: 'employees', header: 'Employees', align: 'right' }, { key: 'created_at', header: 'Created', render: (r) => date(r.created_at) }]} />
+      <Modal open={!!headFor} onClose={() => setHeadFor(null)} title={`Head of ${headFor?.name ?? ''}`} footer={<><button className="btn-secondary" onClick={() => setHeadFor(null)}>Cancel</button><button className="btn-primary" disabled={busy} onClick={saveHead}>Save</button></>}>
+        <p className="mb-4 text-[13px] text-ink-2">The head of department gets a gold ring around their profile picture everywhere in CoreOps.</p>
+        <Field label="Head of department" optional={false}>{(id) => (
+          <select id={id} className="input" value={head} onChange={(e) => setHead(e.target.value)}>
+            <option value="">Nobody</option>
+            {(people.data?.items ?? []).filter((u: any) => u.status !== 'suspended').map((u: any) => <option key={u.id} value={u.id}>{u.name}{u.department ? ` · ${u.department}` : ''}</option>)}
+          </select>
+        )}</Field>
+      </Modal>
       <Modal open={open} onClose={() => setOpen(false)} title="Add department" footer={<><button className="btn-secondary" onClick={() => setOpen(false)}>Cancel</button><button className="btn-primary" disabled={busy || !f.name || !f.code} onClick={save}>Add</button></>}>
         <div className="grid grid-cols-2 gap-4">
           <Field label="Name" required>{(id) => <input id={id} className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />}</Field>
@@ -464,22 +495,40 @@ export function Policies() {
 
 export function Modules() {
   const { data, isLoading } = useApi<any>('/api/admin/modules')
+  const qc = useQueryClient()
+  const { busy, run } = useMutate()
+  const flip = async (m: any) => {
+    const on = !m.in_use
+    if (!on && !confirm(`Switch off ${m.name}? Its menus and pages disappear for everyone in your company. Its data is kept and comes back when you switch it on again.`)) return
+    if (await run(() => api(`/api/admin/modules/${m.key}`, { method: 'PUT', body: { in_use: on } }), on ? `${m.name} switched on.` : `${m.name} switched off.`)) qc.invalidateQueries()
+  }
   return (
     <>
-      <PageHeader title="Modules and features" description="Optional modules are switched on for your company by the CoreOps platform team. Ask them to enable a module you need." />
+      <PageHeader title="Modules and features" description="The CoreOps platform team makes optional modules available to your company. You decide whether your company uses each one." />
       <h2 className="mb-3 font-semibold">Core (always on)</h2>
       <div className="mb-6 flex flex-wrap gap-2">{(data?.core ?? []).map((c: string) => <Badge key={c} tone="blue" icon={CheckCircle2}>{c}</Badge>)}</div>
       <h2 className="mb-3 font-semibold">Optional modules</h2>
       {isLoading ? <Skeleton className="h-32" /> : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-          {data.items.map((m: any) => (
-            <div key={m.key} className={`card p-5 ${m.enabled ? '' : 'bg-muted/40'}`}>
-              <Puzzle aria-hidden className={`mb-3 h-5 w-5 ${m.enabled ? 'text-primary' : 'text-ink-3'}`} />
-              <p className="font-semibold">{m.name}</p>
-              <p className="mt-2">{m.enabled ? <Badge tone="success" icon={CheckCircle2}>Enabled {date(m.enabled_at)}</Badge> : <Badge>Not enabled</Badge>}</p>
-              {m.enabled && <Link to="/a/groups" className="link mt-3 inline-block text-[13px]">Choose who can use it</Link>}
-            </div>
-          ))}
+          {data.items.map((m: any) => {
+            const live = m.enabled && m.in_use
+            return (
+              <div key={m.key} className={`card flex flex-col p-5 ${live ? '' : 'bg-muted/40'}`}>
+                <div className="mb-3 flex items-start justify-between gap-3">
+                  <Puzzle aria-hidden className={`h-5 w-5 ${live ? 'text-primary' : 'text-ink-3'}`} />
+                  {m.enabled && (
+                    <button type="button" role="switch" aria-checked={m.in_use} aria-label={`Use ${m.name}`} disabled={busy} onClick={() => flip(m)}
+                      className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition ${m.in_use ? 'bg-primary' : 'bg-line'}`}>
+                      <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${m.in_use ? 'left-[22px]' : 'left-0.5'}`} />
+                    </button>
+                  )}
+                </div>
+                <p className="font-semibold">{m.name}</p>
+                <p className="mt-2">{!m.enabled ? <Badge>Not available — ask the platform team</Badge> : m.in_use ? <Badge tone="success" icon={CheckCircle2}>In use</Badge> : <Badge tone="warning">Switched off{m.switched_at ? ` ${date(m.switched_at)}` : ''}</Badge>}</p>
+                {live && <Link to="/a/groups" className="link mt-3 inline-block text-[13px]">Choose who can use it</Link>}
+              </div>
+            )
+          })}
         </div>
       )}
     </>

@@ -112,15 +112,17 @@ async fn get_tenant(State(st): State<AppState>, _p: PlatformUser, Path(id): Path
     let Some((tid, name, domain, plan, status, currency, created)) = t else { return Err(AppError::NotFound) };
     let modules: Vec<String> = sqlx::query_scalar("SELECT module FROM tenant_modules WHERE tenant_id = ?").bind(&tid).fetch_all(&st.db).await?;
     // Platform staff see only the company admins, not employee data.
-    let admins: Vec<(String, String, String, String, Option<String>)> = sqlx::query_as(
-        "SELECT id, name, email, status, last_login FROM users WHERE tenant_id = ? AND role = 'company_admin' ORDER BY name",
-    ).bind(&tid).fetch_all(&st.db).await?;
+    let admins = crate::db::all(sqlx::query(
+        "SELECT u.id, u.name, u.email, u.status, u.job_title, u.created_at, u.avatar, EXISTS (SELECT 1 FROM departments hd WHERE hd.head_user_id = u.id) AS is_head,
+                COALESCE((SELECT MAX(s.last_seen_at) FROM sessions s WHERE s.user_id = u.id), u.last_login) AS last_login
+         FROM users u WHERE u.tenant_id = ? AND u.role = 'company_admin' ORDER BY u.name",
+    ).bind(&tid), &st.db).await?;
     let (users, active): (i64, i64) = sqlx::query_as("SELECT COUNT(*), IFNULL(SUM(status='active'),0) FROM users WHERE tenant_id = ?")
         .bind(&tid).fetch_one(&st.db).await?;
     Ok(Json(json!({
         "id": tid, "name": name, "email_domain": domain, "plan": plan, "status": status, "currency": currency, "created_at": created,
         "modules": modules, "users": users, "active_users": active,
-        "admins": admins.into_iter().map(|(i, n, e, s, l)| json!({"id": i, "name": n, "email": e, "status": s, "last_login": l})).collect::<Vec<_>>(),
+        "admins": admins,
         "catalogue": MODULES.iter().map(|(k, n)| json!({"key": k, "name": n})).collect::<Vec<_>>(),
     })))
 }
@@ -195,6 +197,39 @@ async fn admin_send_link(State(st): State<AppState>, p: PlatformUser, Path((tid,
 #[derive(Deserialize)]
 struct PwBody { password: String }
 
+#[derive(Deserialize)]
+struct AdminStatus { status: String }
+
+/// Access switch for a company admin (suspended admins are signed out at once).
+async fn admin_status(State(st): State<AppState>, p: PlatformUser, Path((tid, uid)): Path<(String, String)>, Json(b): Json<AdminStatus>) -> AppResult<Json<Value>> {
+    ensure_company_admin(&st, &tid, &uid).await?;
+    let new = match b.status.as_str() {
+        "suspended" => {
+            let others: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE tenant_id = ? AND role = 'company_admin' AND status = 'active' AND id != ?")
+                .bind(&tid).bind(&uid).fetch_one(&st.db).await?;
+            if others == 0 { return Err(bad("This is the company's only active admin. Add another admin before suspending this one.")); }
+            "suspended"
+        }
+        "active" => {
+            let pw: Option<String> = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?").bind(&uid).fetch_one(&st.db).await?;
+            if pw.is_some() { "active" } else { "invited" }
+        }
+        _ => return Err(bad("Unknown status.")),
+    };
+    sqlx::query("UPDATE users SET status = ? WHERE id = ?").bind(new).bind(&uid).execute(&st.db).await?;
+    if new == "suspended" { sqlx::query("DELETE FROM sessions WHERE user_id = ?").bind(&uid).execute(&st.db).await?; }
+    p.audit(&st, Some(&tid), &format!("tenant.admin_{new}"), Some(&uid), None).await;
+    Ok(Json(json!({"status": new})))
+}
+
+/// A company admin's uploaded photo, for the console's admin list.
+async fn admin_photo(State(st): State<AppState>, _p: PlatformUser, Path((tid, uid)): Path<(String, String)>) -> AppResult<axum::response::Response> {
+    ensure_company_admin(&st, &tid, &uid).await?;
+    let bytes = tokio::fs::read(st.cfg.data_dir.join(format!("avatars/{tid}/{uid}.png"))).await.map_err(|_| AppError::NotFound)?;
+    Ok(axum::response::Response::builder().header(axum::http::header::CONTENT_TYPE, "image/png").header(axum::http::header::CACHE_CONTROL, "private, max-age=86400")
+        .body(axum::body::Body::from(bytes)).unwrap())
+}
+
 async fn admin_set_password(State(st): State<AppState>, p: PlatformUser, Path((tid, uid)): Path<(String, String)>, Json(b): Json<PwBody>) -> AppResult<Json<Value>> {
     ensure_company_admin(&st, &tid, &uid).await?;
     auth::admin_set_user_password(&st, &uid, &b.password).await?;
@@ -240,6 +275,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/console/tenants/{id}/admins", post(add_admin))
         .route("/api/console/tenants/{tid}/admins/{uid}/send-link", post(admin_send_link))
         .route("/api/console/tenants/{tid}/admins/{uid}/set-password", post(admin_set_password))
+        .route("/api/console/tenants/{tid}/admins/{uid}/status", post(admin_status))
+        .route("/api/console/tenants/{tid}/admins/{uid}/photo", get(admin_photo))
         .route("/api/console/audit", get(platform_audit))
         .route("/api/console/staff", get(staff).post(invite_staff))
 }

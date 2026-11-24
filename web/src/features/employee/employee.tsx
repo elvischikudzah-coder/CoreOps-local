@@ -1,14 +1,14 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { CalendarDays, CheckCircle2, Clock, FilePlus2, FileUp, Laptop, Plus, Receipt, ScanLine, ShieldCheck, Upload, Utensils, Wallet, XCircle } from 'lucide-react'
-import { api } from '@/shared/api'
-import { ChartCard, ChartGrid } from '@/shared/charts'
-import { Card, Column, DataTable, DetailList, Field, Notice, PageHeader, Spinner, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate, useSnack } from '@/shared/ui'
-import { ChangePasswordForm } from '@/shared/auth-pages'
-import { date, dateTime, money, num, relative, roleLabel, todayISO } from '@/shared/format'
-import { useCan, useMe } from '../session'
-import { ExpenseDrawer, ReceiptPreview, RequestDrawer } from './shared'
+import { CalendarDays, CheckCircle2, Clock, FilePlus2, FileText, FileUp, ImageIcon, Laptop, Plus, Receipt, Receipt as ReceiptIcon, ScanLine, ScanText, ShieldCheck, Upload, Utensils, Wallet, XCircle } from 'lucide-react'
+import { api } from '@/shared/lib/api'
+import { ChartCard, ChartGrid } from '@/shared/components/charts'
+import { Card, Column, DataTable, DetailList, Field, Notice, PageHeader, Spinner, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate, useSnack } from '@/shared/components/ui'
+import { ChangePasswordForm } from '@/shared/components/auth-pages'
+import { date, dateTime, money, num, relative, roleLabel, todayISO } from '@/shared/lib/format'
+import { useCan, useMe } from '@/app/session'
+import { ExpenseDrawer, ReceiptPreview, RequestDrawer } from '@/features/common/shared'
 
 const usd = (v: number) => money(v)
 
@@ -44,8 +44,8 @@ export function Home() {
       {can('emp.expenses') && (
         <StatGrid>
           <StatCard label="Pending claims" value={num(c.pending)} icon={Clock} onClick={() => nav('/e/expenses/pending')} rows={[['Open requests', num(c.open_requests)]]} />
-          <StatCard label="Approved this month" value={usd(c.approved_month)} icon={CheckCircle2} featured trend={months} rows={[['Last month', usd(months[months.length - 2] ?? 0)], ['Monthly average', usd(avg)]]} />
-          <StatCard label="Awaiting reimbursement" value={usd(c.awaiting)} icon={Wallet} />
+          <StatCard label="Approved this month" to="/e/expenses/approved" value={usd(c.approved_month)} icon={CheckCircle2} featured trend={months} rows={[['Last month', usd(months[months.length - 2] ?? 0)], ['Monthly average', usd(avg)]]} />
+          <StatCard label="Awaiting reimbursement" to="/e/expenses/approved" value={usd(c.awaiting)} icon={Wallet} />
           {can('emp.requests') && <StatCard label="Open requests" value={num(c.open_requests)} icon={Plus} onClick={() => nav('/e/requests/mine')} />}
         </StatGrid>
       )}
@@ -100,7 +100,7 @@ export function ExpensesOverview() {
     <>
       <PageHeader title="Expenses" description="Claims you have submitted and their approval status." actions={can('emp.expenses', 'create') && <Link to="/e/expenses/new" className="btn-primary"><Plus aria-hidden className="h-4 w-4" />New expense</Link>} />
       <StatGrid source={list?.items} dateOf={(r) => r.expense_date}>
-        <StatCard label="Total this month" of={(r) => !['Draft', 'Cancelled', 'Rejected'].includes(r.status)} measure={(r) => r.amount} money value={usd(thisMonth)} icon={Receipt} />
+        <StatCard label="Total this month" to="/e/expenses/all" of={(r) => !['Draft', 'Cancelled', 'Rejected'].includes(r.status)} measure={(r) => r.amount} money value={usd(thisMonth)} icon={Receipt} />
         <StatCard label="Pending" of={(r) => r.status === 'Pending approval' || r.status === 'Submitted'} value={num(card('Pending').count)} hint={usd(card('Pending').amount)} icon={Clock} onClick={() => nav('/e/expenses/pending')} />
         <StatCard label="Approved" of={(r) => ['Approved', 'Auto-approved', 'Paid'].includes(r.status)} value={num(card('Approved').count)} hint={usd(card('Approved').amount)} icon={CheckCircle2} tone="success" onClick={() => nav('/e/expenses/approved')} />
         <StatCard label="Rejected" of={(r) => r.status === 'Rejected'} value={num(card('Rejected').count)} hint={usd(card('Rejected').amount)} icon={XCircle} tone="error" onClick={() => nav('/e/expenses/rejected')} />
@@ -156,6 +156,14 @@ export function NewExpense() {
   const [ocr, setOcr] = useState<{ configured: boolean; receipts: any[]; error?: string } | null>(null)
   const [applied, setApplied] = useState<number | null>(null)
   const set = (k: string, v: string) => setF((x) => ({ ...x, [k]: v }))
+  // Opened from Upload receipt ("Create expense from this receipt"): attach it and read it.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search)
+    const id = q.get('receipt')
+    if (!id || !opts) return
+    setReceipt({ id, name: q.get('name') ?? 'Receipt', mime: q.get('mime') ?? 'image/jpeg' })
+    readReceipt(id, Number(q.get('pick') ?? 0))
+  }, [!!opts])
 
   /** Copies one read receipt into the form. Fields the person already typed are left alone. */
   const apply = (r: any, i: number, force = false) => {
@@ -171,12 +179,12 @@ export function NewExpense() {
     setApplied(i)
   }
 
-  const readReceipt = async (id: string) => {
+  const readReceipt = async (id: string, pick = 0) => {
     setReading(true); setOcr(null); setApplied(null)
     try {
       const r = await api<any>(`/api/receipts/${id}/read`, { method: 'POST' })
       setOcr(r)
-      if (r.receipts.length >= 1) apply(r.receipts[0], 0)
+      if (r.receipts.length >= 1) { const i = Math.min(pick, r.receipts.length - 1); apply(r.receipts[i], i) }
     } catch (e) {
       setOcr({ configured: true, receipts: [], error: (e as Error).message })
     } finally {
@@ -378,10 +386,10 @@ export function ReceiptsOverview() {
     <>
       <PageHeader title="Receipts" description="Receipts you've captured, and whether they are linked to an expense." actions={<Link to="/e/receipts/upload" className="btn-primary"><FileUp aria-hidden className="h-4 w-4" />Upload receipt</Link>} />
       <StatGrid source={items}>
-        <StatCard label="Uploaded" of={() => true} value={num(items.length)} icon={ScanLine} />
-        <StatCard label="Needs your review" of={(r) => r.status === 'Needs your review'} value={num(count('Needs your review'))} icon={Clock} tone="warning" />
-        <StatCard label="Linked to expenses" of={(r) => r.status === 'Linked'} value={num(count('Linked'))} icon={CheckCircle2} tone="success" />
-        <StatCard label="Flagged" of={(r) => r.status === 'Flagged'} value={num(count('Flagged'))} icon={XCircle} tone="error" hint="Possible duplicates" />
+        <StatCard label="Uploaded" to="/e/receipts/all" of={() => true} value={num(items.length)} icon={ScanLine} />
+        <StatCard label="Needs your review" to="/e/receipts/all" of={(r) => r.status === 'Needs your review'} value={num(count('Needs your review'))} icon={Clock} tone="warning" />
+        <StatCard label="Linked to expenses" to="/e/receipts/all" of={(r) => r.status === 'Linked'} value={num(count('Linked'))} icon={CheckCircle2} tone="success" />
+        <StatCard label="Flagged" to="/e/receipts/all" of={(r) => r.status === 'Flagged'} value={num(count('Flagged'))} icon={XCircle} tone="error" hint="Possible duplicates" />
       </StatGrid>
       <ChartGrid>
         <ChartCard title="Uploads over time" data={byMonth} loading={isLoading} />
@@ -393,48 +401,105 @@ export function ReceiptsOverview() {
 }
 
 export function UploadReceipt() {
-  const [items, setItems] = useState<any[]>([])
+  const [items, setItems] = useState<{ id: string; name: string; status: string; mime: string; possible_duplicate?: boolean }[]>([])
   const [busy, setBusy] = useState(false)
+  const [drag, setDrag] = useState(false)
+  const [sel, setSel] = useState<string | null>(null)
+  const [reading, setReading] = useState(false)
+  const [ocr, setOcr] = useState<any>(null)
   const snack = useSnack()
   const qc = useQueryClient()
-  const input = useRef<HTMLInputElement>(null)
+  const nav = useNavigate()
+  const can = useCan()
+  const current = items.find((x) => x.id === sel) ?? null
+
+  const read = async (id: string) => {
+    setReading(true); setOcr(null)
+    try { setOcr(await api<any>(`/api/receipts/${id}/read`, { method: 'POST' })) }
+    catch (e) { setOcr({ configured: true, receipts: [], error: (e as Error).message }) }
+    finally { setReading(false) }
+  }
+  const pick = (id: string) => { setSel(id); read(id) }
   const upload = async (files: FileList | File[]) => {
+    const list = Array.from(files)
+    if (!list.length) return
     const fd = new FormData()
-    Array.from(files).forEach((f) => fd.append('file', f))
+    list.forEach((f) => fd.append('file', f))
     setBusy(true)
     try {
       const r = await api<any>('/api/receipts', { form: fd })
-      setItems((x) => [...r.items, ...x])
+      const added = r.items.map((it: any, i: number) => ({ ...it, mime: list[i]?.type || 'image/jpeg' }))
+      setItems((x) => [...added, ...x])
       qc.invalidateQueries()
-      snack({ tone: 'success', message: `${r.items.length} receipt${r.items.length > 1 ? 's' : ''} uploaded.` })
+      snack({ tone: 'success', message: `${added.length} receipt${added.length > 1 ? 's' : ''} uploaded.` })
+      if (added.some((a: any) => a.possible_duplicate)) snack({ tone: 'warning', message: 'One of these looks like a receipt that was already uploaded. Finance will be able to see this.' })
+      pick(added[0].id)
     } catch (e) {
       snack({ tone: 'error', message: (e as Error).message })
     } finally {
       setBusy(false)
     }
   }
+  const toExpense = (r?: any) => {
+    if (!current) return
+    const q = new URLSearchParams({ receipt: current.id, name: current.name, mime: current.mime })
+    if (r?.index != null) q.set('pick', String(r.index))
+    nav(`/e/expenses/new?${q}`)
+  }
+
   return (
     <>
-      <PageHeader title="Upload receipts" description="Upload one or several receipts now and create the expenses later." />
-      <Card>
-        <label className="flex h-48 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-line text-center hover:border-primary hover:bg-primary-tint"
-          onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); upload(e.dataTransfer.files) }}>
-          <Upload aria-hidden className="h-6 w-6 text-primary" />
-          <span className="font-medium">{busy ? 'Uploading…' : 'Drop files here or choose files'}</span>
-          <span className="text-xs text-ink-2">JPEG, PNG or PDF · up to 10 MB each · originals are stored unchanged</span>
-          <input ref={input} type="file" multiple accept="image/jpeg,image/png,application/pdf" className="sr-only" onChange={(e) => e.target.files && upload(e.target.files)} />
-        </label>
-        {items.length > 0 && (
-          <ul className="mt-4 divide-y divide-line rounded-lg border border-line">
-            {items.map((it) => (
-              <li key={it.id} className="flex items-center justify-between gap-3 px-4 py-3">
-                <span className="truncate font-medium">{it.name}</span>
-                <span className="flex items-center gap-3"><StatusBadge status={it.status} /><Link to="/e/expenses/new" className="link text-[13px]">Create expense</Link></span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
+      <PageHeader title="Upload receipt" description="Add receipts now — the details are read for you — and turn them into expense claims when you’re ready." />
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        <Card title="Receipt evidence" description="JPEG, PNG or PDF, up to 10 MB each. The original file is kept unchanged.">
+          <label className={`flex h-56 cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed text-center transition-colors ${drag ? 'border-primary bg-primary-tint' : 'border-line hover:border-primary hover:bg-primary-tint'} ${busy ? 'opacity-60' : ''}`}
+            onDragOver={(e) => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={(e) => { e.preventDefault(); setDrag(false); upload(e.dataTransfer.files) }}>
+            <span className="flex h-12 w-12 items-center justify-center rounded-full bg-primary-tint text-primary-medium"><Upload aria-hidden className="h-5 w-5" /></span>
+            <span className="font-medium text-ink-strong">{busy ? 'Uploading…' : 'Drop receipts or choose files'}</span>
+            <span className="text-xs text-ink-2">Several at once is fine · on a phone this opens the camera</span>
+            <input type="file" multiple accept="image/jpeg,image/png,application/pdf" capture="environment" className="sr-only" disabled={!can('emp.receipts', 'create') || busy} onChange={(e) => { if (e.target.files) upload(e.target.files); e.target.value = '' }} />
+          </label>
+          {items.length > 0 && (
+            <ul className="mt-4 space-y-2">
+              {items.map((it) => (
+                <li key={it.id}>
+                  <button type="button" onClick={() => pick(it.id)} aria-pressed={sel === it.id}
+                    className={`flex w-full cursor-pointer items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition ${sel === it.id ? 'bg-primary-tint ring-1 ring-primary/40' : 'bg-bg hover:bg-muted'}`}>
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface text-ink-2">{it.mime === 'application/pdf' ? <FileText aria-hidden className="h-4 w-4" /> : <ImageIcon aria-hidden className="h-4 w-4" />}</span>
+                    <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-medium text-ink-strong">{it.name}</span><span className="block text-[11px] text-ink-3">{it.possible_duplicate ? 'Possible duplicate' : 'Uploaded just now'}</span></span>
+                    <StatusBadge status={it.status} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+
+        <Card title="What the receipt says" description={current ? current.name : 'Read automatically on this PC as soon as a receipt is uploaded.'}>
+          {!current ? (
+            <ol className="grid gap-3 sm:grid-cols-3">
+              {[[Upload, 'Upload', 'Drop photos or PDFs on the left — many at once if you like.'], [ScanText, 'We read it', 'Shop, date, total, tax and change are found for you.'], [ReceiptIcon, 'Claim it', 'Turn a receipt into an expense with the values filled in.']].map(([I, t, d]: any, k) => (
+                <li key={t} className="rounded-2xl bg-bg p-4">
+                  <span className="mb-3 flex h-9 w-9 items-center justify-center rounded-full bg-primary-tint text-primary-medium"><I aria-hidden className="h-4 w-4" /></span>
+                  <p className="text-[13px] font-medium text-ink-strong">{k + 1}. {t}</p>
+                  <p className="mt-1 text-xs text-ink-2">{d}</p>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+              <ReceiptPreview id={current.id} mime={current.mime} />
+              <div>
+                <ReceiptReading reading={reading} ocr={ocr} applied={null} onUse={(r, i) => toExpense({ ...r, index: i })} onRetry={() => read(current.id)} />
+                <div className="mt-5 flex flex-wrap justify-end gap-2 border-t border-line pt-4">
+                  <Link to="/e/receipts/all" className="btn-ghost">All receipts</Link>
+                  {can('emp.expenses', 'create') && <button type="button" className="btn-primary" onClick={() => toExpense()}><Plus aria-hidden className="h-4 w-4" />Create expense from this receipt</button>}
+                </div>
+              </div>
+            </div>
+          )}
+        </Card>
+      </div>
     </>
   )
 }
@@ -487,10 +552,10 @@ export function RequestsOverview({ kind }: { kind: 'general' | 'petty_cash' }) {
       <PageHeader title={k.title} description={kind === 'general' ? 'Purchase, travel and other requests, with approval tracking.' : 'Cash floats for small business expenses.'}
         actions={can(k.feature, 'create') && <Link to={`${k.base}/new`} className="btn-primary"><Plus aria-hidden className="h-4 w-4" />New {k.single}</Link>} />
       <StatGrid source={items}>
-        <StatCard label="Total requests" of={() => true} value={num(items.length)} icon={FilePlus2} />
-        <StatCard label="Awaiting action" of={(r) => r.status === 'Pending approval'} value={num(cnt((r) => r.status === 'Pending approval'))} icon={Clock} tone="warning" />
-        <StatCard label="Approved" of={(r) => ['Approved', 'Fulfilled'].includes(r.status)} value={num(cnt((r) => ['Approved', 'Fulfilled'].includes(r.status)))} icon={CheckCircle2} tone="success" />
-        <StatCard label={kind === 'petty_cash' ? 'Issued to you' : 'Approved value'} of={(r) => ['Approved', 'Fulfilled'].includes(r.status)} measure={(r) => r.amount ?? 0} money value={usd(sum((r) => ['Approved', 'Fulfilled'].includes(r.status)))} icon={Wallet} />
+        <StatCard label="Total requests" to={kind === 'petty_cash' ? '/e/petty-cash/mine' : '/e/requests/mine'} of={() => true} value={num(items.length)} icon={FilePlus2} />
+        <StatCard label="Awaiting action" to={kind === 'petty_cash' ? '/e/petty-cash/mine' : '/e/requests/mine'} of={(r) => r.status === 'Pending approval'} value={num(cnt((r) => r.status === 'Pending approval'))} icon={Clock} tone="warning" />
+        <StatCard label="Approved" to={kind === 'petty_cash' ? '/e/petty-cash/mine' : '/e/requests/mine'} of={(r) => ['Approved', 'Fulfilled'].includes(r.status)} value={num(cnt((r) => ['Approved', 'Fulfilled'].includes(r.status)))} icon={CheckCircle2} tone="success" />
+        <StatCard label={kind === 'petty_cash' ? 'Issued to you' : 'Approved value'} to={kind === 'petty_cash' ? '/e/petty-cash/mine' : '/e/requests/mine'} of={(r) => ['Approved', 'Fulfilled'].includes(r.status)} measure={(r) => r.amount ?? 0} money value={usd(sum((r) => ['Approved', 'Fulfilled'].includes(r.status)))} icon={Wallet} />
       </StatGrid>
       <ChartGrid>
         <ChartCard title="Requests over time" data={data?.by_month} kind="line" loading={isLoading} />
@@ -592,9 +657,9 @@ export function MealsOverview() {
     <>
       <PageHeader title="Meals" description="Canteen meals recorded for you by the kitchen." actions={input} />
       <StatGrid source={days} dateOf={(d) => d}>
-        <StatCard label="Meals this month" of={() => true} value={num(days.length)} icon={Utensils} />
-        <StatCard label="Meals in the last 7 days" of={() => true} value={num(week)} icon={CalendarDays} />
-        <StatCard label="Last meal" value={days.length ? date(days[days.length - 1]) : '—'} icon={Clock} />
+        <StatCard label="Meals this month" to="/e/meals/summary" of={() => true} value={num(days.length)} icon={Utensils} />
+        <StatCard label="Meals in the last 7 days" to="/e/meals/summary" of={() => true} value={num(week)} icon={CalendarDays} />
+        <StatCard label="Last meal" to="/e/meals/summary" value={days.length ? date(days[days.length - 1]) : '—'} icon={Clock} />
       </StatGrid>
       <ChartGrid>
         <ChartCard title="Meals per month" data={(data?.by_month ?? []).slice().reverse()} loading={isLoading} />
@@ -636,7 +701,7 @@ export function MealsSummary() {
   return (
     <>
       <PageHeader title="Monthly meal summary" description="View only. Contact the kitchen if an entry is wrong." actions={input} />
-      <StatGrid><StatCard label="Total meals" value={num(days.length)} icon={Utensils} /></StatGrid>
+      <StatGrid><StatCard label="Total meals" to="/e/meals" value={num(days.length)} icon={Utensils} /></StatGrid>
       <DataTable loading={isLoading} rows={days.map((d) => ({ id: d, date: d }))} columns={[{ key: 'date', header: 'Date', render: (r) => new Date(r.date).toLocaleDateString('en-GB', { weekday: 'long', day: '2-digit', month: 'long' }) }]} emptyTitle="No meals recorded this month" />
     </>
   )

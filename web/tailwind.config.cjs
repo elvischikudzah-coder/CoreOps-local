@@ -1,36 +1,37 @@
-/** CoreOps design tokens — v5: teal palette from the Kezak sign-in reference
- *  (teal primary + deep-teal showcase panel, amber/coral accents, cool grey canvas),
- *  on the Metrix layout system (white 12px cards, Poppins figures, Inter text). */
+/** CoreOps design tokens — v6: the "Finity" dashboard reference everywhere. Dark is the main look
+ *  (black frame, charcoal cards, violet accent, cyan and pink secondaries); light mode is the same
+ *  layout on a pale canvas. Every colour is a CSS variable (RGB channels, see styles.css), so the
+ *  whole app switches between themes with one attribute: <html data-theme="dark|light">. */
+const v = (name) => `rgb(var(--c-${name}) / <alpha-value>)`
+
 module.exports = {
   content: [__dirname + '/app/index.html', __dirname + '/console/index.html', __dirname + '/src/**/*.{ts,tsx}'],
   theme: {
     extend: {
       colors: {
-        // Teal: button #1E7F89, showcase panel #0F4148 → #2B6E74.
-        primary: { DEFAULT: '#1E7F89', deep: '#176A73', navy: '#0F4148', medium: '#2E9AA4', light: '#7CC2C8', pale: '#CDE8EA', tint: '#EAF5F6' },
-        // Amber accent (charts, counts, highlight cards).
-        secondary: { DEFAULT: '#F4C152', tint: '#FDF6E3', ink: '#8A6414' },
-        coral: { DEFAULT: '#EE7B5B', tint: '#FDEEE9' },
-        bg: '#F3F6F7', surface: '#FFFFFF', muted: '#F1F5F6',
-        ink: { DEFAULT: '#1F2F33', body: '#45545A', 2: '#6B7A80', 3: '#95A3A8', 4: '#BCC6CA', strong: '#13252A' },
-        line: '#E6ECEE',
-        night: { DEFAULT: '#0F4148', 2: '#15535B', line: '#24646C', ink: '#E2EFF0', dim: '#9DBFC3' },
-        violet: { DEFAULT: '#7CC2C8', tint: '#EAF5F6' },
-        cyan: { DEFAULT: '#1E7F89', tint: '#EAF5F6' },
-        success: { DEFAULT: '#2F9461', bg: '#E5F4EC', ink: '#22704A' },
-        warning: { DEFAULT: '#C98A1A', bg: '#FDF6E3', ink: '#8A6414' },
-        error: { DEFAULT: '#D0574B', bg: '#FDEDEB', ink: '#A9443A' },
+        primary: { DEFAULT: v('primary'), deep: v('primary-deep'), navy: v('primary-navy'), medium: v('primary-medium'), light: v('primary-light'), pale: v('primary-pale'), tint: v('primary-tint') },
+        secondary: { DEFAULT: v('secondary'), tint: v('secondary-tint'), ink: v('secondary-ink') },
+        coral: { DEFAULT: v('coral'), tint: v('coral-tint') },
+        page: v('page'), frame: v('frame'), bg: v('bg'), surface: v('surface'), muted: v('muted'),
+        ink: { DEFAULT: v('ink'), body: v('ink-body'), 2: v('ink-2'), 3: v('ink-3'), 4: v('ink-4'), strong: v('ink-strong') },
+        line: v('line'),
+        night: { DEFAULT: v('night'), 2: v('night-2'), line: v('night-line'), ink: v('night-ink'), dim: v('night-dim') },
+        violet: { DEFAULT: v('violet'), tint: v('violet-tint') },
+        cyan: { DEFAULT: v('cyan'), tint: v('cyan-tint') },
+        success: { DEFAULT: v('success'), bg: v('success-bg'), ink: v('success-ink') },
+        warning: { DEFAULT: v('warning'), bg: v('warning-bg'), ink: v('warning-ink') },
+        error: { DEFAULT: v('error'), bg: v('error-bg'), ink: v('error-ink') },
       },
       fontFamily: {
         sans: ['"Inter Variable"', 'Inter', 'system-ui', 'sans-serif'],
-        display: ['Poppins', '"Inter Variable"', 'system-ui', 'sans-serif'],
+        display: ['"Inter Variable"', 'Inter', 'system-ui', 'sans-serif'],
       },
-      borderRadius: { card: '12px' },
+      borderRadius: { card: '22px' },
       boxShadow: {
         card: 'none',
-        lift: '0 12px 32px -12px rgba(15,65,72,0.18)',
-        pop: '0 12px 32px -8px rgba(15,65,72,0.26)',
-        float: '0 24px 48px -16px rgba(4,30,34,0.55)',
+        lift: 'var(--shadow-lift)',
+        pop: 'var(--shadow-pop)',
+        float: 'var(--shadow-float)',
       },
     },
   },

@@ -379,3 +379,221 @@ async fn ocr_requires_module_and_api_key() {
     let (mut fin, _) = Client::login(&app, "finance@demo.co.zw", PW).await;
     assert_eq!(fin.req("GET", "/api/ocr/receipts?scope=all", None).await.0, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn my_vehicle_is_driver_only_and_server_checked() {
+    let (app, _, _st) = setup().await;
+    // Tariro drives two vehicles (demo); Chipo drives none.
+    let (mut t, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
+    let (_, me) = t.req("GET", "/api/me", None).await;
+    assert!(has(&me, "emp.vehicle") && nav_paths(&me).contains(&"/e/my-vehicle".to_string()));
+    let (s, mine) = t.req("GET", "/api/my-vehicle", None).await;
+    assert_eq!(s, StatusCode::OK);
+    let items = mine["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert!(items.iter().all(|v| v.get("service_cost").is_none()));
+    let hilux = items.iter().find(|v| v["registration"] == "AEZ 4512").unwrap()["id"].as_str().unwrap().to_string();
+
+    let (mut c, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
+    let (_, me) = c.req("GET", "/api/me", None).await;
+    assert!(!has(&me, "emp.vehicle") && !nav_paths(&me).contains(&"/e/my-vehicle".to_string()));
+    assert_eq!(c.req("GET", &format!("/api/my-vehicle/{hilux}"), None).await.0, StatusCode::FORBIDDEN);
+
+    // Another driver's vehicle looks like it doesn't exist.
+    let (mut n, _) = Client::login(&app, "compliance@demo.co.zw", PW).await;
+    assert_eq!(n.req("GET", &format!("/api/my-vehicle/{hilux}"), None).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(n.req("POST", &format!("/api/my-vehicle/{hilux}/mileage"), Some(json!({"reading": 70000}))).await.0, StatusCode::NOT_FOUND);
+    // Drivers can't reach Fleet Manager endpoints.
+    assert_eq!(t.req("GET", "/api/fleet/issues", None).await.0, StatusCode::FORBIDDEN);
+
+    // Mileage can't go down; a normal reading is accepted; a big jump is held for review.
+    let (s, _) = t.req("POST", &format!("/api/my-vehicle/{hilux}/mileage"), Some(json!({"reading": 61000}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (_, r) = t.req("POST", &format!("/api/my-vehicle/{hilux}/mileage"), Some(json!({"reading": 61300}))).await;
+    assert_eq!(r["status"], "Accepted");
+    let (_, r) = t.req("POST", &format!("/api/my-vehicle/{hilux}/mileage"), Some(json!({"reading": 95000}))).await;
+    assert_eq!(r["status"], "Flagged");
+    let (_, d) = t.req("GET", &format!("/api/my-vehicle/{hilux}"), None).await;
+    assert_eq!(d["vehicle"]["mileage"], 61300);
+
+    // Report an issue: the fleet manager is notified and answers; the driver sees the reply only.
+    let (s, r) = t.req("POST", &format!("/api/my-vehicle/{hilux}/issues"), Some(json!({
+        "category": "Brakes", "severity": "High", "title": "Brakes squeal", "description": "Loud squeal when braking.", "safety_risk": true
+    }))).await;
+    assert_eq!(s, StatusCode::OK);
+    let iid = r["id"].as_str().unwrap().to_string();
+    let (mut f, _) = Client::login(&app, "fleet@demo.co.zw", PW).await;
+    let (_, notes) = f.req("GET", "/api/notifications", None).await;
+    assert!(notes["items"].as_array().unwrap().iter().any(|x| x["kind"] == "vehicle.issue_reported"));
+    let (s, _) = f.req("POST", &format!("/api/fleet/issues/{iid}"), Some(json!({"message": "Check pads first", "internal": true}))).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _) = f.req("POST", &format!("/api/fleet/issues/{iid}"), Some(json!({"status": "Scheduled", "message": "Booked for Thursday", "create_job": true}))).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, issue) = t.req("GET", &format!("/api/my-vehicle/issues/{iid}"), None).await;
+    assert_eq!(issue["status"], "Scheduled");
+    assert!(issue["updates"].as_array().unwrap().iter().all(|u| u["internal"] == 0));
+    assert!(issue.get("garage_job_id").is_none());
+    let (_, tn) = t.req("GET", "/api/notifications", None).await;
+    assert!(tn["items"].as_array().unwrap().iter().any(|x| x["kind"] == "vehicle.issue_update"));
+
+    // Unassigning removes access straight away.
+    let (_, v) = f.req("GET", &format!("/api/fleet/vehicles/{hilux}"), None).await;
+    let tariro = v["drivers"].as_array().unwrap().iter().find(|d| d["email"] == "tariro@demo.co.zw").unwrap()["user_id"].as_str().unwrap().to_string();
+    assert_eq!(f.req("DELETE", &format!("/api/fleet/vehicles/{hilux}/drivers/{tariro}"), None).await.0, StatusCode::OK);
+    assert_eq!(t.req("GET", &format!("/api/my-vehicle/{hilux}"), None).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(t.req("GET", "/api/my-vehicle", None).await.1["items"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn kitchen_portal_and_company_module_switch() {
+    let (app, _, _st) = setup().await;
+    // Demo: the Head Cook is Kitchen Manager.
+    let (mut k, _) = Client::login(&app, "kitchen@demo.co.zw", PW).await;
+    let (_, me) = k.req("GET", "/api/me", None).await;
+    assert!(has(&me, "kit.dashboard") && nav_paths(&me).contains(&"/k/dashboard".to_string()) && nav_paths(&me).contains(&"/k/settings".to_string()));
+    assert_eq!(k.req("GET", "/api/kitchen/dashboard", None).await.0, StatusCode::OK);
+    // An ordinary employee has no Kitchen portal.
+    let (mut c, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
+    assert_eq!(c.req("GET", "/api/kitchen/dashboard", None).await.0, StatusCode::FORBIDDEN);
+
+    // The manager adds Chipo as Kitchen Staff: dashboard yes, settings and staff management no.
+    let (_, staff) = k.req("GET", "/api/kitchen/staff", None).await;
+    let chipo = staff["people"].as_array().unwrap().iter().find(|p| p["email"] == "chipo@demo.co.zw").unwrap()["id"].as_str().unwrap().to_string();
+    assert_eq!(k.req("POST", "/api/kitchen/staff", Some(json!({"user_id": chipo, "role": "staff"}))).await.0, StatusCode::OK);
+    assert_eq!(c.req("GET", "/api/kitchen/dashboard", None).await.0, StatusCode::OK);
+    assert_eq!(c.req("PUT", "/api/kitchen/settings", Some(json!({"kitchen_name": "X", "registration_cutoff": "10:00"}))).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.req("GET", "/api/kitchen/staff", None).await.0, StatusCode::FORBIDDEN);
+    // A role that isn't a kitchen role is refused.
+    assert_eq!(k.req("POST", "/api/kitchen/staff", Some(json!({"user_id": chipo, "role": "finance"}))).await.0, StatusCode::BAD_REQUEST);
+
+    // Settings are validated and saved.
+    let (s, _) = k.req("PUT", "/api/kitchen/settings", Some(json!({"kitchen_name": "Head office canteen", "registration_cutoff": "09:30", "max_meals_per_day": 1}))).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(k.req("PUT", "/api/kitchen/settings", Some(json!({"kitchen_name": "Y", "registration_cutoff": "9:30"}))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(k.req("POST", "/api/kitchen/meal-types", Some(json!({"name": "Supper", "starts_at": "19:00", "ends_at": "18:00"}))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(k.req("POST", "/api/kitchen/meal-types", Some(json!({"name": "Supper", "starts_at": "18:00", "ends_at": "19:30", "expected_qty": 5}))).await.0, StatusCode::OK);
+    // The last Kitchen Manager can't remove themselves.
+    let (_, me) = k.req("GET", "/api/me", None).await;
+    let kid = me["user"]["id"].as_str().unwrap().to_string();
+    assert_eq!(k.req("DELETE", &format!("/api/kitchen/staff/{kid}/manager"), None).await.0, StatusCode::BAD_REQUEST);
+
+    // Company Admin switches the module off: menus and API go, data stays.
+    let (mut a, _) = Client::login(&app, "admin@demo.co.zw", PW).await;
+    assert_eq!(a.req("PUT", "/api/admin/modules/kitchen", Some(json!({"in_use": false}))).await.0, StatusCode::OK);
+    let (_, me) = k.req("GET", "/api/me", None).await;
+    assert!(!has(&me, "kit.dashboard") && !has(&me, "ops.kitchen"));
+    assert_eq!(k.req("GET", "/api/kitchen/settings", None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(a.req("PUT", "/api/admin/modules/kitchen", Some(json!({"in_use": true}))).await.0, StatusCode::OK);
+    let (_, s) = k.req("GET", "/api/kitchen/settings", None).await;
+    assert_eq!(s["settings"]["kitchen_name"], "Head office canteen");
+    // Only the Company Admin can switch modules (the admin API is hidden from everyone else).
+    assert_eq!(k.req("PUT", "/api/admin/modules/kitchen", Some(json!({"in_use": false}))).await.0, StatusCode::NOT_FOUND);
+}
+
+/// The phone's side of the API: bearer token, no cookie.
+async fn phone_req(app: &Router, method: &str, path: &str, token: Option<&str>, body: Value) -> (StatusCode, Value) {
+    let mut b = Request::builder().method(method).uri(path).header(header::CONTENT_TYPE, "application/json");
+    if let Some(t) = token { b = b.header(header::AUTHORIZATION, format!("Bearer {t}")); }
+    let res = app.clone().oneshot(b.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    let s = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (s, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn mdm_enroll_then_track_only_when_lost() {
+    let (app, _, st) = setup().await;
+    let apk = st.cfg.data_dir.join("coreops-device.apk");
+    std::fs::write(&apk, b"PK fake apk for tests").unwrap();
+    unsafe { std::env::set_var("DEVICE_APK", &apk); }
+
+    // IT creates an enrollment QR code.
+    let (mut it, _) = Client::login(&app, "it@demo.co.zw", PW).await;
+    let (s, code) = it.req("POST", "/api/devices/enrollment", Some(json!({"label": "Head office", "days": 7, "server_url": "http://10.0.2.2:8080"}))).await;
+    assert_eq!(s, StatusCode::OK, "{code}");
+    assert!(code["qr_svg"].as_str().unwrap().starts_with("<?xml") || code["qr_svg"].as_str().unwrap().contains("<svg"));
+    let c = code["code"].as_str().unwrap().to_string();
+    assert_eq!(code["payload"]["android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE"]["code"], c.as_str());
+
+    // A bad code is refused; the registered Galaxy A55 (serial R58W30ABCD1) enrolls and is matched.
+    assert_eq!(phone_req(&app, "POST", "/api/device/enroll", None, json!({"code": "nope", "serial": "X"})).await.0, StatusCode::BAD_REQUEST);
+    let (s, e) = phone_req(&app, "POST", "/api/device/enroll", None, json!({"code": c, "serial": "R58W30ABCD1", "imei": "356000000000001",
+        "manufacturer": "samsung", "model": "SM-A556E", "android_version": "15", "sdk_int": 35, "app_version": "1.0", "device_owner": true, "method": "QR"})).await;
+    assert_eq!(s, StatusCode::OK, "{e}");
+    assert_eq!(e["state"], "Enrolled");
+    let token = e["token"].as_str().unwrap().to_string();
+    let device = e["device_id"].as_str().unwrap().to_string();
+
+    // Not lost: check-in carries no tracking, and locations are refused (not stored).
+    let (_, ci) = phone_req(&app, "POST", "/api/device/checkin", Some(&token), json!({"battery": 80})).await;
+    assert_eq!(ci["tracking"], false);
+    let (_, l) = phone_req(&app, "POST", "/api/device/locations", Some(&token), json!({"points": [{"lat": -18.97, "lng": 32.67}]})).await;
+    assert_eq!(l["accepted"], 0);
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM device_locations").fetch_one(&st.db).await.unwrap();
+    assert_eq!(n, 0);
+    assert_eq!(phone_req(&app, "POST", "/api/device/checkin", Some("wrong"), json!({})).await.0, StatusCode::UNAUTHORIZED);
+
+    // Another employee can't report this phone; its owner can. Employees can't see lost reports.
+    let (mut chipo, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
+    let asset: String = sqlx::query_scalar("SELECT id FROM it_assets WHERE serial = 'R58W30ABCD1'").fetch_one(&st.db).await.unwrap();
+    assert_eq!(chipo.req("POST", "/api/devices/lost", Some(json!({"asset_id": asset}))).await.0, StatusCode::NOT_FOUND);
+    let (mut owner, _) = Client::login(&app, "compliance@demo.co.zw", PW).await;
+    let (s, rep) = owner.req("POST", "/api/devices/lost", Some(json!({"asset_id": asset, "last_place": "Mutare bus terminus", "circumstances": "Left on a bus"}))).await;
+    assert_eq!(s, StatusCode::OK, "{rep}");
+    let rid = rep["id"].as_str().unwrap().to_string();
+    assert_eq!(owner.req("GET", "/api/devices/lost", None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(owner.req("GET", &format!("/api/devices/lost/{rid}"), None).await.0, StatusCode::FORBIDDEN);
+    let (_, notes) = it.req("GET", "/api/notifications", None).await;
+    assert!(notes["items"].as_array().unwrap().iter().any(|x| x["kind"] == "device.lost"));
+
+    // Reported is not tracked yet: still no location accepted.
+    let (_, ci) = phone_req(&app, "POST", "/api/device/checkin", Some(&token), json!({})).await;
+    assert_eq!(ci["lost"], true);
+    assert_eq!(ci["tracking"], false);
+    assert_eq!(phone_req(&app, "POST", "/api/device/locations", Some(&token), json!({"points": [{"lat": -18.97, "lng": 32.67}]})).await.1["accepted"], 0);
+
+    // IT starts tracking (reason required) → the phone gets a lock command and tracking; points are stored.
+    assert_eq!(it.req("POST", &format!("/api/devices/lost/{rid}/track"), Some(json!({}))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(it.req("POST", &format!("/api/devices/lost/{rid}/track"), Some(json!({"reason": "Employee reported loss on a bus"}))).await.0, StatusCode::OK);
+    let (_, ci) = phone_req(&app, "POST", "/api/device/checkin", Some(&token), json!({})).await;
+    assert_eq!(ci["tracking"], true);
+    let lock = ci["commands"].as_array().unwrap().iter().find(|c| c["kind"] == "lock").unwrap()["id"].as_str().unwrap().to_string();
+    assert_eq!(phone_req(&app, "POST", &format!("/api/device/commands/{lock}"), Some(&token), json!({"ok": true})).await.0, StatusCode::OK);
+    let (_, l) = phone_req(&app, "POST", "/api/device/locations", Some(&token), json!({"points": [
+        {"lat": -18.9707, "lng": 32.6709, "accuracy": 12.0, "recorded_at": "2026-11-24T08:00:00Z"},
+        {"lat": -18.9712, "lng": 32.6720, "accuracy": 9.0, "recorded_at": "2026-11-24T08:01:00Z"}]})).await;
+    assert_eq!(l["accepted"], 2);
+    let (_, r) = it.req("GET", &format!("/api/devices/lost/{rid}"), None).await;
+    assert_eq!(r["trail"].as_array().unwrap().len(), 2);
+    assert!((r["report"]["last_lat"].as_f64().unwrap() + 18.9712).abs() < 1e-6);
+
+    // Wipe needs its own permission and the typed name.
+    let (_, d) = it.req("GET", &format!("/api/devices/{device}"), None).await;
+    let tag = d["device"]["asset_tag"].as_str().unwrap().to_string();
+    assert_eq!(it.req("POST", &format!("/api/devices/{device}/commands"), Some(json!({"kind": "wipe", "confirm": "nope"}))).await.0, StatusCode::BAD_REQUEST);
+    let (mut fleet, _) = Client::login(&app, "fleet@demo.co.zw", PW).await;
+    assert_eq!(fleet.req("POST", &format!("/api/devices/{device}/commands"), Some(json!({"kind": "wipe", "confirm": tag}))).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(it.req("POST", &format!("/api/devices/{device}/commands"), Some(json!({"kind": "ring"}))).await.0, StatusCode::OK);
+
+    // Found → tracking stops; locations are refused again; the owner is told.
+    assert_eq!(it.req("POST", &format!("/api/devices/lost/{rid}/close"), Some(json!({"outcome": "Found", "note": "Handed in at the depot"}))).await.0, StatusCode::OK);
+    let (_, ci) = phone_req(&app, "POST", "/api/device/checkin", Some(&token), json!({})).await;
+    assert_eq!(ci["tracking"], false);
+    assert_eq!(ci["lost"], false);
+    assert_eq!(phone_req(&app, "POST", "/api/device/locations", Some(&token), json!({"points": [{"lat": -18.0, "lng": 31.0}]})).await.1["accepted"], 0);
+    let (_, on) = owner.req("GET", "/api/notifications", None).await;
+    assert!(on["items"].as_array().unwrap().iter().any(|x| x["kind"] == "device.tracking"));
+
+    // Factory reset → same serial enrolls again: reset detected, same device and asset kept; old secret stops working.
+    let (_, e2) = phone_req(&app, "POST", "/api/device/enroll", None, json!({"code": c, "serial": "R58W30ABCD1", "device_owner": true})).await;
+    assert_eq!(e2["device_id"], device.as_str());
+    assert_eq!(e2["state"], "Enrolled");
+    assert_eq!(phone_req(&app, "POST", "/api/device/checkin", Some(&token), json!({})).await.0, StatusCode::UNAUTHORIZED);
+    let reset: i64 = sqlx::query_scalar("SELECT reset_detected FROM device_enrollments WHERE device_id = ? ORDER BY enrolled_at DESC, rowid DESC LIMIT 1").bind(&device).fetch_one(&st.db).await.unwrap();
+    assert_eq!(reset, 1);
+
+    // An unknown phone waits for IT to verify it.
+    let (_, e3) = phone_req(&app, "POST", "/api/device/enroll", None, json!({"code": c, "serial": "UNREGISTERED-9"})).await;
+    assert_eq!(e3["state"], "Needs verification");
+}
+

@@ -2,11 +2,11 @@ import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Building2, Flame, MapPin, RefreshCw, ShieldAlert, Users, X } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
-import { DataTable, Notice, PageHeader, Skeleton, StatCard, StatGrid, complianceBand, useApi } from '@/shared/ui'
-import { num, relative } from '@/shared/format'
-import { HEAT_RAMP, HeatPoint } from '@/shared/maps'
-import { useCan } from '../session'
-import { HeatCallout, HeatDot, HeatFocus, HeatLabel, HeatMapView } from './map'
+import { DataTable, Notice, PageHeader, Skeleton, StatCard, StatGrid, complianceBand, useApi } from '@/shared/components/ui'
+import { num, relative } from '@/shared/lib/format'
+import { HEAT_RAMP, HeatPoint } from '@/shared/lib/maps'
+import { useCan } from '@/app/session'
+import { HeatCallout, HeatDot, HeatFocus, HeatLabel, HeatMapView } from '@/features/operations/map'
 
 type Layer = 'population' | 'locations' | 'risk' | 'coverage'
 const LAYERS: { key: Layer; label: string; icon: any; text: string; metric: string }[] = [
@@ -117,7 +117,7 @@ export function HeatMap() {
       <PageHeader title="Demographic map" description="Zimbabwe population, your locations, and where coverage and compliance need attention." />
       <StatGrid>
         <StatCard label="Population (2022 census)" value={isLoading ? '—' : num(totalPop)} hint="10 provinces" icon={Users} />
-        <StatCard label="Our locations" value={isLoading ? '—' : num(locations.length)} hint={`In ${covered} of 10 provinces`} icon={MapPin} />
+        <StatCard label="Our locations" to="/e/compliance" value={isLoading ? '—' : num(locations.length)} hint={`In ${covered} of 10 provinces`} icon={MapPin} />
         <StatCard label="People per location" value={isLoading || !locations.length ? '—' : compact.format(totalPop / locations.length)} hint="National average" icon={Building2} />
         <StatCard label="Least served province" value={isLoading ? '—' : leastServed?.name ?? '—'} hint={leastServed ? (leastServed.locations ? `${compact.format(leastServed.population / leastServed.locations)} people per location` : `No locations for ${compact.format(leastServed.population)} people`) : undefined} icon={Flame} tone="warning" />
       </StatGrid>

@@ -1,17 +1,23 @@
-import '@/shared/styles.css'
+import { LogoLoader } from '@/shared/components/logo'
+import '@/shared/lib/theme'
+import '@/shared/styles/styles.css'
 import { useEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query'
 import { KeyRound, LogOut } from 'lucide-react'
-import { api, ApiError, onAuthError } from '@/shared/api'
-import { AuthLayout, ChangePasswordForm, ForgotPage, LoginPage, SetPasswordPage } from '@/shared/auth-pages'
-import { Notice, SnackbarProvider, Spinner, useSnack } from '@/shared/ui'
-import { allowedPaths, Me, MeCtx } from './session'
-import { resolvePage } from './routes'
-import Shell from './Shell'
+import { api, ApiError, onAuthError } from '@/shared/lib/api'
+import { isLive, useLiveUpdates } from '@/shared/lib/realtime'
+import { AuthLayout, ChangePasswordForm, ForgotPage, LoginPage, SetPasswordPage } from '@/shared/components/auth-pages'
+import { Notice, SnackbarProvider, Spinner, useSnack } from '@/shared/components/ui'
+import { TooltipLayer } from '@/shared/components/tooltip'
+import { allowedPaths, Me, MeCtx } from '@/app/session'
+import { resolvePage } from '@/app/routes'
+import Shell from '@/app/layout/Shell'
 
-const qc = new QueryClient({ defaultOptions: { queries: { retry: (n, e) => (e as ApiError).status >= 500 && n < 2, staleTime: 15_000, refetchOnWindowFocus: true } } })
+// Data is refreshed by live updates (WebSocket) when it changes, not on a timer. Only if live updates
+// are disconnected do we refresh on returning to the tab.
+const qc = new QueryClient({ defaultOptions: { queries: { retry: (n, e) => (e as ApiError).status >= 500 && n < 2, staleTime: 5 * 60_000, refetchOnWindowFocus: () => !isLive() } } })
 
 const variant = {
   base: '/api/auth',
@@ -45,8 +51,10 @@ function Authed() {
   const nav = useNavigate()
   const { pathname } = useLocation()
   const snack = useSnack()
-  // Permissions are re-read every 20 s and on focus, so revoked access disappears without signing out.
-  const { data: me, error, isLoading } = useQuery<Me, ApiError>({ queryKey: ['me'], queryFn: () => api<Me>('/api/me'), refetchInterval: 20_000, retry: false })
+  // Permissions are re-read when an admin changes something (live update), so revoked access
+  // disappears without signing out.
+  const { data: me, error, isLoading } = useQuery<Me, ApiError>({ queryKey: ['me'], queryFn: () => api<Me>('/api/me'), retry: false })
+  useLiveUpdates(qc, '/api/live', !!me)
   const lastVersion = useRef<number | null>(null)
 
   useEffect(() => onAuthError((e) => {
@@ -67,7 +75,7 @@ function Authed() {
     lastVersion.current = me.perm_version
   }, [me?.perm_version])
 
-  if (isLoading) return <div className="flex h-screen items-center justify-center"><Spinner /></div>
+  if (isLoading) return <LogoLoader />
   if (error || !me) return <Navigate to="/login" replace />
   if (me.user.must_change_password) return <ForcedPasswordChange me={me} />
   return <MeCtx.Provider value={me}><Shell me={me} /></MeCtx.Provider>
@@ -88,6 +96,7 @@ function App() {
 createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={qc}>
     <SnackbarProvider>
+      <TooltipLayer />
       <BrowserRouter><App /></BrowserRouter>
     </SnackbarProvider>
   </QueryClientProvider>,

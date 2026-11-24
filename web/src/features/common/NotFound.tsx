@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import { Compass } from 'lucide-react'
-import { useMe } from '../session'
+import { useMe } from '@/app/session'
 
 export default function NotFound({ text }: { text?: string }) {
   const me = useMe()

@@ -1,21 +1,16 @@
+import { CoreOpsMark } from '@/shared/components/logo'
 import { FormEvent, ReactNode, useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, Check, Eye, EyeOff, KeyRound, Lock, Mail, X } from 'lucide-react'
-import { api, ApiError, qs } from './api'
-import { Field, Notice, Spinner, useSnack } from './ui'
+import { ArrowLeft, Check, Eye, EyeOff, KeyRound, Lock, Mail, Moon, Sun, X } from 'lucide-react'
+import { useTheme } from '@/shared/lib/theme'
+import { api, ApiError, qs } from '@/shared/lib/api'
+import { Field, Notice, Spinner, useSnack } from '@/shared/components/ui'
 
 export type AuthVariant = { base: string; product: string; tagline: string; emailHint: string }
 
 /** CoreOps mark: teal tile with the white CoreOps arcs. */
 function MarkTile({ className = 'h-8 w-8' }: { className?: string }) {
-  return (
-    <svg aria-hidden viewBox="0 0 40 40" className={className}>
-      <defs><linearGradient id="co-auth-mark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#2E9AA4" /><stop offset="1" stopColor="#0F4148" /></linearGradient></defs>
-      <rect width="40" height="40" rx="11" fill="url(#co-auth-mark)" />
-      <path d="M11 20a9 9 0 0 1 15.5-6.2" stroke="#fff" strokeWidth="3.4" fill="none" strokeLinecap="round" />
-      <path d="M29 20a9 9 0 0 1-15.5 6.2" stroke="#F4C152" strokeWidth="3.4" fill="none" strokeLinecap="round" />
-    </svg>
-  )
+  return <CoreOpsMark className={className} round={12} />
 }
 
 export function Logo({ light }: { light?: boolean }) {
@@ -36,7 +31,7 @@ const SLIDES: { title: string; accent: string; text: string; Art: () => JSX.Elem
 ]
 
 const card = 'absolute rounded-xl bg-white p-3 shadow-float'
-const btn = 'mt-2 rounded-md bg-ink-strong py-1 text-center text-[8px] text-white'
+const btn = 'mt-2 rounded-md bg-primary py-1 text-center text-[8px] text-white'
 
 /** Slide 1 — operations overview. */
 function OpsArt() {
@@ -45,7 +40,7 @@ function OpsArt() {
       <div className={`${card} left-[16%] top-0 w-[190px]`}>
         <div className="flex items-center justify-between text-[9px] text-ink-2"><span className="font-medium text-ink">Spending this month</span><span>March</span></div>
         <div className="mt-2 flex items-center gap-3">
-          <svg viewBox="0 0 36 36" className="h-14 w-14 -rotate-90"><circle cx="18" cy="18" r="14" fill="none" stroke="#EEF4F5" strokeWidth="5" /><circle cx="18" cy="18" r="14" fill="none" stroke="#1E7F89" strokeWidth="5" strokeDasharray="55 88" /><circle cx="18" cy="18" r="14" fill="none" stroke="#F4C152" strokeWidth="5" strokeDasharray="18 88" strokeDashoffset="-55" /><circle cx="18" cy="18" r="14" fill="none" stroke="#EE7B5B" strokeWidth="5" strokeDasharray="10 88" strokeDashoffset="-73" /></svg>
+          <svg viewBox="0 0 36 36" className="h-14 w-14 -rotate-90"><circle cx="18" cy="18" r="14" fill="none" stroke="rgb(var(--c-line))" strokeWidth="5" /><circle cx="18" cy="18" r="14" fill="none" stroke="rgb(var(--c-primary))" strokeWidth="5" strokeDasharray="55 88" /><circle cx="18" cy="18" r="14" fill="none" stroke="rgb(var(--c-secondary))" strokeWidth="5" strokeDasharray="18 88" strokeDashoffset="-55" /><circle cx="18" cy="18" r="14" fill="none" stroke="rgb(var(--c-coral))" strokeWidth="5" strokeDasharray="10 88" strokeDashoffset="-73" /></svg>
           <div><p className="font-display text-sm font-semibold text-ink">$2,005.45</p><p className="text-[8px] text-ink-3">Within policy</p>
             <p className="mt-1 flex items-center gap-1 text-[8px] text-ink-2"><span className="h-1.5 w-1.5 rounded-full bg-secondary" />Fuel <span className="ml-1 h-1.5 w-1.5 rounded-full bg-coral" />Meals</p></div>
         </div>
@@ -107,7 +102,7 @@ function ScanArt() {
 /** Zimbabwe outline (approx.) as lng/lat, and a few towns for the dot-heat illustration. */
 const ZIM: [number, number][] = [[25.25, -17.8], [26.5, -17.6], [27.1, -17.0], [28.0, -16.5], [28.9, -15.9], [30.4, -15.6], [31.3, -16.0], [32.2, -16.4], [33.0, -16.6], [32.9, -17.6], [32.7, -18.6], [33.0, -19.3], [32.8, -20.3], [32.4, -21.1], [31.6, -22.2], [30.3, -22.3], [29.4, -22.2], [28.9, -21.8], [28.0, -21.5], [27.6, -20.6], [26.8, -19.9], [26.0, -19.2], [25.4, -18.6]]
 const TOWNS_ART: [number, number, number][] = [[31.05, -17.83, 1], [28.58, -20.15, 0.6], [32.67, -18.97, 0.45], [29.82, -19.45, 0.4], [30.83, -20.06, 0.3], [30.2, -17.37, 0.25], [25.83, -17.93, 0.2]]
-const RAMP = ['#CDE8EA', '#7CC2C8', '#2E9AA4', '#1E7F89', '#0F4148']
+const RAMP = ['rgb(var(--c-primary-pale))', 'rgb(var(--c-primary-light))', 'rgb(var(--c-primary-medium))', 'rgb(var(--c-primary))', 'rgb(var(--c-primary-navy))']
 
 function inside(x: number, y: number, poly: [number, number][]) {
   let c = false
@@ -139,9 +134,9 @@ function MapArt() {
   const { dots, W, H, harare, bulawayo, mutare } = MAP_DOTS
   const callout = (p: number[], name: string, val: string) => (
     <g key={name} transform={`translate(${p[0]} ${p[1]})`}>
-      <circle r="3" fill="#F4C152" stroke="#fff" strokeWidth="1.2" />
-      <g transform="translate(0 -9)"><rect x="-20" y="-17" width="40" height="17" rx="3" fill="#0F4148" /><path d="M-3 0 L0 3 L3 0Z" fill="#0F4148" />
-        <text y="-10" textAnchor="middle" fontSize="5" fill="#9DBFC3">{name}</text><text y="-3" textAnchor="middle" fontSize="6.5" fontWeight="700" fill="#fff">{val}</text></g>
+      <circle r="3" fill="rgb(var(--c-secondary))" stroke="#fff" strokeWidth="1.2" />
+      <g transform="translate(0 -9)"><rect x="-20" y="-17" width="40" height="17" rx="3" fill="rgb(var(--c-primary-navy))" /><path d="M-3 0 L0 3 L3 0Z" fill="rgb(var(--c-primary-navy))" />
+        <text y="-10" textAnchor="middle" fontSize="5" fill="#B9A8FF">{name}</text><text y="-3" textAnchor="middle" fontSize="6.5" fontWeight="700" fill="#fff">{val}</text></g>
     </g>
   )
   return (
@@ -208,15 +203,15 @@ export function AuthLayout({ v, children, tab }: { v: AuthVariant; children: Rea
   }, [])
   const sl = SLIDES[slide]
   return (
-    <div className="min-h-screen bg-[#DFE6E9] p-3 sm:p-5">
-      <div className="mx-auto grid min-h-[calc(100vh-24px)] max-w-[1280px] gap-3 rounded-[22px] bg-white p-3 sm:min-h-[calc(100vh-40px)] lg:grid-cols-2">
-        <section className="flex flex-col rounded-2xl border border-line px-6 py-6 sm:px-10">
-          <Logo />
+    <div className="min-h-screen bg-page p-3 sm:p-5">
+      <div className="mx-auto grid min-h-[calc(100vh-24px)] max-w-[1280px] gap-3 rounded-[32px] border border-line/60 bg-frame p-3 sm:min-h-[calc(100vh-40px)] lg:grid-cols-2">
+        <section className="flex flex-col rounded-[24px] bg-surface px-6 py-6 sm:px-10">
+          <div className="flex items-center justify-between"><Logo /><AuthThemeToggle /></div>
           <div className="mx-auto flex w-full max-w-[350px] flex-1 flex-col justify-center py-10">
             {tab && (
-              <div role="tablist" aria-label="Sign in options" className="mb-6 grid grid-cols-2 rounded-xl border border-line bg-white p-1">
-                <Link to="/login" role="tab" aria-selected={tab === 'signin'} className={`rounded-lg py-2 text-center text-[13px] ${tab === 'signin' ? 'bg-muted font-medium text-ink' : 'text-ink-2 hover:text-ink'}`}>Sign In</Link>
-                <Link to="/forgot" role="tab" aria-selected={tab === 'link'} className={`rounded-lg py-2 text-center text-[13px] ${tab === 'link' ? 'bg-muted font-medium text-ink' : 'text-ink-2 hover:text-ink'}`}>First time? Get a link</Link>
+              <div role="tablist" aria-label="Sign in options" className="mb-6 grid grid-cols-2 rounded-xl border border-line bg-surface p-1">
+                <Link to="/login" role="tab" aria-selected={tab === 'signin'} className={`rounded-full py-2 text-center text-[13px] ${tab === 'signin' ? 'bg-primary-tint font-medium text-ink-strong' : 'text-ink-2 hover:text-ink'}`}>Sign In</Link>
+                <Link to="/forgot" role="tab" aria-selected={tab === 'link'} className={`rounded-full py-2 text-center text-[13px] ${tab === 'link' ? 'bg-primary-tint font-medium text-ink-strong' : 'text-ink-2 hover:text-ink'}`}>First time? Get a link</Link>
               </div>
             )}
             {children}
@@ -224,9 +219,9 @@ export function AuthLayout({ v, children, tab }: { v: AuthVariant; children: Rea
           <p className="text-center text-[11px] text-ink-3">{v.product} · Local PC build · not for production use</p>
         </section>
 
-        <aside className="relative hidden overflow-hidden rounded-2xl bg-gradient-to-br from-[#2B6E74] via-[#165860] to-[#0B3A41] p-10 text-white lg:flex lg:flex-col">
+        <aside className="relative hidden overflow-hidden rounded-[24px] bg-gradient-to-br from-[#2A2347] via-[#17142B] to-[#0A0A0C] p-10 text-white lg:flex lg:flex-col">
           <div aria-hidden className="pointer-events-none absolute inset-0 opacity-[0.12]" style={{ backgroundImage: 'linear-gradient(#fff 1px, transparent 1px), linear-gradient(90deg, #fff 1px, transparent 1px)', backgroundSize: '64px 64px' }} />
-          <div aria-hidden className="pointer-events-none absolute -left-24 -top-24 h-80 w-80 rounded-full bg-[#5FB3B9]/25 blur-3xl" />
+          <div aria-hidden className="pointer-events-none absolute -left-24 -top-24 h-80 w-80 rounded-full bg-[#8A6CF6]/25 blur-3xl" />
           <div aria-hidden key={slide} className="co-fade relative flex flex-1 select-none items-center"><sl.Art /></div>
           <div className="relative mt-8 text-center">
             <span className="mx-auto mb-6 flex h-14 w-14 items-center justify-center rounded-2xl bg-white/10 ring-1 ring-white/20 backdrop-blur"><MarkTile className="h-10 w-10" /></span>
@@ -257,7 +252,7 @@ export function AuthHeading({ title, sub }: { title: string; sub?: string }) {
 }
 
 /** White bordered input with a leading icon (reference: envelope / lock inside the field). */
-const AUTH_INPUT = 'h-11 w-full rounded-xl border border-line bg-white pl-10 pr-3 text-[13px] text-ink placeholder:text-ink-4 focus:border-primary-light focus:outline-none focus:ring-2 focus:ring-primary/15 aria-[invalid=true]:border-error'
+const AUTH_INPUT = 'h-11 w-full rounded-full border border-line bg-muted pl-10 pr-3 text-[13px] text-ink placeholder:text-ink-4 focus:border-primary-light focus:outline-none focus:ring-2 focus:ring-primary/15 aria-[invalid=true]:border-error'
 
 function IconInput({ icon: Icon, ...props }: { icon: any } & React.InputHTMLAttributes<HTMLInputElement>) {
   return (
@@ -273,7 +268,7 @@ function AuthLabel({ htmlFor, children }: { htmlFor: string; children: ReactNode
 }
 
 /** Teal gradient primary button (reference "Sign In"). */
-const AUTH_BTN = 'flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-b from-[#2A8E98] to-[#1A6F78] text-sm font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.25)] hover:from-[#26838C] hover:to-[#16646C] disabled:cursor-not-allowed disabled:opacity-50'
+const AUTH_BTN = 'flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-primary text-sm font-medium text-white transition hover:bg-primary-deep disabled:cursor-not-allowed disabled:opacity-60'
 
 function PasswordInput({ id, value, onChange, autoComplete, invalid, placeholder = 'Enter your password' }: { id: string; value: string; onChange: (v: string) => void; autoComplete: string; invalid?: boolean; placeholder?: string }) {
   const [show, setShow] = useState(false)
@@ -472,5 +467,16 @@ export function ChangePasswordForm({ base, onDone, forced }: { base: string; onD
       <PasswordRules pw={pw} confirm={pw2} />
       <button className="btn-primary" disabled={!ok || busy}>{busy && <Spinner />}Save new password</button>
     </form>
+  )
+}
+
+/** Light / dark switch for the sign-in pages (the app frame has its own). */
+function AuthThemeToggle() {
+  const [t, setT] = useTheme()
+  const dark = t === 'dark'
+  return (
+    <button onClick={() => setT(dark ? 'light' : 'dark')} className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-line text-ink-body hover:bg-muted hover:text-ink-strong" aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'} title={dark ? 'Light mode' : 'Dark mode'}>
+      {dark ? <Sun aria-hidden className="h-4 w-4" /> : <Moon aria-hidden className="h-4 w-4" />}
+    </button>
   )
 }

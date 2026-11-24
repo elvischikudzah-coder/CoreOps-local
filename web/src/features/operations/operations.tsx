@@ -5,15 +5,15 @@ import {
   AlertTriangle, ArrowLeft, Car, Check, ChefHat, CircleSlash, Crosshair, Download, Laptop, Layers, LocateFixed, MapPin, Minus, Navigation, Pencil, Plus,
   ShieldCheck, Star, Trash2, Undo2, Users, Wrench, X,
 } from 'lucide-react'
-import { api, qs } from '@/shared/api'
-import { ChartCard, ChartGrid } from '@/shared/charts'
+import { api, qs } from '@/shared/lib/api'
+import { ChartCard, ChartGrid } from '@/shared/components/charts'
 import {
   Badge, Card, DataTable, DetailList, EmptyState, Field, Modal, Notice, PageHeader, ScoreBadge, Skeleton, StatCard, StatGrid, StatusBadge, Tabs, complianceBand, useApi, useMutate, useSnack,
-} from '@/shared/ui'
-import { date, dateTime, money, num, relative, todayISO } from '@/shared/format'
-import { useCan, useMe } from '../session'
-import { LocationMap, PickerMap, distanceKm } from './map'
-import { vehicleCols } from './shared'
+} from '@/shared/components/ui'
+import { date, dateTime, money, num, relative, todayISO } from '@/shared/lib/format'
+import { useCan, useMe } from '@/app/session'
+import { LocationMap, PickerMap, distanceKm } from '@/features/operations/map'
+import { fleetVehicleCols } from '@/features/common/shared'
 
 const usd = (v: number) => money(v)
 
@@ -172,7 +172,11 @@ export function LocationDetail({ id }: { id: string }) {
       )}
       {tab === 'history' && (
         <>
-          <ChartGrid><ChartCard title="Score over time" data={[...data.inspections].reverse().map((i: any) => ({ name: date(i.created_at), value: i.score }))} kind="line" format={(v) => `${v}%`} /></ChartGrid>
+          <ChartGrid>
+            <ChartCard title="Score over time" data={[...data.inspections].reverse().map((i: any) => ({ name: date(i.created_at), value: i.score }))} kind="line" format={(v) => `${v}%`} />
+            <ChartCard title="Latest inspection" description={data.inspections[0] ? date(data.inspections[0].created_at) : undefined} kind="hbar"
+              data={data.inspections[0] ? [{ name: 'Met', value: data.inspections[0].yes_count }, { name: 'Not met', value: data.inspections[0].no_count }, { name: 'N/A', value: data.inspections[0].na_count }] : []} />
+          </ChartGrid>
           <DataTable rows={data.inspections} columns={[{ key: 'created_at', header: 'Date', render: (r) => dateTime(r.created_at) }, { key: 'submitted_by', header: 'Submitted by' }, { key: 'score', header: 'Score', render: (r) => <ScoreBadge score={r.score} /> }, { key: 'yes_count', header: 'Met', align: 'right' }, { key: 'no_count', header: 'Not met', align: 'right' }, { key: 'na_count', header: 'N/A', align: 'right' }]} />
         </>
       )}
@@ -415,10 +419,10 @@ export function KitchenOverview() {
     <>
       <PageHeader title="Kitchen" description="Daily meal marking replaces the monthly Excel sheet. Totals are calculated automatically." actions={<><Link to="/e/kitchen/daily" className="btn-primary"><ChefHat aria-hidden className="h-4 w-4" />Mark today's meals</Link></>} />
       <StatGrid>
-        <StatCard label="Meals today" value={num(data?.today)} icon={ChefHat} trend={data?.per_day} rows={[['Busiest day', num(Math.max(0, ...(data?.per_day ?? [0])))]]} />
-        <StatCard label="Meals this month" value={num(total)} icon={ChefHat} trend={(data?.per_day ?? []).reduce((acc: number[], v: number) => [...acc, (acc[acc.length - 1] ?? 0) + v], [])} rows={[['Serving days', num(working)]]} />
-        <StatCard label="Employees eating this month" value={num(active)} icon={Users} />
-        <StatCard label="Average per serving day" value={working ? (total / working).toFixed(1) : '—'} icon={ChefHat} />
+        <StatCard label="Meals today" to="/e/kitchen/daily" value={num(data?.today)} icon={ChefHat} trend={data?.per_day} rows={[['Busiest day', num(Math.max(0, ...(data?.per_day ?? [0])))]]} />
+        <StatCard label="Meals this month" to="/e/kitchen/summary" value={num(total)} icon={ChefHat} trend={(data?.per_day ?? []).reduce((acc: number[], v: number) => [...acc, (acc[acc.length - 1] ?? 0) + v], [])} rows={[['Serving days', num(working)]]} />
+        <StatCard label="Employees eating this month" to="/e/kitchen/summary" value={num(active)} icon={Users} />
+        <StatCard label="Average per serving day" to="/e/kitchen/summary" value={working ? (total / working).toFixed(1) : '—'} icon={ChefHat} />
       </StatGrid>
       <ChartGrid>
         <ChartCard title="Meals per day" description="This month" data={perDay} loading={isLoading} />
@@ -517,17 +521,18 @@ export function FleetOverview() {
   const { data, isLoading } = useApi<any>('/api/fleet/vehicles')
   const { data: jobs } = useApi<any>('/api/garage/jobs')
   const items = data?.items ?? []
-  const due = items.filter((v: any) => v.next_service && v.next_service <= new Date(Date.now() + 14 * 864e5).toISOString().slice(0, 10)).length
+  const due = items.filter((v: any) => ['Due soon', 'Due', 'Overdue'].includes(v.service_status)).length
+  const reports = items.reduce((a: number, v: any) => a + (v.open_issues ?? 0), 0)
   const month = todayISO().slice(0, 7)
   const costMonth = (jobs?.items ?? []).filter((j: any) => j.completed_at?.startsWith(month)).reduce((a: number, j: any) => a + j.total, 0)
   return (
     <>
       <PageHeader title="Fleet" description="Vehicle service and maintenance information only. No live GPS tracking or driver monitoring." />
       <StatGrid>
-        <StatCard label="Vehicles" value={num(items.length)} icon={Car} />
-        <StatCard label="Service due in 14 days" value={num(due)} icon={Wrench} tone="warning" />
-        <StatCard label="In garage" value={num(items.filter((v: any) => v.open_jobs > 0).length)} icon={Wrench} />
-        <StatCard label="Service cost this month" value={usd(costMonth)} icon={Car} />
+        <StatCard label="Vehicles" to="/e/fleet/vehicles" value={num(items.length)} icon={Car} />
+        <StatCard label="Service due or overdue" to="/e/fleet/vehicles" value={num(due)} icon={Wrench} tone="warning" />
+        <StatCard label="Driver reports to answer" to="/e/fleet/issues" value={num(reports)} icon={AlertTriangle} />
+        <StatCard label="Service cost this month" to="/e/fleet/records" value={usd(costMonth)} icon={Car} />
       </StatGrid>
       <ChartGrid>
         <ChartCard title="Service jobs over time" data={jobs?.over_time} loading={!jobs} />
@@ -540,6 +545,7 @@ export function FleetOverview() {
 export function FleetVehicles() {
   const { data, isLoading } = useApi<any>('/api/fleet/vehicles')
   const can = useCan()
+  const nav = useNavigate()
   const qc = useQueryClient()
   const { busy, run } = useMutate()
   const [open, setOpen] = useState(false)
@@ -548,7 +554,7 @@ export function FleetVehicles() {
   return (
     <>
       <PageHeader title="Vehicles" actions={can('ops.fleet', 'create') && <button className="btn-primary" onClick={() => setOpen(true)}><Plus aria-hidden className="h-4 w-4" />Add vehicle</button>} />
-      <DataTable loading={isLoading} rows={data?.items} searchKeys={['registration', 'make', 'model']} exportName="vehicles" columns={vehicleCols} />
+      <DataTable loading={isLoading} rows={data?.items} searchKeys={['registration', 'make', 'model', 'drivers']} exportName="vehicles" columns={fleetVehicleCols} onRowClick={(r) => nav(`/e/fleet/vehicles/${r.id}`)} />
       <Modal open={open} onClose={() => setOpen(false)} title="Add vehicle" footer={<><button className="btn-secondary" onClick={() => setOpen(false)}>Cancel</button><button className="btn-primary" disabled={busy || !f.registration || !f.make || !f.model} onClick={save}>Add</button></>}>
         <div className="grid grid-cols-2 gap-4">
           {[['registration', 'Registration', true], ['make', 'Make', true], ['model', 'Model', true], ['year', 'Year'], ['department', 'Department'], ['mileage', 'Mileage (km)']].map(([k, l, r]: any) => (
@@ -586,10 +592,10 @@ export function AssetsOverview() {
     <>
       <PageHeader title="IT assets" actions={<Link to="/e/it-assets/new" className="btn-primary"><Plus aria-hidden className="h-4 w-4" />Add device</Link>} />
       <StatGrid source={items}>
-        <StatCard label="Total devices" of={() => true} value={num(items.length)} icon={Laptop} />
-        <StatCard label="Assigned" of={(a) => a.status === 'Assigned'} value={num(items.filter((a: any) => a.status === 'Assigned').length)} icon={Users} />
-        <StatCard label="In stock" of={(a) => a.status === 'In stock'} value={num(items.filter((a: any) => a.status === 'In stock').length)} icon={Laptop} />
-        <StatCard label="Warranty ending in 30 days" value={num(soon)} icon={AlertTriangle} tone="warning" />
+        <StatCard label="Total devices" to="/e/it-assets/registry" of={() => true} value={num(items.length)} icon={Laptop} />
+        <StatCard label="Assigned" to="/e/it-assets/registry" of={(a) => a.status === 'Assigned'} value={num(items.filter((a: any) => a.status === 'Assigned').length)} icon={Users} />
+        <StatCard label="In stock" to="/e/it-assets/registry" of={(a) => a.status === 'In stock'} value={num(items.filter((a: any) => a.status === 'In stock').length)} icon={Laptop} />
+        <StatCard label="Warranty ending in 30 days" to="/e/it-assets/registry" value={num(soon)} icon={AlertTriangle} tone="warning" />
       </StatGrid>
       <ChartGrid>
         <ChartCard title="Devices by type" data={data?.by_type} kind="hbar" loading={isLoading} />

@@ -8,12 +8,13 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle, ArrowLeft, Calendar, Check, CheckCircle2, ChevronLeft, ChevronRight, Clock, ExternalLink, FileText, Hash, ImageOff,
-  LayoutGrid, List, Lock, Pencil, RotateCcw, ScanText, Search, Store, UserPlus, X, XCircle,
+  LayoutGrid, List, Loader2, Lock, Pencil, RotateCcw, Save, ScanText, Search, Store, UserPlus, X, XCircle,
 } from 'lucide-react'
-import { api } from '@/shared/api'
-import { Badge, DataTable, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, StatCard, StatGrid, StatusBadge, useApi, useMutate, useSnack } from '@/shared/ui'
-import { date, dateTime, num } from '@/shared/format'
-import { Gauge, Progress } from '@/shared/charts'
+import { api } from '@/shared/lib/api'
+import { UserAvatar } from '@/shared/components/avatar'
+import { Badge, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, StatCard, StatGrid, StatusBadge, useApi, useMutate, useSnack } from '@/shared/components/ui'
+import { date, dateTime, num } from '@/shared/lib/format'
+import { Gauge, Progress } from '@/shared/components/charts'
 
 const amount = (v: number | null | undefined, cur?: string | null) => (v === null || v === undefined ? '—' : `${cur ? cur + ' ' : ''}${Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`)
 const CONF_TONE: Record<string, 'success' | 'warning' | 'error'> = { high: 'success', medium: 'warning', low: 'error' }
@@ -72,7 +73,7 @@ function AssignModal({ subject, reviewers, me, current, onClose, onDone }: { sub
 export function ReviewPeople() {
   const nav = useNavigate()
   const qc = useQueryClient()
-  const { data, isLoading, error, refetch } = useApi<any>('/api/ocr/review/people', { refetchInterval: 15_000 })
+  const { data, isLoading, error, refetch } = useApi<any>('/api/ocr/review/people')
   const [q, setQ] = useState('')
   const [only, setOnly] = useState<'waiting' | 'all'>('waiting')
   const [assign, setAssign] = useState<any>(null)
@@ -129,7 +130,7 @@ export function ReviewPeople() {
               return (
                 <li key={p.id} className="card co-lift flex flex-col p-4">
                   <div className="flex items-start gap-3">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary-tint text-sm font-semibold text-primary-deep">{initials(p.name)}</span>
+                    <UserAvatar id={p.id} name={p.name} avatar={p.avatar} head={p.is_head} size={42} />
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-medium text-ink-strong">{p.name}</p>
                       <p className="truncate text-xs text-ink-2">{p.department ?? p.email}</p>
@@ -154,7 +155,7 @@ export function ReviewPeople() {
             })}
           </ul>
         )}
-      {!error && !isLoading && <p className="mt-3 text-xs text-ink-3">Updates every 15 seconds. Someone counts as “reviewing now” while their review screen is open.</p>}
+      {!error && !isLoading && <p className="mt-3 text-xs text-ink-3">Updates live. Someone counts as “reviewing now” while their review screen is open.</p>}
       <AssignModal subject={assign} reviewers={data?.reviewers ?? []} me={data?.me} current={assign?.reviewer_id} onClose={() => setAssign(null)} onDone={() => { setAssign(null); qc.invalidateQueries({ queryKey: ['/api/ocr/review/people'] }); refetch() }} />
     </>
   )
@@ -162,78 +163,121 @@ export function ReviewPeople() {
 
 // ================================================================== one person
 
-type Filter = 'waiting' | 'approved' | 'rejected' | 'all'
+type Filter = 'waiting' | 'low' | 'approved' | 'rejected' | 'all'
+const monthKey = (r: any) => String(r.receipt_date ?? r.claim_date ?? r.created_at ?? '').slice(0, 7)
+const monthLabel = (k: string) => {
+  const [y, m] = k.split('-').map(Number)
+  return y && m ? new Date(y, m - 1, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }) : 'No date'
+}
+const sumLabel = (rows: any[]) => Object.entries(rows.reduce((m: Record<string, number>, r) => { if (r.total != null) m[r.currency ?? ''] = (m[r.currency ?? ''] ?? 0) + Number(r.total); return m }, {}))
+  .map(([c, v]) => amount(v as number, c || null)).join(' · ')
 
-export function ReviewPerson({ id }: { id: string }) {
+/** A person's receipts. `from` = where Finance came from (Receipt review, or Expenses → By employee). */
+export function ReviewPerson({ id, from = 'review' }: { id: string; from?: 'review' | 'employees' }) {
   const qc = useQueryClient()
   const base = useApi<any>(`/api/ocr/review/people/${id}`)
   const [task, setTask] = useState<any>(null)
   const [lock, setLock] = useState<{ msg: string; canTake: boolean } | null>(null)
-  const [filter, setFilter] = useState<Filter>('waiting')
+  const [filter, setFilter] = useState<Filter>(from === 'review' ? 'waiting' : 'all')
   const [view, setView] = useState<'grid' | 'list'>(() => { try { return (localStorage.getItem('co-review-view') as any) || 'grid' } catch { return 'grid' } })
   const [open, setOpen] = useState<{ items: any[]; index: number } | null>(null)
   const [assign, setAssign] = useState(false)
   const snack = useSnack()
+  const holding = useRef(false)
 
+  /** Takes the review (when free or already ours). Returns whether we hold it. */
   const begin = useCallback(async (take_over = false) => {
     try {
       const r = await api<any>(`/api/ocr/review/people/${id}/start`, { body: { take_over } })
-      setTask(r.task); setLock(null)
+      setTask(r.task); setLock(null); holding.current = !!r.task.mine
       if (take_over) snack({ tone: 'success', message: 'You took over this review.' })
+      return !!r.task.mine
     } catch (e: any) {
       setLock({ msg: e.message, canTake: e.status === 409 && /Take it over/.test(e.message) })
+      return false
     }
   }, [id, snack])
+  const leave = useCallback(() => {
+    if (!holding.current) return
+    holding.current = false
+    api(`/api/ocr/review/people/${id}/leave`, { body: {} }).catch(() => {})
+    setTask((t: any) => (t ? { ...t, active: false } : t))
+  }, [id])
 
-  // Take the review when the page opens; let it go (still assigned) when the page closes.
+  // Leaving the page (or closing the tab) lets the review go: still assigned, no longer "reviewing now".
   useEffect(() => {
-    begin()
-    const bye = () => { try { fetch(`/api/ocr/review/people/${id}/leave`, { method: 'POST', credentials: 'same-origin', keepalive: true }) } catch { /* closing */ } }
+    const bye = () => { if (holding.current) try { fetch(`/api/ocr/review/people/${id}/leave`, { method: 'POST', credentials: 'same-origin', keepalive: true }) } catch { /* closing */ } }
     window.addEventListener('pagehide', bye)
-    return () => { window.removeEventListener('pagehide', bye); api(`/api/ocr/review/people/${id}/leave`, { body: {} }).catch(() => {}) }
-  }, [id, begin])
+    return () => { window.removeEventListener('pagehide', bye); leave() }
+  }, [id, leave])
 
-  // Heartbeat while this screen holds the review; if it was handed to someone else, go read-only.
+  // Heartbeat while the viewer is open and holds the review; if it was handed to someone else, go read-only.
   useEffect(() => {
-    if (!task?.mine) return
+    if (!open || !task?.mine) return
     const t = setInterval(async () => {
       try {
         const r = await api<any>(`/api/ocr/review/people/${id}/heartbeat`, { body: {} })
         setTask(r.task)
-        if (!r.task.mine) setLock({ msg: r.task.reviewer_name ? `This review is now with ${r.task.reviewer_name}. You can look, but no longer approve.` : 'This review was unassigned.', canTake: !r.task.active })
+        if (!r.task.mine) { holding.current = false; setLock({ msg: r.task.reviewer_name ? `This review is now with ${r.task.reviewer_name}. You can look, but no longer approve.` : 'This review was unassigned.', canTake: !r.task.active }) }
       } catch { /* offline: try again next beat */ }
     }, 30_000)
     return () => clearInterval(t)
-  }, [task?.mine, id])
+  }, [open, task?.mine, id])
 
   const setV = (v: 'grid' | 'list') => { setView(v); try { localStorage.setItem('co-review-view', v) } catch { /* private mode */ } }
   if (base.error) return <Notice tone="error">{base.error.message}</Notice>
   if (!base.data) return <Skeleton className="h-64" />
-  const { person, receipts, reviewers, me } = base.data as { person: any; receipts: any[]; reviewers: any[]; me: string }
+  const { person, receipts, files = [], reviewers, me, can_review, may_review_own } = base.data as { person: any; receipts: any[]; files: any[]; reviewers: any[]; me: string; can_review: boolean; may_review_own: boolean }
   const own = person.id === me
-  const canReview = !!task?.mine && !own
   const t = task ?? base.data.task
+  // Own receipts: only when nobody else can review (a one-person finance team).
+  const allowed = can_review && (!own || may_review_own)
+  const canReview = !!task?.mine && allowed
 
-  const counts = { waiting: receipts.filter((r) => WAITING.has(r.status)).length, approved: receipts.filter((r) => r.status === 'Approved').length, rejected: receipts.filter((r) => r.status === 'Rejected').length, all: receipts.length }
-  const rows = receipts.filter((r) => filter === 'all' || (filter === 'waiting' ? WAITING.has(r.status) : r.status.toLowerCase() === filter))
+  const isLow = (r: any) => WAITING.has(r.status) && (r.confidence === 'low' || r.total == null || !r.receipt_date)
+  const counts = { waiting: receipts.filter((r) => WAITING.has(r.status)).length, low: receipts.filter(isLow).length, approved: receipts.filter((r) => r.status === 'Approved').length, rejected: receipts.filter((r) => r.status === 'Rejected').length, all: receipts.length }
+  const rows = receipts.filter((r) => filter === 'all' || (filter === 'waiting' ? WAITING.has(r.status) : filter === 'low' ? isLow(r) : r.status.toLowerCase() === filter))
+  // Grouped by month (receipt date; else the claim date; else when it was uploaded), newest first.
+  const groups = Object.entries(rows.reduce((m: Record<string, any[]>, r) => { (m[monthKey(r)] ??= []).push(r); return m }, {})).sort((a, b) => b[0].localeCompare(a[0]))
+  const ordered = groups.flatMap(([, g]) => g)
   const score = confScore(receipts)
   const byConf = (['high', 'medium', 'low'] as const).map((c) => ({ c, n: receipts.filter((r) => r.confidence === c).length }))
   const approvedValue = Object.entries(receipts.filter((r) => r.status === 'Approved' && r.total != null).reduce((m: Record<string, number>, r) => { m[r.currency ?? ''] = (m[r.currency ?? ''] ?? 0) + r.total; return m }, {})).sort((a, b) => b[1] - a[1])
   const refresh = () => { qc.invalidateQueries({ queryKey: [`/api/ocr/review/people/${id}`] }); qc.invalidateQueries({ queryKey: ['/api/ocr/review/people'] }) }
-  const openAt = (r: any) => setOpen({ items: rows, index: rows.findIndex((x) => x.id === r.id) })
+
+  // Opening a receipt starts the review (takes the lock) when this person may review.
+  const openList = async (list: any[], index: number) => {
+    if (allowed && !task?.mine) await begin()
+    setOpen({ items: list, index })
+  }
+  const openAt = (r: any) => openList(ordered, ordered.findIndex((x) => x.id === r.id))
+  const typeIn = async (f: any) => {
+    if (!(await begin())) return
+    try {
+      const r = await api<any>(`/api/ocr/review/documents/${f.id}/manual`, { body: {} })
+      refresh()
+      setOpen({ items: [r.receipt], index: 0 })
+    } catch (e: any) { snack({ tone: 'error', message: e.message }) }
+  }
+  const backTo = from === 'review' ? { to: '/f/ocr/review', label: 'All people' } : { to: '/f/expenses/by-employee', label: 'All employees' }
 
   return (
     <>
-      <Link to="/f/ocr/review" className="link mb-4 inline-flex items-center gap-1 text-[13px]"><ArrowLeft aria-hidden className="h-3.5 w-3.5" />All people</Link>
-      <PageHeader title={person.name} description={[person.job_title, person.department, person.email].filter(Boolean).join(' · ')}
+      <div className="mb-4 flex flex-wrap items-center gap-3 text-[13px]">
+        <Link to={backTo.to} className="link inline-flex items-center gap-1"><ArrowLeft aria-hidden className="h-3.5 w-3.5" />{backTo.label}</Link>
+        {from === 'employees' && person.department && person.department_id && <Link to={`/f/expenses/by-department/${person.department_id}`} className="link">{person.department} department</Link>}
+      </div>
+      <div className="mb-3"><UserAvatar id={person.id} name={person.name} avatar={person.avatar} head={person.is_head} size={56} /></div>
+      <PageHeader title={person.name} description={[person.is_head ? 'Head of department' : null, person.job_title, person.department, person.email].filter(Boolean).join(' · ')}
         actions={<>
-          <button className="btn-secondary" onClick={() => setAssign(true)} disabled={!!t?.active && !t?.mine}><UserPlus aria-hidden className="h-4 w-4" />Assign</button>
-          <button className="btn-primary" disabled={!rows.length} onClick={() => setOpen({ items: rows, index: 0 })}><ScanText aria-hidden className="h-4 w-4" />{canReview ? 'Start reviewing' : 'Open receipts'}</button>
+          {can_review && <button className="btn-secondary" onClick={() => setAssign(true)} disabled={!!t?.active && !t?.mine}><UserPlus aria-hidden className="h-4 w-4" />Assign</button>}
+          <button className="btn-primary" disabled={!ordered.length} onClick={() => openList(ordered, 0)}><ScanText aria-hidden className="h-4 w-4" />{allowed ? 'Start reviewing' : 'Open receipts'}</button>
         </>}>
-        <div className="mt-3"><TaskPill t={t} /></div>
+        {can_review && <div className="mt-3"><TaskPill t={t} /></div>}
       </PageHeader>
 
-      {own && <div className="mb-5"><Notice tone="warning">These are your own receipts. Another finance person has to approve them.</Notice></div>}
+      {own && <div className="mb-5"><Notice tone="warning">{may_review_own ? 'These are your own receipts. You’re the only receipt reviewer, so you can correct and approve them — they’re recorded as self-approved. Once a colleague has review access, they approve your receipts instead.' : 'These are your own receipts. Another finance person has to approve them.'}</Notice></div>}
+      {!can_review && <div className="mb-5"><Notice>You can look at these receipts. Approving them needs “Receipt review” access.</Notice></div>}
       {lock && !own && (
         <div className="mb-5 flex flex-wrap items-center gap-3 rounded-2xl border border-warning/30 bg-warning-bg px-4 py-3 text-[13px] text-warning-ink">
           <Lock aria-hidden className="h-4 w-4 shrink-0" /><span className="flex-1">{lock.msg}</span>
@@ -244,10 +288,10 @@ export function ReviewPerson({ id }: { id: string }) {
 
       <div className="mb-5 grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <StatGrid source={receipts} dateOf={(r) => r.created_at}>
-          <StatCard label="Waiting for review" value={num(counts.waiting)} featured of={(r) => WAITING.has(r.status)} />
-          <StatCard label="Approved" value={num(counts.approved)} of={(r) => r.status === 'Approved'} hint={approvedValue[0] ? `${amount(approvedValue[0][1], approvedValue[0][0] || null)} approved` : undefined} />
-          <StatCard label="Rejected" value={num(counts.rejected)} of={(r) => r.status === 'Rejected'} />
-          <StatCard label="Receipts scanned" value={num(counts.all)} of={() => true} />
+          <StatCard label="Waiting for review" active={filter === 'waiting'} onClick={() => setFilter('waiting')} value={num(counts.waiting)} featured of={(r) => WAITING.has(r.status)} />
+          <StatCard label="Approved" active={filter === 'approved'} onClick={() => setFilter('approved')} value={num(counts.approved)} of={(r) => r.status === 'Approved'} hint={approvedValue[0] ? `${amount(approvedValue[0][1], approvedValue[0][0] || null)} approved` : undefined} />
+          <StatCard label="Rejected" active={filter === 'rejected'} onClick={() => setFilter('rejected')} value={num(counts.rejected)} of={(r) => r.status === 'Rejected'} />
+          <StatCard label="Receipts" active={filter === 'all'} onClick={() => setFilter('all')} value={num(counts.all)} of={() => true} hint={files.length ? `${files.length} file${files.length === 1 ? '' : 's'} not read yet` : undefined} />
         </StatGrid>
         <section className="co-rise mb-5 rounded-2xl bg-white p-5">
           <div className="flex items-center justify-between gap-3">
@@ -261,7 +305,7 @@ export function ReviewPerson({ id }: { id: string }) {
             {byConf.map(({ c, n }) => (
               <div key={c} className="flex items-center gap-2 text-xs">
                 <span className="w-14 capitalize text-ink-2">{c}</span>
-                <div className="h-2 flex-1 overflow-hidden rounded-full bg-[#E6ECEE]"><div className={`co-grow h-full rounded-full ${c === 'high' ? 'bg-primary' : c === 'medium' ? 'bg-secondary' : 'bg-coral'}`} style={{ width: `${receipts.length ? (n / receipts.length) * 100 : 0}%` }} /></div>
+                <div className="h-2 flex-1 overflow-hidden rounded-full bg-line"><div className={`co-grow h-full rounded-full ${c === 'high' ? 'bg-primary' : c === 'medium' ? 'bg-secondary' : 'bg-coral'}`} style={{ width: `${receipts.length ? (n / receipts.length) * 100 : 0}%` }} /></div>
                 <span className="tabular w-6 text-right text-ink-body">{n}</span>
               </div>
             ))}
@@ -271,7 +315,7 @@ export function ReviewPerson({ id }: { id: string }) {
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <div className="seg" role="radiogroup" aria-label="Receipts to show">
-          {([['waiting', 'Waiting'], ['approved', 'Approved'], ['rejected', 'Rejected'], ['all', 'All']] as [Filter, string][]).map(([k, l]) => (
+          {([['waiting', 'Waiting'], ['low', 'Low confidence'], ['approved', 'Approved'], ['rejected', 'Rejected'], ['all', 'All']] as [Filter, string][]).map(([k, l]) => (
             <button key={k} role="radio" aria-checked={filter === k} onClick={() => setFilter(k)}>{l} <span className="tabular text-ink-3">{counts[k]}</span></button>
           ))}
         </div>
@@ -282,42 +326,88 @@ export function ReviewPerson({ id }: { id: string }) {
         </div>
       </div>
 
-      {!rows.length ? <div className="card"><EmptyState title={filter === 'waiting' ? 'All caught up' : 'Nothing here'} text={filter === 'waiting' ? `Every receipt from ${person.name} has been reviewed.` : 'No receipts match this filter.'} /></div>
-        : view === 'grid' ? (
-          <ul className="co-stagger grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
-            {rows.map((r) => (
-              <li key={r.id}>
-                <button onClick={() => openAt(r)} className="card co-lift group flex w-full cursor-pointer flex-col overflow-hidden text-left">
-                  <span className="relative block h-44 overflow-hidden bg-muted">
-                    {r.has_crop ? <img src={`/api/ocr/receipts/${r.id}/crop`} alt="" loading="lazy" className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.03]" />
-                      : <span className="flex h-full items-center justify-center text-ink-4"><FileText aria-hidden className="h-8 w-8" /></span>}
-                    {r.confidence && <span className="absolute right-2 top-2"><Badge tone={CONF_TONE[r.confidence]}>{r.confidence}</Badge></span>}
-                  </span>
-                  <span className="block p-3">
-                    <span className="block truncate text-[13px] font-medium text-ink-strong">{r.shop_name ?? 'Shop not found'}</span>
-                    <span className="mt-0.5 flex items-center justify-between gap-2 text-xs text-ink-2"><span>{r.receipt_date ? date(r.receipt_date) : 'No date'}</span><span className="tabular font-medium text-ink">{amount(r.total, r.currency)}</span></span>
-                    <span className="mt-2 block"><StatusBadge status={r.status === 'Extracted' ? 'Waiting' : r.status} /></span>
-                  </span>
-                </button>
-              </li>
-            ))}
+      {files.length > 0 && (
+        <section className="co-rise mb-6">
+          <h2 className="mb-1 text-sm font-semibold text-ink-strong">Files with no receipt read</h2>
+          <p className="mb-3 text-xs text-ink-2">The scanner is still reading these, or couldn’t find a receipt in them. Open the file and type the values in.</p>
+          <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {files.map((f) => {
+              const reading = f.status === 'Queued' || f.status === 'Processing'
+              return (
+                <li key={f.id} className="card flex items-start gap-3 p-4">
+                  <span className="chip bg-bg text-ink-body">{reading ? <Loader2 aria-hidden className="h-4 w-4 animate-spin" /> : <FileText aria-hidden className="h-4 w-4" />}</span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13px] font-medium text-ink-strong">{f.original_name}</p>
+                    <p className="mt-0.5 text-xs text-ink-2">{dateTime(f.created_at)}{f.claim_ref ? ` · claim ${f.claim_ref}` : ''}</p>
+                    {f.claim_ref && <p className="mt-0.5 text-xs text-ink-2">Claimed {amount(f.claim_amount, f.claim_currency)} at {f.claim_merchant}</p>}
+                    <p className="mt-1 text-xs text-ink-3">{reading ? 'Being read…' : f.error ?? 'No receipt found in this file.'}</p>
+                    <div className="mt-2 flex gap-2">
+                      <a className="btn-ghost btn-sm" href={`/api/ocr/documents/${f.id}/file`} target="_blank" rel="noreferrer"><ExternalLink aria-hidden className="h-3.5 w-3.5" />Open</a>
+                      {allowed && !reading && <button className="btn-secondary btn-sm" onClick={() => typeIn(f)}><Pencil aria-hidden className="h-3.5 w-3.5" />Type it in</button>}
+                    </div>
+                  </div>
+                </li>
+              )
+            })}
           </ul>
-        ) : (
-          <DataTable rows={rows} onRowClick={openAt} searchKeys={['shop_name', 'receipt_number', 'document']} exportName={`receipts-${person.name}`} columns={[
-            { key: 'shop_name', header: 'Shop', className: 'font-medium', render: (r) => r.shop_name ?? <span className="text-ink-3">Not found</span> },
-            { key: 'receipt_date', header: 'Date', render: (r) => date(r.receipt_date) },
-            { key: 'total', header: 'Total', align: 'right', render: (r) => amount(r.total, r.currency) },
-            { key: 'confidence', header: 'Confidence', render: (r) => r.confidence ? <Badge tone={CONF_TONE[r.confidence]}>{r.confidence}</Badge> : '—' },
-            { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status === 'Extracted' ? 'Waiting' : r.status} /> },
-            { key: 'reviewed_by_name', header: 'Reviewed by', render: (r) => r.reviewed_by_name ?? '—' },
-            { key: 'document', header: 'File', render: (r) => <span className="text-ink-2">{r.document}{r.pages > 1 ? ` · p${r.page}` : ''}</span> },
-          ]} />
-        )}
+        </section>
+      )}
 
-      {open && <ReviewViewer items={open.items} start={open.index} person={person} canReview={canReview} lockMsg={own ? 'These are your own receipts.' : lock?.msg}
-        onDecided={refresh} onClose={() => { setOpen(null); refresh() }} />}
-      <AssignModal subject={assign ? person : null} reviewers={reviewers} me={me} current={t?.reviewer_id} onClose={() => setAssign(false)}
-        onDone={async () => { setAssign(false); refresh(); const r = await api<any>(`/api/ocr/review/people/${id}`); setTask(r.task); if (!r.task.mine) setLock({ msg: r.task.reviewer_name ? `This review is assigned to ${r.task.reviewer_name}.` : 'This review is unassigned.', canTake: true }); else setLock(null) }} />
+      {!ordered.length ? <div className="card"><EmptyState title={filter === 'waiting' || filter === 'low' ? 'All caught up' : 'Nothing here'} text={filter === 'waiting' ? `Every receipt from ${person.name} has been reviewed.` : receipts.length ? 'No receipts match this filter.' : `${person.name} has no receipts yet.`} /></div>
+        : groups.map(([k, g]) => (
+          <section key={k} className="co-rise mb-6">
+            <header className="mb-3 flex flex-wrap items-baseline justify-between gap-2 border-b border-line pb-2">
+              <h2 className="font-display text-lg text-ink-strong">{monthLabel(k)}</h2>
+              <p className="text-xs text-ink-2">{g.length} receipt{g.length === 1 ? '' : 's'}{sumLabel(g) ? ` · ${sumLabel(g)}` : ''} · {g.filter((r) => WAITING.has(r.status)).length} waiting</p>
+            </header>
+            {view === 'grid' ? (
+              <ul className="co-stagger grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
+                {g.map((r) => (
+                  <li key={r.id}>
+                    <button onClick={() => openAt(r)} className="card co-lift group flex w-full cursor-pointer flex-col overflow-hidden text-left">
+                      <span className="relative block h-44 overflow-hidden bg-muted">
+                        {r.has_crop ? <img src={`/api/ocr/receipts/${r.id}/crop`} alt="" loading="lazy" className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.03]" />
+                          : <span className="flex h-full items-center justify-center text-ink-4"><FileText aria-hidden className="h-8 w-8" /></span>}
+                        {r.confidence && <span className="absolute right-2 top-2"><Badge tone={CONF_TONE[r.confidence]}>{r.confidence}</Badge></span>}
+                        {r.claim_ref && <span className="absolute left-2 top-2 rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-medium text-ink-body">{r.claim_ref}</span>}
+                      </span>
+                      <span className="block p-3">
+                        <span className="block truncate text-[13px] font-medium text-ink-strong">{r.shop_name ?? r.claim_merchant ?? 'Shop not found'}</span>
+                        <span className="mt-0.5 flex items-center justify-between gap-2 text-xs text-ink-2"><span>{r.receipt_date ? date(r.receipt_date) : 'No date'}</span><span className="tabular font-medium text-ink">{amount(r.total, r.currency)}</span></span>
+                        <span className="mt-2 block"><StatusBadge status={r.status === 'Extracted' ? 'Waiting' : r.status} /></span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="overflow-x-auto rounded-2xl bg-white">
+                <table className="w-full min-w-[640px] border-separate border-spacing-0 text-left text-[13px]">
+                  <thead><tr>{['Shop', 'Date', 'Total', 'Claimed', 'Confidence', 'Status', 'File'].map((h, i) => <th key={h} className={`bg-bg px-3 py-2.5 text-xs font-normal text-ink-2 first:rounded-l-xl last:rounded-r-xl ${i === 2 || i === 3 ? 'text-right' : ''}`}>{h}</th>)}</tr></thead>
+                  <tbody>{g.map((r) => {
+                    const off = r.claim_amount != null && r.total != null && Math.abs(r.claim_amount - r.total) > 0.009
+                    return (
+                      <tr key={r.id} onClick={() => openAt(r)} className="cursor-pointer text-ink-body hover:bg-bg/60">
+                        <td className="border-b border-line px-3 py-2.5 font-medium text-ink">{r.shop_name ?? r.claim_merchant ?? <span className="text-ink-3">Not found</span>}</td>
+                        <td className="border-b border-line px-3 py-2.5">{date(r.receipt_date)}</td>
+                        <td className="tabular border-b border-line px-3 py-2.5 text-right">{amount(r.total, r.currency)}</td>
+                        <td className={`tabular border-b border-line px-3 py-2.5 text-right ${off ? 'font-medium text-error' : ''}`} title={off ? 'Claimed amount differs from the receipt' : undefined}>{r.claim_ref ? amount(r.claim_amount, r.claim_currency) : '—'}</td>
+                        <td className="border-b border-line px-3 py-2.5">{r.confidence ? <Badge tone={CONF_TONE[r.confidence]}>{r.confidence}</Badge> : '—'}</td>
+                        <td className="border-b border-line px-3 py-2.5"><StatusBadge status={r.status === 'Extracted' ? 'Waiting' : r.status} /></td>
+                        <td className="border-b border-line px-3 py-2.5 text-ink-2">{r.document}{r.pages > 1 ? ` · p${r.page}` : ''}</td>
+                      </tr>
+                    )
+                  })}</tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        ))}
+
+      {open && <ReviewViewer items={open.items} start={open.index} person={person} canReview={canReview} lockMsg={!can_review ? 'Approving needs “Receipt review” access.' : own && !may_review_own ? 'These are your own receipts — a colleague has to approve them.' : lock?.msg}
+        onDecided={refresh} onClose={() => { setOpen(null); leave(); refresh() }} />}
+      {can_review && <AssignModal subject={assign ? person : null} reviewers={reviewers} me={me} current={t?.reviewer_id} onClose={() => setAssign(false)}
+        onDone={async () => { setAssign(false); refresh(); const r = await api<any>(`/api/ocr/review/people/${id}`); setTask(r.task); holding.current = false; if (!r.task.mine && r.task.reviewer_id) setLock({ msg: `This review is assigned to ${r.task.reviewer_name}.`, canTake: true }); else setLock(null) }} />}
     </>
   )
 }
@@ -358,7 +448,7 @@ function ReviewViewer({ items: initial, start, person, canReview, lockMsg, onDec
     return -1
   }
 
-  const decide = async (action: 'approve' | 'reject' | 'reopen') => {
+  const decide = async (action: 'approve' | 'reject' | 'reopen' | 'save') => {
     if (!r || busy) return
     if (action === 'reject' && !note.trim()) { setRejecting(true); return }
     setBusy(true)
@@ -370,6 +460,7 @@ function ReviewViewer({ items: initial, start, person, canReview, lockMsg, onDec
       setItems(list)
       onDecided()
       if (action === 'reopen') { snack({ tone: 'success', message: 'Receipt moved back to waiting.' }); return }
+      if (action === 'save') { setV({ ...res.receipt }); setEdited(false); snack({ tone: 'success', message: 'Corrections saved. The receipt is still waiting for approval.' }); return }
       snack({ tone: 'success', message: action === 'approve' ? 'Approved.' : 'Rejected — the reason is saved with the receipt.' })
       const n = nextWaiting(list, i)
       if (n === -1) setDone(true)
@@ -405,7 +496,7 @@ function ReviewViewer({ items: initial, start, person, canReview, lockMsg, onDec
 
   // Portal: the page wrapper animates with a transform, which would trap a fixed overlay inside it.
   return createPortal(
-    <div className="fixed inset-0 z-50 flex flex-col bg-[#0B1D21] text-white" role="dialog" aria-modal="true" aria-label={`Review receipts for ${person.name}`}>
+    <div className="fixed inset-0 z-50 flex flex-col bg-[#0A0A0C] text-white" role="dialog" aria-modal="true" aria-label={`Review receipts for ${person.name}`}>
       {/* top bar */}
       <header className="flex flex-wrap items-center gap-3 border-b border-white/10 px-4 py-3">
         <button onClick={onClose} className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-white/10 hover:bg-white/20" aria-label="Close (Esc)"><X aria-hidden className="h-4 w-4" /></button>
@@ -472,6 +563,21 @@ function ReviewViewer({ items: initial, start, person, canReview, lockMsg, onDec
             </div>
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3">
               {r.notes && <p className="flex items-start gap-2 rounded-xl bg-warning-bg px-3 py-2 text-xs text-warning-ink"><AlertTriangle aria-hidden className="mt-0.5 h-3.5 w-3.5 shrink-0" />{r.notes}</p>}
+              {r.claim_ref && (() => {
+                const amountOff = r.claim_amount != null && v.total != null && v.total !== '' && Math.abs(Number(r.claim_amount) - Number(v.total)) > 0.009
+                const dateOff = r.claim_date && v.receipt_date && r.claim_date !== v.receipt_date
+                return (
+                  <div className={`rounded-xl border px-3 py-2 text-xs ${amountOff || dateOff ? 'border-error/40 bg-error-bg/40' : 'border-line bg-bg'}`}>
+                    <p className="mb-1 font-medium text-ink-strong">Claimed by {person.name.split(' ')[0]} · {r.claim_ref}{r.claim_status ? <span className="font-normal text-ink-2"> · {r.claim_status}</span> : null}</p>
+                    <div className="grid grid-cols-3 gap-2 text-ink-body">
+                      <span className="truncate" title={r.claim_merchant}>{r.claim_merchant}</span>
+                      <span className={dateOff ? 'font-medium text-error' : ''}>{date(r.claim_date)}</span>
+                      <span className={`tabular text-right ${amountOff ? 'font-semibold text-error' : 'font-medium'}`}>{amount(r.claim_amount, r.claim_currency)}</span>
+                    </div>
+                    {(amountOff || dateOff) && <p className="mt-1 text-error-ink">{amountOff ? 'The claimed amount doesn’t match the receipt total.' : 'The claim date doesn’t match the receipt date.'}</p>}
+                  </div>
+                )
+              })()}
               {!canReview && lockMsg && <p className="flex items-start gap-2 rounded-xl bg-bg px-3 py-2 text-xs text-ink-2"><Lock aria-hidden className="mt-0.5 h-3.5 w-3.5 shrink-0" />{lockMsg}</p>}
               <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
                 {FIELDS.map(([k, label, type]) => {
@@ -488,7 +594,8 @@ function ReviewViewer({ items: initial, start, person, canReview, lockMsg, onDec
                   )
                 })}
               </div>
-              {edited && <p className="flex items-center gap-1.5 text-xs text-primary-deep"><Pencil aria-hidden className="h-3 w-3" />Your corrections are saved when you approve or reject.</p>}
+              {edited && <p className="flex items-center gap-1.5 text-xs text-primary-deep"><Pencil aria-hidden className="h-3 w-3" />Not saved yet — Save keeps it waiting; Approve saves and approves.</p>}
+              {canReview && waiting && !edited && (r.confidence === 'low' || r.total == null) && <p className="flex items-center gap-1.5 text-xs text-ink-2"><Pencil aria-hidden className="h-3 w-3" />Correct any value from the receipt image, then Save or Approve.</p>}
               {items_.length > 0 && (
                 <details className="rounded-xl bg-bg px-3 py-2 text-[13px]">
                   <summary className="cursor-pointer text-xs text-ink-2">{items_.length} line item{items_.length === 1 ? '' : 's'}</summary>
@@ -497,7 +604,7 @@ function ReviewViewer({ items: initial, start, person, canReview, lockMsg, onDec
               )}
               {!waiting && (
                 <p className="rounded-xl bg-bg px-3 py-2 text-xs text-ink-2">
-                  {r.status} by {r.reviewed_by_name ?? 'finance'}{r.reviewed_at ? ` · ${dateTime(r.reviewed_at)}` : ''}{r.review_note ? <><br /><span className="text-ink">“{r.review_note}”</span></> : null}
+                  {r.status} by {r.reviewed_by_name ?? 'finance'}{r.reviewed_by_name === person.name ? ' (self-approved)' : ''}{r.reviewed_at ? ` · ${dateTime(r.reviewed_at)}` : ''}{r.review_note ? <><br /><span className="text-ink">“{r.review_note}”</span></> : null}
                 </p>
               )}
               {rejecting && waiting && (
@@ -509,11 +616,12 @@ function ReviewViewer({ items: initial, start, person, canReview, lockMsg, onDec
             </div>
             <div className="border-t border-line px-4 py-3">
               {canReview && waiting ? (
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   {rejecting
                     ? <><button className="btn-secondary flex-1" onClick={() => setRejecting(false)}>Cancel</button><button className="btn flex-1 bg-error text-white hover:bg-error/90" disabled={busy || !note.trim()} onClick={() => decide('reject')}><XCircle aria-hidden className="h-4 w-4" />Reject &amp; next</button></>
                     : <><button className="btn-secondary" disabled={busy} onClick={() => setRejecting(true)} title="Reject (R)"><XCircle aria-hidden className="h-4 w-4" />Reject</button>
-                      <button className="btn-primary flex-1" disabled={busy} onClick={() => decide('approve')} title="Approve (A)"><Check aria-hidden className="h-4 w-4" />Approve &amp; next</button></>}
+                      {edited && <button className="btn-secondary" disabled={busy} onClick={() => decide('save')} title="Save the corrections and keep it waiting"><Save aria-hidden className="h-4 w-4" />Save</button>}
+                      <button className="btn-primary min-w-[150px] flex-1" disabled={busy} onClick={() => decide('approve')} title="Approve (A)"><Check aria-hidden className="h-4 w-4" />Approve &amp; next</button></>}
                 </div>
               ) : canReview ? (
                 <button className="btn-secondary w-full" disabled={busy} onClick={() => decide('reopen')}><RotateCcw aria-hidden className="h-4 w-4" />Move back to waiting</button>
@@ -530,7 +638,7 @@ function ReviewViewer({ items: initial, start, person, canReview, lockMsg, onDec
           <button key={x.id} role="listitem" aria-current={k === i ? 'true' : undefined} onClick={() => go(k)} title={`${x.shop_name ?? 'Receipt'} · ${amount(x.total, x.currency)}`}
             className={`relative h-16 w-12 shrink-0 cursor-pointer overflow-hidden rounded-lg border-2 bg-white/10 transition ${k === i ? 'border-secondary' : 'border-transparent opacity-60 hover:opacity-100'}`}>
             {x.has_crop ? <img src={`/api/ocr/receipts/${x.id}/crop`} alt="" loading="lazy" className="h-full w-full object-cover object-top" /> : <span className="flex h-full items-center justify-center text-xs">{k + 1}</span>}
-            <span aria-hidden className={`absolute bottom-1 right-1 h-2 w-2 rounded-full ring-2 ring-[#0B1D21] ${x.status === 'Approved' ? 'bg-success' : x.status === 'Rejected' ? 'bg-error' : 'bg-white/60'}`} />
+            <span aria-hidden className={`absolute bottom-1 right-1 h-2 w-2 rounded-full ring-2 ring-[#0A0A0C] ${x.status === 'Approved' ? 'bg-success' : x.status === 'Rejected' ? 'bg-error' : 'bg-white/60'}`} />
           </button>
         ))}
       </div>

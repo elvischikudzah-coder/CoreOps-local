@@ -1,10 +1,12 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useQuery } from '@tanstack/react-query'
+import { useNavigate } from 'react-router-dom'
 import {
-  AlertTriangle, ArrowDown, ArrowUp, CheckCircle2, ChevronLeft, ChevronRight, Download, Info, Inbox, Loader2, RefreshCw, Search, X, XCircle,
+  AlertTriangle, ArrowDown, ArrowUp, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Download, Info, Inbox, Loader2, RefreshCw, Search, X, XCircle,
 } from 'lucide-react'
-import { api, ApiError } from './api'
+import { api, ApiError } from '@/shared/lib/api'
+import { DateFilter, DateRange, FilterBanner, FilterMenu, SortMenu, dateBounds, dateLabel } from '@/shared/components/filters'
 
 // ------------------------------------------------------------------ data hook
 
@@ -24,7 +26,7 @@ export function PageHeader({ title, description, actions, children, hero }: { ti
   return (
     <div className={`flex flex-col gap-3 md:flex-row md:justify-between ${hero ? 'mb-6 md:items-end' : 'mb-5 md:items-center'}`}>
       <div className="min-w-0">
-        <h1 className={hero ? 'font-display text-[28px] font-medium leading-tight tracking-tight text-ink-strong sm:text-[32px]' : 'font-sans text-base font-medium text-ink'}>{title}</h1>
+        <h1 className={hero ? 'font-display text-[28px] font-semibold leading-tight tracking-tight text-ink-strong sm:text-[32px]' : 'text-[22px] font-semibold tracking-tight text-ink-strong'}>{title}</h1>
         {description && <p className={`max-w-2xl text-ink-2 ${hero ? 'mt-2 text-sm' : 'mt-1 text-[13px]'}`}>{description}</p>}
         {children}
       </div>
@@ -39,7 +41,7 @@ export function Card({ title, description, actions, children, className = '', pa
       {(title || actions) && (
         <header className="flex items-start justify-between gap-3 px-5 pb-1 pt-5">
           <div>
-            {title && <h2 className="font-sans text-base font-medium text-ink">{title}</h2>}
+            {title && <h2 className="font-sans text-[15px] font-medium text-ink-strong">{title}</h2>}
             {description && <p className="mt-1 text-xs text-ink-3">{description}</p>}
           </div>
           {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
@@ -109,7 +111,7 @@ export function StatGrid({ children, title, actions, source, dateOf }: { childre
   const ctx = useMemo(() => (source ? { rows: source, dateOf: dateOf ?? defaultDateOf } : null), [source, dateOf])
   return (
     <StatSourceCtx.Provider value={ctx}>
-    <section className="co-rise mb-5 rounded-2xl bg-white p-2.5">
+    <section className="co-rise mb-5 rounded-card bg-surface p-2.5">
       {(title || actions) && <header className="flex items-center justify-between px-3 pb-3 pt-2"><h2 className="font-sans text-base font-medium text-ink-strong">{title}</h2>{actions}</header>}
       <div className="co-stagger grid grid-cols-2 gap-2.5 lg:grid-cols-4">{children}</div>
     </section>
@@ -142,16 +144,21 @@ export function CountUp({ value }: { value: ReactNode }) {
   return <>{text.slice(0, m.index)}{formatted}{text.slice((m.index ?? 0) + m[0].length)}</>
 }
 
-/** Activity card (reference "Pipeline Runs"): title, smooth sparkline with a faded comparison
- *  line, large figure, then "Goal ····· value" rows. `featured` = dark card. */
-export function StatCard({ label, value, hint, icon: Icon, onClick, active, tone, delta, featured, trend: trendIn, compare: compareIn, rows: rowsIn, of, measure, money }: {
+/** Stat card in the Finity "Total balance" style: title (+ ring or icon), large figure with
+ *  dimmed decimals and a change chip, a divider, two sub-figures side by side, and a segmented
+ *  bar. Cards that are a share of the page's list show a ring chart. `to` opens the related page. */
+export function StatCard({ label, value, hint, icon: Icon, onClick, active, tone, delta, featured, trend: trendIn, compare: compareIn, rows: rowsIn, of, measure, money, to, ring: ringIn }: {
   label: string; value: ReactNode; hint?: ReactNode; icon?: any; onClick?: () => void; active?: boolean; tone?: 'warning' | 'error' | 'success'
   delta?: { value: string; up: boolean; good?: boolean }; featured?: boolean; trend?: number[]; compare?: number[]; rows?: [string, ReactNode][]
-  /** Which rows of the StatGrid source this card counts (weekly graph). */
+  /** Which rows of the StatGrid source this card counts (weekly figures, ring share). */
   of?: (r: any) => boolean
   /** Sum this per row instead of counting rows. */
   measure?: (r: any) => number
   money?: boolean
+  /** Page the card opens. */
+  to?: string
+  /** Show this percentage as a ring chart (0–100). */
+  ring?: number | null
 }) {
   const src = useContext(StatSourceCtx)
   const fromList = !trendIn && src && of ? weekly(src.rows, src.dateOf, of, measure ?? (() => 1)) : null
@@ -162,38 +169,112 @@ export function StatCard({ label, value, hint, icon: Icon, onClick, active, tone
   const rows: [string, ReactNode][] | undefined = rowsIn ?? (fromList
     ? [['This week', fmtNum(fromList.cur[fromList.cur.length - 1], !!money)], ['Weekly average', fmtNum(sumArr(fromList.cur) / fromList.cur.length, !!money)]]
     : daily.pts.length > 1 ? [['Days tracked', String(daily.pts.length)], ['Lowest · highest', `${fmtNum(Math.min(...daily.pts), !!money)} · ${fmtNum(Math.max(...daily.pts), !!money)}`]]
-    : daily.numeric ? [['Daily history', 'starts today']] : undefined)
-  const Tag = onClick ? 'button' : 'div'
-  const iconCls = featured ? 'border-white/20 text-white' : tone === 'error' ? 'border-error/30 text-error' : tone === 'success' ? 'border-success/30 text-success' : tone === 'warning' ? 'border-secondary text-secondary-ink' : 'border-line text-ink-body'
+    : undefined)
+  // Ring: explicit, or this card's share of the page's list (counts only).
+  // Ring: explicit; a figure that is itself a percentage ("44%"); or this card's share of the page's list (counts only).
+  const pctValue = typeof value === 'string' && /^\s*\d+(?:\.\d+)?\s*%\s*$/.test(value) ? parseFloat(value) : null
+  const ring = ringIn !== undefined ? ringIn : pctValue != null ? pctValue : src && of && !measure && src.rows.length ? (src.rows.filter(of).length / src.rows.length) * 100 : null
+  // Change chip: explicit, else the last 8 weeks against the 8 before.
+  const autoDelta = !delta && trend && compare && sumArr(compare) > 0 ? ((sumArr(trend) - sumArr(compare)) / sumArr(compare)) * 100 : null
+  // Segmented bar (cards without a ring): this week against the busiest week.
+  const seg = ring == null && trend && trend.length > 1 && Math.max(...trend) > 0 ? (trend[trend.length - 1] / Math.max(...trend)) * 100 : null
+  const navTo = useNavigateSafe()
+  const go = onClick ?? (to ? () => navTo(to) : undefined)
+  const Tag = go ? 'button' : 'div'
+  const iconCls = featured ? 'border-white/25 text-white' : tone === 'error' ? 'border-error/30 text-error' : tone === 'success' ? 'border-success/30 text-success' : tone === 'warning' ? 'border-secondary/40 text-secondary-ink' : 'border-line text-ink-body'
   const good = delta ? (delta.good ?? delta.up) : true
+  const text = (a: string, b: string) => (featured ? a : b)
   return (
     <Tag
-      onClick={onClick}
+      onClick={go}
       aria-pressed={onClick ? !!active : undefined}
-      className={`co-lift flex min-h-[132px] flex-col rounded-xl p-4 text-left ${featured ? 'bg-ink-strong text-white' : 'bg-bg'} ${onClick ? (featured ? 'cursor-pointer hover:bg-night' : 'cursor-pointer hover:bg-primary-tint') : ''} ${active ? 'ring-2 ring-primary' : ''}`}
+      title={to && !onClick ? 'Open' : undefined}
+      className={`co-lift group flex min-h-[160px] flex-col rounded-[20px] p-4 text-left ${featured ? 'bg-primary text-white' : 'bg-bg'} ${go ? (featured ? 'cursor-pointer hover:bg-primary-deep' : 'cursor-pointer hover:bg-primary-tint') : ''} ${active ? 'ring-2 ring-primary' : ''}`}
     >
       <div className="flex items-start justify-between gap-2">
-        <span className={`text-[13px] ${featured ? 'text-white/85' : 'text-ink-body'}`}>{label}</span>
-        {Icon && <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border bg-transparent ${iconCls}`}><Icon aria-hidden className="h-4 w-4" strokeWidth={1.7} /></span>}
+        <span className={`text-[14px] font-medium ${text('text-white', 'text-ink-strong')}`}>{label}</span>
+        {ring != null ? <RingMini value={ring} featured={featured} />
+          : Icon ? <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border bg-transparent ${iconCls}`}><Icon aria-hidden className="h-4 w-4" strokeWidth={1.7} /></span>
+          : go ? <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border transition ${featured ? 'border-white/25' : 'border-line text-ink-2 group-hover:text-ink-strong'}`}><ChevronRight aria-hidden className="h-3.5 w-3.5" /></span> : null}
       </div>
-      {trend && trend.length > 1 && <SparklineSlot trend={trend} compare={compare} dark={featured} />}
-      <span className={`tabular mt-auto pt-3 font-display text-[26px] font-medium leading-tight tracking-tight [overflow-wrap:anywhere] ${featured ? 'text-white' : 'text-ink-strong'}`}><CountUp value={value} /></span>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <span className={`tabular font-display text-[26px] font-semibold leading-tight tracking-tight [overflow-wrap:anywhere] ${text('text-white', 'text-ink-strong')}`}><BigValue value={value} featured={featured} /></span>
+        {delta ? <span className={`rounded-md px-1.5 py-0.5 text-[11px] ${featured ? 'bg-white/15 text-white' : good ? 'bg-success-bg text-success-ink' : 'bg-error-bg text-error-ink'}`}>{delta.value} {delta.up ? '↗' : '↘'}</span>
+          : autoDelta != null && Math.abs(autoDelta) >= 0.5 ? <span className={`rounded-md px-1.5 py-0.5 text-[11px] ${featured ? 'bg-white/15 text-white' : autoDelta >= 0 ? 'bg-success-bg text-success-ink' : 'bg-error-bg text-error-ink'}`} title="Last 8 weeks against the 8 before">{pctChange(autoDelta)}{autoDelta >= 0 ? '↗' : '↘'}</span> : null}
+      </div>
+      <span className="flex-1" />
       {rows && rows.length > 0 && (
-        <dl className="mt-2 space-y-1">
-          {rows.map(([k, v]) => (
-            <div key={k} className={`flex items-baseline gap-2 text-[11px] ${featured ? 'text-white/60' : 'text-ink-3'}`}>
-              <dt>{k}</dt><span aria-hidden className={`flex-1 border-b border-dotted ${featured ? 'border-white/25' : 'border-ink-4'}`} /><dd className={`tabular ${featured ? 'text-white' : 'text-ink'}`}>{v}</dd>
-            </div>
-          ))}
-        </dl>
+        <>
+          <div className={`my-3 h-px ${featured ? 'bg-white/20' : 'bg-line'}`} />
+          <dl className="grid grid-cols-2 gap-2">
+            {rows.slice(0, 2).map(([k, v]) => (
+              <div key={k} className="min-w-0">
+                <dt className={`truncate text-[11px] ${text('text-white/70', 'text-ink-2')}`}>{k}</dt>
+                <dd className={`tabular mt-0.5 truncate text-[15px] font-semibold ${text('text-white', 'text-ink-strong')}`}>{v}</dd>
+              </div>
+            ))}
+          </dl>
+        </>
       )}
-      {(delta || hint) && (
-        <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
-          {delta && <span className={`rounded-full px-2 py-0.5 ${featured ? 'bg-white/10 text-white' : good ? 'bg-success-bg text-success-ink' : 'bg-error-bg text-error-ink'}`}>{delta.up ? '↑' : '↓'} {delta.value}</span>}
-          {hint && <span className={featured ? 'text-white/60' : 'text-ink-3'}>{hint}</span>}
+      {seg != null && (
+        <div className="mt-3">
+          <Segmented value={seg} featured={featured} />
+          <p className={`mt-1.5 flex justify-between text-[10px] ${text('text-white/70', 'text-ink-3')}`}><span>This week vs busiest week</span><span>{Math.round(seg)}%</span></p>
         </div>
       )}
+      {hint && <p className={`mt-2 text-[11px] ${text('text-white/70', 'text-ink-3')}`}>{hint}</p>}
+      {to && !onClick && !rows?.length && seg == null && (
+        <p className={`mt-3 flex items-center gap-1 border-t pt-3 text-[11px] ${featured ? 'border-white/20 text-white/80' : 'border-line text-ink-2 group-hover:text-ink-strong'}`}>Open {label.toLowerCase()}<ChevronRight aria-hidden className="h-3 w-3" /></p>
+      )}
     </Tag>
+  )
+}
+
+/** "3.2%", "48%", "999%+" — readable change figures. */
+function pctChange(v: number) {
+  const a = Math.abs(v)
+  return a >= 999.5 ? '999%+' : a >= 100 ? `${Math.round(a)}%` : `${a.toFixed(1)}%`
+}
+
+/** Navigation that also works outside a router (the console renders cards too). */
+function useNavigateSafe() {
+  try { return useNavigate() } catch { return (p: string) => { window.location.href = p } }
+}
+
+/** "USD 1,051.83" → the decimals dimmed, like the reference's balances. */
+function BigValue({ value, featured }: { value: ReactNode; featured?: boolean }) {
+  const counted = <CountUp value={value} />
+  const text = typeof value === 'string' ? value : null
+  const m = text?.match(/^(.*\d)(\.\d{2})(\D*)$/)
+  if (!m) return counted
+  return <><CountUp value={m[1]} /><span className={featured ? 'text-white/55' : 'text-ink-3'}>{m[2]}</span>{m[3]}</>
+}
+
+/** Small ring chart (the reference's "Financial goals" rings). */
+function RingMini({ value, featured }: { value: number; featured?: boolean }) {
+  const r = 19, c = 2 * Math.PI * r, v = Math.max(0, Math.min(100, value))
+  return (
+    <span className="relative inline-flex h-12 w-12 shrink-0 items-center justify-center" role="img" aria-label={`${Math.round(v)}% of all`}>
+      <svg viewBox="0 0 46 46" className="absolute inset-0 -rotate-90" aria-hidden>
+        <circle cx="23" cy="23" r={r} fill="none" stroke={featured ? 'rgba(255,255,255,.25)' : 'rgb(var(--c-line))'} strokeWidth="4" />
+        <circle cx="23" cy="23" r={r} fill="none" stroke={featured ? '#fff' : 'rgb(var(--c-primary))'} strokeWidth="4" strokeLinecap="round" strokeDasharray={`${(c * v) / 100} ${c}`} className="co-gauge" />
+      </svg>
+      <span className={`text-[10px] font-semibold tabular-nums ${featured ? 'text-white' : 'text-ink-strong'}`}>{Math.round(v)}%</span>
+    </span>
+  )
+}
+
+/** The reference's segmented bar: one long filled run followed by short segments. */
+function Segmented({ value, featured, segments = 6 }: { value: number; featured?: boolean; segments?: number }) {
+  const v = Math.max(0, Math.min(100, value))
+  return (
+    <div className="flex gap-1" role="progressbar" aria-valuenow={Math.round(v)} aria-valuemin={0} aria-valuemax={100}>
+      {Array.from({ length: segments }).map((_, k) => {
+        const from = (k / segments) * 100, to = ((k + 1) / segments) * 100
+        const fill = v >= to ? 1 : v <= from ? 0 : (v - from) / (to - from)
+        return <span key={k} className={`relative h-1.5 flex-1 overflow-hidden rounded-full ${featured ? 'bg-white/25' : 'bg-line'}`}><span className={`co-grow absolute inset-y-0 left-0 rounded-full ${featured ? 'bg-white' : 'bg-primary'}`} style={{ width: `${fill * 100}%` }} /></span>
+      })}
+    </div>
   )
 }
 
@@ -201,7 +282,7 @@ export function StatCard({ label, value, hint, icon: Icon, onClick, active, tone
 let SparkComp: any = null
 function SparklineSlot(props: { trend: number[]; compare?: number[]; dark?: boolean }) {
   const [C, setC] = useState<any>(() => SparkComp)
-  useEffect(() => { if (!C) import('./charts').then((m) => { SparkComp = m.Sparkline; setC(() => m.Sparkline) }) }, [C])
+  useEffect(() => { if (!C) import('@/shared/components/charts').then((m) => { SparkComp = m.Sparkline; setC(() => m.Sparkline) }) }, [C])
   return <div className="-mx-1 mt-2 h-16">{C ? <C data={props.trend} compare={props.compare} dark={props.dark} className="h-16 w-full" /> : null}</div>
 }
 
@@ -210,16 +291,16 @@ function SparklineSlot(props: { trend: number[]; compare?: number[]; dark?: bool
 type Tone = 'neutral' | 'blue' | 'success' | 'warning' | 'error'
 const toneCls: Record<Tone, string> = {
   // Figma status pills: 12% tints of Action Green / Red / Primary, peach for "waiting".
-  neutral: 'bg-[#F4F5FA] text-ink-2',
+  neutral: 'bg-muted text-ink-2',
   blue: 'bg-primary/10 text-primary',
-  success: 'bg-[rgba(50,147,111,0.12)] text-success',
+  success: 'bg-success-bg text-success-ink',
   warning: 'bg-secondary-tint text-secondary-ink',
-  error: 'bg-[rgba(245,126,119,0.12)] text-error',
+  error: 'bg-error-bg text-error-ink',
 }
 
 export function Badge({ tone = 'neutral', children, icon: Icon }: { tone?: Tone; children: ReactNode; icon?: any }) {
   return (
-    <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-3 py-0.5 text-xs ${toneCls[tone]}`}>
+    <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2.5 py-0.5 text-xs ${toneCls[tone]}`}>
       {Icon && <Icon aria-hidden className="h-3 w-3" />}
       {children}
     </span>
@@ -234,6 +315,11 @@ const STATUS_TONE: Record<string, Tone> = {
   active: 'success', invited: 'blue', suspended: 'error', Active: 'success', Assigned: 'blue', 'In stock': 'neutral', 'In repair': 'warning', Retired: 'neutral', Lost: 'error',
   Compliant: 'success', 'At risk': 'warning', 'Non-compliant': 'error', 'No data': 'neutral',
   Queued: 'neutral', Done: 'success', Extracted: 'blue', Confirmed: 'success',
+  // My Vehicle / Fleet
+  'Under review': 'blue', Resolved: 'success', Closed: 'neutral', Accepted: 'success',
+  'Up to date': 'success', 'Due soon': 'warning', Due: 'warning', Overdue: 'error', Unknown: 'neutral',
+  Valid: 'success', 'Expires soon': 'warning', Expired: 'error', 'In garage': 'warning', 'Off road': 'error',
+  Low: 'neutral', Medium: 'blue', High: 'warning', Critical: 'error',
 }
 const STATUS_ICON: Partial<Record<Tone, any>> = { success: CheckCircle2, warning: AlertTriangle, error: XCircle }
 const STATUS_LABEL: Record<string, string> = { active: 'Active', invited: 'Invited', suspended: 'Suspended' }
@@ -462,7 +548,9 @@ export function SnackbarProvider({ children }: { children: ReactNode }) {
 
 // ------------------------------------------------------------------ table
 
-export type Column<T> = { key: string; header: string; render?: (r: T) => ReactNode; value?: (r: T) => any; align?: 'right'; sortable?: boolean; className?: string }
+export type Column<T> = { key: string; header: string; render?: (r: T) => ReactNode; value?: (r: T) => any; align?: 'right'; sortable?: boolean; className?: string
+  /** false: never offer a value filter for this column; true: always (if it has a few values). */
+  filter?: boolean }
 
 export function DataTable<T extends Record<string, any>>({
   columns, rows, loading, error, onRetry, onRowClick, searchKeys, pageSize = 25, emptyTitle = 'Nothing here yet', emptyText, toolbar, exportName, rowKey = 'id',
@@ -474,20 +562,67 @@ export function DataTable<T extends Record<string, any>>({
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null)
   const [page, setPage] = useState(0)
   const [size, setSize] = useState(pageSize)
+  const [picked, setPicked] = useState<Record<string, string[]>>({})
+  const [range, setRange] = useState<DateRange>(null)
   const val = (r: T, c: Column<T>) => (c.value ? c.value(r) : r[c.key])
+  const all = rows ?? []
+  // Filters offered automatically: columns with a handful of text values (status, category,
+  // department…) get a checkbox menu; the first date column gets a date filter.
+  const ISO = /^\d{4}-\d{2}-\d{2}/
+  const dateCol = useMemo(() => columns.find((c) => /(date|_at)$/i.test(c.key) && all.some((r) => ISO.test(String(r[c.key] ?? '')))), [columns, all])
+  const facets = useMemo(() => {
+    if (all.length < 4) return []
+    return columns.filter((c) => c.filter !== false && c !== dateCol).map((c) => {
+      const counts = new Map<string, number>()
+      for (const r of all) {
+        const v = c.value ? c.value(r) : r[c.key]
+        if (v === null || v === undefined || v === '') continue
+        if (typeof v !== 'string' || ISO.test(v) || v.length > 40) return null
+        counts.set(v, (counts.get(v) ?? 0) + 1)
+      }
+      const filled = [...counts.values()].reduce((x, y) => x + y, 0)
+      // A column that's different on every row (names, codes, references) isn't worth filtering by.
+      if (counts.size < 2 || (c.filter !== true && (counts.size > 12 || counts.size === filled))) return null
+      return { key: c.key, label: c.header, options: [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([value, count]) => ({ value, count })) }
+    }).filter(Boolean) as { key: string; label: string; options: { value: string; count: number }[] }[]
+  }, [columns, all, dateCol])
+  // "Order" menu: newest / oldest, name A–Z / Z–A, amount high / low.
+  const nameCol = columns.find((c) => c.sortable !== false && c.align !== 'right' && c !== dateCol && all.some((r) => typeof val(r, c) === 'string'))
+  const numCol = columns.find((c) => c.sortable !== false && c.align === 'right' && all.some((r) => typeof val(r, c) === 'number'))
+  const orderOptions = [
+    ...(dateCol ? [{ value: `${dateCol.key}:-1`, label: 'Newest first' }, { value: `${dateCol.key}:1`, label: 'Oldest first' }] : []),
+    ...(nameCol ? [{ value: `${nameCol.key}:1`, label: `${nameCol.header} A–Z` }, { value: `${nameCol.key}:-1`, label: `${nameCol.header} Z–A` }] : []),
+    ...(numCol ? [{ value: `${numCol.key}:-1`, label: `${numCol.header}: high to low` }, { value: `${numCol.key}:1`, label: `${numCol.header}: low to high` }] : []),
+  ]
   const filtered = useMemo(() => {
-    let out = rows ?? []
-    if (q && searchKeys?.length) {
-      const s = q.toLowerCase()
-      out = out.filter((r) => searchKeys.some((k) => String(r[k] ?? '').toLowerCase().includes(s)))
+    let out = all
+    if (q.trim()) {
+      // Search the given fields, or (by default) every column as shown.
+      const s = q.trim().toLowerCase()
+      out = out.filter((r) => searchKeys?.length
+        ? searchKeys.some((k) => String(r[k] ?? '').toLowerCase().includes(s))
+        : columns.some((c) => String(val(r, c) ?? '').toLowerCase().includes(s)))
     }
+    for (const [k, vals] of Object.entries(picked)) {
+      if (!vals.length) continue
+      const c = columns.find((x) => x.key === k)
+      if (c) out = out.filter((r) => vals.includes(String(val(r, c) ?? '')))
+    }
+    const b = dateBounds(range)
+    if (b && dateCol) out = out.filter((r) => { const d = String(r[dateCol.key] ?? '').slice(0, 10); return d >= b[0] && d <= b[1] })
     if (sort) {
       const c = columns.find((x) => x.key === sort.key)
       if (c) out = [...out].sort((a, b) => { const x = val(a, c), y = val(b, c); return (x === y ? 0 : x === null || x === undefined ? 1 : y === null || y === undefined ? -1 : x > y ? 1 : -1) * sort.dir })
     }
     return out
-  }, [rows, q, sort, searchKeys, columns])
-  useEffect(() => setPage(0), [q, rows?.length])
+  }, [rows, q, sort, searchKeys, columns, picked, range, dateCol])
+  useEffect(() => setPage(0), [q, rows?.length, picked, range])
+  const chips = [
+    ...(q ? [{ key: 'q', label: `Search: “${q}”`, onRemove: () => setQ('') }] : []),
+    ...Object.entries(picked).flatMap(([k, vals]) => vals.map((v) => ({ key: `${k}:${v}`, label: `${columns.find((c) => c.key === k)?.header ?? k}: ${v}`, onRemove: () => setPicked((p) => ({ ...p, [k]: p[k].filter((x) => x !== v) })) }))),
+    ...(range ? [{ key: 'date', label: `${dateCol?.header ?? 'Date'}: ${dateLabel(range)}`, onRemove: () => setRange(null) }] : []),
+  ]
+  const clearAll = () => { setQ(''); setPicked({}); setRange(null) }
   const pages = Math.max(1, Math.ceil(filtered.length / size))
   const shown = filtered.slice(page * size, page * size + size)
 
@@ -503,19 +638,22 @@ export function DataTable<T extends Record<string, any>>({
   }
 
   return (
-    <div className="card overflow-hidden">
-      {(searchKeys || toolbar || exportName) && (
-        <div className="flex flex-wrap items-center gap-2 px-5 pb-2 pt-5">
-          {searchKeys && (
-            <div className="relative min-w-[220px] flex-1 sm:max-w-xs">
-              <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-3" />
-              <input aria-label="Search" className="input h-9 border-line bg-white pl-9" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />
-            </div>
-          )}
-          <div className="flex flex-1 flex-wrap items-center gap-2">{toolbar}</div>
-          {exportName && <button className="btn btn-sm border border-ink-4 bg-white text-ink-body hover:bg-muted" onClick={exportCsv} disabled={!filtered.length}><Download aria-hidden className="h-3.5 w-3.5" />Export</button>}
+    <div className="card">
+      {/* Search on the left; filters, order and export on the right. */}
+      <div className="flex flex-wrap items-center gap-2 px-5 pb-2 pt-5">
+        <div className="relative w-full sm:w-72">
+          <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-3" />
+          <input aria-label="Search this list" type="search" className="input h-9 rounded-xl border-line bg-surface pl-9" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
-      )}
+        <div className="flex flex-1 flex-wrap items-center justify-end gap-2">
+          {toolbar}
+          {facets.map((f) => <FilterMenu key={f.key} label={f.label} options={f.options} selected={picked[f.key] ?? []} onChange={(v) => setPicked((p) => ({ ...p, [f.key]: v }))} />)}
+          {dateCol && all.length >= 4 && <DateFilter label={dateCol.header} value={range} onChange={setRange} />}
+          {orderOptions.length > 0 && all.length >= 4 && <SortMenu options={orderOptions} value={sort ? `${sort.key}:${sort.dir}` : ''} onChange={(v) => { if (!v) setSort(null); else { const [k, d] = v.split(':'); setSort({ key: k, dir: Number(d) as 1 | -1 }) } }} />}
+          {exportName && <button className="btn btn-sm border border-line bg-surface text-ink-body hover:bg-muted" onClick={exportCsv} disabled={!filtered.length}><Download aria-hidden className="h-3.5 w-3.5" />Export</button>}
+        </div>
+      </div>
+      {!error && <FilterBanner chips={chips} shown={filtered.length} total={all.length} onClear={clearAll} />}
       {error ? (
         <div className="p-4"><ErrorState error={error} onRetry={onRetry} /></div>
       ) : (
@@ -557,7 +695,7 @@ export function DataTable<T extends Record<string, any>>({
               ))}
             </tbody>
           </table>
-          {!loading && !filtered.length && <EmptyState title={q ? 'No results' : emptyTitle} text={q ? 'Try a different search.' : emptyText} />}
+          {!loading && !filtered.length && <EmptyState title={chips.length ? 'No results' : emptyTitle} text={chips.length ? 'Try a different search or clear some filters.' : emptyText} action={chips.length ? <button className="btn-secondary btn-sm" onClick={clearAll}>Clear all filters</button> : undefined} />}
         </div>
       )}
       {!loading && !error && filtered.length > 0 && (
@@ -594,4 +732,60 @@ export function useMutate() {
     }
   }, [snack])
   return { busy, run }
+}
+
+// ------------------------------------------------------------------ pill select
+
+/** Dropdown in the app's style (pill button + rounded menu), instead of the browser's native list.
+ *  Keyboard: Enter / Space / ↓ opens; ↑ ↓ move; Enter picks; Esc closes. */
+export function PillSelect<T extends string>({ value, options, onChange, label, size = 'md', className = '', align = 'right' }: {
+  value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; label: string; size?: 'sm' | 'md'; className?: string; align?: 'left' | 'right'
+}) {
+  const [open, setOpen] = useState(false)
+  const [hi, setHi] = useState(0)
+  const box = useRef<HTMLDivElement>(null)
+  const listId = useId()
+  const current = options.find((o) => o.value === value)
+  useEffect(() => {
+    if (!open) return
+    setHi(Math.max(0, options.findIndex((o) => o.value === value)))
+    const off = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
+    document.addEventListener('mousedown', off)
+    return () => document.removeEventListener('mousedown', off)
+  }, [open])
+  const pick = (v: T) => { onChange(v); setOpen(false) }
+  const onKey = (e: React.KeyboardEvent) => {
+    if (!open && ['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(e.key)) { e.preventDefault(); setOpen(true); return }
+    if (!open) return
+    if (e.key === 'Escape') { e.preventDefault(); setOpen(false) }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => Math.min(h + 1, options.length - 1)) }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setHi((h) => Math.max(h - 1, 0)) }
+    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(options[hi].value) }
+    else if (e.key === 'Tab') setOpen(false)
+  }
+  const h = size === 'sm' ? 'h-7 pl-3 pr-2 text-xs' : 'h-8 pl-3.5 pr-2.5 text-[12px]'
+  return (
+    <div ref={box} className={`relative inline-block ${className}`}>
+      <button type="button" role="combobox" aria-haspopup="listbox" aria-expanded={open} aria-controls={listId} aria-label={label}
+        aria-activedescendant={open ? `${listId}-${hi}` : undefined} onClick={() => setOpen(!open)} onKeyDown={onKey}
+        className={`flex cursor-pointer items-center gap-1.5 rounded-full border border-line bg-surface text-ink-strong transition hover:border-primary-light ${open ? 'border-primary-light' : ''} ${h}`}>
+        <span className="truncate">{current?.label ?? value}</span>
+        <ChevronDown aria-hidden className={`h-3.5 w-3.5 shrink-0 text-ink-2 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && (
+        <ul id={listId} role="listbox" aria-label={label}
+          className={`co-rise absolute top-full z-50 mt-2 max-h-72 min-w-full overflow-y-auto rounded-2xl border border-line bg-surface p-1.5 shadow-pop [animation-duration:.18s] ${align === 'right' ? 'right-0' : 'left-0'}`}>
+          {options.map((o, i) => {
+            const sel = o.value === value
+            return (
+              <li key={o.value} id={`${listId}-${i}`} role="option" aria-selected={sel} onMouseEnter={() => setHi(i)} onMouseDown={(e) => { e.preventDefault(); pick(o.value) }}
+                className={`flex cursor-pointer items-center justify-between gap-4 whitespace-nowrap rounded-xl px-3 py-2 text-[13px] ${i === hi ? 'bg-primary-tint text-ink-strong' : 'text-ink-body'}`}>
+                {o.label}{sel && <Check aria-hidden className="h-3.5 w-3.5 text-primary" />}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </div>
+  )
 }

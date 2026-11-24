@@ -1,17 +1,17 @@
 import { ReactNode, useId, useState } from 'react'
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { Table2, BarChart3 } from 'lucide-react'
-import { Card, EmptyState, Skeleton } from './ui'
-import { monthLabel } from './format'
+import { Link } from 'react-router-dom'
+import { Area, AreaChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { ChevronRight, PieChart as PieIcon, Table2 } from 'lucide-react'
+import { Card, EmptyState, Skeleton } from '@/shared/components/ui'
+import { monthLabel } from '@/shared/lib/format'
 
-// Chart format (Phinova reference, CoreOps teal palette): the chart sits in a soft grey inner
-// panel with its own label and legend chips; bars are rounded; the light series is hatched and
-// the emphasis series is solid dark. One-series charts hatch every bar and make the largest solid.
-export const SERIES = ['#1E7F89', '#7CC2C8', '#F4C152', '#EE7B5B']
-const DARK = '#13252A'
-const HATCH_BG = '#CDE8EA'
-const HATCH_LINE = '#7CC2C8'
-const AXIS = { fontSize: 11, fill: '#95A3A8' }
+// Chart format (Finity reference): trends are smooth areas — violet with a gradient fill, a second
+// series in cyan — under a headline figure with legend dots; categories are rounded, spaced donuts
+// with the total in the middle. No bar charts.
+export const SERIES = ['rgb(var(--c-primary))', 'rgb(var(--c-primary-light))', 'rgb(var(--c-secondary))', 'rgb(var(--c-coral))']
+const AREA = ['rgb(var(--c-primary-light))', 'rgb(var(--c-secondary))', 'rgb(var(--c-coral))', 'rgb(var(--c-warning))']
+const DONUT = ['rgb(var(--c-primary))', 'rgb(var(--c-secondary))', 'rgb(var(--c-coral))', 'rgb(var(--c-primary-light))', 'rgb(var(--c-warning))', 'rgb(var(--c-ink-4))']
+const AXIS = { fontSize: 11, fill: 'rgb(var(--c-ink-3))' }
 
 type Datum = Record<string, any>
 type Series = { key: string; label: string }
@@ -31,7 +31,7 @@ function axisFmt(_format?: (v: number) => string) {
 function ChartTooltip({ active, payload, label, format }: any) {
   if (!active || !payload?.length) return null
   return (
-    <div className="rounded-xl bg-ink-strong px-3 py-2 text-xs text-white shadow-pop">
+    <div className="rounded-xl bg-primary px-3 py-2 text-xs text-white shadow-pop">
       <p className="mb-1 text-white/60">{fmtX(label)}</p>
       {payload.map((p: any) => (
         <p key={p.dataKey} className="flex items-center gap-3">
@@ -43,126 +43,144 @@ function ChartTooltip({ active, payload, label, format }: any) {
   )
 }
 
-/** Diagonal hatch fill used for the light series. Called as a function (not <Component/>):
- *  Recharts only draws <defs> that are direct children of the chart. */
-function hatchDefs(id: string) {
-  return (
-    <defs>
-      <pattern id={id} patternUnits="userSpaceOnUse" width="6" height="6" patternTransform="rotate(45)">
-        <rect width="6" height="6" fill={HATCH_BG} />
-        <line x1="0" y1="0" x2="0" y2="6" stroke={HATCH_LINE} strokeWidth="2.2" />
-      </pattern>
-    </defs>
-  )
-}
-
-function LegendChip({ hatched, color, label }: { hatched?: boolean; color?: string; label: string }) {
-  return (
-    <span className="inline-flex items-center gap-1.5 text-[11px] text-ink-2">
-      <span aria-hidden className={`h-2.5 w-2.5 rounded-[3px] ${hatched ? 'hatch' : ''}`} style={hatched ? undefined : { background: color }} />
-      {label}
-    </span>
-  )
-}
-
 export function ChartCard({
-  title, description, data, kind = 'bar', series, xKey = 'name', format, loading, height = 240, empty = 'No data for this period yet.', action, panelLabel,
+  title, description, data, kind = 'bar', series, xKey = 'name', format, loading, height = 220, empty = 'No data for this period yet.', action, panelLabel, to,
 }: {
   title: string; description?: string; data?: Datum[]; kind?: 'bar' | 'hbar' | 'line'; series?: Series[]; xKey?: string
   format?: (v: number) => string; loading?: boolean; height?: number; empty?: string; action?: ReactNode; panelLabel?: string
+  /** Page the card's arrow opens (the related list). */
+  to?: string
 }) {
   const [asTable, setAsTable] = useState(false)
-  const hatchId = `co-hatch-${useId().replace(/:/g, '')}`
-  const s = series ?? [{ key: 'value', label: title }]
+  const gid = `co-g-${useId().replace(/:/g, '')}`
+  const s = series ?? [{ key: 'value', label: panelLabel ?? title }]
   const rows = data ?? []
-  const multi = s.length > 1
-  // Series styling: first = hatched light, second = solid dark, then palette colours.
-  const fillFor = (i: number) => (i === 0 ? `url(#${hatchId})` : i === 1 ? DARK : SERIES[i % SERIES.length])
-  const top = !multi && rows.length ? rows.reduce((m, r, i) => ((r[s[0].key] ?? 0) > (rows[m][s[0].key] ?? 0) ? i : m), 0) : -1
-  const toggle = (
+  // Categories (formerly bar charts) → donut; anything over time → area chart (reference style).
+  const circular = kind === 'hbar'
+  const fmt = (v: number) => (format ? format(v) : Number(v ?? 0).toLocaleString('en-US', { maximumFractionDigits: 2 }))
+  const isPct = !!format && /%\s*$/.test(format(1))
+  const total = (k: string) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0)
+  const headline = !rows.length ? null : isPct ? total(s[0].key) / rows.length : total(s[0].key)
+  const actions = (
     <div className="flex items-center gap-2">
       {action}
-      <button className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-line bg-white px-3 text-xs text-ink-body hover:bg-bg" onClick={() => setAsTable(!asTable)} aria-pressed={asTable}>
-        {asTable ? <BarChart3 aria-hidden className="h-3.5 w-3.5" /> : <Table2 aria-hidden className="h-3.5 w-3.5" />}
+      <button className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-line px-3 text-xs text-ink-body hover:bg-muted" onClick={() => setAsTable(!asTable)} aria-pressed={asTable}>
+        {asTable ? <PieIcon aria-hidden className="h-3.5 w-3.5" /> : <Table2 aria-hidden className="h-3.5 w-3.5" />}
         {asTable ? 'Chart' : 'Table'}
       </button>
+      {to && <Link to={to} className="flex h-8 w-8 items-center justify-center rounded-full border border-line text-ink-body hover:bg-muted hover:text-ink-strong" aria-label={`Open ${title}`}><ChevronRight aria-hidden className="h-4 w-4" /></Link>}
     </div>
   )
-  const hLeft = kind === 'hbar' ? Math.min(180, Math.max(70, ...rows.map((r) => String(r[xKey] ?? '').length * 7.4 + 14))) : 0
-  const h = kind === 'hbar' ? Math.max(150, rows.length * 32 + 30) : height
-  const legend = multi
-    ? s.map((x, i) => <LegendChip key={x.key} hatched={i === 0} color={fillFor(i)} label={x.label} />)
-    : kind === 'line'
-      ? [<LegendChip key="l" color={DARK} label={s[0].label} />]
-      : [<LegendChip key="a" hatched label="Others" />, <LegendChip key="b" color={DARK} label="Highest" />]
 
   return (
-    <Card title={title} description={description} actions={toggle}>
+    <Card title={title} description={description} actions={actions} className="flex flex-col">
       {loading ? (
         <Skeleton className="h-56 w-full" />
       ) : !rows.length ? (
         <EmptyState title={empty} />
       ) : asTable ? (
-        <div className="overflow-x-auto rounded-xl bg-bg p-3">
+        <div className="overflow-x-auto rounded-2xl bg-bg p-3">
           <table className="w-full text-left text-[13px]">
-            <thead><tr className="text-xs text-ink-2"><th className="py-2 font-normal">{kind === 'hbar' ? 'Item' : 'Period'}</th>{s.map((x) => <th key={x.key} className="py-2 text-right font-normal">{x.label}</th>)}</tr></thead>
-            <tbody>{rows.map((r, i) => <tr key={i} className="border-t border-line"><td className="py-2 text-ink">{fmtX(r[xKey])}</td>{s.map((x) => <td key={x.key} className="tabular py-2 text-right text-ink">{format ? format(r[x.key] ?? 0) : r[x.key] ?? 0}</td>)}</tr>)}</tbody>
+            <thead><tr className="text-xs text-ink-2"><th className="py-2 font-normal">{circular ? 'Item' : 'Period'}</th>{s.map((x) => <th key={x.key} className="py-2 text-right font-normal">{x.label}</th>)}</tr></thead>
+            <tbody>{rows.map((r, i) => <tr key={i} className="border-t border-line"><td className="py-2 text-ink">{fmtX(r[xKey])}</td>{s.map((x) => <td key={x.key} className="tabular py-2 text-right text-ink">{fmt(r[x.key] ?? 0)}</td>)}</tr>)}</tbody>
           </table>
         </div>
+      ) : circular ? (
+        <Donut rows={rows} xKey={xKey} valueKey={s[0].key} fmt={fmt} />
       ) : (
-        <div className="rounded-xl bg-bg px-3 pb-2 pt-3">
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-1">
-            <span className="text-xs font-medium text-ink">{panelLabel ?? (multi ? s.map((x) => x.label).join(' and ') : s[0].label)}</span>
-            <span className="flex flex-wrap items-center gap-3">{legend}</span>
+        <>
+          {/* headline figure + legend dots, as in "Transactions Overview" */}
+          <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <p className="text-[11px] text-ink-3">{isPct ? 'Average' : 'Total'} · {s[0].label}</p>
+              <p className="font-display text-[26px] font-semibold leading-tight tracking-tight text-ink-strong"><BigNumber text={headline === null ? '—' : fmt(isPct ? Math.round(headline) : headline)} /></p>
+            </div>
+            <span className="flex flex-wrap items-center gap-3">{s.map((x, i) => (
+              <span key={x.key} className="inline-flex items-center gap-1.5 text-[11px] text-ink-2"><span aria-hidden className="h-2 w-2 rounded-full" style={{ background: AREA[i % AREA.length] }} />{x.label}</span>
+            ))}</span>
           </div>
-          <div style={{ height: h }}>
+          <div style={{ height }} className="min-w-0">
             <ResponsiveContainer width="100%" height="100%">
-              {kind === 'line' ? (
-                <AreaChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
-                  {hatchDefs(hatchId)}
-                  <CartesianGrid stroke="#E6ECEE" strokeDasharray="3 4" vertical={false} />
-                  <XAxis dataKey={xKey} tickFormatter={fmtX} tick={AXIS} axisLine={false} tickLine={false} />
-                  <YAxis tick={AXIS} axisLine={false} tickLine={false} width={44} tickFormatter={axisFmt(format)} />
-                  <Tooltip content={<ChartTooltip format={format} />} cursor={{ stroke: '#BCC6CA', strokeDasharray: '3 3' }} />
-                  {s.map((x, i) => <Area key={x.key} type="monotone" dataKey={x.key} name={x.label} stroke={i === 0 ? DARK : SERIES[i % SERIES.length]} strokeWidth={2} fill={i === 0 ? `url(#${hatchId})` : 'transparent'} fillOpacity={1} dot={{ r: 3, strokeWidth: 2, fill: '#fff', stroke: DARK }} activeDot={{ r: 5 }} />)}
-                </AreaChart>
-              ) : kind === 'hbar' ? (
-                <BarChart data={rows} layout="vertical" margin={{ top: 0, right: 12, bottom: 0, left: 0 }} barCategoryGap={7}>
-                  {hatchDefs(hatchId)}
-                  <CartesianGrid stroke="#E6ECEE" strokeDasharray="3 4" horizontal={false} />
-                  <XAxis type="number" tick={AXIS} axisLine={false} tickLine={false} tickFormatter={axisFmt(format)} />
-                  <YAxis type="category" dataKey={xKey} tick={{ ...AXIS, fill: '#45545A' }} axisLine={false} tickLine={false} width={hLeft} />
-                  <Tooltip content={<ChartTooltip format={format} />} cursor={{ fill: 'rgba(30,127,137,0.06)' }} />
+              <AreaChart data={rows} margin={{ top: 10, right: 6, bottom: 0, left: -6 }}>
+                <defs>
                   {s.map((x, i) => (
-                    <Bar key={x.key} dataKey={x.key} name={x.label} fill={fillFor(i)} radius={6} maxBarSize={18}>
-                      {!multi && rows.map((_, j) => <Cell key={j} fill={j === top ? DARK : `url(#${hatchId})`} />)}
-                    </Bar>
+                    <linearGradient key={x.key} id={`${gid}-${i}`} x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor={AREA[i % AREA.length]} stopOpacity={i === 0 ? 0.45 : 0.18} />
+                      <stop offset="100%" stopColor={AREA[i % AREA.length]} stopOpacity={0} />
+                    </linearGradient>
                   ))}
-                </BarChart>
-              ) : (
-                <BarChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} barGap={3}>
-                  {hatchDefs(hatchId)}
-                  <CartesianGrid stroke="#E6ECEE" strokeDasharray="3 4" vertical={false} />
-                  <XAxis dataKey={xKey} tickFormatter={fmtX} tick={AXIS} axisLine={false} tickLine={false} />
-                  <YAxis tick={AXIS} axisLine={false} tickLine={false} width={44} tickFormatter={axisFmt(format)} />
-                  <Tooltip content={<ChartTooltip format={format} />} cursor={{ fill: 'rgba(30,127,137,0.06)' }} />
-                  {s.map((x, i) => (
-                    <Bar key={x.key} dataKey={x.key} name={x.label} fill={fillFor(i)} radius={6} maxBarSize={24}>
-                      {!multi && rows.map((_, j) => <Cell key={j} fill={j === top ? DARK : `url(#${hatchId})`} />)}
-                    </Bar>
-                  ))}
-                </BarChart>
-              )}
+                </defs>
+                <CartesianGrid stroke="rgb(var(--c-line))" strokeDasharray="3 4" vertical={false} />
+                <XAxis dataKey={xKey} tickFormatter={fmtX} tick={AXIS} axisLine={false} tickLine={false} interval="preserveStartEnd" padding={{ left: 6, right: 10 }} />
+                <YAxis tick={AXIS} axisLine={false} tickLine={false} width={44} tickFormatter={axisFmt(format)} />
+                <Tooltip content={<ChartTooltip format={format} />} cursor={{ stroke: 'rgb(var(--c-primary-light))', strokeDasharray: '3 3' }} />
+                {s.map((x, i) => (
+                  <Area key={x.key} type="monotone" dataKey={x.key} name={x.label} stroke={AREA[i % AREA.length]} strokeWidth={2} fill={`url(#${gid}-${i})`} fillOpacity={1}
+                    dot={false} activeDot={{ r: 6, fill: AREA[i % AREA.length], stroke: '#fff', strokeWidth: 2 }} />
+                ))}
+              </AreaChart>
             </ResponsiveContainer>
           </div>
-        </div>
+        </>
       )}
     </Card>
   )
 }
 
+/** "$54,763.00" with the cents dimmed. */
+function BigNumber({ text }: { text: string }) {
+  const m = text.match(/^(.*\d)(\.\d+)(.*)$/)
+  if (!m) return <>{text}</>
+  return <>{m[1]}<span className="text-ink-3">{m[2]}</span>{m[3]}</>
+}
+
+/** The reference's "All Expenses" donut: rounded, spaced segments, total in the middle, legend below.
+ *  More than six items: the smallest are grouped as "Other". */
+function Donut({ rows, xKey, valueKey, fmt }: { rows: Datum[]; xKey: string; valueKey: string; fmt: (v: number) => string }) {
+  const sorted = [...rows].map((r) => ({ name: String(fmtX(r[xKey]) ?? ''), value: Number(r[valueKey]) || 0 })).filter((r) => r.value > 0).sort((a, b) => b.value - a.value)
+  const items = sorted.length > 6 ? [...sorted.slice(0, 5), { name: `Other (${sorted.length - 5})`, value: sorted.slice(5).reduce((a, r) => a + r.value, 0) }] : sorted
+  const total = items.reduce((a, r) => a + r.value, 0)
+  if (!items.length) return <EmptyState title="Nothing to show yet." />
+  return (
+    <div className="flex flex-1 flex-col">
+      <div className="relative mx-auto h-[190px] w-full max-w-[230px]">
+        <ResponsiveContainer width="100%" height="100%">
+          <PieChart>
+            <Pie data={items} dataKey="value" nameKey="name" innerRadius="62%" outerRadius="100%" paddingAngle={items.length > 1 ? 3 : 0} cornerRadius={10} stroke="none" startAngle={90} endAngle={-270}>
+              {items.map((x, i) => <Cell key={x.name} fill={DONUT[i % DONUT.length]} />)}
+            </Pie>
+            <Tooltip content={({ active, payload }: any) => active && payload?.length ? <div className="rounded-xl bg-primary px-3 py-2 text-xs text-white shadow-pop">{payload[0].name}: <b>{fmt(payload[0].value)}</b></div> : null} />
+          </PieChart>
+        </ResponsiveContainer>
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+          <span className="text-[11px] text-ink-2">Total</span>
+          <span className="max-w-[130px] text-center text-[18px] font-semibold leading-tight tabular-nums text-ink-strong" title={fmt(total)}>{compactTotal(fmt, total)}</span>
+        </div>
+      </div>
+      <ul className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2.5">
+        {items.map((x, i) => (
+          <li key={x.name} className="min-w-0 text-[12px]">
+            <span className="flex items-center gap-1.5 text-ink"><span aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ background: DONUT[i % DONUT.length] }} /><span className="truncate" title={x.name}>{x.name}</span></span>
+            <span className="ml-3.5 block tabular-nums text-ink-3">{fmt(x.value)} · {total ? Math.round((x.value / total) * 100) : 0}%</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+/** Centre of a donut: the full figure if short, else "USD 4.7k" (the legend keeps exact amounts). */
+function compactTotal(fmt: (v: number) => string, total: number) {
+  const full = fmt(total)
+  if (full.length <= 9 || Math.abs(total) < 1000) return full
+  const prefix = full.match(/^[^\d-]*/)?.[0] ?? ''
+  const suffix = full.match(/[^\d.,]*$/)?.[0] ?? ''
+  const n = Math.abs(total) >= 1e6 ? `${+(total / 1e6).toFixed(1)}M` : `${+(total / 1000).toFixed(1)}k`
+  return `${prefix}${n}${suffix}`
+}
+
 export function ChartGrid({ children }: { children: ReactNode }) {
-  return <div className="co-stagger mb-6 grid grid-cols-1 gap-4 xl:grid-cols-2">{children}</div>
+  return <div className="co-stagger mb-6 grid grid-cols-1 gap-4 md:grid-cols-2">{children}</div>
 }
 
 // ================================================================== sparkline, gauge, progress
@@ -195,7 +213,7 @@ export function Sparkline({ data, compare, dark, className = 'h-16 w-full' }: { 
   const pts = toPts(data)
   const line = smoothPath(pts)
   const area = `${line} L${pts[pts.length - 1][0]},${H} L${pts[0][0]},${H} Z`
-  const stroke = dark ? '#E2EFF0' : '#1E7F89'
+  const stroke = dark ? 'rgb(var(--c-night-ink))' : 'rgb(var(--c-primary))'
   // Marker dots on the two most recent turning points, like the reference.
   const marks = pts.slice(-4, -1).filter((_, i) => i !== 1)
   return (
@@ -204,7 +222,7 @@ export function Sparkline({ data, compare, dark, className = 'h-16 w-full' }: { 
       <path d={area} fill={`url(#${id})`} className="co-fade-slow" />
       {compare && compare.length > 1 && <path d={smoothPath(toPts(compare))} fill="none" stroke={stroke} strokeOpacity={0.3} strokeWidth="1.4" vectorEffect="non-scaling-stroke" />}
       <path d={line} fill="none" stroke={stroke} strokeWidth="1.8" vectorEffect="non-scaling-stroke" pathLength={1} className="co-draw" />
-      {marks.map(([x, y], i) => <circle key={i} cx={x} cy={y} r="3" fill={dark ? '#13252A' : '#fff'} stroke={stroke} strokeWidth="1.5" vectorEffect="non-scaling-stroke" className="co-pop" style={{ animationDelay: `${0.6 + i * 0.1}s` }} />)}
+      {marks.map(([x, y], i) => <circle key={i} cx={x} cy={y} r="3" fill={dark ? 'rgb(var(--c-primary))' : 'rgb(var(--c-surface))'} stroke={stroke} strokeWidth="1.5" vectorEffect="non-scaling-stroke" className="co-pop" style={{ animationDelay: `${0.6 + i * 0.1}s` }} />)}
     </svg>
   )
 }
@@ -216,8 +234,8 @@ export function Gauge({ value, max = 10, label, size = 140 }: { value: number | 
   return (
     <div className="relative shrink-0" style={{ width: size, height: size }}>
       <svg viewBox="0 0 140 140" className="h-full w-full rotate-[135deg]" aria-hidden>
-        <circle cx="70" cy="70" r={r} fill="none" stroke="#E6ECEE" strokeWidth="12" strokeLinecap="round" strokeDasharray={`${arc} ${c}`} />
-        <circle cx="70" cy="70" r={r} fill="none" stroke="#1E7F89" strokeWidth="12" strokeLinecap="round" strokeDasharray={`${arc * pct} ${c}`} className="co-gauge" style={{ ['--arc' as any]: `${arc * pct}` }} />
+        <circle cx="70" cy="70" r={r} fill="none" stroke="rgb(var(--c-line))" strokeWidth="12" strokeLinecap="round" strokeDasharray={`${arc} ${c}`} />
+        <circle cx="70" cy="70" r={r} fill="none" stroke="rgb(var(--c-primary))" strokeWidth="12" strokeLinecap="round" strokeDasharray={`${arc * pct} ${c}`} className="co-gauge" style={{ ['--arc' as any]: `${arc * pct}` }} />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
         <span className="font-display text-[34px] font-medium leading-none text-ink-strong">{value === null ? '—' : value.toFixed(1)}</span>
@@ -230,7 +248,7 @@ export function Gauge({ value, max = 10, label, size = 140 }: { value: number | 
 /** Slim rounded progress bar that fills in on mount. */
 export function Progress({ value, className = '' }: { value: number; className?: string }) {
   return (
-    <div className={`h-2.5 overflow-hidden rounded-full bg-[#E6ECEE] ${className}`} role="progressbar" aria-valuenow={Math.round(value)} aria-valuemin={0} aria-valuemax={100}>
+    <div className={`h-2.5 overflow-hidden rounded-full bg-line ${className}`} role="progressbar" aria-valuenow={Math.round(value)} aria-valuemin={0} aria-valuemax={100}>
       <div className="co-grow h-full rounded-full bg-primary-light" style={{ width: `${Math.max(0, Math.min(100, value))}%` }} />
     </div>
   )

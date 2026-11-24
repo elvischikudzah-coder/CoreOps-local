@@ -121,17 +121,46 @@ CoreOps finds both on start (the console prints `Receipt scanner: tesseract v5�
 
 ```
 coreops/
-├─ backend/                Rust (Axum + SQLx/SQLite)
-│  ├─ migrations/001_init.sql
-│  └─ src/  main.rs · auth.rs · perms.rs (permission engine + menus) · seed.rs · tests.rs
-│           routes/ admin.rs · employee.rs · finance.rs · ops.rs · platform.rs · me.rs
-├─ web/                    React + TypeScript (two separate builds)
-│  ├─ src/app/             Company app (portals, lazy-loaded per portal)
-│  ├─ src/console/         Operator console (Super Admin)
-│  ├─ src/shared/          Design system components, charts, auth pages
-│  └─ dist/                Built output served by the backend
-└─ docs/                   COREOPS.md · ARCHITECTURE.md · DESIGN.md · SCREENS.md
+├─ backend/                         Rust (Axum + SQLx/SQLite)
+│  ├─ migrations/                   001_init … 005_profiles (run on every start; idempotent)
+│  └─ src/
+│     ├─ main.rs                    Two servers (company app :8080, console :8090), routers, CSP
+│     ├─ infra/                     state · db · error · util · audit · mail · seed · realtime
+│     ├─ security/                  auth (sessions, passwords) · perms (permission engine + menus)
+│     ├─ routes/                    HTTP endpoints, one folder per area
+│     │  ├─ account/                me · profile (pictures, devices, appearance) · search · stats
+│     │  ├─ admin/                  users, departments (+ heads), groups, policies, module access
+│     │  ├─ employee/               expenses, receipts, requests, petty cash, meals, assets
+│     │  ├─ finance/                dashboard, approvals, payments · department_dashboard (budgets)
+│     │  ├─ operations/             booths & branches, compliance, kitchen, fleet, IT, maps
+│     │  ├─ platform/               operator console: companies, their admins, staff, audit
+│     │  └─ receipts/               ocr (uploads, queue, Tesseract) · reader (layout + field rules,
+│     │                             unit-tested) · review (Finance receipt review + locks)
+│     └─ tests.rs                   acceptance tests (access, isolation, passwords, …)
+├─ web/                             React + TypeScript (two separate builds)
+│  └─ src/
+│     ├─ app/                       company app: main · routes · session · layout/Shell (top bar + rail)
+│     ├─ console/                   operator console (Super Admin)
+│     ├─ features/                  pages, one folder per area
+│     │  ├─ admin/  employee/  finance/  garage/  operations/  receipts/  settings/
+│     │  └─ common/                 shared page pieces (receipt preview, drawers), Not found
+│     └─ shared/
+│        ├─ components/             ui (cards, tables + filters), charts, avatar, user-table, auth pages
+│        ├─ lib/                    api · format · theme (dark/light, appearance) · realtime · maps · icons
+│        └─ styles/                 design tokens (CSS variables per theme) and global styles
+└─ docs/                            COREOPS.md · ARCHITECTURE.md · DESIGN.md · SCREENS.md
 ```
+
+### Live updates (no polling)
+
+Pages don't ask the server for data on a timer. Each signed-in tab keeps one WebSocket
+(`/api/live`; the console uses `/api/console/live`). When something changes, the server sends a small
+notice — `{"type":"changed","areas":["expenses"]}` — to the tabs of that company only, and those tabs
+refetch just the data they show (through the normal API, with their own permissions). Notices carry
+no data. Changes made through the API announce themselves automatically (`infra/realtime.rs`,
+`announce` middleware); background work such as the receipt scanner and the local inbox call
+`realtime::publish`. Several changes close together are sent as one notice. If the connection drops,
+the browser reconnects with a growing delay (1 s → 30 s) and refreshes once.
 
 - **Tests:** `cd backend && cargo test` — includes the mandatory acceptance tests (General Employees, Finance Team, Fleet Managers, Compliance Officers see only their features; removing a feature from a group removes it from the menu and blocks the API), tenant isolation, hidden admin/console, password links, temporary passwords, guest expiry and lockout.
 - **Web dev with hot reload:** run the backend, then `cd web && npm run dev` (company app on <http://localhost:5173>) or `npm run dev:console` (console on 5174). Rebuild with `npm run build`.

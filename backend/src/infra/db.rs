@@ -14,8 +14,8 @@ pub async fn connect(path: &std::path::Path) -> anyhow::Result<SqlitePool> {
         .foreign_keys(true)
         .busy_timeout(std::time::Duration::from_secs(5));
     let pool = SqlitePoolOptions::new().max_connections(8).connect_with(opts).await?;
-    sqlx::raw_sql(include_str!("../migrations/001_init.sql")).execute(&pool).await?;
-    sqlx::raw_sql(include_str!("../migrations/002_modules_ocr.sql")).execute(&pool).await?;
+    sqlx::raw_sql(include_str!("../../migrations/001_init.sql")).execute(&pool).await?;
+    sqlx::raw_sql(include_str!("../../migrations/002_modules_ocr.sql")).execute(&pool).await?;
     // 003: raw OCR text per receipt (Tesseract). SQLite has no ADD COLUMN IF NOT EXISTS.
     let cols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('ocr_receipts')").fetch_all(&pool).await?;
     for (col, ty) in [("raw_text", "TEXT"), ("crop_key", "TEXT"), ("region", "TEXT"), ("reviewed_by", "TEXT"), ("reviewed_at", "TEXT"), ("review_note", "TEXT")] {
@@ -23,7 +23,35 @@ pub async fn connect(path: &std::path::Path) -> anyhow::Result<SqlitePool> {
             sqlx::query(&format!("ALTER TABLE ocr_receipts ADD COLUMN {col} {ty}")).execute(&pool).await?;
         }
     }
-    sqlx::raw_sql(include_str!("../migrations/003_receipt_review.sql")).execute(&pool).await?;
+    sqlx::raw_sql(include_str!("../../migrations/003_receipt_review.sql")).execute(&pool).await?;
+    sqlx::raw_sql(include_str!("../../migrations/004_budgets.sql")).execute(&pool).await?;
+    // 005: profile pictures, heads of department, devices (columns), then the one-time data changes.
+    for (table, col, ty) in [("users", "avatar", "TEXT"), ("users", "password_changed_at", "TEXT"), ("users", "prefs", "TEXT"),
+                             ("departments", "head_user_id", "TEXT"), ("sessions", "user_agent", "TEXT"), ("sessions", "last_seen_at", "TEXT")] {
+        let cols: Vec<String> = sqlx::query_scalar(&format!("SELECT name FROM pragma_table_info('{table}')")).fetch_all(&pool).await?;
+        if !cols.iter().any(|c| c == col) {
+            sqlx::query(&format!("ALTER TABLE {table} ADD COLUMN {col} {ty}")).execute(&pool).await?;
+        }
+    }
+    sqlx::raw_sql(include_str!("../../migrations/005_profiles.sql")).execute(&pool).await?;
+    // One-time: groups that approve expenses may also see and set department budgets.
+    let done: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM app_upgrades WHERE name = 'fin.budgets'").fetch_one(&pool).await?;
+    if done == 0 {
+        for action in ["view", "manage"] {
+            sqlx::query("INSERT INTO group_permissions (group_id, tenant_id, feature, action)
+                         SELECT DISTINCT g.group_id, g.tenant_id, 'fin.budgets', ? FROM group_permissions g
+                         WHERE g.feature = 'fin.expenses' AND g.action = 'approve'
+                           AND NOT EXISTS (SELECT 1 FROM group_permissions x WHERE x.group_id = g.group_id AND x.feature = 'fin.budgets' AND x.action = ?)")
+                .bind(action).bind(action).execute(&pool).await?;
+        }
+        sqlx::query("UPDATE tenants SET perm_version = perm_version + 1").execute(&pool).await.ok();
+        sqlx::query("INSERT INTO app_upgrades (name, applied_at) VALUES ('fin.budgets', datetime('now'))").execute(&pool).await?;
+    }
+    // Claim receipts (Expenses → receipt upload) are read by the scanner too; this links the scan to the receipt.
+    let dcols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('ocr_documents')").fetch_all(&pool).await?;
+    if !dcols.iter().any(|c| c == "source_receipt_id") {
+        sqlx::query("ALTER TABLE ocr_documents ADD COLUMN source_receipt_id TEXT").execute(&pool).await?;
+    }
     // One-time: groups that could see OCR results may now also review them (fin.ocr approve).
     let done: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM app_upgrades WHERE name = 'fin.ocr.approve'").fetch_one(&pool).await?;
     if done == 0 {
@@ -33,6 +61,91 @@ pub async fn connect(path: &std::path::Path) -> anyhow::Result<SqlitePool> {
                        AND NOT EXISTS (SELECT 1 FROM group_permissions x WHERE x.group_id = g.group_id AND x.feature = 'fin.ocr' AND x.action = 'approve')")
             .execute(&pool).await?;
         sqlx::query("INSERT INTO app_upgrades (name, applied_at) VALUES ('fin.ocr.approve', datetime('now'))").execute(&pool).await?;
+    }
+    // One-time: groups that approve expenses (the Finance Team) may also see and review receipts.
+    let done: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM app_upgrades WHERE name = 'fin.ocr.expense_approvers'").fetch_one(&pool).await?;
+    if done == 0 {
+        for action in ["view", "approve"] {
+            sqlx::query("INSERT INTO group_permissions (group_id, tenant_id, feature, action)
+                         SELECT DISTINCT g.group_id, g.tenant_id, 'fin.ocr', ? FROM group_permissions g
+                         WHERE g.feature = 'fin.expenses' AND g.action = 'approve'
+                           AND NOT EXISTS (SELECT 1 FROM group_permissions x WHERE x.group_id = g.group_id AND x.feature = 'fin.ocr' AND x.action = ?)")
+                .bind(action).bind(action).execute(&pool).await?;
+        }
+        sqlx::query("UPDATE tenants SET perm_version = perm_version + 1").execute(&pool).await.ok();
+        sqlx::query("INSERT INTO app_upgrades (name, applied_at) VALUES ('fin.ocr.expense_approvers', datetime('now'))").execute(&pool).await?;
+    }
+    // 006: My Vehicle — fleet details the driver sees, service intervals, document expiry dates,
+    // what drivers may see; service records gain mileage, work summary and visibility.
+    for (table, col, ty) in [
+        ("vehicles", "colour", "TEXT"), ("vehicles", "vin", "TEXT"), ("vehicles", "fuel_type", "TEXT"), ("vehicles", "engine", "TEXT"),
+        ("vehicles", "service_interval_km", "INTEGER"), ("vehicles", "service_interval_months", "INTEGER"),
+        ("vehicles", "last_service_date", "TEXT"), ("vehicles", "last_service_km", "INTEGER"),
+        ("vehicles", "insurance_expiry", "TEXT"), ("vehicles", "licence_expiry", "TEXT"), ("vehicles", "inspection_expiry", "TEXT"),
+        ("vehicles", "fleet_contact", "TEXT"),
+        ("vehicles", "show_history", "INTEGER NOT NULL DEFAULT 1"), ("vehicles", "show_documents", "INTEGER NOT NULL DEFAULT 1"),
+        ("vehicles", "show_costs", "INTEGER NOT NULL DEFAULT 0"),
+        ("garage_jobs", "mileage_at_service", "INTEGER"), ("garage_jobs", "work_summary", "TEXT"), ("garage_jobs", "parts_replaced", "TEXT"),
+        ("garage_jobs", "recommendations", "TEXT"), ("garage_jobs", "employee_visible", "INTEGER NOT NULL DEFAULT 1"),
+    ] {
+        let cols: Vec<String> = sqlx::query_scalar(&format!("SELECT name FROM pragma_table_info('{table}')")).fetch_all(&pool).await?;
+        if !cols.iter().any(|c| c == col) {
+            sqlx::query(&format!("ALTER TABLE {table} ADD COLUMN {col} {ty}")).execute(&pool).await?;
+        }
+    }
+    sqlx::raw_sql(include_str!("../../migrations/006_vehicles_kitchen_notifications.sql")).execute(&pool).await?;
+    // One-time: existing service records give each vehicle its last service; default intervals.
+    let done: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM app_upgrades WHERE name = 'fleet.my_vehicle'").fetch_one(&pool).await?;
+    if done == 0 {
+        sqlx::query("UPDATE vehicles SET service_interval_km = COALESCE(service_interval_km, 10000), service_interval_months = COALESCE(service_interval_months, 6),
+                       last_service_date = COALESCE(last_service_date, (SELECT substr(MAX(completed_at),1,10) FROM garage_jobs j WHERE j.vehicle_id = vehicles.id AND j.status = 'Completed' AND j.job_type = 'Service'))")
+            .execute(&pool).await?;
+        // The demo company gets drivers and readings so My Vehicle can be tried straight away.
+        let demo: Vec<String> = sqlx::query_scalar("SELECT DISTINCT tenant_id FROM users WHERE email = 'tariro@demo.co.zw'").fetch_all(&pool).await?;
+        for t in demo {
+            crate::seed::demo_vehicles(&pool, &t).await?;
+        }
+        sqlx::query("INSERT INTO app_upgrades (name, applied_at) VALUES ('fleet.my_vehicle', datetime('now'))").execute(&pool).await?;
+    }
+    // One-time: kitchen roles (groups) for companies that existed before the Kitchen portal.
+    let done: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM app_upgrades WHERE name = 'kitchen.roles'").fetch_one(&pool).await?;
+    if done == 0 {
+        let tenants: Vec<String> = sqlx::query_scalar("SELECT id FROM tenants").fetch_all(&pool).await?;
+        for t in tenants {
+            crate::seed::kitchen_roles(&pool, &t).await?;
+        }
+        sqlx::query("UPDATE tenants SET perm_version = perm_version + 1").execute(&pool).await.ok();
+        sqlx::query("INSERT INTO app_upgrades (name, applied_at) VALUES ('kitchen.roles', datetime('now'))").execute(&pool).await?;
+    }
+    sqlx::raw_sql(include_str!("../../migrations/007_devices.sql")).execute(&pool).await?;
+    sqlx::raw_sql(include_str!("../../migrations/008_mobile_orders.sql")).execute(&pool).await?;
+    // One-time: everyone who sees My Meals may also order food.
+    let done: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM app_upgrades WHERE name = 'meals.order'").fetch_one(&pool).await?;
+    if done == 0 {
+        sqlx::query("INSERT OR IGNORE INTO group_permissions (group_id, tenant_id, feature, action)
+                     SELECT DISTINCT group_id, tenant_id, 'emp.meals', 'create' FROM group_permissions WHERE feature = 'emp.meals' AND action = 'view'")
+            .execute(&pool).await?;
+        sqlx::query("UPDATE tenants SET perm_version = perm_version + 1").execute(&pool).await.ok();
+        sqlx::query("INSERT INTO app_upgrades (name, applied_at) VALUES ('meals.order', datetime('now'))").execute(&pool).await?;
+    }
+    // One-time: groups that manage IT assets also manage phones and lost-phone tracking.
+    let done: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM app_upgrades WHERE name = 'it.devices'").fetch_one(&pool).await?;
+    if done == 0 {
+        for (f, a) in [("ops.devices", "view"), ("ops.devices", "manage"), ("ops.devices_track", "view"), ("ops.devices_track", "manage"), ("ops.devices_wipe", "manage")] {
+            sqlx::query("INSERT OR IGNORE INTO group_permissions (group_id, tenant_id, feature, action)
+                         SELECT DISTINCT g.group_id, g.tenant_id, ?, ? FROM group_permissions g WHERE g.feature = 'ops.it_assets' AND g.action = 'manage'")
+                .bind(f).bind(a).execute(&pool).await?;
+        }
+        sqlx::query("UPDATE tenants SET perm_version = perm_version + 1").execute(&pool).await.ok();
+        sqlx::query("INSERT INTO app_upgrades (name, applied_at) VALUES ('it.devices', datetime('now'))").execute(&pool).await?;
+    }
+    let done: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM app_upgrades WHERE name = 'demo.kitchen'").fetch_one(&pool).await?;
+    if done == 0 {
+        let demo: Vec<String> = sqlx::query_scalar("SELECT DISTINCT tenant_id FROM users WHERE email = 'kitchen@demo.co.zw'").fetch_all(&pool).await?;
+        for t in demo {
+            crate::seed::demo_kitchen(&pool, &t).await?;
+        }
+        sqlx::query("INSERT INTO app_upgrades (name, applied_at) VALUES ('demo.kitchen', datetime('now'))").execute(&pool).await?;
     }
     Ok(pool)
 }

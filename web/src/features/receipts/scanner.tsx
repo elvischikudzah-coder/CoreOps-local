@@ -5,11 +5,11 @@ import {
   AlertTriangle, ArrowLeft, Banknote, Calendar, CheckCircle2, ChevronDown, Clock, CloudUpload, Coins, Download, ExternalLink, FileText, Hash, ImageIcon,
   Loader2, Pencil, RefreshCw, Receipt, ScanText, Sparkles, Store, Trash2, Wallet,
 } from 'lucide-react'
-import { api, qs } from '@/shared/api'
-import { Badge, DataTable, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, StatCard, StatGrid, StatusBadge, useApi, useMutate, useSnack } from '@/shared/ui'
-import { date, dateTime, num } from '@/shared/format'
-import { Gauge, Progress } from '@/shared/charts'
-import { useCan } from '../session'
+import { api, qs } from '@/shared/lib/api'
+import { Badge, DataTable, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, StatCard, StatGrid, StatusBadge, useApi, useMutate, useSnack } from '@/shared/components/ui'
+import { date, dateTime, num } from '@/shared/lib/format'
+import { Gauge, Progress } from '@/shared/components/charts'
+import { useCan } from '@/app/session'
 
 const amount = (v: number | null | undefined, cur?: string | null) => (v === null || v === undefined ? '—' : `${cur ? cur + ' ' : ''}${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`)
 const CONF_TONE: Record<string, 'success' | 'warning' | 'error'> = { high: 'success', medium: 'warning', low: 'error' }
@@ -30,8 +30,7 @@ export function OcrScan() {
   const dropRef = useRef<HTMLDivElement>(null)
   const items: any[] = docs.data?.items ?? []
   const anyBusy = items.some((d) => busy(d.status))
-  // Poll while anything is still being read.
-  useApi<any>(anyBusy ? '/api/ocr/documents' : null, { refetchInterval: 2500 })
+  // Reading progress arrives through live updates (the scanner announces start and finish).
   const [drag, setDrag] = useState(false)
   const [uploading, setUploading] = useState(false)
   const input = useRef<HTMLInputElement>(null)
@@ -121,7 +120,6 @@ export function OcrDocument({ id }: { id: string }) {
   const { busy: working, run } = useMutate()
   const base = useApi<any>(`/api/ocr/documents/${id}`)
   const reading = base.data && busy(base.data.document.status)
-  useApi<any>(reading ? `/api/ocr/documents/${id}` : null, { refetchInterval: 2500 })
   const [edit, setEdit] = useState<any>(null)
   if (base.error) return <Notice tone="error">{base.error.message}</Notice>
   if (!base.data) return <Skeleton className="h-64" />
@@ -325,8 +323,8 @@ function Blob() {
   return (
     <svg viewBox="0 0 200 200" className="co-float mx-auto h-40 w-40 drop-shadow-[0_18px_30px_rgba(15,65,72,0.35)]" aria-hidden>
       <defs>
-        <radialGradient id="blob-a" cx="35%" cy="30%" r="75%"><stop offset="0" stopColor="#E2F3F4" /><stop offset=".35" stopColor="#7CC2C8" /><stop offset=".75" stopColor="#1E7F89" /><stop offset="1" stopColor="#0F4148" /></radialGradient>
-        <radialGradient id="blob-b" cx="65%" cy="70%" r="60%"><stop offset="0" stopColor="#F4C152" stopOpacity=".9" /><stop offset="1" stopColor="#F4C152" stopOpacity="0" /></radialGradient>
+        <radialGradient id="blob-a" cx="35%" cy="30%" r="75%"><stop offset="0" stopColor="rgb(var(--c-primary-tint))" /><stop offset=".35" stopColor="rgb(var(--c-primary-light))" /><stop offset=".75" stopColor="rgb(var(--c-primary))" /><stop offset="1" stopColor="rgb(var(--c-primary-navy))" /></radialGradient>
+        <radialGradient id="blob-b" cx="65%" cy="70%" r="60%"><stop offset="0" stopColor="rgb(var(--c-secondary))" stopOpacity=".9" /><stop offset="1" stopColor="rgb(var(--c-secondary))" stopOpacity="0" /></radialGradient>
       </defs>
       <path fill="url(#blob-a)" d="M152 46c22 22 26 61 8 88s-56 44-89 35-56-40-50-75 29-62 61-65 48-5 70 17z" />
       <path fill="url(#blob-b)" d="M120 120c18 4 32 20 26 34s-28 18-44 10-20-26-10-36 16-10 28-8z" />
@@ -368,7 +366,7 @@ export function ScannerDashboard({ rows, loading, feature }: { rows: any[]; load
     <div className="mb-6 space-y-4">
       <div className={`grid gap-4 ${feature ? 'lg:grid-cols-[minmax(0,5fr)_minmax(0,9fr)]' : ''}`}>
         {feature && (
-          <section className="co-rise relative flex flex-col justify-end overflow-hidden rounded-2xl bg-gradient-to-b from-white via-primary-tint to-[#A9D6DA] p-6 text-center">
+          <section className="co-rise relative flex flex-col justify-end overflow-hidden rounded-2xl bg-gradient-to-b from-surface via-primary-tint to-primary-pale p-6 text-center">
             <div className="flex flex-1 items-center justify-center py-2"><Blob /></div>
             <h2 className="font-display text-xl font-medium text-ink-strong">Read receipts right on this PC</h2>
             <p className="mx-auto mt-2 max-w-xs text-[13px] leading-relaxed text-ink-body">Photos or PDFs of many slips — shop, date, time, total and change are found for you{feature.engine ? ` by ${feature.engine}` : ''}. Nothing is sent online.</p>
@@ -379,9 +377,9 @@ export function ScannerDashboard({ rows, loading, feature }: { rows: any[]; load
           <section className="co-rise rounded-2xl bg-white p-4">
             <header className="mb-3 flex items-center justify-between px-1"><h2 className="font-sans text-base font-medium text-ink-strong">Scanner activity</h2><span className="rounded-full bg-bg px-3 py-1 text-xs text-ink-2">Last {days} days</span></header>
             <div className="co-stagger grid gap-2.5 sm:grid-cols-3">
-              <StatCard label="Receipts read" value={num(rows.length)} trend={reads.cur} compare={reads.prev} rows={[['Last 14 days', num(sum(reads.cur))], ['Daily average', (sum(reads.cur) / days).toFixed(1)]]} />
-              <StatCard label="Value read" value={money(rows.reduce((s, r) => s + (Number(r.total) || 0), 0))} trend={value.cur} compare={value.prev} rows={[['Last 14 days', money(sum(value.cur))], ['Previous 14', money(sum(value.prev))]]} />
-              <StatCard label="Change found" value={num(rows.filter((r) => r.change_given).length)} trend={change.cur} compare={change.prev} rows={[['Printed', num(rows.filter((r) => r.change_given && !r.change_calculated).length)], ['Calculated', num(rows.filter((r) => r.change_given && r.change_calculated).length)]]} />
+              <StatCard label="Receipts read" to={location.pathname.startsWith('/f/') ? '/f/ocr' : '/e/ocr/receipts'} value={num(rows.length)} trend={reads.cur} compare={reads.prev} rows={[['Last 14 days', num(sum(reads.cur))], ['Daily average', (sum(reads.cur) / days).toFixed(1)]]} />
+              <StatCard label="Value read" to={location.pathname.startsWith('/f/') ? '/f/ocr' : '/e/ocr/receipts'} value={money(rows.reduce((s, r) => s + (Number(r.total) || 0), 0))} trend={value.cur} compare={value.prev} rows={[['Last 14 days', money(sum(value.cur))], ['Previous 14', money(sum(value.prev))]]} />
+              <StatCard label="Change found" to={location.pathname.startsWith('/f/') ? '/f/ocr' : '/e/ocr/receipts'} value={num(rows.filter((r) => r.change_given).length)} trend={change.cur} compare={change.prev} rows={[['Printed', num(rows.filter((r) => r.change_given && !r.change_calculated).length)], ['Calculated', num(rows.filter((r) => r.change_given && r.change_calculated).length)]]} />
             </div>
           </section>
           <section className="co-rise grid gap-4 rounded-2xl bg-white p-4 sm:grid-cols-2 sm:divide-x sm:divide-line">

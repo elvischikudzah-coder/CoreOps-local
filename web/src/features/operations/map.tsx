@@ -1,10 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
-import { complianceBand } from '@/shared/ui'
+import { complianceBand } from '@/shared/components/ui'
 import {
-  FALLBACK_TILES, HeatPoint, STYLE_DAYLIGHT, STYLE_PAPER, ZIM_BOUNDS, ZIM_CENTER, createHtmlMarker, drawHeat, googleAuthFailed, heatRadius,
+  FALLBACK_TILES, HeatPoint, STYLE_DAYLIGHT, STYLE_MIDNIGHT, STYLE_PAPER, ZIM_BOUNDS, ZIM_CENTER, createHtmlMarker, drawHeat, googleAuthFailed, heatRadius,
   loadGoogleMaps, useMapsConfig,
-} from '@/shared/maps'
+} from '@/shared/lib/maps'
+import { getTheme, useTheme } from '@/shared/lib/theme'
+
+/** Google map styles follow the app theme (dark → midnight); switching the theme restyles open maps. */
+const roadStyle = () => (getTheme() === 'dark' ? STYLE_MIDNIGHT : STYLE_DAYLIGHT)
+const paperStyle = () => (getTheme() === 'dark' ? STYLE_MIDNIGHT : STYLE_PAPER)
+function useThemedStyles(map: { current: any }, ready: boolean, styles: () => any[], bg?: boolean) {
+  const [theme] = useTheme()
+  useEffect(() => { if (ready && map.current) map.current.setOptions({ styles: styles(), ...(bg ? { backgroundColor: theme === 'dark' ? '#141418' : '#f7f8fa' } : {}) }) }, [ready, theme])
+}
 
 const TYPE_SVG: Record<string, string> = {
   // Lucide-style outline glyphs (building, store, house) drawn in white.
@@ -86,7 +95,8 @@ export function LocationMap(props: LocMapProps) {
 
 function GoogleLocationMap({ locations, selected, onSelect, layer = 'map', className = 'h-full w-full', apiKey, onFail }: LocMapProps & { apiKey: string; onFail: () => void }) {
   const el = useRef<HTMLDivElement>(null)
-  const { map, ready } = useGoogleMap(el, apiKey, true, { styles: STYLE_DAYLIGHT }, onFail)
+  const { map, ready } = useGoogleMap(el, apiKey, true, { styles: roadStyle() }, onFail)
+  useThemedStyles(map, ready, roadStyle)
   const markers = useRef<any[]>([])
   const fitted = useRef(false)
   const cb = useRef(onSelect)
@@ -166,7 +176,7 @@ function LeafletLocationMap({ locations, selected, onSelect, layer = 'map', clas
 
 type PickerProps = { lat?: number | null; lng?: number | null; onPick: (lat: number, lng: number) => void; layer?: 'map' | 'satellite' }
 const valid = (lat?: number | null, lng?: number | null) => lat !== null && lat !== undefined && lng !== null && lng !== undefined && !Number.isNaN(lat) && !Number.isNaN(lng)
-const PIN_HTML = '<div class="co-marker selected" style="width:28px;height:28px;background:#1E7F89"></div>'
+const PIN_HTML = '<div class="co-marker selected" style="width:28px;height:28px;background:rgb(var(--c-primary))"></div>'
 
 export function PickerMap(props: PickerProps) {
   const { engine, key, fail } = useEngine()
@@ -177,7 +187,8 @@ export function PickerMap(props: PickerProps) {
 function GooglePickerMap({ lat, lng, onPick, layer = 'map', apiKey, onFail }: PickerProps & { apiKey: string; onFail: () => void }) {
   const el = useRef<HTMLDivElement>(null)
   const start = valid(lat, lng) ? { center: { lat: lat!, lng: lng! }, zoom: 15 } : {}
-  const { map, ready } = useGoogleMap(el, apiKey, true, { styles: STYLE_DAYLIGHT, draggableCursor: 'crosshair', ...start }, onFail)
+  const { map, ready } = useGoogleMap(el, apiKey, true, { styles: roadStyle(), draggableCursor: 'crosshair', ...start }, onFail)
+  useThemedStyles(map, ready, roadStyle)
   const pin = useRef<any>(null)
   const cb = useRef(onPick)
   cb.current = onPick
@@ -265,8 +276,9 @@ function toPixels(points: HeatPoint[], project: (p: HeatPoint) => { x: number; y
 function GoogleHeatMap({ points, mode, labels = [], callouts = [], dots = [], onDot, focus, intensity = 1, radius = 1, className, apiKey, onFail }: HeatProps & { apiKey: string; onFail: () => void }) {
   const el = useRef<HTMLDivElement>(null)
   const { map, ready } = useGoogleMap(el, apiKey, true, {
-    styles: STYLE_PAPER, backgroundColor: '#f7f8fa', restriction: { latLngBounds: { south: -26, west: 21, north: -12, east: 37 }, strictBounds: false }, minZoom: 5, fullscreenControl: false,
+    styles: paperStyle(), backgroundColor: getTheme() === 'dark' ? '#141418' : '#f7f8fa', restriction: { latLngBounds: { south: -26, west: 21, north: -12, east: 37 }, strictBounds: false }, minZoom: 5, fullscreenControl: false,
   }, onFail)
+  useThemedStyles(map, ready, paperStyle, true)
   const overlay = useRef<any>(null)
   const state = useRef({ points, intensity, radius, mode })
   state.current = { points, intensity, radius, mode }

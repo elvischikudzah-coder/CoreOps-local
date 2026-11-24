@@ -4,9 +4,9 @@ import {
   Banknote, Blocks, Car, ChefHat, ClipboardCheck, FileBarChart, FileCheck, Flame, Laptop, LineChart, Map as MapIcon, MapPinPlus, Pencil, Receipt,
   RotateCcw, ScanLine, ScanText, Search, ShieldAlert, TriangleAlert, UserMinus, UserPlus, Users, Utensils, Wallet, Wrench, FileText, LayoutDashboard,
 } from 'lucide-react'
-import { api } from '@/shared/api'
-import { Badge, Drawer, EmptyState, Notice, PageHeader, Skeleton, useApi, useMutate, useSnack } from '@/shared/ui'
-import { roleLabel } from '@/shared/format'
+import { api } from '@/shared/lib/api'
+import { Badge, Drawer, EmptyState, Notice, PageHeader, Skeleton, useApi, useMutate, useSnack } from '@/shared/components/ui'
+import { roleLabel } from '@/shared/lib/format'
 
 type Cat = 'Maps and locations' | 'Money and receipts' | 'Operations' | 'Finance portal' | 'Garage portal'
 

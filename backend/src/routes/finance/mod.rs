@@ -1,5 +1,7 @@
 //! Finance portal. Exception-first: only what needs a human reaches these screens.
 
+pub mod department_dashboard;
+
 use axum::{
     Json, Router,
     body::Body,
@@ -135,7 +137,7 @@ async fn all_expenses(State(st): State<AppState>, u: AuthUser, Query(q): Query<E
 async fn by_department(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("fin.expenses", "view")?;
     let items = all(sqlx::query(
-        "SELECT IFNULL(d.name,'Unassigned') AS department, COUNT(DISTINCT e.user_id) AS employees, COUNT(*) AS claims,
+        "SELECT IFNULL(d.id,'none') AS department_id, IFNULL(d.name,'Unassigned') AS department, COUNT(DISTINCT e.user_id) AS employees, COUNT(*) AS claims,
                 SUM(e.amount)/100.0 AS total, ROUND(SUM(e.amount)/100.0 / COUNT(DISTINCT e.user_id), 2) AS avg_per_employee,
                 (SELECT category FROM expenses e2 JOIN users u2 ON u2.id = e2.user_id WHERE e2.tenant_id = e.tenant_id AND IFNULL(u2.department_id,'') = IFNULL(u.department_id,'') GROUP BY category ORDER BY SUM(amount) DESC LIMIT 1) AS top_category
          FROM expenses e JOIN users u ON u.id = e.user_id LEFT JOIN departments d ON d.id = u.department_id
@@ -144,15 +146,35 @@ async fn by_department(State(st): State<AppState>, u: AuthUser) -> AppResult<Jso
     Ok(Json(json!({"items": items})))
 }
 
+/// Every employee (with or without claims), their claim totals and their receipts.
+const PEOPLE_SQL: &str = "SELECT u.id, u.name AS employee, u.email, u.job_title, u.avatar, EXISTS (SELECT 1 FROM departments hd WHERE hd.head_user_id = u.id) AS is_head, IFNULL(d.id,'none') AS department_id, IFNULL(d.name,'Unassigned') AS department,
+        (SELECT COUNT(*) FROM expenses e WHERE e.user_id = u.id AND e.status NOT IN ('Draft','Cancelled')) AS claims,
+        IFNULL((SELECT SUM(e.amount) FROM expenses e WHERE e.user_id = u.id AND e.status NOT IN ('Draft','Cancelled','Rejected')), 0)/100.0 AS total,
+        IFNULL((SELECT ROUND(AVG(e.amount)/100.0, 2) FROM expenses e WHERE e.user_id = u.id AND e.status NOT IN ('Draft','Cancelled')), 0) AS average,
+        IFNULL((SELECT ROUND(100.0 * SUM(e.status='Rejected') / COUNT(*)) FROM expenses e WHERE e.user_id = u.id AND e.status NOT IN ('Draft','Cancelled')), 0) AS rejected_pct,
+        (SELECT MAX(e.expense_date) FROM expenses e WHERE e.user_id = u.id AND e.status NOT IN ('Draft','Cancelled')) AS last_claim,
+        (SELECT COUNT(*) FROM ocr_receipts r WHERE r.user_id = u.id) AS receipts,
+        (SELECT COUNT(*) FROM ocr_receipts r WHERE r.user_id = u.id AND r.status IN ('Extracted','Confirmed')) AS waiting,
+        (SELECT COUNT(*) FROM ocr_documents od WHERE od.user_id = u.id AND NOT EXISTS (SELECT 1 FROM ocr_receipts r WHERE r.document_id = od.id)) AS unread_files
+     FROM users u LEFT JOIN departments d ON d.id = u.department_id
+     WHERE u.tenant_id = ? AND u.status != 'invited'";
+
 async fn by_employee(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("fin.expenses", "view")?;
-    let items = all(sqlx::query(
-        "SELECT u.name AS employee, IFNULL(d.name,'Unassigned') AS department, COUNT(*) AS claims, SUM(e.amount)/100.0 AS total,
-                ROUND(AVG(e.amount)/100.0, 2) AS average, ROUND(100.0 * SUM(e.status='Rejected') / COUNT(*)) AS rejected_pct, MAX(e.expense_date) AS last_claim
-         FROM expenses e JOIN users u ON u.id = e.user_id LEFT JOIN departments d ON d.id = u.department_id
-         WHERE e.tenant_id = ? AND e.status NOT IN ('Draft','Cancelled') GROUP BY e.user_id ORDER BY total DESC"
-    ).bind(&u.tenant_id), &st.db).await?;
+    let items = all(sqlx::query(&format!("{PEOPLE_SQL} ORDER BY total DESC, u.name")).bind(&u.tenant_id), &st.db).await?;
     Ok(Json(json!({"items": items})))
+}
+
+/// One department: its people (everyone in it, with their claims and receipts).
+async fn department(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
+    u.require("fin.expenses", "view")?;
+    let dept = if id == "none" {
+        json!({"id": "none", "name": "Unassigned"})
+    } else {
+        one(sqlx::query("SELECT id, name FROM departments WHERE id = ? AND tenant_id = ?").bind(&id).bind(&u.tenant_id), &st.db).await?.ok_or(AppError::NotFound)?
+    };
+    let items = all(sqlx::query(&format!("{PEOPLE_SQL} AND IFNULL(u.department_id,'none') = ? ORDER BY u.name")).bind(&u.tenant_id).bind(&id), &st.db).await?;
+    Ok(Json(json!({"department": dept, "items": items})))
 }
 
 async fn receipts(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
@@ -298,6 +320,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/finance/requests/{id}/decision", post(decide_request))
         .route("/api/finance/by-department", get(by_department))
         .route("/api/finance/by-employee", get(by_employee))
+        .route("/api/finance/departments/{id}", get(department))
         .route("/api/finance/receipts", get(receipts))
         .route("/api/finance/payments", get(payments))
         .route("/api/finance/payments/{id}/pay", post(mark_paid))

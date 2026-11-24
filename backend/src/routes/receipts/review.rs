@@ -23,7 +23,7 @@ use crate::{
     db::{all, one},
     error::{AppError, AppResult, bad},
     perms,
-    routes::ocr::RECEIPT_COLS,
+    routes::receipts::ocr::RECEIPT_COLS,
     state::AppState,
     util::*,
 };
@@ -67,6 +67,12 @@ async fn reviewers(st: &AppState, tenant: &str) -> AppResult<Vec<Value>> {
     Ok(out)
 }
 
+/// Someone may review their own receipts only when nobody else in the company can review
+/// receipts (a one-person finance team); otherwise a colleague has to.
+async fn may_review_own(st: &AppState, u: &AuthUser) -> AppResult<bool> {
+    Ok(!reviewers(st, &u.tenant_id).await?.iter().any(|r| r["id"].as_str() != Some(u.id.as_str())))
+}
+
 async fn subject_exists(st: &AppState, u: &AuthUser, id: &str) -> AppResult<()> {
     let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE id = ? AND tenant_id = ?").bind(id).bind(&u.tenant_id).fetch_one(&st.db).await?;
     if n == 0 { return Err(AppError::NotFound); }
@@ -78,7 +84,7 @@ async fn subject_exists(st: &AppState, u: &AuthUser, id: &str) -> AppResult<()> 
 async fn people(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("fin.ocr", "approve")?;
     let mut items = all(sqlx::query(
-        "SELECT u.id, u.name, u.email, d.name AS department,
+        "SELECT u.id, u.name, u.email, d.name AS department, u.avatar, EXISTS (SELECT 1 FROM departments hd WHERE hd.head_user_id = u.id) AS is_head,
                 COUNT(r.id) AS receipts,
                 SUM(r.status IN ('Extracted', 'Confirmed')) AS pending,
                 SUM(r.status = 'Approved') AS approved,
@@ -104,21 +110,40 @@ async fn people(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value
     Ok(Json(json!({"items": items, "me": u.id, "reviewers": reviewers(&st, &u.tenant_id).await?})))
 }
 
+/// Finance people who may look at everyone's receipts (reviewing them needs fin.ocr approve).
+fn sees_receipts(u: &AuthUser) -> AppResult<()> {
+    u.require_any(&[("fin.ocr", "view"), ("fin.ocr", "approve"), ("fin.expenses", "view")])
+}
+
+const RECEIPT_SELECT: &str = "SELECT {RECEIPT_COLS}, r.created_at, d.original_name AS document, d.mime, d.pages, rb.name AS reviewed_by_name,
+                d.source_receipt_id, e.reference AS claim_ref, e.merchant AS claim_merchant, e.amount/100.0 AS claim_amount,
+                e.currency AS claim_currency, e.expense_date AS claim_date, e.status AS claim_status
+         FROM ocr_receipts r JOIN ocr_documents d ON d.id = r.document_id LEFT JOIN users rb ON rb.id = r.reviewed_by
+         LEFT JOIN expenses e ON e.receipt_id = d.source_receipt_id AND d.source_receipt_id IS NOT NULL";
+
 async fn person(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
-    u.require("fin.ocr", "approve")?;
+    sees_receipts(&u)?;
     let p = one(sqlx::query(
-        "SELECT u.id, u.name, u.email, u.job_title, d.name AS department FROM users u LEFT JOIN departments d ON d.id = u.department_id
+        "SELECT u.id, u.name, u.email, u.job_title, d.name AS department, IFNULL(u.department_id, 'none') AS department_id, u.avatar, EXISTS (SELECT 1 FROM departments hd WHERE hd.head_user_id = u.id) AS is_head FROM users u LEFT JOIN departments d ON d.id = u.department_id
          WHERE u.id = ? AND u.tenant_id = ?",
     ).bind(&id).bind(&u.tenant_id), &st.db).await?.ok_or(AppError::NotFound)?;
-    let receipts = all(sqlx::query(&format!(
-        "SELECT {RECEIPT_COLS}, r.created_at, d.original_name AS document, d.mime, d.pages, rb.name AS reviewed_by_name
-         FROM ocr_receipts r JOIN ocr_documents d ON d.id = r.document_id LEFT JOIN users rb ON rb.id = r.reviewed_by
-         WHERE r.tenant_id = ? AND r.user_id = ?
-         ORDER BY d.created_at DESC, r.seq",
-    )).bind(&u.tenant_id).bind(&id), &st.db).await?;
+    let receipts = all(sqlx::query(&format!("{} WHERE r.tenant_id = ? AND r.user_id = ? ORDER BY d.created_at DESC, r.seq", RECEIPT_SELECT.replace("{RECEIPT_COLS}", RECEIPT_COLS)))
+        .bind(&u.tenant_id).bind(&id), &st.db).await?;
+    // Files with no receipt read from them (still being read, unreadable, or not a receipt):
+    // Finance can open them and type the values in.
+    let files = all(sqlx::query(
+        "SELECT d.id, d.original_name, d.mime, d.status, d.error, d.pages, d.created_at, d.source_receipt_id, e.reference AS claim_ref,
+                e.merchant AS claim_merchant, e.amount/100.0 AS claim_amount, e.currency AS claim_currency, e.expense_date AS claim_date
+         FROM ocr_documents d LEFT JOIN expenses e ON e.receipt_id = d.source_receipt_id AND d.source_receipt_id IS NOT NULL
+         WHERE d.tenant_id = ? AND d.user_id = ? AND NOT EXISTS (SELECT 1 FROM ocr_receipts r WHERE r.document_id = d.id)
+         ORDER BY d.created_at DESC",
+    ).bind(&u.tenant_id).bind(&id), &st.db).await?;
     Ok(Json(json!({
         "person": p,
         "receipts": receipts,
+        "files": files,
+        "can_review": u.perms.can("fin.ocr", "approve"),
+        "may_review_own": u.perms.can("fin.ocr", "approve") && may_review_own(&st, &u).await?,
         "task": task_json(&st, &u, &id).await?,
         "reviewers": reviewers(&st, &u.tenant_id).await?,
         "me": u.id,
@@ -239,14 +264,19 @@ async fn decide(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>,
     let owner: Option<String> = sqlx::query_scalar("SELECT user_id FROM ocr_receipts WHERE id = ? AND tenant_id = ?")
         .bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
     let owner = owner.ok_or(AppError::NotFound)?;
-    if owner == u.id { return Err(bad("You can't approve your own receipts. Another finance person has to review them.")); }
+    let own = owner == u.id;
+    if own && !may_review_own(&st, &u).await? { return Err(bad("You can't approve your own receipts. Another finance person has to review them.")); }
     // Only the person holding this review may decide.
     let t = task_json(&st, &u, &owner).await?;
     if t["mine"].as_bool() != Some(true) {
         let who = t["reviewer_name"].as_str().map(|n| format!("{n} is")).unwrap_or_else(|| "Nobody is".into());
         return Err(AppError::Conflict(format!("{who} assigned to this review. Start the review before approving.")));
     }
-    let status = match b.action.as_str() { "approve" => "Approved", "reject" => "Rejected", "reopen" => "Extracted", _ => return Err(bad("Unknown action.")) };
+    let current: String = sqlx::query_scalar("SELECT status FROM ocr_receipts WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
+    let saving = b.action == "save";
+    if saving && (current == "Approved" || current == "Rejected") { return Err(bad("Move the receipt back to waiting before changing it.")); }
+    if saving && !b.edited { return Ok(Json(json!({"receipt": receipt_json(&st, &id).await?}))); }
+    let status = match b.action.as_str() { "approve" => "Approved", "reject" => "Rejected", "reopen" | "save" => "Extracted", _ => return Err(bad("Unknown action.")) };
     let note = clean(&b.note);
     if status == "Rejected" && note.is_none() { return Err(bad("Say why the receipt is rejected, so the person can fix it.")); }
 
@@ -270,19 +300,52 @@ async fn decide(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>,
         let total: Option<i64> = sqlx::query_scalar("SELECT total FROM ocr_receipts WHERE id = ?").bind(&id).fetch_one(&mut *tx).await?;
         if total.is_none() { return Err(bad("This receipt has no total yet. Type it in, then approve.")); }
     }
-    let reviewed = (status != "Extracted").then(now);
-    sqlx::query("UPDATE ocr_receipts SET status = ?, reviewed_by = ?, reviewed_at = ?, review_note = ?, updated_at = ? WHERE id = ?")
-        .bind(status).bind(reviewed.as_ref().map(|_| u.id.clone())).bind(&reviewed).bind(&note).bind(now()).bind(&id)
-        .execute(&mut *tx).await?;
+    if saving {
+        // Corrections only: the receipt keeps waiting for a decision.
+        sqlx::query("UPDATE ocr_receipts SET updated_at = ? WHERE id = ?").bind(now()).bind(&id).execute(&mut *tx).await?;
+    } else {
+        let reviewed = (status != "Extracted").then(now);
+        sqlx::query("UPDATE ocr_receipts SET status = ?, reviewed_by = ?, reviewed_at = ?, review_note = ?, updated_at = ? WHERE id = ?")
+            .bind(status).bind(reviewed.as_ref().map(|_| u.id.clone())).bind(&reviewed).bind(&note).bind(now()).bind(&id)
+            .execute(&mut *tx).await?;
+    }
     sqlx::query("UPDATE ocr_review_tasks SET last_active_at = ? WHERE tenant_id = ? AND subject_user_id = ? AND reviewer_id = ?")
         .bind(now()).bind(&u.tenant_id).bind(&owner).bind(&u.id).execute(&mut *tx).await?;
     tx.commit().await?;
-    u.audit(&st, &format!("ocr.receipt_{}", b.action), Some(&id), note.as_deref()).await;
-    let r = one(sqlx::query(&format!(
-        "SELECT {RECEIPT_COLS}, r.created_at, d.original_name AS document, d.mime, d.pages, rb.name AS reviewed_by_name
-         FROM ocr_receipts r JOIN ocr_documents d ON d.id = r.document_id LEFT JOIN users rb ON rb.id = r.reviewed_by WHERE r.id = ?"
-    )).bind(&id), &st.db).await?;
-    Ok(Json(json!({"receipt": r})))
+    let action = if own && !saving { format!("ocr.receipt_{}_own", b.action) } else { format!("ocr.receipt_{}", b.action) };
+    u.audit(&st, &action, Some(&id), note.as_deref()).await;
+    Ok(Json(json!({"receipt": receipt_json(&st, &id).await?})))
+}
+
+async fn receipt_json(st: &AppState, id: &str) -> AppResult<Value> {
+    Ok(one(sqlx::query(&format!("{} WHERE r.id = ?", RECEIPT_SELECT.replace("{RECEIPT_COLS}", RECEIPT_COLS))).bind(id), &st.db).await?.unwrap_or(Value::Null))
+}
+
+/// Manual processing: a file the scanner found no receipt in gets an empty receipt that
+/// Finance fills in by hand (then approves or rejects as usual).
+async fn manual(State(st): State<AppState>, u: AuthUser, Path(doc): Path<String>) -> AppResult<Json<Value>> {
+    u.require("fin.ocr", "approve")?;
+    let row: Option<(String, String)> = sqlx::query_as("SELECT user_id, status FROM ocr_documents WHERE id = ? AND tenant_id = ?")
+        .bind(&doc).bind(&u.tenant_id).fetch_optional(&st.db).await?;
+    let (owner, status) = row.ok_or(AppError::NotFound)?;
+    if owner == u.id && !may_review_own(&st, &u).await? { return Err(bad("You can't review your own receipts.")); }
+    if status == "Queued" || status == "Processing" { return Err(AppError::Conflict("The scanner is still reading this file. Try again in a moment.".into())); }
+    let t = task_json(&st, &u, &owner).await?;
+    if t["mine"].as_bool() != Some(true) { return Err(AppError::Conflict("Start the review of this person's receipts first.".into())); }
+    let existing: Option<String> = sqlx::query_scalar("SELECT id FROM ocr_receipts WHERE document_id = ? ORDER BY seq LIMIT 1").bind(&doc).fetch_optional(&st.db).await?;
+    let id = match existing {
+        Some(id) => id,
+        None => {
+            let id = new_id();
+            sqlx::query("INSERT INTO ocr_receipts (id, document_id, tenant_id, user_id, seq, page, notes, items, status, created_at, updated_at)
+                         VALUES (?,?,?,?,1,1,'No receipt could be read from this file — type the values in from the image.','[]','Extracted',?,?)")
+                .bind(&id).bind(&doc).bind(&u.tenant_id).bind(&owner).bind(now()).bind(now()).execute(&st.db).await?;
+            sqlx::query("UPDATE ocr_documents SET receipt_count = 1 WHERE id = ?").bind(&doc).execute(&st.db).await?;
+            u.audit(&st, "ocr.receipt_manual", Some(&id), None).await;
+            id
+        }
+    };
+    Ok(Json(json!({"receipt": receipt_json(&st, &id).await?})))
 }
 
 // ------------------------------------------------------------------ images
@@ -298,8 +361,8 @@ fn image_response(bytes: Vec<u8>, mime: &str) -> Response {
 
 /// The receipt as cut out of the page that was read ("processed receipt").
 async fn crop(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Response> {
-    u.require_any(&[("emp.ocr", "view"), ("fin.ocr", "view")])?;
-    let finance = u.perms.can("fin.ocr", "view");
+    u.require_any(&[("emp.ocr", "view"), ("fin.ocr", "view"), ("fin.expenses", "view")])?;
+    let finance = u.perms.can("fin.ocr", "view") || u.perms.can("fin.expenses", "view");
     let key: Option<Option<String>> = sqlx::query_scalar("SELECT crop_key FROM ocr_receipts WHERE id = ? AND tenant_id = ? AND (user_id = ? OR ?)")
         .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(finance).fetch_optional(&st.db).await?;
     let key = key.flatten().ok_or(AppError::NotFound)?;
@@ -309,8 +372,8 @@ async fn crop(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -
 
 /// One page of the uploaded file as an image: the photo itself, or a PDF page preview.
 async fn page(State(st): State<AppState>, u: AuthUser, Path((id, n)): Path<(String, u32)>) -> AppResult<Response> {
-    u.require_any(&[("emp.ocr", "view"), ("fin.ocr", "view")])?;
-    let finance = u.perms.can("fin.ocr", "view");
+    u.require_any(&[("emp.ocr", "view"), ("fin.ocr", "view"), ("fin.expenses", "view")])?;
+    let finance = u.perms.can("fin.ocr", "view") || u.perms.can("fin.expenses", "view");
     let row: Option<(String, String)> = sqlx::query_as("SELECT file_key, mime FROM ocr_documents WHERE id = ? AND tenant_id = ? AND (user_id = ? OR ?)")
         .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(finance).fetch_optional(&st.db).await?;
     let (key, mime) = row.ok_or(AppError::NotFound)?;
@@ -333,6 +396,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/ocr/review/people/{id}/leave", post(leave))
         .route("/api/ocr/review/people/{id}/assign", post(assign))
         .route("/api/ocr/review/receipts/{id}", post(decide))
+        .route("/api/ocr/review/documents/{id}/manual", post(manual))
         .route("/api/ocr/receipts/{id}/crop", get(crop))
         .route("/api/ocr/documents/{id}/pages/{n}", get(page))
 }

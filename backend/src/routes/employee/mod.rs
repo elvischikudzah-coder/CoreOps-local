@@ -309,6 +309,8 @@ async fn upload_receipt(State(st): State<AppState>, u: AuthUser, mut mp: Multipa
             .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(&key).bind(&name).bind(mime).bind(data.len() as i64).bind(&hash).bind(status).bind(now())
             .execute(&st.db).await?;
         u.audit(&st, "receipt.uploaded", Some(&id), Some(&name)).await;
+        // Also read it in the background, so Finance can compare it with the claim.
+        crate::routes::receipts::ocr::queue_claim_receipt(&st, &id).await;
         out.push(json!({"id": id, "name": name, "status": status, "possible_duplicate": dup > 0}));
     }
     if out.is_empty() { return Err(bad("Choose at least one file.")); }
@@ -338,7 +340,7 @@ async fn read_receipt(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
     let row: Option<(String, String)> = sqlx::query_as("SELECT file_key, mime FROM receipts WHERE id = ? AND tenant_id = ? AND user_id = ?")
         .bind(&id).bind(&u.tenant_id).bind(&u.id).fetch_optional(&st.db).await?;
     let Some((key, mime)) = row else { return Err(AppError::NotFound) };
-    let Some(result) = super::ocr::read_now(&st, &st.cfg.data_dir.join(&key), &mime, &id).await else {
+    let Some(result) = crate::routes::receipts::ocr::read_now(&st, &st.cfg.data_dir.join(&key), &mime, &id).await else {
         return Ok(Json(json!({"configured": false, "receipts": []})));
     };
     let list = result.map_err(bad)?;
@@ -462,7 +464,10 @@ async fn my_meals(State(st): State<AppState>, u: AuthUser, Query(q): Query<Month
 
 async fn my_assets(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("emp.assets", "view")?;
-    let items = all(sqlx::query("SELECT asset_tag, device_type, make, model, serial, status, purchase_date, warranty_end FROM it_assets WHERE tenant_id = ? AND assigned_to = ?")
+    let items = all(sqlx::query("SELECT a.id, a.asset_tag, a.device_type, a.make, a.model, a.serial, a.status, a.purchase_date, a.warranty_end,
+            EXISTS (SELECT 1 FROM devices d WHERE d.asset_id = a.id AND d.state = 'Enrolled') AS managed,
+            (SELECT r.reference || '|' || r.status FROM device_lost_reports r WHERE r.asset_id = a.id AND r.status IN ('Reported','Tracking') ORDER BY r.reported_at DESC LIMIT 1) AS lost_report
+         FROM it_assets a WHERE a.tenant_id = ? AND a.assigned_to = ?")
         .bind(&u.tenant_id).bind(&u.id), &st.db).await?;
     Ok(Json(json!({"items": items})))
 }

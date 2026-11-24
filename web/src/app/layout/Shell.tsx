@@ -1,32 +1,27 @@
 import { ReactNode, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, ChevronDown, ChevronRight, ChevronsLeft, ChevronsRight, Headphones, House, LayoutGrid, LogOut, Menu, Search, User as UserIcon, X } from 'lucide-react'
-import { api } from '@/shared/api'
-import { NavIcon, childIcon } from '@/shared/icons'
-import { Badge, Skeleton } from '@/shared/ui'
-import { roleLabel } from '@/shared/format'
-import { allowedPaths, locate, Me, NavItem, PortalNav } from './session'
-import { resolvePage } from './routes'
-import NotFound from './pages/NotFound'
+import { Building2, Check, ChevronDown, ChevronsLeft, ChevronsRight, House, LayoutGrid, LogOut, Menu, Moon, Receipt as ReceiptIcon, ScanText, Search, Sun, User as UserIcon, X } from 'lucide-react'
+import { api } from '@/shared/lib/api'
+import { NavIcon, childIcon } from '@/shared/lib/icons'
+import { Badge, Skeleton, useApi } from '@/shared/components/ui'
+import { roleLabel } from '@/shared/lib/format'
+import { setAppearance, setTheme, useTheme } from '@/shared/lib/theme'
+import { UserAvatar } from '@/shared/components/avatar'
+import { NotificationBell } from '@/shared/components/notifications'
+import { allowedPaths, locate, Me, NavItem, PortalNav } from '@/app/session'
+import { resolvePage } from '@/app/routes'
+import NotFound from '@/features/common/NotFound'
 
-// Layout follows the "SaaS Dashboard (Community)" Figma file: white sidebar with a solid
-// teal active item, white top bar (page title, company switcher, avatar) with a
-// breadcrumb strip below, content on #F4F5FA.
+// Layout follows the "Finity" dashboard reference: a rounded frame on a darker page; a top bar of
+// pills (CoreOps, the current section's pages as tabs, search / theme / user); an icon rail on the
+// left with the portal's sections; content scrolls inside the frame. Light mode = same layout.
 
-const initials = (n: string) => n.split(' ').map((s) => s[0]).slice(0, 2).join('')
+const initials = (n: string) => n.split(' ').map((s) => s[0]).slice(0, 2).join('').toUpperCase()
 
-/** CoreOps mark: teal tile with the white CoreOps arcs (Kezak-style app icon). */
-export function Mark({ className = 'h-9 w-9' }: { className?: string }) {
-  return (
-    <svg aria-hidden viewBox="0 0 40 40" className={className}>
-      <defs><linearGradient id="co-mark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#2E9AA4" /><stop offset="1" stopColor="#0F4148" /></linearGradient></defs>
-      <rect width="40" height="40" rx="11" fill="url(#co-mark)" />
-      <path d="M11 20a9 9 0 0 1 15.5-6.2" stroke="#fff" strokeWidth="3.4" fill="none" strokeLinecap="round" />
-      <path d="M29 20a9 9 0 0 1-15.5 6.2" stroke="#F4C152" strokeWidth="3.4" fill="none" strokeLinecap="round" />
-    </svg>
-  )
-}
+/** CoreOps mark: violet tile with the white CoreOps arcs. */
+export { CoreOpsMark as Mark } from '@/shared/components/logo'
+import { CoreOpsMark as Mark } from '@/shared/components/logo'
 
 function useSignOut() {
   const qc = useQueryClient()
@@ -45,208 +40,287 @@ function usePages(me: Me) {
   ])), [me])
 }
 
-// ================================================================== sidebar
+const pill = 'flex h-11 items-center rounded-2xl bg-surface'
+const iconBtn = 'flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl border border-line text-ink-body transition hover:bg-muted hover:text-ink-strong'
 
-function SideNav({ me, path, collapsed, onToggle, onNavigate }: { me: Me; path: string; collapsed: boolean; onToggle?: () => void; onNavigate?: () => void }) {
-  const nav = useNavigate()
+// ================================================================== icon rail
+
+function Rail({ me, path, expanded, onToggle }: { me: Me; path: string; expanded: boolean; onToggle: () => void }) {
   const signOut = useSignOut()
   const loc = locate(me, path)
   const portal: PortalNav = loc?.portal ?? me.nav[0]
-  const go = (p: string) => { nav(p); onNavigate?.() }
-  // Flat menu, no drill-in submenus: a menu group lists its single pages first; every section
-  // that has pages of its own becomes a subheading (like "INSIGHTS") with those pages under it.
-  const sections = useMemo(() => {
-    const out: { title: string; links: { key: string; label: string; path: string; icon: string; item: NavItem }[] }[] = []
-    const groupNames = [...new Set(portal.items.map((i) => i.group))]
-    for (const g of groupNames) {
-      const items = portal.items.filter((i) => i.group === g)
-      const leaves = items.filter((i) => !i.children.length)
-      if (leaves.length) out.push({ title: g, links: leaves.map((i) => ({ key: i.key, label: i.label, path: i.path, icon: i.icon, item: i })) })
-      for (const i of items.filter((x) => x.children.length)) {
-        out.push({ title: i.label, links: i.children.map((c) => ({ key: `${i.key}:${c.path}`, label: c.label, path: c.path, icon: childIcon(c.label, i.icon), item: i })) })
-      }
-    }
-    return out
-  }, [portal])
-  // The current page: exact child match first, else the section's own path (detail pages).
-  const activePath = loc?.child?.path ?? loc?.item.path
-  // Sliding highlighter: one teal pill that moves to the current page's row.
+  const groups = useMemo(() => [...new Set(portal.items.map((i) => i.group))], [portal])
+  // Sliding highlighter: one pill that moves to the current section.
   const listRef = useRef<HTMLDivElement>(null)
-  const [hl, setHl] = useState<{ top: number; height: number; show: boolean }>({ top: 0, height: 0, show: false })
+  const [hl, setHl] = useState({ top: 0, height: 0, show: false })
   useLayoutEffect(() => {
     const measure = () => {
-      const box = listRef.current
-      const el = box?.querySelector<HTMLElement>('[aria-current="page"]')
-      if (!box || !el) { setHl((h) => ({ ...h, show: false })); return }
+      const el = listRef.current?.querySelector<HTMLElement>('[aria-current="page"]')
+      if (!el) { setHl((h) => ({ ...h, show: false })); return }
       setHl({ top: el.offsetTop, height: el.offsetHeight, show: true })
     }
     measure()
     window.addEventListener('resize', measure)
     return () => window.removeEventListener('resize', measure)
-  }, [activePath, collapsed, sections])
-  // Figma menu item: 14px Inter, Black/50 text; active = solid primary, 12px radius, white text.
-  const itemCls = (active: boolean) =>
-    `flex w-full cursor-pointer items-center gap-3 rounded-xl text-left text-[13.5px] transition-colors ${collapsed ? 'h-11 justify-center' : 'min-h-[38px] px-4 py-2'} ${active ? 'relative z-10 text-white' : 'relative z-10 text-ink-body hover:bg-bg [&_svg]:text-ink-body'}`
-
+  }, [loc?.item.key, expanded, portal])
   return (
-    <nav aria-label="Main" className={`flex h-full flex-col bg-white ${collapsed ? 'w-[76px]' : 'w-[232px]'}`}>
-      <div className={`flex items-center gap-2.5 pb-5 pt-5 ${collapsed ? 'justify-center' : 'px-6'}`}>
-        <Mark className="h-8 w-8" />
-        {!collapsed && <span className="font-display text-lg font-bold text-ink">CoreOps</span>}
-      </div>
-
-      <div ref={listRef} className={`relative flex-1 overflow-y-auto ${collapsed ? 'px-3' : 'px-4'}`}>
-        <span aria-hidden className={`co-nav-highlight pointer-events-none absolute z-0 rounded-xl bg-primary shadow-[0_6px_16px_-8px_rgba(30,127,137,0.7)] ${collapsed ? 'left-3 right-3' : 'left-4 right-4'}`}
-          style={{ transform: `translateY(${hl.top}px)`, top: 0, height: hl.height, opacity: hl.show ? 1 : 0 }}>
-          <span className="absolute -left-4 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full bg-primary" />
-        </span>
-        {collapsed ? (
-          // Collapsed rail: one icon per top-level menu entry.
-          <ul className="space-y-1">
-            {portal.items.map((i) => {
-              const active = loc?.item.key === i.key
-              return (
-                <li key={i.key}>
-                  <button title={i.label} aria-current={active ? 'page' : undefined} className={itemCls(active)} onClick={() => go(i.path)}>
-                    <NavIcon name={i.icon} className="h-5 w-5" /><span className="sr-only">{i.label}</span>
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-        ) : (
-          sections.map((sec, si) => (
-            <div key={`${sec.title}-${si}`} className={si > 0 ? 'mt-4' : ''}>
-              <p className="px-4 pb-1.5 text-[11px] uppercase tracking-wider text-ink-4">{sec.title}</p>
-              <ul className="space-y-0.5">
-                {sec.links.map((l) => {
-                  const active = activePath === l.path
-                  return (
-                    <li key={l.key}>
-                      <Link to={l.path} onClick={onNavigate} aria-current={active ? 'page' : undefined} className={itemCls(active)}>
-                        <NavIcon name={l.icon} className="h-5 w-5" />
-                        <span className="flex-1 leading-tight">{l.label}</span>
-                      </Link>
-                    </li>
-                  )
-                })}
-              </ul>
-            </div>
-          ))
-        )}
-      </div>
-
-      <div className={`space-y-2 pb-4 pt-3 ${collapsed ? 'px-3' : 'px-4'}`}>
-        {/* Figma "Contact Support" grey pill → profile & security. */}
-        {allowedPaths(me).has('/e/profile') && (
-          <button onClick={() => go('/e/profile')} title={collapsed ? 'Profile and security' : undefined} className={`flex w-full cursor-pointer items-center gap-3 rounded-xl bg-[rgba(94,99,102,0.1)] text-[13px] text-ink-strong hover:bg-[rgba(94,99,102,0.16)] ${collapsed ? 'h-11 justify-center' : 'px-3.5 py-2.5'}`}>
-            <Headphones aria-hidden className="h-5 w-5" />{!collapsed && 'Profile and security'}
-          </button>
-        )}
-        {/* Figma peach "Free Gift" banner → access help. */}
-        {!collapsed && (
-          <div className="rounded-xl bg-primary-tint px-4 py-2.5">
-            <p className="text-[13px] text-ink-strong">{me.user.role === 'company_admin' ? 'Give people access' : 'Need another module?'}</p>
-            {me.user.role === 'company_admin' && allowedPaths(me).has('/a/access')
-              ? <button onClick={() => go('/a/access')} className="mt-1.5 flex cursor-pointer items-center gap-1 text-xs text-ink-2 hover:text-ink">Open Module access<ChevronRight aria-hidden className="h-3.5 w-3.5" /></button>
-              : <p className="mt-1.5 text-xs text-ink-2">Ask your Company Admin.</p>}
+    <nav aria-label="Main" className={`flex shrink-0 flex-col bg-surface py-4 ${expanded ? 'w-[220px] rounded-[28px] px-3' : 'w-[64px] items-center rounded-full px-2'}`}>
+      <div ref={listRef} className="relative w-full flex-1 overflow-y-auto overflow-x-hidden [scrollbar-width:none]">
+        <span aria-hidden className={`co-nav-highlight pointer-events-none absolute left-0 right-0 z-0 rounded-full bg-primary-tint ${expanded ? '' : 'mx-auto w-11'}`}
+          style={{ transform: `translateY(${hl.top}px)`, top: 0, height: hl.height, opacity: hl.show ? 1 : 0 }} />
+        {groups.map((g, gi) => (
+          <div key={g} className={gi > 0 ? (expanded ? 'mt-4' : 'mt-3 border-t border-line pt-3') : ''}>
+            {expanded && <p className="px-3 pb-1.5 text-[10px] uppercase tracking-wider text-ink-4">{g}</p>}
+            <ul className={`space-y-1 ${expanded ? '' : 'flex flex-col items-center'}`}>
+              {portal.items.filter((i) => i.group === g).map((i) => {
+                const active = loc?.item.key === i.key
+                return (
+                  <li key={i.key} className={expanded ? '' : 'w-11'}>
+                    <Link to={i.path} title={expanded ? undefined : i.label} aria-label={expanded ? undefined : i.label} aria-current={active ? 'page' : undefined}
+                      className={`relative z-10 flex items-center gap-3 rounded-full transition-colors ${expanded ? 'h-10 px-3 text-[13px]' : 'h-11 w-11 justify-center'} ${active ? 'text-primary-medium' : 'text-ink-2 hover:text-ink-strong'}`}>
+                      <NavIcon name={i.icon} className="h-[18px] w-[18px] shrink-0" />
+                      {expanded && <span className={`truncate ${active ? 'text-ink-strong' : ''}`}>{i.label}</span>}
+                    </Link>
+                  </li>
+                )
+              })}
+            </ul>
           </div>
-        )}
-        <div className={`flex items-center ${collapsed ? 'flex-col gap-2' : 'justify-between'}`}>
-          <button onClick={signOut} className={`flex cursor-pointer items-center gap-2 rounded-2xl p-2.5 text-sm text-error hover:bg-error-bg ${collapsed ? 'justify-center' : ''}`} title={collapsed ? 'Logout' : undefined}>
-            <LogOut aria-hidden className="h-5 w-5" />{!collapsed && 'Logout'}
-          </button>
-          {onToggle && (
-            <button className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-ink-3 hover:bg-bg hover:text-ink" onClick={onToggle} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
-              {collapsed ? <ChevronsRight aria-hidden className="h-4 w-4" /> : <ChevronsLeft aria-hidden className="h-4 w-4" />}
-            </button>
-          )}
-        </div>
+        ))}
+      </div>
+      <div className={`mt-3 flex w-full gap-1 ${expanded ? 'items-center justify-between px-1' : 'flex-col items-center'}`}>
+        <button onClick={onToggle} className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-ink-3 hover:bg-muted hover:text-ink-strong" aria-label={expanded ? 'Show icons only' : 'Show labels'} title={expanded ? 'Show icons only' : 'Show labels'}>
+          {expanded ? <ChevronsLeft aria-hidden className="h-4 w-4" /> : <ChevronsRight aria-hidden className="h-4 w-4" />}
+        </button>
+        <button onClick={signOut} className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-ink-2 hover:bg-error-bg hover:text-error" aria-label="Log out" title="Log out">
+          <LogOut aria-hidden className="h-[18px] w-[18px] rotate-180" />
+        </button>
       </div>
     </nav>
   )
 }
 
-// ================================================================== top bar
+// ================================================================== mobile drawer (everything, with sub-pages)
 
-function PageSearch({ me }: { me: Me }) {
+function Drawer({ me, path, onClose }: { me: Me; path: string; onClose: () => void }) {
+  const loc = locate(me, path)
+  const portal: PortalNav = loc?.portal ?? me.nav[0]
+  const sections = useMemo(() => {
+    const out: { title: string; links: { key: string; label: string; path: string; icon: string; item: NavItem }[] }[] = []
+    for (const g of [...new Set(portal.items.map((i) => i.group))]) {
+      const items = portal.items.filter((i) => i.group === g)
+      const leaves = items.filter((i) => !i.children.length)
+      if (leaves.length) out.push({ title: g, links: leaves.map((i) => ({ key: i.key, label: i.label, path: i.path, icon: i.icon, item: i })) })
+      for (const i of items.filter((x) => x.children.length)) out.push({ title: i.label, links: i.children.map((c) => ({ key: `${i.key}:${c.path}`, label: c.label, path: c.path, icon: childIcon(c.label, i.icon), item: i })) })
+    }
+    return out
+  }, [portal])
+  const activePath = loc?.child?.path ?? loc?.item.path
+  return (
+    <div className="fixed inset-0 z-50 flex bg-black/50 md:hidden" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <nav aria-label="All pages" className="relative flex h-full w-[280px] flex-col overflow-y-auto bg-frame p-4 shadow-pop">
+        <div className="mb-4 flex items-center justify-between">
+          <span className="flex items-center gap-2"><Mark className="h-8 w-8" /><span className="font-semibold text-ink-strong">CoreOps</span></span>
+          <button className={iconBtn} aria-label="Close menu" onClick={onClose}><X aria-hidden className="h-4 w-4" /></button>
+        </div>
+        {sections.map((sec, si) => (
+          <div key={`${sec.title}-${si}`} className={si > 0 ? 'mt-4' : ''}>
+            <p className="px-3 pb-1.5 text-[10px] uppercase tracking-wider text-ink-4">{sec.title}</p>
+            <ul className="space-y-0.5">
+              {sec.links.map((l) => {
+                const active = activePath === l.path
+                return (
+                  <li key={l.key}>
+                    <Link to={l.path} onClick={onClose} aria-current={active ? 'page' : undefined} className={`flex h-10 items-center gap-3 rounded-full px-3 text-[13px] ${active ? 'bg-primary-tint text-ink-strong' : 'text-ink-body hover:bg-surface'}`}>
+                      <NavIcon name={l.icon} className="h-[18px] w-[18px]" />{l.label}
+                    </Link>
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        ))}
+      </nav>
+    </div>
+  )
+}
+
+// ================================================================== top bar pieces
+
+
+type Hit = { key: string; group: string; label: string; sub: string; path: string; icon: ReactNode }
+const KIND: Record<string, { group: string; icon: any }> = {
+  person: { group: 'People', icon: UserIcon }, department: { group: 'Departments', icon: Building2 },
+  expense: { group: 'Expenses', icon: ReceiptIcon }, receipt: { group: 'Receipts', icon: ScanText },
+}
+
+/** Pages matched here; records come from /api/search (only what this person may open). */
+function useSearch(me: Me, q: string) {
   const pages = usePages(me)
+  const [dq, setDq] = useState(q)
+  useEffect(() => { const t = setTimeout(() => setDq(q.trim()), 200); return () => clearTimeout(t) }, [q])
+  const remote = useApi<any>(dq.length >= 2 ? `/api/search?q=${encodeURIComponent(dq)}` : null)
+  const needle = q.trim().toLowerCase()
+  const hits: Hit[] = useMemo(() => {
+    if (!needle) return []
+    const pageHits = pages.filter((p) => `${p.label} ${p.where}`.toLowerCase().includes(needle)).slice(0, 5)
+      .map((p) => ({ key: `p:${p.path}`, group: 'Pages', label: p.label, sub: p.where, path: p.path, icon: <NavIcon name={p.icon} className="h-4 w-4" /> }))
+    const rec = (dq.length >= 2 && dq.toLowerCase() === needle ? remote.data?.items ?? [] : []).map((r: any, i: number) => {
+      const k = KIND[r.kind] ?? { group: 'Results', icon: Search }
+      const icon = r.kind === 'person' ? <UserAvatar id={r.id} name={r.label} avatar={r.avatar} head={r.is_head} size={32} /> : <k.icon aria-hidden className="h-4 w-4" />
+      return { key: `r:${i}:${r.path}`, group: k.group, label: r.label, sub: r.sub, path: r.path, icon }
+    })
+    return [...pageHits, ...rec]
+  }, [needle, pages, remote.data, dq])
+  const loading = needle.length >= 2 && (dq.toLowerCase() !== needle || remote.isFetching)
+  return { hits, loading }
+}
+
+function SearchResults({ hits, hi, setHi, onPick, loading, q, id }: { hits: Hit[]; hi: number; setHi: (i: number) => void; onPick: (h: Hit) => void; loading: boolean; q: string; id: string }) {
+  if (!q.trim()) return <p className="px-3 py-4 text-center text-xs text-ink-3">Search pages, people, departments, expenses and receipts.</p>
+  if (!hits.length) return <p className="px-3 py-4 text-center text-xs text-ink-3">{loading ? 'Searching…' : q.trim().length < 2 ? 'Keep typing…' : `Nothing found for “${q.trim()}”.`}</p>
+  let last = ''
+  return (
+    <ul id={id} role="listbox" aria-label="Search results" className="max-h-[60vh] overflow-y-auto">
+      {hits.map((h, i) => {
+        const head = h.group !== last ? h.group : null
+        last = h.group
+        return (
+          <li key={h.key} role="presentation">
+            {head && <p className="px-3 pb-1 pt-2.5 text-[10px] uppercase tracking-wider text-ink-4">{head}</p>}
+            <button role="option" id={`${id}-${i}`} aria-selected={i === hi} onMouseEnter={() => setHi(i)} onMouseDown={(e) => { e.preventDefault(); onPick(h) }}
+              className={`flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-left ${i === hi ? 'bg-primary-tint' : ''}`}>
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted text-ink-2">{h.icon}</span>
+              <span className="min-w-0"><span className="block truncate text-[13px] text-ink-strong">{h.label}</span><span className="block truncate text-xs text-ink-3">{h.sub}</span></span>
+            </button>
+          </li>
+        )
+      })}
+      {loading && <li className="px-3 py-2 text-xs text-ink-3">Searching…</li>}
+    </ul>
+  )
+}
+
+/** Keyboard handling shared by the inline box and the search window. */
+function useSearchKeys(hits: Hit[], go: (h: Hit) => void, close: () => void) {
+  const [hi, setHi] = useState(0)
+  useEffect(() => setHi(0), [hits.length])
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); setHi(Math.min(hi + 1, hits.length - 1)) }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setHi(Math.max(hi - 1, 0)) }
+    else if (e.key === 'Enter' && hits[hi]) { e.preventDefault(); go(hits[hi]) }
+    else if (e.key === 'Escape') { e.preventDefault(); close() }
+  }
+  return { hi, setHi, onKeyDown }
+}
+
+/** Inline search box (wide screens). */
+function PageSearch({ me }: { me: Me }) {
   const nav = useNavigate()
   const [q, setQ] = useState('')
   const [open, setOpen] = useState(false)
-  const [hi, setHi] = useState(0)
-  const hits = q ? pages.filter((p) => `${p.label} ${p.where}`.toLowerCase().includes(q.toLowerCase())).slice(0, 8) : []
-  const go = (p: string) => { nav(p); setQ(''); setOpen(false) }
+  const input = useRef<HTMLInputElement>(null)
+  const { hits, loading } = useSearch(me, q)
+  const close = () => { setQ(''); setOpen(false); input.current?.blur() }
+  const go = (h: Hit) => { nav(h.path); close() }
+  const keys = useSearchKeys(hits, go, close)
   return (
-    <div className="relative w-full max-w-xs">
-      <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-3" />
-      <input role="combobox" aria-expanded={open && hits.length > 0} aria-controls="page-search" aria-label="Search pages"
-        className="h-9 w-full rounded-full bg-bg/80 pl-9 pr-3 text-sm placeholder:text-ink-4 focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary/15"
+    <div className="relative w-56">
+      <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-3" />
+      <input ref={input} role="combobox" aria-expanded={open && !!q} aria-controls="top-search" aria-label="Search" aria-autocomplete="list"
+        aria-activedescendant={open && hits[keys.hi] ? `top-search-${keys.hi}` : undefined}
+        className="h-8 w-full rounded-full border border-line bg-transparent pl-8 pr-10 text-[13px] text-ink placeholder:text-ink-3 focus:border-primary-light focus:outline-none"
         placeholder="Search" value={q}
-        onChange={(e) => { setQ(e.target.value); setOpen(true); setHi(0) }}
-        onBlur={() => setTimeout(() => setOpen(false), 150)}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => Math.min(h + 1, hits.length - 1)) }
-          else if (e.key === 'ArrowUp') { e.preventDefault(); setHi((h) => Math.max(h - 1, 0)) }
-          else if (e.key === 'Enter' && hits[hi]) go(hits[hi].path)
-          else if (e.key === 'Escape') { setQ(''); setOpen(false) }
-        }} />
-      {open && hits.length > 0 && (
-        <ul id="page-search" role="listbox" className="absolute left-0 right-0 top-full z-40 mt-1 rounded-xl bg-white p-1 shadow-pop">
-          {hits.map((h, i) => (
-            <li key={h.path} role="option" aria-selected={i === hi}>
-              <button onMouseDown={() => go(h.path)} className={`flex w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-left ${i === hi ? 'bg-bg' : ''}`}>
-                <span className="text-ink-3"><NavIcon name={h.icon} className="h-4 w-4" /></span>
-                <span className="min-w-0"><span className="block truncate text-[13px] text-ink">{h.label}</span><span className="block truncate text-xs text-ink-3">{h.where}</span></span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        onChange={(e) => { setQ(e.target.value); setOpen(true) }} onFocus={() => setOpen(true)}
+        onBlur={() => setTimeout(() => setOpen(false), 150)} onKeyDown={keys.onKeyDown} />
+      <kbd className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded border border-line px-1 text-[10px] text-ink-3">Ctrl K</kbd>
+      {open && q && (
+        <div className="absolute right-0 top-full z-40 mt-2 w-[360px] rounded-2xl border border-line bg-surface p-1.5 shadow-pop">
+          <SearchResults id="top-search" hits={hits} hi={keys.hi} setHi={keys.setHi} onPick={go} loading={loading} q={q} />
+        </div>
       )}
     </div>
   )
 }
 
-/** Figma "Nanny's Shop ⌄" peach switcher → company + portal. */
-function PortalSwitch({ me, portal }: { me: Me; portal?: PortalNav }) {
+/** Search window (icon button on smaller screens, and Ctrl+K / "/" anywhere). */
+function SearchDialog({ me, onClose }: { me: Me; onClose: () => void }) {
   const nav = useNavigate()
-  const [open, setOpen] = useState(false)
-  const many = me.nav.length > 1
+  const [q, setQ] = useState('')
+  const { hits, loading } = useSearch(me, q)
+  const go = (h: Hit) => { nav(h.path); onClose() }
+  const keys = useSearchKeys(hits, go, onClose)
   return (
-    <div className="relative">
-      <button className={`flex h-9 items-center gap-3 rounded-full bg-secondary-tint px-4 text-[13px] text-ink-strong ${many ? 'cursor-pointer hover:bg-secondary/40' : 'cursor-default'}`} onClick={() => many && setOpen(!open)} aria-haspopup={many ? 'listbox' : undefined} aria-expanded={many ? open : undefined}>
-        <span className="max-w-[180px] truncate">{me.user.tenant_name}<span className="hidden text-ink-2 sm:inline"> · {portal?.name}</span></span>
-        {many && <ChevronDown aria-hidden className="h-4 w-4" />}
-      </button>
-      {open && (
-        <ul role="listbox" aria-label="Portal" className="absolute right-0 top-full z-40 mt-1 w-56 rounded-xl bg-white p-1 shadow-pop">
-          {me.nav.map((p) => (
-            <li key={p.key} role="option" aria-selected={p.key === portal?.key}>
-              <button className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-left text-[13px] hover:bg-bg ${p.key === portal?.key ? 'text-primary' : 'text-ink'}`} onClick={() => { setOpen(false); nav(p.home) }}>
-                {p.name} portal{p.key === portal?.key && <span className="h-2 w-2 rounded-full bg-primary" />}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 px-3 pt-[12vh]" onMouseDown={(e) => e.target === e.currentTarget && onClose()} role="dialog" aria-modal="true" aria-label="Search">
+      <div className="co-rise w-full max-w-lg rounded-[22px] border border-line bg-surface p-2 shadow-pop [animation-duration:.2s]">
+        <div className="relative">
+          <Search aria-hidden className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-3" />
+          <input autoFocus role="combobox" aria-expanded={!!q} aria-controls="dlg-search" aria-label="Search" aria-autocomplete="list"
+            aria-activedescendant={hits[keys.hi] ? `dlg-search-${keys.hi}` : undefined}
+            className="h-12 w-full rounded-2xl bg-muted pl-11 pr-12 text-sm text-ink-strong placeholder:text-ink-3 focus:outline-none"
+            placeholder="Search pages, people, departments, expenses, receipts" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={keys.onKeyDown} />
+          <button onClick={onClose} className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-ink-2 hover:bg-surface" aria-label="Close search"><X aria-hidden className="h-4 w-4" /></button>
+        </div>
+        <div className="mt-1.5"><SearchResults id="dlg-search" hits={hits} hi={keys.hi} setHi={keys.setHi} onPick={go} loading={loading} q={q} /></div>
+        <p className="border-t border-line px-3 pt-2 text-[10px] text-ink-3">↑ ↓ to move · Enter to open · Esc to close</p>
+      </div>
     </div>
   )
 }
 
-function UserMenu({ me }: { me: Me }) {
+function ThemeToggle() {
+  const [t, setT] = useTheme()
+  const dark = t === 'dark'
+  return (
+    <button className={iconBtn} onClick={() => setT(dark ? 'light' : 'dark')} aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'} title={dark ? 'Light mode' : 'Dark mode'}>
+      {dark ? <Sun aria-hidden className="h-3.5 w-3.5" /> : <Moon aria-hidden className="h-3.5 w-3.5" />}
+    </button>
+  )
+}
+
+/** The reference's account pill: avatar, name, email; menu with portals, profile, theme and logout. */
+function UserPill({ me, portal }: { me: Me; portal?: PortalNav }) {
   const nav = useNavigate()
   const signOut = useSignOut()
+  const [t, setT] = useTheme()
   const [open, setOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const off = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', off); document.addEventListener('keydown', esc)
+    return () => { document.removeEventListener('mousedown', off); document.removeEventListener('keydown', esc) }
+  }, [open])
   return (
-    <div className="relative">
-      <button className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-primary-light text-xs font-medium text-white" onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} aria-label={`${me.user.name} — account menu`}>
-        {initials(me.user.name)}
+    <div ref={box} className="relative">
+      <button className={`${pill} cursor-pointer gap-2 pl-1.5 pr-3 transition hover:bg-muted`} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} aria-label={`${me.user.name} — account menu`}>
+        <UserAvatar id={me.user.id} name={me.user.name} avatar={me.user.avatar} head={me.user.is_head} size={32} />
+        <span className="hidden min-w-0 max-w-[170px] text-left leading-tight sm:block">
+          <span className="block truncate text-xs font-medium text-ink-strong">{me.user.name}</span>
+          <span className="block truncate text-[10px] text-ink-3">{me.user.email}</span>
+        </span>
+        <ChevronDown aria-hidden className="h-3.5 w-3.5 text-ink-3" />
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 top-full z-40 mt-2 w-60 rounded-xl bg-white p-1 shadow-pop">
-          <div className="px-3 py-2"><p className="truncate text-sm text-ink">{me.user.name}</p><p className="truncate text-xs text-ink-3">{me.user.email} · {roleLabel(me.user.role)}</p></div>
-          {allowedPaths(me).has('/e/profile') && <button role="menuitem" className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-lg px-3 text-sm text-ink-body hover:bg-bg" onClick={() => { setOpen(false); nav('/e/profile') }}><UserIcon aria-hidden className="h-4 w-4" />Profile and security</button>}
-          <button role="menuitem" className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-lg px-3 text-sm text-error hover:bg-error-bg" onClick={signOut}><LogOut aria-hidden className="h-4 w-4" />Logout</button>
+        <div role="menu" className="absolute right-0 top-full z-40 mt-2 w-64 rounded-2xl border border-line bg-surface p-1.5 shadow-pop">
+          <div className="px-3 py-2"><p className="truncate text-[13px] text-ink-strong">{me.user.tenant_name}</p><p className="truncate text-xs text-ink-3">{roleLabel(me.user.role)}</p></div>
+          {me.nav.length > 1 && (
+            <>
+              <p className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-4">Portal</p>
+              {me.nav.map((p) => (
+                <button key={p.key} role="menuitemradio" aria-checked={p.key === portal?.key} className="flex h-9 w-full cursor-pointer items-center justify-between rounded-xl px-3 text-[13px] text-ink-body hover:bg-muted" onClick={() => { setOpen(false); nav(p.home) }}>
+                  {p.name}{p.key === portal?.key && <Check aria-hidden className="h-4 w-4 text-primary" />}
+                </button>
+              ))}
+              <div className="my-1 h-px bg-line" />
+            </>
+          )}
+          <button role="menuitem" className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-xl px-3 text-[13px] text-ink-body hover:bg-muted" onClick={() => setT(t === 'dark' ? 'light' : 'dark')}>
+            {t === 'dark' ? <Sun aria-hidden className="h-4 w-4" /> : <Moon aria-hidden className="h-4 w-4" />}{t === 'dark' ? 'Light mode' : 'Dark mode'}
+          </button>
+          {allowedPaths(me).has('/e/profile') && <button role="menuitem" className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-xl px-3 text-[13px] text-ink-body hover:bg-muted" onClick={() => { setOpen(false); nav('/e/profile') }}><UserIcon aria-hidden className="h-4 w-4" />Settings</button>}
+          <button role="menuitem" className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-xl px-3 text-[13px] text-error hover:bg-error-bg" onClick={signOut}><LogOut aria-hidden className="h-4 w-4" />Log out</button>
         </div>
       )}
     </div>
@@ -262,19 +336,19 @@ function BottomBar({ me, path, onMenu }: { me: Me; path: string; onMenu: () => v
   const items = portal.items.slice(0, 4)
   return (
     <nav aria-label="Quick" className="fixed inset-x-0 bottom-3 z-30 flex justify-center px-4 md:hidden">
-      <ul className="flex items-center gap-1 rounded-2xl bg-white p-1.5 shadow-pop">
+      <ul className="flex items-center gap-1 rounded-full border border-line bg-surface p-1.5 shadow-pop">
         {items.map((i) => {
           const active = loc?.item.key === i.key
           return (
             <li key={i.key}>
               <Link to={i.path} aria-label={i.label} aria-current={active ? 'page' : undefined}
-                className={`flex h-11 w-12 items-center justify-center rounded-xl transition-colors ${active ? 'bg-primary text-white' : 'text-ink-body hover:bg-bg'}`}>
+                className={`flex h-11 w-12 items-center justify-center rounded-full transition-colors ${active ? 'bg-primary text-white' : 'text-ink-body hover:bg-muted'}`}>
                 <NavIcon name={i.icon} className="h-5 w-5" />
               </Link>
             </li>
           )
         })}
-        <li><button onClick={onMenu} aria-label="All pages" className="flex h-11 w-12 cursor-pointer items-center justify-center rounded-xl text-ink-body hover:bg-bg"><LayoutGrid aria-hidden className="h-5 w-5" /></button></li>
+        <li><button onClick={onMenu} aria-label="All pages" className="flex h-11 w-12 cursor-pointer items-center justify-center rounded-full text-ink-body hover:bg-muted"><LayoutGrid aria-hidden className="h-5 w-5" /></button></li>
       </ul>
     </nav>
   )
@@ -285,22 +359,44 @@ function BottomBar({ me, path, onMenu }: { me: Me; path: string; onMenu: () => v
 export default function Shell({ me }: { me: Me }) {
   const { pathname } = useLocation()
   const navTo = useNavigate()
-  const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem('co.collapsed') === '1' } catch { return false } })
+  const [expanded, setExpanded] = useState(() => { try { return localStorage.getItem('co.rail') === 'labels' } catch { return false } })
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
+  // Ctrl+K (or "/" outside a text field) opens search from anywhere.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement
+      const typing = el && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable)
+      if ((e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey)) || (e.key === '/' && !typing)) { e.preventDefault(); setSearchOpen(true) }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   const allowed = useMemo(() => allowedPaths(me), [me])
   const home = me.nav[0]?.home
   const page = resolvePage(pathname, allowed)
   const loc = locate(me, pathname)
   const mainRef = useRef<HTMLElement>(null)
-  useEffect(() => { try { localStorage.setItem('co.collapsed', collapsed ? '1' : '0') } catch {} }, [collapsed])
+  useEffect(() => { try { localStorage.setItem('co.rail', expanded ? 'labels' : 'icons') } catch {} }, [expanded])
+  // Settings → Appearance is stored on the account: apply it here when it differs from this browser.
+  useEffect(() => {
+    const p = me.prefs
+    if (!p) return
+    if (p.theme) setTheme(p.theme)
+    if (p.appearance) setAppearance(p.appearance)
+  }, [me.prefs ? JSON.stringify(me.prefs) : ''])
   useEffect(() => { mainRef.current?.scrollTo(0, 0) }, [pathname])
+  useEffect(() => { setMobileOpen(false); setSearchOpen(false) }, [pathname])
 
   useEffect(() => {
     if ((pathname === '/' || pathname === '') && home) navTo(home, { replace: true })
   }, [pathname, home])
 
+  // Top-bar tabs: the current section's pages (e.g. Expenses → Overview · All · By department · By employee).
+  const item = loc?.item
+  const tabs = item && item.children.length > 1 ? item.children : []
+  const activeTab = loc?.child?.path ?? item?.path
   const crumbs: string[] = [loc?.item.label ?? '', loc?.child && loc.child.path !== loc.item.path ? loc.child.label : ''].filter(Boolean)
-  const title = loc?.item.label ?? 'CoreOps'
 
   let content: ReactNode
   if (!me.nav.length) content = <NotFound text="Your account has no features yet. Ask your Company Admin to add you to a module." />
@@ -308,42 +404,56 @@ export default function Shell({ me }: { me: Me }) {
   else content = <page.Component {...page.params} />
 
   return (
-    <div className="flex h-screen overflow-hidden">
-      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-white focus:px-3 focus:py-2">Skip to content</a>
-      <div className="hidden md:block"><SideNav me={me} path={pathname} collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} /></div>
-      {mobileOpen && (
-        <div className="fixed inset-0 z-40 flex bg-[rgba(28,29,34,0.35)] md:hidden" onMouseDown={(e) => e.target === e.currentTarget && setMobileOpen(false)}>
-          <div className="relative h-full shadow-pop"><SideNav me={me} path={pathname} collapsed={false} onNavigate={() => setMobileOpen(false)} />
-            <button className="absolute -right-11 top-4 rounded-lg bg-white p-2 shadow-pop" aria-label="Close menu" onClick={() => setMobileOpen(false)}><X aria-hidden className="h-4 w-4" /></button>
+    <div className="h-[100dvh] overflow-hidden bg-page md:p-3 lg:p-4">
+      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-surface focus:px-3 focus:py-2">Skip to content</a>
+      <div className="flex h-full flex-col bg-frame md:rounded-[32px] md:border md:border-line/60">
+        {/* top bar */}
+        <header className="flex shrink-0 items-center gap-2 px-3 pb-3 pt-3 md:gap-3 md:px-5 md:pt-5">
+          <button className={`${iconBtn} md:hidden`} aria-label="Open menu" onClick={() => setMobileOpen(true)}><Menu aria-hidden className="h-4 w-4" /></button>
+          <Link to={home ?? '/'} className={`${pill} shrink-0 gap-2 pl-1.5 pr-4`} aria-label="CoreOps home">
+            <Mark className="h-8 w-8" /><span className="hidden text-sm font-semibold text-ink-strong sm:inline">CoreOps</span>
+          </Link>
+          <nav aria-label="Section pages" className="hidden min-w-0 flex-1 gap-1.5 overflow-x-auto [scrollbar-width:none] md:ml-4 md:flex">
+            {tabs.length ? tabs.map((c) => {
+              const active = c.path === activeTab
+              return <Link key={c.path} to={c.path} aria-current={active ? 'page' : undefined} className={`flex h-11 shrink-0 items-center rounded-full px-5 text-[13px] transition ${active ? 'bg-primary-tint text-ink-strong' : 'bg-surface text-ink-body hover:text-ink-strong'}`}>{c.label}</Link>
+            }) : item && <span className="flex h-11 shrink-0 items-center rounded-full bg-primary-tint px-5 text-[13px] text-ink-strong">{item.label}</span>}
+          </nav>
+          <span className="flex-1 md:hidden" />
+          {me.user.guest_expires_at && <span className="hidden lg:block"><Badge tone="warning">Guest access ends {new Date(me.user.guest_expires_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}</Badge></span>}
+          <div className={`${pill} shrink-0 gap-1 px-1.5`}>
+            <span className="hidden xl:block"><PageSearch me={me} /></span>
+            <button className={`${iconBtn} xl:hidden`} aria-label="Search" title="Search (Ctrl+K)" onClick={() => setSearchOpen(true)}><Search aria-hidden className="h-3.5 w-3.5" /></button>
+            <NotificationBell className={iconBtn} />
+            <ThemeToggle />
           </div>
-        </div>
-      )}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <main id="main" ref={mainRef} className="flex-1 overflow-y-auto">
-          {/* Floating pill top bar: translucent, blurred backdrop, soft blurred edge; sticks while scrolling. */}
-          <header className="sticky top-0 z-30 px-3 pt-3 md:px-5">
-            <div className="mx-auto flex h-[52px] max-w-[1440px] items-center gap-3 rounded-full bg-white/70 pl-5 pr-2 shadow-[0_4px_24px_-6px_rgba(15,65,72,0.18),0_0_0_1px_rgba(255,255,255,0.7)] ring-1 ring-line/70 backdrop-blur-xl backdrop-saturate-150">
-              <button className="-ml-2 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-ink-body hover:bg-bg md:hidden" aria-label="Open menu" onClick={() => setMobileOpen(true)}><Menu aria-hidden className="h-5 w-5" /></button>
-              <p className="min-w-0 flex-1 truncate font-display text-lg font-medium text-ink">{title}</p>
-              <div className="hidden lg:block lg:w-64"><PageSearch me={me} /></div>
-              {me.user.guest_expires_at && <Badge tone="warning">Guest access ends {new Date(me.user.guest_expires_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}</Badge>}
-              <PortalSwitch me={me} portal={loc?.portal ?? me.nav[0]} />
-              <UserMenu me={me} />
-            </div>
-          </header>
-          <div className="mx-auto max-w-[1440px] px-4 pb-28 pt-4 md:px-5 md:pb-10">
-            <nav aria-label="Breadcrumb" className="mb-4 px-1">
+          <UserPill me={me} portal={loc?.portal ?? me.nav[0]} />
+        </header>
+
+        {/* phone: section tabs under the bar */}
+        {tabs.length > 0 && (
+          <nav aria-label="Section pages" className="flex shrink-0 gap-1.5 overflow-x-auto px-3 pb-3 [scrollbar-width:none] md:hidden">
+            {tabs.map((c) => <Link key={c.path} to={c.path} aria-current={c.path === activeTab ? 'page' : undefined} className={`flex h-9 shrink-0 items-center rounded-full px-4 text-[13px] ${c.path === activeTab ? 'bg-primary-tint text-ink-strong' : 'bg-surface text-ink-body'}`}>{c.label}</Link>)}
+          </nav>
+        )}
+
+        <div className="flex min-h-0 flex-1 gap-4 px-3 pb-3 md:px-5 md:pb-5">
+          <div className="hidden md:flex"><Rail me={me} path={pathname} expanded={expanded} onToggle={() => setExpanded(!expanded)} /></div>
+          <main id="main" ref={mainRef} className="min-w-0 flex-1 overflow-y-auto pb-24 md:pb-2 [scrollbar-width:thin]">
+            <nav aria-label="Breadcrumb" className="mb-3 px-1">
               <ol className="flex flex-wrap items-center gap-2 text-xs text-ink-3">
-                <li><Link to={home ?? '/'} aria-label="Home" className="text-primary"><House aria-hidden className="h-3.5 w-3.5" fill="currentColor" /></Link></li>
+                <li><Link to={home ?? '/'} aria-label="Home" className="text-ink-3 hover:text-primary"><House aria-hidden className="h-3.5 w-3.5" /></Link></li>
                 {crumbs.map((c, i) => (
                   <li key={i} className="flex items-center gap-2"><span aria-hidden>/</span><span className={i === crumbs.length - 1 ? 'text-ink-2' : ''}>{c}</span></li>
                 ))}
               </ol>
             </nav>
             <div key={pathname} className="co-page"><Suspense fallback={<div className="space-y-4"><Skeleton className="h-8 w-64" /><Skeleton className="h-28 w-full" /><Skeleton className="h-64 w-full" /></div>}>{content}</Suspense></div>
-          </div>
-        </main>
+          </main>
+        </div>
       </div>
+      {mobileOpen && <Drawer me={me} path={pathname} onClose={() => setMobileOpen(false)} />}
+      {searchOpen && <SearchDialog me={me} onClose={() => setSearchOpen(false)} />}
       <BottomBar me={me} path={pathname} onMenu={() => setMobileOpen(true)} />
     </div>
   )

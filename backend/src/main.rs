@@ -5,16 +5,13 @@
 //!   * Operator console http://localhost:8090 — Platform Super Admin + local email inbox
 //! The company app has no platform routes at all, so company users cannot reach the Super Admin site.
 
-mod audit;
-mod auth;
-mod db;
-mod error;
-mod mail;
-mod perms;
+mod infra;
 mod routes;
-mod seed;
-mod state;
-mod util;
+mod security;
+
+// Short paths used throughout the code (crate::db, crate::auth, …).
+use infra::{audit, db, error, mail, notify, realtime, seed, state, util};
+use security::{auth, perms};
 
 use std::{net::SocketAddr, path::PathBuf};
 
@@ -76,16 +73,23 @@ pub fn app_router(st: AppState) -> Router {
     let spa = ServeDir::new(&dist).fallback(ServeFile::new(dist.join("index.html")));
     let api = Router::new()
         .merge(auth::user_routes())
-        .merge(routes::me::routes())
+        .merge(routes::account::me::routes())
         .merge(routes::admin::routes(st.clone()))
         .merge(routes::employee::routes())
         .merge(routes::finance::routes())
-        .merge(routes::ops::routes())
-        .merge(routes::ocr::routes())
-        .merge(routes::stats::routes())
-        .merge(routes::review::routes())
+        .merge(routes::operations::routes())
+        .merge(routes::receipts::ocr::routes())
+        .merge(routes::account::stats::routes())
+        .merge(routes::receipts::review::routes())
+        .merge(routes::finance::department_dashboard::routes())
+        .merge(routes::account::search::routes())
+        .merge(routes::account::profile::routes())
+        .merge(routes::account::notifications::routes())
+        .merge(routes::account::mobile::routes())
+        .route("/api/live", get(realtime::company_socket))
         .route("/api/health", get(health))
         .route("/api/{*rest}", any(api_not_found))
+        .layer(axum::middleware::from_fn_with_state(st.clone(), realtime::announce))
         .layer(DefaultBodyLimit::max(60 * 1024 * 1024))
         .layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
         .with_state(st);
@@ -99,8 +103,10 @@ pub fn console_router(st: AppState) -> Router {
         .merge(auth::console_routes())
         .merge(routes::platform::routes())
         .route("/api/dev/mailbox", get(mailbox))
+        .route("/api/console/live", get(realtime::console_socket))
         .route("/api/health", get(health))
         .route("/api/{*rest}", any(api_not_found))
+        .layer(axum::middleware::from_fn_with_state(st.clone(), realtime::announce))
         .layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
         .with_state(st);
     security_headers(api.fallback_service(spa), CONSOLE_CSP)
@@ -140,7 +146,7 @@ async fn main() -> anyhow::Result<()> {
         smtp,
         secure_cookies: false, // local http only
         google_maps_key: std::env::var("GOOGLE_MAPS_API_KEY").ok().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()),
-        ocr: routes::ocr::detect_tools(),
+        ocr: routes::receipts::ocr::detect_tools(),
     };
     let pool = db::connect(&data_dir.join("coreops.db")).await?;
     let st = AppState { db: pool, cfg };
@@ -150,7 +156,8 @@ async fn main() -> anyhow::Result<()> {
     }
     seed::bootstrap(&st, &env("SUPERADMIN_EMAIL", "superadmin@coreops.local")).await?;
     // Pick up OCR documents that were queued or mid-processing when CoreOps last stopped.
-    routes::ocr::resume(&st).await;
+    routes::receipts::ocr::resume(&st).await;
+    routes::receipts::ocr::backfill_claim_receipts(&st).await;
     match &st.cfg.ocr {
         Some(t) => tracing::info!("Receipt scanner: {} at {}{}", t.version, t.tesseract.display(), if t.pdftoppm.is_some() { " (PDF support on)" } else { " (no pdftoppm: PDFs disabled)" }),
         None => tracing::warn!("Tesseract was not found: the Receipt scanner (OCR) will refuse uploads. Install it or set TESSERACT_PATH."),
@@ -168,6 +175,11 @@ async fn main() -> anyhow::Result<()> {
             tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
         }
     });
+
+    // Vehicle service-due and document-expiry reminders (bell + live updates).
+    routes::operations::vehicles::spawn_reminders(st.db.clone());
+    // Lost-phone location history is deleted after the retention period.
+    routes::operations::devices::spawn_housekeeping(st.db.clone());
 
     let app = app_router(st.clone());
     let console = console_router(st.clone());

@@ -1,5 +1,14 @@
 //! Optional modules (enabled per company by the Super Admin) and the Garage portal.
 
+/// My Vehicle (drivers) and the Fleet Manager tools behind it.
+pub mod vehicles;
+/// Kitchen module: Kitchen portal (dashboard, staff and roles, settings).
+pub mod kitchen;
+/// CoreOps' own MDM: managed phones, enrollment, lost-phone tracking.
+pub mod devices;
+/// Food orders (for yourself, colleagues in your department, guests).
+pub mod orders;
+
 use axum::{
     Json, Router,
     body::Body,
@@ -345,12 +354,25 @@ async fn kitchen_export(State(st): State<AppState>, u: AuthUser, Query(q): Query
 
 async fn vehicles(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require_any(&[("ops.fleet", "view"), ("gar.vehicles", "view"), ("gar.jobs", "view")])?;
-    let items = all(sqlx::query(
+    let rows = all(sqlx::query(
         "SELECT v.*, (SELECT MAX(completed_at) FROM garage_jobs WHERE vehicle_id = v.id) AS last_service,
            (SELECT COUNT(*) FROM garage_jobs WHERE vehicle_id = v.id AND status != 'Completed') AS open_jobs,
-           (SELECT IFNULL(SUM(parts_total + labour_total),0)/100.0 FROM garage_jobs WHERE vehicle_id = v.id) AS service_cost
+           (SELECT IFNULL(SUM(parts_total + labour_total),0)/100.0 FROM garage_jobs WHERE vehicle_id = v.id) AS service_cost,
+           (SELECT GROUP_CONCAT(u.name, ', ') FROM vehicle_assignments a JOIN users u ON u.id = a.user_id WHERE a.vehicle_id = v.id AND a.ended_at IS NULL) AS drivers,
+           (SELECT COUNT(*) FROM vehicle_issues i WHERE i.vehicle_id = v.id AND i.status NOT IN ('Resolved','Closed','Rejected')) AS open_issues
          FROM vehicles v WHERE v.tenant_id = ? ORDER BY v.registration"
     ).bind(&u.tenant_id), &st.db).await?;
+    let today = chrono::Utc::now().date_naive();
+    let mut items = Vec::with_capacity(rows.len());
+    for mut v in rows {
+        let s = vehicles::service_status(&vehicles::ServiceInput {
+            today, mileage: v["mileage"].as_i64(), interval_km: v["service_interval_km"].as_i64(), interval_months: v["service_interval_months"].as_i64(),
+            last_date: v["last_service_date"].as_str(), last_km: v["last_service_km"].as_i64(), next_service: v["next_service"].as_str(), km_per_day: None,
+        });
+        v["service_status"] = s["status"].clone();
+        v["service_due"] = s["next_due"].clone();
+        items.push(v);
+    }
     Ok(Json(json!({"items": items})))
 }
 
@@ -380,6 +402,7 @@ async fn jobs(State(st): State<AppState>, u: AuthUser, Query(q): Query<JobQ>) ->
     let items = all(sqlx::query(
         "SELECT j.id, j.job_number, j.job_type, j.description, j.status, j.technician, j.parts_total/100.0 AS parts, j.labour_total/100.0 AS labour,
                 (j.parts_total + j.labour_total)/100.0 AS total, j.invoice_status, j.opened_at, j.due_at, j.completed_at,
+                j.mileage_at_service, j.work_summary, j.parts_replaced, j.recommendations,
                 v.registration, v.make || ' ' || v.model AS vehicle, v.mileage
          FROM garage_jobs j JOIN vehicles v ON v.id = j.vehicle_id WHERE j.tenant_id = ? AND j.status LIKE ? ORDER BY j.opened_at DESC"
     ).bind(&u.tenant_id).bind(status), &st.db).await?;
@@ -410,7 +433,10 @@ async fn create_job(State(st): State<AppState>, u: AuthUser, Json(b): Json<JobBo
 }
 
 #[derive(Deserialize)]
-struct JobUpdate { status: Option<String>, parts: Option<f64>, labour: Option<f64>, technician: Option<String> }
+struct JobUpdate {
+    status: Option<String>, parts: Option<f64>, labour: Option<f64>, technician: Option<String>,
+    mileage_at_service: Option<i64>, work_summary: Option<String>, parts_replaced: Option<String>, recommendations: Option<String>,
+}
 
 async fn update_job(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<JobUpdate>) -> AppResult<Json<Value>> {
     u.require("gar.jobs", "edit")?;
@@ -424,6 +450,22 @@ async fn update_job(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
         .bind(&status).bind(b.parts.map(to_cents)).bind(b.labour.map(to_cents)).bind(b.technician.filter(|s| !s.is_empty()))
         .bind(&status).bind(now()).bind(&status).bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
     if r.rows_affected() == 0 { return Err(bad("This job cannot be changed after its invoice is submitted.")); }
+    // Service record for the driver (My Vehicle): mileage at service, work done, recommendations.
+    if b.mileage_at_service.is_some_and(|m| !(0..=2_000_000).contains(&m)) { return Err(bad("Enter the mileage in kilometres.")); }
+    let txt = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    sqlx::query("UPDATE garage_jobs SET mileage_at_service = COALESCE(?, mileage_at_service), work_summary = COALESCE(?, work_summary),
+                 parts_replaced = COALESCE(?, parts_replaced), recommendations = COALESCE(?, recommendations) WHERE id = ? AND tenant_id = ?")
+        .bind(b.mileage_at_service).bind(txt(&b.work_summary)).bind(txt(&b.parts_replaced)).bind(txt(&b.recommendations)).bind(&id).bind(&u.tenant_id)
+        .execute(&st.db).await?;
+    if status == "Completed" {
+        // A completed service restarts the service intervals; a hand-set next date is cleared.
+        sqlx::query("UPDATE vehicles SET mileage = MAX(IFNULL(mileage, 0), IFNULL(j.mileage_at_service, 0)),
+                       last_service_date = CASE WHEN j.job_type = 'Service' THEN substr(j.completed_at, 1, 10) ELSE last_service_date END,
+                       last_service_km = CASE WHEN j.job_type = 'Service' THEN COALESCE(j.mileage_at_service, vehicles.mileage) ELSE last_service_km END,
+                       next_service = CASE WHEN j.job_type = 'Service' THEN NULL ELSE next_service END
+                     FROM (SELECT vehicle_id, job_type, completed_at, mileage_at_service FROM garage_jobs WHERE id = ?) AS j WHERE vehicles.id = j.vehicle_id")
+            .bind(&id).execute(&st.db).await?;
+    }
     u.audit(&st, "job.updated", Some(&id), Some(&status)).await;
     Ok(Json(json!({"ok": true})))
 }
@@ -603,5 +645,9 @@ pub fn routes() -> Router<AppState> {
         .route("/api/garage/jobs/{id}", post(update_job))
         .route("/api/garage/jobs/{id}/invoice", post(submit_invoice))
         .route("/api/it-assets", get(assets).post(create_asset))
+        .merge(vehicles::routes())
+        .merge(kitchen::routes())
+        .merge(devices::routes())
+        .merge(orders::routes())
         .route("/api/it-assets/{id}/assign", post(assign_asset))
 }

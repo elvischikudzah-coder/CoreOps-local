@@ -1,0 +1,88 @@
+// Light / dark theme. Dark is the default (the Finity reference); "system" follows the device.
+// The choice is remembered on this browser (and on the account via Settings → Appearance).
+// Importing this module applies the saved theme and appearance before the first render.
+import { useSyncExternalStore } from 'react'
+
+export type Theme = 'dark' | 'light'
+export type ThemeMode = Theme | 'system'
+const KEY = 'co.theme'
+const listeners = new Set<() => void>()
+const sysDark = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-color-scheme: dark)').matches
+
+export function getMode(): ThemeMode {
+  try { const t = localStorage.getItem(KEY); if (t === 'light' || t === 'dark' || t === 'system') return t } catch { /* private mode */ }
+  return 'dark'
+}
+
+/** The theme in effect (system resolved). */
+export function getTheme(): Theme {
+  const m = getMode()
+  return m === 'system' ? (sysDark() ? 'dark' : 'light') : m
+}
+
+function apply(t: Theme) {
+  const root = document.documentElement
+  root.dataset.theme = t
+  let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+  if (!meta) { meta = document.createElement('meta'); meta.name = 'theme-color'; document.head.appendChild(meta) }
+  meta.content = t === 'dark' ? '#1E1F24' : '#E4E5EC'
+  applyAppearance()
+}
+
+export function setTheme(t: ThemeMode) {
+  const root = document.documentElement
+  const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  if (!reduce) root.classList.add('co-theme-anim')
+  try { localStorage.setItem(KEY, t) } catch { /* private mode */ }
+  apply(getTheme())
+  listeners.forEach((l) => l())
+  if (!reduce) window.setTimeout(() => root.classList.remove('co-theme-anim'), 320)
+}
+
+/** Current theme (re-renders on change) and a setter. */
+export function useTheme(): [Theme, (t: ThemeMode) => void] {
+  const t = useSyncExternalStore((cb) => { listeners.add(cb); return () => listeners.delete(cb) }, getTheme, () => 'dark' as Theme)
+  return [t, setTheme]
+}
+export function useThemeMode(): ThemeMode {
+  return useSyncExternalStore((cb) => { listeners.add(cb); return () => listeners.delete(cb) }, getMode, () => 'dark' as ThemeMode)
+}
+
+// ------------------------------------------------------------------ appearance (Settings → Appearance)
+
+export type Appearance = { text: 'small' | 'default' | 'large'; motion: 'full' | 'reduced'; rail: 'icons' | 'labels' }
+export const DEFAULT_APPEARANCE: Appearance = { text: 'default', motion: 'full', rail: 'labels' }
+const APP_KEY = 'co.appearance'
+
+export function getAppearance(): Appearance {
+  try { const { accent: _old, ...saved } = JSON.parse(localStorage.getItem(APP_KEY) ?? '{}'); return { ...DEFAULT_APPEARANCE, ...saved } } catch { return DEFAULT_APPEARANCE }
+}
+
+/** Text size and motion. Purple is CoreOps' one theme colour (no accent choice): any colour
+ *  saved by an earlier version is cleared here. */
+function applyAppearance() {
+  const a = getAppearance()
+  const root = document.documentElement
+  for (const k of ['primary', 'primary-deep', 'primary-medium', 'primary-light', 'primary-tint', 'primary-pale', 'violet', 'violet-tint']) root.style.removeProperty(`--c-${k}`)
+  root.style.fontSize = a.text === 'small' ? '15px' : a.text === 'large' ? '17px' : ''
+  root.classList.toggle('co-reduce-motion', a.motion === 'reduced')
+}
+
+export function setAppearance(next: Partial<Appearance>) {
+  const a = { ...getAppearance(), ...next }
+  try { localStorage.setItem(APP_KEY, JSON.stringify(a)) } catch { /* private mode */ }
+  if (next.rail) { try { localStorage.setItem('co.rail', next.rail) } catch { /* private mode */ } }
+  applyAppearance()
+  listeners.forEach((l) => l())
+}
+
+export function useAppearance(): Appearance {
+  const raw = useSyncExternalStore((cb) => { listeners.add(cb); return () => listeners.delete(cb) }, () => { try { return localStorage.getItem(APP_KEY) ?? '' } catch { return '' } }, () => '')
+  void raw
+  return getAppearance()
+}
+
+if (typeof document !== 'undefined') {
+  apply(getTheme())
+  window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if (getMode() === 'system') { apply(getTheme()); listeners.forEach((l) => l()) } })
+}

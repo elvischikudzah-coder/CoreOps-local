@@ -7,7 +7,7 @@
  * renderer lets us use the CoreOps colour ramp (no orange).
  */
 import { useQuery } from '@tanstack/react-query'
-import { api } from './api'
+import { api } from '@/shared/lib/api'
 
 declare global {
   interface Window { google?: any; __coMapsReady?: () => void; gm_authFailure?: () => void }
@@ -67,7 +67,7 @@ export const STYLE_DAYLIGHT = [
   { elementType: 'geometry', stylers: [{ color: '#f3f5fa' }] },
   { elementType: 'labels.text.fill', stylers: [{ color: '#5b6b86' }] },
   { elementType: 'labels.text.stroke', stylers: [{ color: '#ffffff' }] },
-  { featureType: 'administrative.country', elementType: 'geometry.stroke', stylers: [{ color: '#1E7F89' }, { weight: 1.3 }] },
+  { featureType: 'administrative.country', elementType: 'geometry.stroke', stylers: [{ color: '#7B61FF' }, { weight: 1.3 }] },
   { featureType: 'administrative.province', elementType: 'geometry.stroke', stylers: [{ color: '#b6c3dc' }] },
   { featureType: 'poi', elementType: 'labels', stylers: [{ visibility: 'off' }] },
   { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#e3efe6' }] },
@@ -137,7 +137,7 @@ export type HeatPoint = { lat: number; lng: number; w: number; r?: number }
 
 /** Teal ramp: pale teal → teal → deep teal. */
 export const HEAT_RAMP: [number, string][] = [
-  [0.0, 'rgba(205,232,234,0)'], [0.06, '#CDE8EA'], [0.25, '#7CC2C8'], [0.5, '#1E7F89'], [0.75, '#0F4148'], [1.0, '#0A2A2F'],
+  [0.0, 'rgba(222,214,255,0)'], [0.06, '#DED6FF'], [0.25, '#A78BFA'], [0.5, '#7B61FF'], [0.75, '#2A2347'], [1.0, '#141024'],
 ]
 
 let palette: Uint8ClampedArray | null = null

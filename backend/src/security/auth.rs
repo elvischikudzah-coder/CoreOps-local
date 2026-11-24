@@ -83,6 +83,8 @@ pub struct AuthUser {
     pub guest_expires_at: Option<String>,
     pub perm_version: i64,
     pub perms: Perms,
+    /// Hash of this sign-in's session token (Settings → Security: "This device").
+    pub session: String,
 }
 
 impl AuthUser {
@@ -137,9 +139,14 @@ impl FromRequestParts<AppState> for AuthUser {
 
     async fn from_request_parts(parts: &mut Parts, st: &AppState) -> Result<Self, Self::Rejection> {
         let jar = CookieJar::from_headers(&parts.headers);
+        // Browsers send the session cookie; the CoreOps mobile app sends the same kind of
+        // session as "Authorization: Bearer app_<token>".
+        let bearer = parts.headers.get(axum::http::header::AUTHORIZATION).and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer app_")).map(|t| t.trim().to_string());
         let token = jar
             .get(USER_COOKIE)
             .map(|c| c.value().to_string())
+            .or(bearer)
             .ok_or_else(|| AppError::Unauthorized("Please sign in.".into()))?;
         let th = sha256_hex(token.as_bytes());
         let row: Option<SessionRow> = sqlx::query_as(
@@ -168,6 +175,12 @@ impl FromRequestParts<AppState> for AuthUser {
             return Err(AppError::PasswordChangeRequired);
         }
         let perms = perms::effective(&st.db, &r.tenant_id, &r.id, &r.role).await?;
+        // Device list (Settings → Security): which browser this session is, and when it was last used.
+        // Written at most every 5 minutes per session.
+        let agent = parts.headers.get(axum::http::header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("").chars().take(300).collect::<String>();
+        let stale = (chrono::Utc::now() - chrono::Duration::minutes(5)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let _ = sqlx::query("UPDATE sessions SET last_seen_at = ?, user_agent = COALESCE(user_agent, ?) WHERE token_hash = ? AND (last_seen_at IS NULL OR last_seen_at < ?)")
+            .bind(now()).bind(&agent).bind(&th).bind(&stale).execute(&st.db).await;
         Ok(AuthUser {
             id: r.id,
             tenant_id: r.tenant_id,
@@ -179,6 +192,7 @@ impl FromRequestParts<AppState> for AuthUser {
             guest_expires_at: r.guest_expires_at,
             perm_version: r.perm_version,
             perms,
+            session: th,
         })
     }
 }
@@ -501,7 +515,7 @@ async fn set_password_impl(st: &AppState, realm: Realm, body: SetPwBody) -> AppR
         "UPDATE {tbl} SET password_hash = ?, failed_logins = 0, locked_until = NULL,
          status = CASE WHEN status = 'invited' THEN 'active' ELSE status END
          {} WHERE id = ?",
-        if realm == Realm::User { ", must_change_password = 0" } else { "" }
+        if realm == Realm::User { ", must_change_password = 0, password_changed_at = datetime('now')" } else { "" }
     ))
     .bind(hash)
     .bind(&sid)
@@ -549,7 +563,7 @@ async fn change_password_impl(st: &AppState, realm: Realm, id: &str, jar: &Cooki
     check_password_policy(&body.new_password)?;
     sqlx::query(&format!(
         "UPDATE {tbl} SET password_hash = ? {} WHERE id = ?",
-        if realm == Realm::User { ", must_change_password = 0" } else { "" }
+        if realm == Realm::User { ", must_change_password = 0, password_changed_at = datetime('now')" } else { "" }
     ))
     .bind(hash_password(&body.new_password)?)
     .bind(id)
@@ -567,8 +581,15 @@ async fn change_password_impl(st: &AppState, realm: Realm, id: &str, jar: &Cooki
 
 // ---- company app routes
 
-async fn u_login(State(st): State<AppState>, jar: CookieJar, Json(b): Json<LoginBody>) -> AppResult<(CookieJar, Json<Value>)> {
-    login_impl(&st, Realm::User, jar, b).await
+async fn u_login(State(st): State<AppState>, headers: axum::http::HeaderMap, jar: CookieJar, Json(b): Json<LoginBody>) -> AppResult<(CookieJar, Json<Value>)> {
+    let out = login_impl(&st, Realm::User, jar, b).await?;
+    // Settings → Security lists devices by browser: note it at sign-in.
+    if let Some(c) = out.0.get(USER_COOKIE) {
+        let agent: String = headers.get(axum::http::header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("").chars().take(300).collect();
+        let _ = sqlx::query("UPDATE sessions SET user_agent = ?, last_seen_at = ? WHERE token_hash = ?")
+            .bind(agent).bind(now()).bind(sha256_hex(c.value().as_bytes())).execute(&st.db).await;
+    }
+    Ok(out)
 }
 async fn u_request_link(State(st): State<AppState>, Json(b): Json<EmailBody>) -> AppResult<Json<Value>> {
     request_link_impl(&st, Realm::User, b).await
@@ -652,7 +673,7 @@ pub async fn admin_set_user_password(st: &AppState, user_id: &str, password: &st
     check_password_policy(password)?;
     let mut tx = st.db.begin().await?;
     sqlx::query(
-        "UPDATE users SET password_hash = ?, must_change_password = 1, failed_logins = 0, locked_until = NULL,
+        "UPDATE users SET password_hash = ?, must_change_password = 1, failed_logins = 0, locked_until = NULL, password_changed_at = datetime('now'),
          status = CASE WHEN status = 'invited' THEN 'active' ELSE status END WHERE id = ?",
     )
     .bind(hash_password(password)?)

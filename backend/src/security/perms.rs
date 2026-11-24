@@ -30,8 +30,13 @@ pub const PORTALS: &[(&str, &str)] = &[
     ("finance", "Finance"),
     ("admin", "Company Admin"),
     ("garage", "Garage"),
+    ("kitchen", "Kitchen"),
 ];
-pub const GRANTABLE_PORTALS: &[&str] = &["employee", "finance", "garage"];
+pub const GRANTABLE_PORTALS: &[&str] = &["employee", "finance", "garage", "kitchen"];
+
+/// Features nobody is given through groups: CoreOps grants them while a condition holds.
+/// `emp.vehicle` (My Vehicle) is on while the person has a vehicle assigned to them.
+pub const AUTO_FEATURES: &[&str] = &["emp.vehicle"];
 
 pub struct Feature {
     pub key: &'static str,
@@ -53,9 +58,13 @@ pub static FEATURES: &[Feature] = &[
     f!("emp.receipts", "Receipts", "employee", None, ["view", "create"]),
     f!("emp.requests", "Requests", "employee", None, ["view", "create", "submit"]),
     f!("emp.petty_cash", "Petty Cash", "employee", None, ["view", "create", "submit"]),
-    f!("emp.meals", "My Meals", "employee", Some("kitchen"), ["view"]),
+    // create = order food (for yourself, a colleague in your department, or a guest).
+    f!("emp.meals", "My Meals and food orders", "employee", Some("kitchen"), ["view", "create"]),
     f!("emp.assets", "My Assets", "employee", Some("it_assets"), ["view"]),
     f!("emp.ocr", "Receipt scanner (OCR)", "employee", None, ["view", "create"]),
+    // Granted automatically while a vehicle is assigned (see AUTO_FEATURES): view the vehicle,
+    // "create" = report issues and submit mileage.
+    f!("emp.vehicle", "My Vehicle", "employee", Some("fleet_garage"), ["view", "create"]),
     // Booths and Branches is an umbrella: granting it grants the small modules below
     // (see EXPANDS). Each small module can also be given to — or taken from — one person.
     f!("ops.compliance", "Booths and Branches (all location modules)", "employee", Some("compliance"), ["view", "create", "edit", "manage"]),
@@ -67,6 +76,10 @@ pub static FEATURES: &[Feature] = &[
     f!("ops.kitchen", "Kitchen (meal marking)", "employee", Some("kitchen"), ["view", "create", "manage"]),
     f!("ops.fleet", "Fleet", "employee", Some("fleet_garage"), ["view", "create", "edit"]),
     f!("ops.it_assets", "IT Assets Registry", "employee", Some("it_assets"), ["view", "create", "edit", "manage"]),
+    // CoreOps' own MDM. Tracking (location) is a separate permission and only applies to phones reported lost.
+    f!("ops.devices", "Managed phones (MDM): register, enroll, verify, lock", "employee", Some("it_assets"), ["view", "manage"]),
+    f!("ops.devices_track", "Lost phones: start tracking, see location, ring, lock-screen message", "employee", Some("it_assets"), ["view", "manage"]),
+    f!("ops.devices_wipe", "Wipe managed phones (factory reset)", "employee", Some("it_assets"), ["manage"]),
     // Finance portal
     f!("fin.dashboard", "Finance Dashboard", "finance", None, ["view"]),
     f!("fin.exceptions", "Exceptions", "finance", None, ["view", "approve"]),
@@ -78,16 +91,21 @@ pub static FEATURES: &[Feature] = &[
     f!("fin.reports", "Reports", "finance", None, ["view"]),
     f!("fin.stats", "Finance Stats", "finance", None, ["view"]),
     f!("fin.ocr", "OCR results and receipt review", "finance", None, ["view", "approve"]),
+    f!("fin.budgets", "Department budgets and allocations", "finance", None, ["view", "manage"]),
     // Garage portal
     f!("gar.jobs", "Garage Jobs", "garage", Some("fleet_garage"), ["view", "create", "edit"]),
     f!("gar.vehicles", "Vehicles and Service Records", "garage", Some("fleet_garage"), ["view"]),
     f!("gar.invoices", "Garage Invoicing", "garage", Some("fleet_garage"), ["view", "create", "submit"]),
+    // Kitchen portal (Kitchen module, Phase 1)
+    f!("kit.dashboard", "Kitchen dashboard", "kitchen", Some("kitchen"), ["view"]),
+    f!("kit.staff", "Kitchen staff and roles", "kitchen", Some("kitchen"), ["view", "manage"]),
+    f!("kit.settings", "Kitchen settings (locations, meal types, policies)", "kitchen", Some("kitchen"), ["view", "manage"]),
     // Company Admin portal (role-bound, never granted by groups)
     f!("adm.users", "Users", "admin", None, ["view", "create", "edit", "manage"]),
     f!("adm.departments", "Departments", "admin", None, ["view", "manage"]),
     f!("adm.groups", "Roles and Groups", "admin", None, ["view", "manage"]),
     f!("adm.policies", "Policies", "admin", None, ["view", "manage"]),
-    f!("adm.modules", "Modules and Features", "admin", None, ["view"]),
+    f!("adm.modules", "Modules and Features", "admin", None, ["view", "manage"]),
     f!("adm.settings", "Company Settings", "admin", None, ["view", "manage"]),
     f!("adm.audit", "Audit Log", "admin", None, ["view"]),
 ];
@@ -150,11 +168,14 @@ pub async fn effective(
     user_id: &str,
     role: &str,
 ) -> sqlx::Result<Perms> {
-    let modules: Vec<String> =
-        sqlx::query_scalar("SELECT module FROM tenant_modules WHERE tenant_id = ?")
-            .bind(tenant_id)
-            .fetch_all(db)
-            .await?;
+    // Modules the platform made available, minus those the company switched off.
+    let modules: Vec<String> = sqlx::query_scalar(
+        "SELECT m.module FROM tenant_modules m WHERE m.tenant_id = ?
+           AND NOT EXISTS (SELECT 1 FROM tenant_module_settings s WHERE s.tenant_id = m.tenant_id AND s.module = m.module AND s.enabled = 0)",
+    )
+    .bind(tenant_id)
+    .fetch_all(db)
+    .await?;
 
     let grants: Vec<(String, String)> = sqlx::query_as(
         "SELECT gp.feature, gp.action FROM group_permissions gp
@@ -185,7 +206,43 @@ pub async fn effective(
     .fetch_all(db)
     .await?;
 
-    Ok(compute(role, &modules, &grants, &portal_grants, &overrides))
+    let has_vehicle: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM vehicle_assignments WHERE tenant_id = ? AND user_id = ? AND ended_at IS NULL)",
+    )
+    .bind(tenant_id)
+    .bind(user_id)
+    .fetch_one(db)
+    .await?;
+    let auto: Vec<(String, String)> = if has_vehicle {
+        vec![("emp.vehicle".into(), "view".into()), ("emp.vehicle".into(), "create".into())]
+    } else {
+        vec![]
+    };
+
+    let mut p = compute(role, &modules, &grants, &portal_grants, &overrides);
+    apply_auto(&mut p, role, &auto, &overrides);
+    Ok(p)
+}
+
+/// Adds automatic grants (AUTO_FEATURES) after the normal evaluation. They still respect the
+/// module gate, the portal gate, the Garage fence and per-person denies.
+pub fn apply_auto(p: &mut Perms, role: &str, auto: &[(String, String)], overrides: &[(String, String, String)]) {
+    for (fk, a) in auto {
+        let Some(f) = feature(fk) else { continue };
+        if !AUTO_FEATURES.contains(&f.key) || !f.actions.contains(&a.as_str()) {
+            continue;
+        }
+        if f.module.map(|m| !p.modules.iter().any(|x| x == m)).unwrap_or(false) {
+            continue;
+        }
+        if role == "garage" || !p.portals.iter().any(|x| x == f.portal) {
+            continue;
+        }
+        if overrides.iter().any(|(of, oa, e)| of == fk && oa == a && e == "deny") {
+            continue;
+        }
+        p.features.entry(fk.clone()).or_default().insert(a.clone());
+    }
 }
 
 /// Pure function so it can be unit tested.
@@ -198,7 +255,9 @@ pub fn compute(
 ) -> Perms {
     let mut set: BTreeSet<(String, String)> = BTreeSet::new();
     for (f, a) in grants {
-        set.insert((f.clone(), a.clone()));
+        if !AUTO_FEATURES.contains(&f.as_str()) {
+            set.insert((f.clone(), a.clone()));
+        }
     }
     // Role defaults: Company Admin gets the whole admin portal.
     if role == "company_admin" {
@@ -209,7 +268,7 @@ pub fn compute(
         }
     }
     for (f, a, e) in overrides {
-        if e == "allow" {
+        if e == "allow" && !AUTO_FEATURES.contains(&f.as_str()) {
             set.insert((f.clone(), a.clone()));
         }
     }
@@ -343,8 +402,11 @@ static NAV: &[Def] = &[
         ("Overview", "/e/petty-cash", V), ("Request petty cash", "/e/petty-cash/new", C),
         ("My petty cash", "/e/petty-cash/mine", V)]),
     ("employee", "Main", "meals", "Meals", "utensils", "/e/meals", Some("emp.meals"), &[
-        ("Overview", "/e/meals", V), ("Monthly summary", "/e/meals/summary", V)]),
+        ("Overview", "/e/meals", V), ("Order food", "/e/meals/order", C), ("Monthly summary", "/e/meals/summary", V)]),
     ("employee", "Main", "myassets", "My Assets", "laptop", "/e/my-assets", Some("emp.assets"), &[]),
+    ("employee", "Main", "myvehicle", "My Vehicle", "car-front", "/e/my-vehicle", Some("emp.vehicle"), &[
+        ("Overview", "/e/my-vehicle", V), ("Report an issue", "/e/my-vehicle/report", C),
+        ("My reports", "/e/my-vehicle/issues", V)]),
     ("employee", "Main", "ocr", "Receipt scanner", "scan-text", "/e/ocr", Some("emp.ocr"), &[
         ("Scan and review", "/e/ocr", V), ("Extracted receipts", "/e/ocr/receipts", V)]),
     // Child actions written "feature:action" are checked against that feature instead of the item's.
@@ -357,11 +419,14 @@ static NAV: &[Def] = &[
         ("Monthly summary", "/e/kitchen/summary", V)]),
     ("employee", "Operations", "fleet", "Fleet", "car", "/e/fleet", Some("ops.fleet"), &[
         ("Overview", "/e/fleet", V), ("Vehicles", "/e/fleet/vehicles", V),
+        ("Driver issues", "/e/fleet/issues", V), ("Mileage review", "/e/fleet/mileage", "edit"),
         ("Service records", "/e/fleet/records", V)]),
     ("employee", "Operations", "itassets", "IT Assets", "monitor-smartphone", "/e/it-assets", Some("ops.it_assets"), &[
         ("Overview", "/e/it-assets", V), ("Registry", "/e/it-assets/registry", V),
+        ("Managed phones", "/e/it-assets/phones", "ops.devices:view"), ("Lost phones", "/e/it-assets/lost", "ops.devices_track:view"),
+        ("Enroll a phone", "/e/it-assets/enroll", "ops.devices:manage"),
         ("Add device", "/e/it-assets/new", C)]),
-    ("employee", "Account", "profile", "Profile", "user", "/e/profile", None, &[]),
+    ("employee", "Account", "profile", "Settings", "settings", "/e/profile", None, &[]),
     // ---- Finance
     ("finance", "Main", "fdash", "Dashboard", "layout-dashboard", "/f/dashboard", Some("fin.dashboard"), &[]),
     ("finance", "Main", "exceptions", "Exceptions", "triangle-alert", "/f/exceptions", Some("fin.exceptions"), &[
@@ -379,6 +444,11 @@ static NAV: &[Def] = &[
         ("Review by person", "/f/ocr/review", "approve"), ("All OCR results", "/f/ocr", V)]),
     ("finance", "Insights", "reports", "Reports", "file-bar-chart", "/f/reports", Some("fin.reports"), &[]),
     ("finance", "Insights", "stats", "Finance Stats", "chart-line", "/f/stats", Some("fin.stats"), &[]),
+    // ---- Kitchen
+    ("kitchen", "Overview", "kdash", "Dashboard", "layout-dashboard", "/k/dashboard", Some("kit.dashboard"), &[]),
+    ("kitchen", "Overview", "korders", "Food orders", "utensils", "/k/orders", Some("kit.dashboard"), &[]),
+    ("kitchen", "Administration", "kstaff", "Kitchen staff", "users", "/k/staff", Some("kit.staff"), &[]),
+    ("kitchen", "Administration", "ksettings", "Kitchen settings", "settings", "/k/settings", Some("kit.settings"), &[]),
     // ---- Company Admin
     ("admin", "Main", "adash", "Dashboard", "layout-dashboard", "/a/dashboard", Some("adm.users"), &[]),
     ("admin", "Main", "users", "Users", "users", "/a/users", Some("adm.users"), &[
@@ -538,6 +608,41 @@ mod tests {
         let nav = build_nav(&p);
         assert!(nav[0].items.iter().any(|i| i.path == "/e/heatmap"));
         assert!(!nav[0].items.iter().any(|i| i.key == "compliance"));
+    }
+
+    #[test]
+    fn vehicle_feature_is_automatic_only() {
+        let mods = ["fleet_garage".to_string()];
+        // A group or an allow override can't give it…
+        let p = compute("employee", &mods, &g(&[("emp.vehicle", "view")]), &[], &[("emp.vehicle".into(), "create".into(), "allow".into())]);
+        assert!(!p.has("emp.vehicle"));
+        // …an assignment does, while the module is on and the person isn't denied it.
+        let auto = g(&[("emp.vehicle", "view"), ("emp.vehicle", "create")]);
+        let mut p = compute("employee", &mods, &[], &[], &[]);
+        apply_auto(&mut p, "employee", &auto, &[]);
+        assert!(p.can("emp.vehicle", "create"));
+        assert!(build_nav(&p)[0].items.iter().any(|i| i.path == "/e/my-vehicle"));
+        let mut p = compute("employee", &[], &[], &[], &[]);
+        apply_auto(&mut p, "employee", &auto, &[]);
+        assert!(!p.has("emp.vehicle"));
+        let deny = [("emp.vehicle".to_string(), "create".to_string(), "deny".to_string())];
+        let mut p = compute("employee", &mods, &[], &[], &deny);
+        apply_auto(&mut p, "employee", &auto, &deny);
+        assert!(p.can("emp.vehicle", "view") && !p.can("emp.vehicle", "create"));
+        let mut p = compute("garage", &mods, &[], &[], &[]);
+        apply_auto(&mut p, "garage", &auto, &[]);
+        assert!(!p.has("emp.vehicle"));
+    }
+
+    #[test]
+    fn kitchen_portal_needs_module_and_link() {
+        let k = g(&[("kit.dashboard", "view")]);
+        let p = compute("employee", &["kitchen".into()], &k, &[], &[]);
+        assert!(!p.has("kit.dashboard"));
+        let p = compute("employee", &["kitchen".into()], &k, &["kitchen".into()], &[]);
+        assert!(p.has("kit.dashboard") && p.portals.contains(&"kitchen".to_string()));
+        let p = compute("employee", &[], &k, &["kitchen".into()], &[]);
+        assert!(!p.has("kit.dashboard") && !p.portals.contains(&"kitchen".to_string()));
     }
 
     #[test]

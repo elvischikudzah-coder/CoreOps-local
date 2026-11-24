@@ -4,12 +4,14 @@ export type NavChild = { label: string; path: string }
 export type NavItem = { key: string; label: string; icon: string; path: string; group: string; children: NavChild[] }
 export type PortalNav = { key: string; name: string; home: string; items: NavItem[] }
 export type Me = {
-  user: { id: string; name: string; email: string; role: string; tenant_id: string; tenant_name: string; must_change_password: boolean; guest_expires_at?: string | null }
+  user: { id: string; name: string; email: string; role: string; tenant_id: string; tenant_name: string; must_change_password: boolean; guest_expires_at?: string | null; avatar?: string | null; is_head?: boolean }
   perm_version: number
   permissions: Record<string, string[]>
   portals: string[]
   modules: string[]
   nav: PortalNav[]
+  /** Appearance settings saved on the account (Settings → Appearance). */
+  prefs?: Record<string, any> | null
 }
 
 export const MeCtx = createContext<Me | null>(null)

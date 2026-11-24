@@ -2,15 +2,21 @@ import { ComponentType, lazy } from 'react'
 
 // Each portal is its own lazily loaded chunk: code for a portal is only downloaded
 // when the signed-in user's menu contains one of its pages.
-const E = () => import('./pages/employee')
-const F = () => import('./pages/finance')
-const A = () => import('./pages/admin')
-const O = () => import('./pages/ops')
-const G = () => import('./pages/garage')
-const H = () => import('./pages/heatmap')
-const OC = () => import('./pages/ocr')
-const AC = () => import('./pages/access')
-const RV = () => import('./pages/review')
+const E = () => import('@/features/employee/employee')
+const F = () => import('@/features/finance/finance')
+const A = () => import('@/features/admin/admin')
+const O = () => import('@/features/operations/operations')
+const G = () => import('@/features/garage/garage')
+const H = () => import('@/features/operations/heatmap')
+const OC = () => import('@/features/receipts/scanner')
+const AC = () => import('@/features/admin/access')
+const RV = () => import('@/features/receipts/review')
+const DD = () => import('@/features/finance/department-dashboard')
+const ST = () => import('@/features/settings/settings')
+const MV = () => import('@/features/vehicles/my-vehicle')
+const FV = () => import('@/features/vehicles/fleet')
+const K = () => import('@/features/kitchen/kitchen')
+const DV = () => import('@/features/devices/devices')
 
 const cache = new Map<string, ComponentType<any>>()
 function L(loader: () => Promise<any>, name: string): ComponentType<any> {
@@ -40,8 +46,8 @@ const ROUTES: R[] = [
   ['/e/petty-cash/mine', () => L(E, 'RequestList'), { kind: 'petty_cash' }],
   ['/e/meals', () => L(E, 'MealsOverview')],
   ['/e/meals/summary', () => L(E, 'MealsSummary')],
-  ['/e/my-assets', () => L(E, 'MyAssets')],
-  ['/e/profile', () => L(E, 'Profile')],
+  ['/e/my-assets', () => L(DV, 'MyAssetsWithLost')],
+  ['/e/profile', () => L(ST, 'Settings')],
   ['/e/compliance', () => L(O, 'ComplianceMap')],
   ['/e/compliance/new', () => L(O, 'LocationCapture')],
   ['/e/compliance/checklists', () => L(O, 'Checklists')],
@@ -62,9 +68,24 @@ const ROUTES: R[] = [
   ['/e/fleet', () => L(O, 'FleetOverview')],
   ['/e/fleet/vehicles', () => L(O, 'FleetVehicles')],
   ['/e/fleet/records', () => L(O, 'FleetRecords')],
+  ['/e/fleet/vehicles/:id', () => L(FV, 'FleetVehicle')],
+  ['/e/fleet/issues', () => L(FV, 'FleetIssues')],
+  ['/e/fleet/mileage', () => L(FV, 'FleetMileage')],
+  ['/e/my-vehicle', () => L(MV, 'MyVehicle')],
+  ['/e/my-vehicle/report', () => L(MV, 'ReportIssue')],
+  ['/e/my-vehicle/issues', () => L(MV, 'MyIssues')],
+  ['/e/my-vehicle/issues/:id', () => L(MV, 'MyIssue')],
+  ['/k/dashboard', () => L(K, 'KitchenDashboard')],
+  ['/k/staff', () => L(K, 'KitchenStaff')],
+  ['/k/settings', () => L(K, 'KitchenSettings')],
   ['/e/it-assets', () => L(O, 'AssetsOverview')],
   ['/e/it-assets/registry', () => L(O, 'AssetRegistry')],
   ['/e/it-assets/new', () => L(O, 'AddAsset')],
+  ['/e/it-assets/phones', () => L(DV, 'ManagedPhones')],
+  ['/e/it-assets/phones/:id', () => L(DV, 'PhoneDetail')],
+  ['/e/it-assets/lost', () => L(DV, 'LostPhones')],
+  ['/e/it-assets/lost/:id', () => L(DV, 'LostPhone')],
+  ['/e/it-assets/enroll', () => L(DV, 'EnrollPhone')],
   ['/f/dashboard', () => L(F, 'Dashboard')],
   ['/f/exceptions', () => L(F, 'ExceptionsOverview')],
   ['/f/exceptions/review', () => L(F, 'ExceptionQueue'), { state: 'open' }],
@@ -73,6 +94,9 @@ const ROUTES: R[] = [
   ['/f/expenses/all', () => L(F, 'AllExpenses')],
   ['/f/expenses/by-department', () => L(F, 'ByDepartment')],
   ['/f/expenses/by-employee', () => L(F, 'ByEmployee')],
+  ['/f/expenses/by-department/:id', () => L(DD, 'DepartmentDashboard')],
+  ['/f/expenses/by-department/:id/people', () => L(F, 'DepartmentPeople')],
+  ['/f/expenses/by-employee/:id', () => L(F, 'EmployeeReceipts')],
   ['/f/receipts', () => L(F, 'Receipts')],
   ['/f/payments', () => L(F, 'Payments'), { status: 'all' }],
   ['/f/payments/pending', () => L(F, 'Payments'), { status: 'pending' }],

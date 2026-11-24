@@ -1,23 +1,31 @@
-import '@/shared/styles.css'
+import { LogoLoader } from '@/shared/components/logo'
+import '@/shared/lib/theme'
+import '@/shared/styles/styles.css'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, ArrowLeft, Ban, Building2, CheckCircle2, ExternalLink, History, Inbox, KeyRound, LogOut, Mail, Plus, Puzzle, ShieldCheck, UserCog, Users } from 'lucide-react'
-import { api, ApiError, onAuthError } from '@/shared/api'
-import { ChangePasswordForm, ForgotPage, LoginPage, Logo, PasswordRules, pwRules, SetPasswordPage } from '@/shared/auth-pages'
-import { ChartCard, ChartGrid } from '@/shared/charts'
-import { Badge, Card, DataTable, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, SnackbarProvider, Spinner, StatCard, StatGrid, StatusBadge, useApi, useMutate, useSnack } from '@/shared/ui'
-import { date, dateTime, num, relative } from '@/shared/format'
+import { Activity, ArrowLeft, Ban, Building2, CheckCircle2, ExternalLink, History, Inbox, KeyRound, LogOut, Mail, Moon, Plus, Puzzle, ShieldCheck, Sun, UserCog, Users } from 'lucide-react'
+import { useTheme } from '@/shared/lib/theme'
+import { TooltipLayer } from '@/shared/components/tooltip'
+import { UserTable } from '@/shared/components/user-table'
+import { api, ApiError, onAuthError } from '@/shared/lib/api'
+import { isLive, useLiveUpdates } from '@/shared/lib/realtime'
+import { ChangePasswordForm, ForgotPage, LoginPage, Logo, PasswordRules, pwRules, SetPasswordPage } from '@/shared/components/auth-pages'
+import { ChartCard, ChartGrid } from '@/shared/components/charts'
+import { Badge, Card, DataTable, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, SnackbarProvider, Spinner, StatCard, StatGrid, StatusBadge, useApi, useMutate, useSnack } from '@/shared/components/ui'
+import { date, dateTime, num, relative } from '@/shared/lib/format'
 
-const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 10_000 } } })
+const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 5 * 60_000, refetchOnWindowFocus: () => !isLive() } } })
 const v = { base: '/api/console/auth', product: 'Operator console', tagline: 'Platform Super Admin: companies, modules and platform health.', emailHint: 'Platform staff only. This console runs on this computer only.' }
 const inboxHint = <Notice>Open the <Link className="link" to="/mailbox">local inbox</Link> to find the link.</Notice>
 
 // ------------------------------------------------------------------ local inbox (no sign-in; this listener is bound to 127.0.0.1)
 
 function Mailbox() {
-  const { data, isLoading, refetch } = useApi<any>('/api/dev/mailbox', { refetchInterval: 5000 })
+  // New emails arrive through live updates (no polling).
+  const { data, isLoading, refetch } = useApi<any>('/api/dev/mailbox')
+  useLiveUpdates(qc, '/api/console/live')
   const [open, setOpen] = useState<any>(null)
   return (
     <div className="mx-auto max-w-5xl px-4 py-10">
@@ -56,9 +64,9 @@ function Overview() {
     <>
       <PageHeader title="Platform overview" description="Aggregate health and usage. Tenant documents and employee records are not browsable from here." />
       <StatGrid>
-        <StatCard label="Companies" value={num(c.tenants)} hint={`${num(c.new_this_month)} new this month`} icon={Building2} />
-        <StatCard label="Active / suspended" value={`${num(c.active)} / ${num(c.suspended)}`} icon={CheckCircle2} />
-        <StatCard label="Users across companies" value={num(c.users)} icon={Users} />
+        <StatCard label="Companies" to="/tenants" value={num(c.tenants)} hint={`${num(c.new_this_month)} new this month`} icon={Building2} />
+        <StatCard label="Active / suspended" to="/tenants" value={`${num(c.active)} / ${num(c.suspended)}`} icon={CheckCircle2} />
+        <StatCard label="Users across companies" to="/tenants" value={num(c.users)} icon={Users} />
         <StatCard label="Signed-in sessions" value={num(c.sessions)} icon={Activity} />
       </StatGrid>
       <ChartGrid>
@@ -137,17 +145,18 @@ function TenantDetail() {
             </label></li>
           ))}</ul>
         </Card>
-        <Card title="Company Admins" description="Platform staff only manage the company's admins. Employee records stay inside the company." actions={<button className="btn-secondary btn-sm" onClick={() => setAddOpen(true)}><Plus aria-hidden className="h-3.5 w-3.5" />Add admin</button>} pad={false}>
-          <ul className="divide-y divide-line">{data.admins.map((a: any) => (
-            <li key={a.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
-              <span><span className="block font-medium">{a.name}</span><span className="text-xs text-ink-2">{a.email} · last sign-in {a.last_login ? relative(a.last_login) : 'never'}</span></span>
-              <span className="flex flex-wrap items-center gap-2"><StatusBadge status={a.status} />
-                <button className="btn-secondary btn-sm" disabled={busy || a.status === 'suspended'} onClick={() => run(() => api(`/api/console/tenants/${id}/admins/${a.id}/send-link`, { method: 'POST' }), `Password link emailed to ${a.email}.`)}><Mail aria-hidden className="h-3.5 w-3.5" />Email link</button>
-                <button className="btn-secondary btn-sm" onClick={() => { setPwFor(a); setPw('') }}><KeyRound aria-hidden className="h-3.5 w-3.5" />Temp password</button>
-              </span>
-            </li>
-          ))}</ul>
-        </Card>
+      </div>
+      <div className="mt-6">
+        <UserTable title="Company admins" rows={data.admins.map((a: any) => ({ id: a.id, name: a.name, email: a.email, role: 'Company Admin', status: a.status,
+            sub: a.job_title, created_at: a.created_at, last_active: a.last_login, avatar: a.avatar, is_head: a.is_head, photoUrl: `/api/console/tenants/${id}/admins/${a.id}/photo` }))}
+          onAccess={async (r, on) => { const ok = await run(() => api(`/api/console/tenants/${id}/admins/${r.id}/status`, { body: { status: on ? 'active' : 'suspended' } }), on ? `${r.name} can sign in again.` : `${r.name} is suspended and signed out.`); if (ok) refresh() }}
+          menu={(r) => [
+            { label: 'Email set-password link', icon: Mail, onClick: () => run(() => api(`/api/console/tenants/${id}/admins/${r.id}/send-link`, { method: 'POST' }), `Password link emailed to ${r.email}.`) },
+            { label: 'Set temporary password', icon: KeyRound, onClick: () => { setPwFor(r); setPw('') } },
+          ]}
+          actions={<button className="btn-primary btn-sm" onClick={() => setAddOpen(true)}><Plus aria-hidden className="h-4 w-4" />Add admin</button>}
+          emptyText="This company has no admins yet." />
+        <p className="mt-2 text-xs text-ink-3">Platform staff only manage a company’s admins. Employee records stay inside the company.</p>
       </div>
       <Modal open={!!pwFor} onClose={() => setPwFor(null)} title={`Temporary password for ${pwFor?.name ?? ''}`} footer={<><button className="btn-secondary" onClick={() => setPwFor(null)}>Cancel</button><button className="btn-primary" disabled={busy || !pwRules.every((r) => r.test(pw))} onClick={async () => { const ok = await run(() => api(`/api/console/tenants/${id}/admins/${pwFor.id}/set-password`, { body: { password: pw } }), 'Temporary password set. They must change it at next sign-in.'); if (ok) setPwFor(null) }}>Set password</button></>}>
         <div className="space-y-4"><Field label="Temporary password" required>{(fid) => <input id={fid} className="input" autoComplete="off" value={pw} onChange={(e) => setPw(e.target.value)} />}</Field><PasswordRules pw={pw} /></div>
@@ -195,9 +204,10 @@ function Audit() {
 
 function Shell() {
   const nav = useNavigate()
-  const { data: me, isLoading, error } = useQuery<any, ApiError>({ queryKey: ['console-me'], queryFn: () => api('/api/console/me'), refetchInterval: 60_000 })
+  const { data: me, isLoading, error } = useQuery<any, ApiError>({ queryKey: ['console-me'], queryFn: () => api('/api/console/me') })
+  useLiveUpdates(qc, '/api/console/live', !!me)
   useEffect(() => onAuthError((e) => { if (e.status === 401) nav('/login', { replace: true }) }), [nav])
-  if (isLoading) return <div className="flex h-screen items-center justify-center"><Spinner /></div>
+  if (isLoading) return <LogoLoader />
   if (error || !me) return <Navigate to="/login" replace />
   const items = [
     { to: '/overview', label: 'Platform monitoring', icon: Activity },
@@ -206,8 +216,9 @@ function Shell() {
     { to: '/audit', label: 'Audit log', icon: History },
   ]
   return (
-    <div className="flex h-screen overflow-hidden">
-      <nav aria-label="Main" className="flex w-[264px] shrink-0 flex-col border-r border-line bg-white">
+    <div className="h-[100dvh] overflow-hidden bg-page md:p-3 lg:p-4">
+     <div className="flex h-full gap-4 bg-frame p-3 md:rounded-[32px] md:border md:border-line/60 md:p-5">
+      <nav aria-label="Main" className="flex w-[248px] shrink-0 flex-col rounded-[28px] bg-surface">
         <div className="p-3">
           <div className="flex items-center gap-3 rounded-xl border border-line p-2">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary-tint text-primary-deep"><ShieldCheck aria-hidden className="h-4 w-4" /></span>
@@ -217,7 +228,7 @@ function Shell() {
         <p className="px-6 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wider text-ink-3">Platform</p>
         <ul className="flex-1 space-y-0.5 px-3">
           {items.map((i) => (
-            <li key={i.to}><NavLink to={i.to} className={({ isActive }) => `flex min-h-[48px] items-center gap-3 rounded-xl px-4 py-3 text-sm ${isActive ? 'bg-primary text-white' : 'text-ink-body hover:bg-bg'}`}><i.icon aria-hidden className="h-[18px] w-[18px]" strokeWidth={1.75} />{i.label}</NavLink></li>
+            <li key={i.to}><NavLink to={i.to} className={({ isActive }) => `flex min-h-[44px] items-center gap-3 rounded-full px-4 py-2.5 text-sm ${isActive ? 'bg-primary-tint text-ink-strong' : 'text-ink-body hover:bg-muted'}`}><i.icon aria-hidden className="h-[18px] w-[18px]" strokeWidth={1.75} />{i.label}</NavLink></li>
           ))}
           <li className="mt-3 border-t border-dashed border-line pt-3"><a href="/mailbox" target="_blank" className="flex min-h-[48px] items-center gap-3 rounded-xl px-4 py-3 text-sm text-ink-2 hover:bg-muted/70 hover:text-ink"><Inbox aria-hidden className="h-[18px] w-[18px]" strokeWidth={1.75} />Local email inbox<ExternalLink aria-hidden className="ml-auto h-3.5 w-3.5 text-ink-3" /></a></li>
         </ul>
@@ -227,8 +238,8 @@ function Shell() {
           <button className="mt-3 flex h-8 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-white/15 text-[13px] font-medium hover:bg-white/25" onClick={async () => { await api('/api/console/auth/logout', { method: 'POST' }); qc.clear(); nav('/login') }}><LogOut aria-hidden className="h-4 w-4" />Sign out</button>
         </div>
       </nav>
-      <main className="flex-1 overflow-y-auto"><div className="mx-auto max-w-[1440px] px-8 py-8">
-        <div className="mb-3 flex items-center justify-between"><Logo /></div>
+      <main className="min-w-0 flex-1 overflow-y-auto"><div className="mx-auto max-w-[1440px] px-2 py-2 md:px-4">
+        <div className="mb-3 flex items-center justify-between"><Logo /><ConsoleThemeToggle /></div>
         <Routes>
           <Route path="/overview" element={<Overview />} />
           <Route path="/tenants" element={<Tenants />} />
@@ -238,7 +249,18 @@ function Shell() {
           <Route path="*" element={<Navigate to="/overview" replace />} />
         </Routes>
       </div></main>
+     </div>
     </div>
+  )
+}
+
+function ConsoleThemeToggle() {
+  const [t, setT] = useTheme()
+  const dark = t === 'dark'
+  return (
+    <button onClick={() => setT(dark ? 'light' : 'dark')} className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-line text-ink-body hover:bg-muted hover:text-ink-strong" aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'} title={dark ? 'Light mode' : 'Dark mode'}>
+      {dark ? <Sun aria-hidden className="h-4 w-4" /> : <Moon aria-hidden className="h-4 w-4" />}
+    </button>
   )
 }
 
@@ -256,5 +278,5 @@ function App() {
 }
 
 createRoot(document.getElementById('root')!).render(
-  <QueryClientProvider client={qc}><SnackbarProvider><BrowserRouter><App /></BrowserRouter></SnackbarProvider></QueryClientProvider>,
+  <QueryClientProvider client={qc}><SnackbarProvider><TooltipLayer /><BrowserRouter><App /></BrowserRouter></SnackbarProvider></QueryClientProvider>,
 )

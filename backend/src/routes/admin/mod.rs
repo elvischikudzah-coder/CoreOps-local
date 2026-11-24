@@ -94,11 +94,16 @@ struct UserRow {
     last_login: Option<String>,
     created_at: String,
     groups: Option<String>,
+    avatar: Option<String>,
+    is_head: bool,
+    last_active: Option<String>,
 }
 
 const USER_SELECT: &str = "SELECT u.id, u.name, u.email, u.employee_number, u.department_id, d.name AS department, u.job_title,
     u.role, u.status, u.must_change_password, u.guest_expires_at, u.last_login, u.created_at,
-    (SELECT GROUP_CONCAT(g.name, ', ') FROM group_members gm JOIN groups g ON g.id = gm.group_id WHERE gm.user_id = u.id) AS groups
+    (SELECT GROUP_CONCAT(g.name, ', ') FROM group_members gm JOIN groups g ON g.id = gm.group_id WHERE gm.user_id = u.id) AS groups,
+    u.avatar, EXISTS (SELECT 1 FROM departments hd WHERE hd.head_user_id = u.id) AS is_head,
+    COALESCE((SELECT MAX(s.last_seen_at) FROM sessions s WHERE s.user_id = u.id), u.last_login) AS last_active
     FROM users u LEFT JOIN departments d ON d.id = u.department_id";
 
 async fn list_users(State(st): State<AppState>, u: AuthUser, Query(q): Query<UserQuery>) -> AppResult<Json<Value>> {
@@ -363,11 +368,12 @@ async fn put_overrides(State(st): State<AppState>, u: AuthUser, Path(id): Path<S
 
 async fn list_departments(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require_any(&[("adm.departments", "view"), ("adm.users", "view")])?;
-    let rows: Vec<(String, String, String, i64, String)> = sqlx::query_as(
-        "SELECT d.id, d.name, d.code, (SELECT COUNT(*) FROM users WHERE department_id = d.id), d.created_at
-         FROM departments d WHERE d.tenant_id = ? ORDER BY d.name",
-    ).bind(&u.tenant_id).fetch_all(&st.db).await?;
-    Ok(Json(json!({ "items": rows.into_iter().map(|(i, n, c, e, cr)| json!({"id": i, "name": n, "code": c, "employees": e, "created_at": cr})).collect::<Vec<_>>() })))
+    let items = crate::db::all(sqlx::query(
+        "SELECT d.id, d.name, d.code, (SELECT COUNT(*) FROM users WHERE department_id = d.id) AS employees, d.created_at,
+                d.head_user_id, h.name AS head_name, h.avatar AS head_avatar
+         FROM departments d LEFT JOIN users h ON h.id = d.head_user_id WHERE d.tenant_id = ? ORDER BY d.name",
+    ).bind(&u.tenant_id), &st.db).await?;
+    Ok(Json(json!({ "items": items })))
 }
 
 #[derive(Deserialize)]
@@ -389,7 +395,7 @@ async fn create_department(State(st): State<AppState>, u: AuthUser, Json(b): Jso
 async fn catalog(State(_st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("adm.groups", "view")?;
     let features: Vec<Value> = FEATURES.iter()
-        .filter(|f| f.portal != "admin")
+        .filter(|f| f.portal != "admin" && !perms::AUTO_FEATURES.contains(&f.key))
         .filter(|f| f.module.map(|m| u.perms.modules.iter().any(|x| x == m)).unwrap_or(true))
         .map(|f| json!({"key": f.key, "label": f.label, "portal": f.portal, "module": f.module, "actions": f.actions}))
         .collect();
@@ -544,13 +550,36 @@ async fn delete_group(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
 
 async fn modules(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("adm.modules", "view")?;
-    let enabled: Vec<(String, String)> = sqlx::query_as("SELECT module, enabled_at FROM tenant_modules WHERE tenant_id = ?")
+    // available = switched on for the company by the platform; in_use = the company's own switch.
+    let enabled: Vec<(String, String, Option<i64>, Option<String>)> = sqlx::query_as(
+        "SELECT m.module, m.enabled_at, s.enabled, s.updated_at FROM tenant_modules m
+         LEFT JOIN tenant_module_settings s ON s.tenant_id = m.tenant_id AND s.module = m.module WHERE m.tenant_id = ?")
         .bind(&u.tenant_id).fetch_all(&st.db).await?;
     let items: Vec<Value> = MODULES.iter().map(|(k, n)| {
-        let e = enabled.iter().find(|(m, _)| m == k);
-        json!({"key": k, "name": n, "enabled": e.is_some(), "enabled_at": e.map(|x| x.1.clone())})
+        let e = enabled.iter().find(|(m, ..)| m == k);
+        json!({"key": k, "name": n, "enabled": e.is_some(), "enabled_at": e.map(|x| x.1.clone()),
+               "in_use": e.map(|x| x.2.unwrap_or(1) == 1).unwrap_or(false), "switched_at": e.and_then(|x| x.3.clone())})
     }).collect();
     Ok(Json(json!({ "items": items, "core": ["Expenses", "Petty cash", "Receipts", "Requests", "Users, groups and roles"] })))
+}
+
+#[derive(Deserialize)]
+struct ModuleSwitch { in_use: bool }
+
+/// Company Admin switches a module the platform made available on or off for the company.
+/// Off hides its menus and blocks its pages and API (permission engine); its data is kept.
+async fn switch_module(State(st): State<AppState>, u: AuthUser, Path(key): Path<String>, Json(b): Json<ModuleSwitch>) -> AppResult<Json<Value>> {
+    u.require("adm.modules", "manage")?;
+    if !MODULES.iter().any(|(k, _)| *k == key) { return Err(AppError::NotFound); }
+    let available: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tenant_modules WHERE tenant_id = ? AND module = ?")
+        .bind(&u.tenant_id).bind(&key).fetch_one(&st.db).await?;
+    if available == 0 { return Err(bad("This module isn't available for your company. Ask the CoreOps platform team to enable it.")); }
+    sqlx::query("INSERT INTO tenant_module_settings (tenant_id, module, enabled, updated_by, updated_at) VALUES (?,?,?,?,?)
+                 ON CONFLICT (tenant_id, module) DO UPDATE SET enabled = excluded.enabled, updated_by = excluded.updated_by, updated_at = excluded.updated_at")
+        .bind(&u.tenant_id).bind(&key).bind(b.in_use as i64).bind(&u.id).bind(now()).execute(&st.db).await?;
+    bump_perm_version(&st, &u.tenant_id).await?;
+    u.audit(&st, if b.in_use { "module.switched_on" } else { "module.switched_off" }, Some(&key), None).await;
+    Ok(Json(json!({ "ok": true })))
 }
 
 #[derive(Deserialize)]
@@ -595,7 +624,7 @@ async fn put_settings(State(st): State<AppState>, u: AuthUser, Json(b): Json<Set
 // "deny" overrides, so they lose only this module and keep the rest of the group.
 
 fn assignable(f: &perms::Feature, modules: &[String]) -> bool {
-    f.portal != "admin" && !perms::is_umbrella(f.key) && f.module.map(|m| modules.iter().any(|x| x == m)).unwrap_or(true)
+    f.portal != "admin" && !perms::is_umbrella(f.key) && !perms::AUTO_FEATURES.contains(&f.key) && f.module.map(|m| modules.iter().any(|x| x == m)).unwrap_or(true)
 }
 
 async fn module_access(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
@@ -729,6 +758,7 @@ pub fn routes(st: AppState) -> Router<AppState> {
         .route("/api/admin/groups", get(list_groups).post(create_group))
         .route("/api/admin/groups/{id}", get(get_group).put(update_group).delete(delete_group))
         .route("/api/admin/modules", get(modules))
+        .route("/api/admin/modules/{key}", put(switch_module))
         .route("/api/admin/module-access", get(module_access))
         .route("/api/admin/module-access/{key}/members", post(add_module_member))
         .route("/api/admin/module-access/{key}/members/{uid}", axum::routing::delete(remove_module_member))
