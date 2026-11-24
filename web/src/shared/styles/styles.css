@@ -210,5 +210,13 @@ select.input option { background-color: rgb(var(--c-surface)); color: rgb(var(--
 @keyframes co-pulse { 0% { transform: scale(1); opacity: .8 } 100% { transform: scale(1.6); opacity: 0 } }
 @media (prefers-reduced-motion: reduce) { .co-logo-o, .co-logo-pulse { animation: none } }
 
-/* Black and white: white text on "primary" surfaces turns black in dark mode (primary is white there). */
-.bg-primary.text-white, .bg-primary .text-white, .bg-primary.text-white svg { color: rgb(var(--c-on-primary)); }
+/* Black and white: "primary" is black in light mode and white in dark mode, so anything placed on it
+   (buttons, badges, counters, tooltips) uses the matching text colour — including faded white text
+   (text-white/60 …) and icons. Applies everywhere, now and for new screens. */
+:is(.bg-primary, .bg-primary-deep, .bg-primary-medium):is(.text-white, [class*="text-white/"]),
+:is(.bg-primary, .bg-primary-deep, .bg-primary-medium) :is(.text-white, [class*="text-white/"]) { color: rgb(var(--c-on-primary)); }
+:is(.bg-primary, .bg-primary-deep, .bg-primary-medium) [class*="text-white/"] { color: rgb(var(--c-on-primary) / .65); }
+:is(.bg-primary, .bg-primary-deep, .bg-primary-medium) :is([class*="border-white/"], [class*="bg-white/"]) { border-color: rgb(var(--c-on-primary) / .2); }
+/* Inline-styled surfaces painted with the accent colour (data-accent). */
+[data-accent] { color: rgb(var(--c-on-primary)); }
+[data-accent] :is(.text-white, [class*="text-white/"]) { color: rgb(var(--c-on-primary) / .7); }

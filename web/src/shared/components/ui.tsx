@@ -294,7 +294,7 @@ const toneCls: Record<Tone, string> = {
   neutral: 'bg-muted text-ink-2',
   blue: 'bg-primary/10 text-primary',
   success: 'bg-success-bg text-success-ink',
-  warning: 'bg-secondary-tint text-secondary-ink',
+  warning: 'bg-warning-bg text-warning-ink',
   error: 'bg-error-bg text-error-ink',
 }
 
@@ -384,7 +384,7 @@ export function ErrorState({ error, onRetry }: { error?: Error | null; onRetry?:
 }
 
 export function Notice({ tone = 'blue', children }: { tone?: 'blue' | 'warning' | 'error' | 'success'; children: ReactNode }) {
-  const cls = { blue: 'bg-primary-tint text-primary-navy', warning: 'bg-secondary-tint text-secondary-ink', error: 'bg-error-bg text-error-ink', success: 'bg-success-bg text-success-ink' }[tone]
+  const cls = { blue: 'bg-primary-tint text-ink-strong', warning: 'bg-warning-bg text-warning-ink', error: 'bg-error-bg text-error-ink', success: 'bg-success-bg text-success-ink' }[tone]
   const Icon = { blue: Info, warning: AlertTriangle, error: XCircle, success: CheckCircle2 }[tone]
   return <div className={`flex gap-2 rounded-xl px-4 py-3 ${cls}`}><Icon aria-hidden className="mt-0.5 h-4 w-4 shrink-0" /><div>{children}</div></div>
 }
@@ -395,7 +395,7 @@ export function Field({ label, hint, error, required, optional = true, children,
   const id = useId()
   return (
     <div className={className}>
-      <label htmlFor={id} className="label">{label}{required ? <span className="text-error"> *</span> : optional ? <span className="text-ink-4"> (optional)</span> : null}</label>
+      <label htmlFor={id} className="label">{label}{required ? <span className="text-error"> *</span> : optional ? <span className="text-ink-3"> (optional)</span> : null}</label>
       {children(id)}
       {hint && !error && <p className="mt-1 text-xs text-ink-2">{hint}</p>}
       {error && <p className="mt-1 text-xs font-medium text-error">{error}</p>}

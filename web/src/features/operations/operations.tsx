@@ -182,7 +182,7 @@ export function LocationDetail({ id }: { id: string }) {
       )}
       {tab === 'managers' && (
         <Card title="Provincial Managers" description="All assigned managers have full edit rights on this location.">
-          <ul className="flex flex-wrap gap-2">{data.managers.map((m: any) => <li key={m.id} className="flex items-center gap-2 rounded-full border border-line py-1 pl-1 pr-3"><span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary-pale text-xs font-semibold text-primary-navy">{m.name.split(' ').map((s: string) => s[0]).join('').slice(0, 2)}</span>{m.name}{m.is_primary === 1 && <Badge tone="blue">Primary</Badge>}</li>)}</ul>
+          <ul className="flex flex-wrap gap-2">{data.managers.map((m: any) => <li key={m.id} className="flex items-center gap-2 rounded-full border border-line py-1 pl-1 pr-3"><span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary-pale text-xs font-semibold text-ink-strong">{m.name.split(' ').map((s: string) => s[0]).join('').slice(0, 2)}</span>{m.name}{m.is_primary === 1 && <Badge tone="blue">Primary</Badge>}</li>)}</ul>
         </Card>
       )}
     </>
@@ -502,7 +502,7 @@ export function KitchenSummary() {
               {(data?.rows ?? []).map((r: any) => (
                 <tr key={r.name + r.employee_number} className="border-t border-line">
                   <td className="sticky left-0 whitespace-nowrap bg-white px-3 py-1.5"><span className="font-medium">{r.name}</span> <span className="text-ink-2">{r.employee_number}</span></td>
-                  {r.marks.map((m: boolean, i: number) => <td key={i} className={`text-center ${m ? 'bg-primary-tint font-semibold text-primary-navy' : ''}`}>{m ? 1 : ''}</td>)}
+                  {r.marks.map((m: boolean, i: number) => <td key={i} className={`text-center ${m ? 'bg-primary-tint font-semibold text-ink-strong' : ''}`}>{m ? 1 : ''}</td>)}
                   <td className="tabular px-3 text-right font-semibold">{r.total}</td>
                 </tr>
               ))}

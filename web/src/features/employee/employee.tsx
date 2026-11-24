@@ -684,7 +684,7 @@ function MealCalendar({ month, days }: { month: string; days: string[] }) {
           const d = `${month}-${String(i + 1).padStart(2, '0')}`
           const ate = set.has(d)
           return (
-            <div key={d} className={`flex h-10 flex-col items-center justify-center rounded-md border ${ate ? 'border-primary-pale bg-primary-tint font-semibold text-primary-navy' : 'border-transparent text-ink-2'}`}>
+            <div key={d} className={`flex h-10 flex-col items-center justify-center rounded-md border ${ate ? 'border-primary-pale bg-primary-tint font-semibold text-ink-strong' : 'border-transparent text-ink-2'}`}>
               {i + 1}{ate && <span className="sr-only"> — meal recorded</span>}{ate && <Utensils aria-hidden className="h-3 w-3" />}
             </div>
           )

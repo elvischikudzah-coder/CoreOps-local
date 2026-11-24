@@ -219,7 +219,7 @@ export function AuthLayout({ v, children, tab }: { v: AuthVariant; children: Rea
           <p className="text-center text-[11px] text-ink-3">{v.product} · Local PC build · not for production use</p>
         </section>
 
-        <aside className="relative hidden overflow-hidden rounded-[24px] bg-gradient-to-br from-[#2A2347] via-[#17142B] to-[#0A0A0C] p-10 text-white lg:flex lg:flex-col">
+        <aside className="relative hidden overflow-hidden rounded-[24px] bg-gradient-to-br from-[#26262C] via-[#151518] to-[#0A0A0C] p-10 text-white lg:flex lg:flex-col">
           <div aria-hidden className="pointer-events-none absolute inset-0 opacity-[0.12]" style={{ backgroundImage: 'linear-gradient(#fff 1px, transparent 1px), linear-gradient(90deg, #fff 1px, transparent 1px)', backgroundSize: '64px 64px' }} />
           <div aria-hidden className="pointer-events-none absolute -left-24 -top-24 h-80 w-80 rounded-full bg-white/10 blur-3xl" />
           <div aria-hidden key={slide} className="co-fade relative flex flex-1 select-none items-center"><sl.Art /></div>

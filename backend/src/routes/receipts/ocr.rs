@@ -500,7 +500,8 @@ async fn read_document(tools: &OcrTools, src: &FsPath, mime: &str, work: &FsPath
     let mut read_paths: Vec<(PathBuf, bool)> = vec![]; // (image that was read, turned before reading)
     for (i, img) in images.iter().enumerate() {
         let prepared = prepare_image(tools, img, &work.join(format!("prep-{i}.png"))).await;
-        let (path, rotated) = match &prepared { Some((p, rot)) => (p.as_path(), *rot != 0), None => (img.as_path(), false) };
+        let (path, rotated) = match &prepared { Some((p, rot, _)) => (p.as_path(), *rot != 0), None => (img.as_path(), false) };
+        let strong = prepared.as_ref().and_then(|(_, _, s)| s.clone());
         read_paths.push((path.to_path_buf(), rotated));
         // Different layouts read best in different modes: 6 (one block) suits till slips,
         // 4 (columns) and 11 (sparse) catch large headings and totals on invoices. Read all
@@ -509,6 +510,14 @@ async fn read_document(tools: &OcrTools, src: &FsPath, mime: &str, work: &FsPath
         for psm in ["6", "4", "11"] {
             if let Ok(tsv) = run(&tools.tesseract, &[&path.to_string_lossy(), "stdout", "-l", "eng", "--psm", psm, "tsv"], 180).await {
                 passes.push(parse_tsv(&String::from_utf8_lossy(&tsv)));
+            }
+        }
+        // Very faded print: also read the strong copy (same size and position, so words line up).
+        if let Some(sp) = &strong {
+            for psm in ["6", "4"] {
+                if let Ok(tsv) = run(&tools.tesseract, &[&sp.to_string_lossy(), "stdout", "-l", "eng", "--psm", psm, "tsv"], 180).await {
+                    passes.push(parse_tsv(&String::from_utf8_lossy(&tsv)));
+                }
             }
         }
         if passes.is_empty() { return Err("Tesseract could not read this file.".into()); }
@@ -566,7 +575,7 @@ async fn read_document(tools: &OcrTools, src: &FsPath, mime: &str, work: &FsPath
 /// Straightens and enlarges an image before reading: rotates using Tesseract's orientation
 /// check (photos taken sideways or upside down) and scales up small images, which Tesseract
 /// reads poorly below ~1600 px. Returns None to read the original unchanged.
-async fn prepare_image(tools: &OcrTools, src: &FsPath, out: &FsPath) -> Option<(PathBuf, u32)> {
+async fn prepare_image(tools: &OcrTools, src: &FsPath, out: &FsPath) -> Option<(PathBuf, u32, Option<PathBuf>)> {
     let osd = run(&tools.tesseract, &[&src.to_string_lossy(), "stdout", "--psm", "0"], 60).await.ok().map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default();
     let field = |name: &str| osd.lines().find_map(|l| l.strip_prefix(name).map(|v| v.trim().to_string()));
     let rotate: u32 = field("Rotate:").and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -582,10 +591,55 @@ async fn prepare_image(tools: &OcrTools, src: &FsPath, out: &FsPath) -> Option<(
             let k = (2000.0 / long as f32).min(3.0);
             img = img.resize((img.width() as f32 * k) as u32, (img.height() as f32 * k) as u32, image::imageops::FilterType::CatmullRom);
         }
-        if rotate == 0 && !enlarge { return None; }
-        img.grayscale().save(&out).ok()?;
-        Some((out, rotate))
+        // Always read an enhanced grey copy (the uploaded original is kept unchanged): faint
+        // thermal print and phone photos with shadows read far better once evened out.
+        let grey = img.to_luma8();
+        enhance(&grey).save(&out).ok()?;
+        // A second, stronger copy for very faded print; reading keeps the best words of both.
+        let strong = out.with_file_name(format!("{}-strong.png", out.file_stem().and_then(|s| s.to_str()).unwrap_or("prep")));
+        let strong = enhance_with(&grey, 28.0).save(&strong).ok().map(|_| strong);
+        Some((out, rotate, strong))
     }).await.ok().flatten()
+}
+
+/// Faint-text enhancement: flattens uneven light (shadows, glare, a screen's glow) by dividing
+/// each pixel by a heavily blurred copy of the image (the background), then stretches the
+/// contrast so the darkest 1% of pixels become black. Pure, for tests.
+pub fn enhance(g: &image::GrayImage) -> image::GrayImage {
+    enhance_with(g, 60.0)
+}
+
+/// `window`: how far below the paper's brightness counts as ink (smaller = stronger, for very faded print).
+pub fn enhance_with(g: &image::GrayImage, window: f32) -> image::GrayImage {
+    use image::imageops::{self, FilterType};
+    let (w, h) = g.dimensions();
+    if w < 16 || h < 16 { return g.clone(); }
+    // Background: blur a small copy (fast), then scale it back up.
+    let small = imageops::resize(g, (w / 8).max(2), (h / 8).max(2), FilterType::Triangle);
+    let bg = imageops::resize(&imageops::blur(&small, 6.0), w, h, FilterType::Triangle);
+    let mut flat = image::GrayImage::new(w, h);
+    let mut hist = [0u64; 256];
+    for (x, y, p) in g.enumerate_pixels() {
+        let b = bg.get_pixel(x, y)[0].max(1) as f32;
+        let v = ((p[0] as f32 / b) * 255.0).min(255.0) as u8;
+        hist[v as usize] += 1;
+        flat.put_pixel(x, y, image::Luma([v]));
+    }
+    // Stretch around the paper, not the darkest pixels (a dark table or screen bezel would
+    // otherwise hide faint print): paper (most pixels, after flattening) becomes white and
+    // anything clearly darker than paper becomes dark.
+    let total = (w as u64) * (h as u64);
+    let (mut acc, mut paper) = (0u64, 255u8);
+    for (i, n) in hist.iter().enumerate() {
+        acc += n;
+        if acc * 100 >= total * 70 { paper = i as u8; break; }
+    }
+    let paper = (paper as f32).max(120.0);
+    let lo = (paper - window).max(0.0);
+    for p in flat.pixels_mut() {
+        p[0] = ((p[0] as f32 - lo).max(0.0) / (paper - lo) * 255.0).min(255.0) as u8;
+    }
+    flat
 }
 
 pub fn routes() -> Router<AppState> {
@@ -600,3 +654,31 @@ pub fn routes() -> Router<AppState> {
         .route("/api/ocr/export.xlsx", get(export))
 }
 
+
+#[cfg(test)]
+mod enhance_tests {
+    #[test]
+    fn faint_text_becomes_dark_and_background_white() {
+        // Light-grey page with a faint grey stroke and a shadow on one side.
+        let mut g = image::GrayImage::from_pixel(200, 120, image::Luma([215]));
+        for x in 0..100 { for y in 0..120 { g.put_pixel(x, y, image::Luma([170])); } } // shadow
+        for x in 40..160 { for y in 58..62 { g.put_pixel(x, y, image::Luma([150])); } } // faint text line
+        let e = super::enhance(&g);
+        let text = e.get_pixel(120, 60)[0];
+        let paper = e.get_pixel(150, 20)[0];
+        let shadow_paper = e.get_pixel(20, 20)[0];
+        assert!(text < 120, "text {text}");
+        assert!(paper > 230 && shadow_paper > 200, "paper {paper} shadow {shadow_paper}");
+    }
+}
+
+#[cfg(test)]
+mod enhance_files {
+    /// Manual check: OCR_ENHANCE_IN=photo.jpg OCR_ENHANCE_OUT=out.png cargo test enhance_file -- --ignored
+    #[test]
+    #[ignore]
+    fn enhance_file() {
+        let (Ok(i), Ok(o)) = (std::env::var("OCR_ENHANCE_IN"), std::env::var("OCR_ENHANCE_OUT")) else { return };
+        let w: f32 = std::env::var("OCR_ENHANCE_WINDOW").ok().and_then(|v| v.parse().ok()).unwrap_or(60.0); super::enhance_with(&image::open(i).unwrap().to_luma8(), w).save(o).unwrap();
+    }
+}

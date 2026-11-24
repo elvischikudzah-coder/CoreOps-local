@@ -17,7 +17,7 @@ class SignIn extends StatefulWidget {
 }
 
 class _SignInState extends State<SignIn> {
-  final server = TextEditingController(text: Session.i.server ?? 'http://10.0.2.2:8080');
+  final server = TextEditingController(text: Session.i.server ?? 'http://localhost:8080');
   final code = TextEditingController();
   bool busy = false;
   String? error;

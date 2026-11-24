@@ -16,10 +16,13 @@ import { relative } from '@/shared/lib/format'
 const C = {
   page: 'rgb(var(--c-page))', frame: 'rgb(var(--c-frame))', card: 'rgb(var(--c-surface))', inner: 'rgb(var(--c-bg))', line: 'rgb(var(--c-line))',
   text: 'rgb(var(--c-ink-strong))', muted: 'rgb(var(--c-ink-2))', faint: 'rgb(var(--c-ink-3))',
-  purple: 'rgb(var(--c-primary))', violet: 'rgb(var(--c-primary-light))', cyan: 'rgb(var(--c-secondary))', pink: 'rgb(var(--c-coral))', slate: 'rgb(var(--c-line))',
+  // Accent (black / white with the theme) and the text that goes on it.
+  purple: 'rgb(var(--c-primary))', onAccent: 'rgb(var(--c-on-primary))', violet: 'rgb(var(--c-primary-light))', cyan: 'rgb(var(--c-secondary))', pink: 'rgb(var(--c-coral))', slate: 'rgb(var(--c-line))',
+  // Charts that compare several things keep distinct colours.
+  chart1: 'rgb(var(--c-chart-1))', chart2: 'rgb(var(--c-chart-2))', chart3: 'rgb(var(--c-chart-3))', chart4: 'rgb(var(--c-chart-4))', chart5: 'rgb(var(--c-chart-5))',
   green: 'rgb(var(--c-success))', red: 'rgb(var(--c-error))', tint: 'rgb(var(--c-primary-tint))', track: 'rgb(var(--c-line))',
 }
-const DONUT = [C.purple, C.cyan, C.pink, C.violet, 'rgb(var(--c-warning))', '#7DD3FC', 'rgb(var(--c-ink-3))']
+const DONUT = [C.chart1, C.chart2, C.chart3, C.chart5, C.chart4, '#7DD3FC', 'rgb(var(--c-ink-3))']
 
 // ------------------------------------------------------------------ formatting
 const sym = (cur: string) => (cur === 'USD' ? '$' : cur === 'EUR' ? '€' : cur === 'GBP' ? '£' : `${cur} `)
@@ -49,7 +52,7 @@ function Panel({ children, className = '', ...rest }: { children: ReactNode; cla
 function CardTitle({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return <div className="mb-3 flex items-center justify-between gap-2"><h2 className="text-[15px] font-medium text-ink-strong">{children}</h2>{action}</div>
 }
-const roundBtn = 'flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full border text-ink-body transition hover:bg-muted hover:text-white'
+const roundBtn = 'flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full border text-ink-body transition hover:bg-muted hover:text-ink-strong'
 
 // ================================================================== page
 
@@ -155,7 +158,7 @@ function ProcessedCard({ d, onAllocations }: { d: any; onAllocations: () => void
       </div>
       <div className="mt-5 grid grid-cols-2 gap-2">
         <button onClick={onAllocations} className="h-10 cursor-pointer rounded-full text-[13px] transition hover:brightness-125" style={{ background: C.tint }}>Allocations</button>
-        <Link to="/f/ocr/review" className="flex h-10 items-center justify-center rounded-full text-[13px] font-medium transition hover:brightness-110" style={{ background: C.purple }}>Review</Link>
+        <Link to="/f/ocr/review" className="flex h-10 items-center justify-center rounded-full text-[13px] font-medium transition hover:brightness-110" data-accent style={{ background: C.purple, color: C.onAccent }}>Review</Link>
       </div>
       <div className="my-4 h-px" style={{ background: C.line }} />
       <div className="grid grid-cols-2 gap-2">
@@ -203,8 +206,8 @@ function DepartmentTransactionOverview({ chart, loading, period, setPeriod }: { 
           <PillSelect label="Period" value={period} onChange={setPeriod}
             options={[{ value: 'this_month', label: 'This Month' }, { value: 'last_month', label: 'Last Month' }, { value: 'this_year', label: 'This Year' }, { value: 'last_year', label: 'Previous Year' }]} />
           <div className="flex gap-3 text-[11px] text-ink-body">
-            <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: C.purple }} />Processed</span>
-            <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: C.cyan }} />{chart?.budget_label ?? 'Allocation'}</span>
+            <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: C.chart1 }} />Processed</span>
+            <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: C.chart2 }} />{chart?.budget_label ?? 'Allocation'}</span>
           </div>
         </div>
       </div>
@@ -213,15 +216,15 @@ function DepartmentTransactionOverview({ chart, loading, period, setPeriod }: { 
           <ResponsiveContainer width="100%" height={190}>
             <AreaChart data={points} margin={{ top: 22, right: 6, left: -8, bottom: 0 }}>
               <defs>
-                <linearGradient id="dd-purple" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={C.purple} stopOpacity={0.55} /><stop offset="100%" stopColor={C.purple} stopOpacity={0.02} /></linearGradient>
-                <linearGradient id="dd-cyan" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={C.cyan} stopOpacity={0.18} /><stop offset="100%" stopColor={C.cyan} stopOpacity={0} /></linearGradient>
+                <linearGradient id="dd-purple" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={C.chart1} stopOpacity={0.55} /><stop offset="100%" stopColor={C.chart1} stopOpacity={0.02} /></linearGradient>
+                <linearGradient id="dd-cyan" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={C.chart2} stopOpacity={0.18} /><stop offset="100%" stopColor={C.chart2} stopOpacity={0} /></linearGradient>
               </defs>
               <CartesianGrid vertical={false} stroke="rgba(255,255,255,.08)" strokeDasharray="3 4" />
               <XAxis dataKey="label" tick={{ fill: C.muted, fontSize: 11 }} axisLine={false} tickLine={false} interval={chart?.cumulative ? 4 : 'preserveStartEnd'} padding={{ left: 6, right: 14 }} />
               <YAxis tick={{ fill: C.muted, fontSize: 11 }} axisLine={false} tickLine={false} width={44} tickFormatter={(v) => short(v, cur)} />
-              <Tooltip cursor={{ stroke: C.violet, strokeDasharray: '3 3' }} content={<ChartTip cur={cur} budgetLabel={chart?.budget_label} />} />
-              {chart?.has_allocation && <Area type="monotone" dataKey="budget" stroke={C.cyan} strokeWidth={2} strokeDasharray={chart?.cumulative ? undefined : '6 5'} fill={chart?.cumulative ? 'url(#dd-cyan)' : 'none'} dot={false} isAnimationActive={false} />}
-              <Area type="monotone" dataKey="processed" stroke={C.violet} strokeWidth={2} fill="url(#dd-purple)" connectNulls={false} activeDot={{ r: 6, fill: C.purple, stroke: '#fff', strokeWidth: 2 }} dot={false} />
+              <Tooltip cursor={{ stroke: C.faint, strokeDasharray: '3 3' }} content={<ChartTip cur={cur} budgetLabel={chart?.budget_label} />} />
+              {chart?.has_allocation && <Area type="monotone" dataKey="budget" stroke={C.chart2} strokeWidth={2} strokeDasharray={chart?.cumulative ? undefined : '6 5'} fill={chart?.cumulative ? 'url(#dd-cyan)' : 'none'} dot={false} isAnimationActive={false} />}
+              <Area type="monotone" dataKey="processed" stroke={C.chart1} strokeWidth={2} fill="url(#dd-purple)" connectNulls={false} activeDot={{ r: 6, fill: C.chart1, stroke: '#fff', strokeWidth: 2 }} dot={false} />
             </AreaChart>
           </ResponsiveContainer>
         )}
@@ -236,7 +239,7 @@ function ChartTip({ active, payload, label, cur, budgetLabel }: any) {
   const p = payload.find((x: any) => x.dataKey === 'processed')?.value
   const b = payload.find((x: any) => x.dataKey === 'budget')?.value
   return (
-    <div className="rounded-lg px-2.5 py-1.5 text-[11px] shadow-lg" style={{ background: C.purple }}>
+    <div data-accent className="rounded-lg px-2.5 py-1.5 text-[11px] shadow-lg" style={{ background: C.purple, color: C.onAccent }}>
       <p className="font-semibold">{p == null ? '—' : fmt(p, cur)}</p>
       <p className="text-white/80">{label}{b != null ? ` · ${budgetLabel ?? 'Allocation'} ${fmt(b, cur, 0)}` : ''}</p>
     </div>
@@ -506,7 +509,7 @@ function DepartmentBudgetProgress({ d, onSet, link }: { d: any; onSet: () => voi
         {d.allocation == null ? (
           <div className="mt-3 flex items-center justify-between gap-2">
             <p className="text-[12px] text-ink-2">No allocation set for {monthName(d.month)}.</p>
-            {d.can_manage && <button onClick={onSet} className="h-8 shrink-0 cursor-pointer rounded-full px-3 text-[12px] text-white" style={{ background: C.purple }}>Set allocation</button>}
+            {d.can_manage && <button onClick={onSet} data-accent className="h-8 shrink-0 cursor-pointer rounded-full px-3 text-[12px]" style={{ background: C.purple, color: C.onAccent }}>Set allocation</button>}
           </div>
         ) : (
           <>
@@ -579,7 +582,7 @@ function AllocationsDialog({ d, onClose, onSaved }: { d: any; onClose: () => voi
         <div className="mb-4 flex items-center gap-3 rounded-2xl p-3" style={{ background: C.inner }}>
           <div className="min-w-0 flex-1"><p className="text-[13px] font-medium">Department</p><p className="text-[11px] text-ink-2">{d.allocation_source === 'department' ? 'Set by Finance' : d.allocation_source === 'members' ? `Now: sum of people (${fmt(d.allocation, d.currency, 0)})` : 'Not set'}</p></div>
           <input aria-label="Department allocation" className={input} style={{ borderColor: C.line }} type="number" min="0" step="0.01" disabled={!d.can_manage} placeholder={d.allocation != null ? String(d.allocation) : '0.00'} value={vals.__dept ?? (d.allocation_source === 'department' ? String(d.allocation) : '')} onChange={(e) => setVals({ ...vals, __dept: e.target.value })} />
-          {d.can_manage && <button disabled={busy !== null} onClick={() => save('department', d.department.id, vals.__dept)} className="h-9 cursor-pointer rounded-full px-3 text-[12px]" style={{ background: C.purple }}>Save</button>}
+          {d.can_manage && <button disabled={busy !== null} onClick={() => save('department', d.department.id, vals.__dept)} className="h-9 cursor-pointer rounded-full px-3 text-[12px]" data-accent style={{ color: C.onAccent, background: C.purple }}>Save</button>}
           {d.can_manage && d.allocation_source === 'department' && <button disabled={busy !== null} onClick={() => save('department', d.department.id, undefined, true)} className="text-[11px] text-ink-2 underline">Clear</button>}
         </div>
         <ul className="space-y-1.5">
@@ -588,7 +591,7 @@ function AllocationsDialog({ d, onClose, onSaved }: { d: any; onClose: () => voi
               <Avatar id={u.id} avatar={u.avatar} head={u.is_head} name={u.name} size={28} />
               <div className="min-w-0 flex-1"><p className="truncate text-[13px]">{u.name}</p><p className="text-[10px] text-ink-2">{u.allocation_source === 'user' ? 'Set by Finance' : u.allocation_source === 'policy' ? `Policy limit ${fmt(u.allocation, d.currency, 0)}` : 'Not set'}</p></div>
               <input aria-label={`Allocation for ${u.name}`} className={input} style={{ borderColor: C.line }} type="number" min="0" step="0.01" disabled={!d.can_manage} placeholder={u.allocation != null ? String(u.allocation) : '0.00'} value={vals[u.id] ?? (u.allocation_source === 'user' ? String(u.allocation) : '')} onChange={(e) => setVals({ ...vals, [u.id]: e.target.value })} />
-              {d.can_manage && <button disabled={busy !== null || vals[u.id] === undefined} onClick={() => save('user', u.id, vals[u.id])} className="h-8 cursor-pointer rounded-full px-3 text-[11px] disabled:opacity-40" style={{ background: C.purple }}>{busy === u.id ? '…' : 'Save'}</button>}
+              {d.can_manage && <button disabled={busy !== null || vals[u.id] === undefined} onClick={() => save('user', u.id, vals[u.id])} className="h-8 cursor-pointer rounded-full px-3 text-[11px] disabled:opacity-40" data-accent style={{ color: C.onAccent, background: C.purple }}>{busy === u.id ? '…' : 'Save'}</button>}
               {d.can_manage && u.allocation_source === 'user' && <button disabled={busy !== null} onClick={() => save('user', u.id, undefined, true)} className="text-[10px] text-ink-2 underline" title="Go back to the policy limit">Reset</button>}
             </li>
           ))}

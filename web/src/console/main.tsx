@@ -232,7 +232,7 @@ function Shell() {
           ))}
           <li className="mt-3 border-t border-dashed border-line pt-3"><a href="/mailbox" target="_blank" className="flex min-h-[48px] items-center gap-3 rounded-xl px-4 py-3 text-sm text-ink-2 hover:bg-muted/70 hover:text-ink"><Inbox aria-hidden className="h-[18px] w-[18px]" strokeWidth={1.75} />Local email inbox<ExternalLink aria-hidden className="ml-auto h-3.5 w-3.5 text-ink-3" /></a></li>
         </ul>
-        <div className="mx-3 mb-3 rounded-xl bg-gradient-to-br from-primary to-primary-deep p-4 text-white">
+        <div className="mx-3 mb-3 rounded-xl bg-feature p-4 text-white">
           <p className="text-sm font-semibold">Operator console</p>
           <p className="mt-1 text-[11px] leading-snug text-white/75">Platform Super Admin · this PC only</p>
           <button className="mt-3 flex h-8 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-white/15 text-[13px] font-medium hover:bg-white/25" onClick={async () => { await api('/api/console/auth/logout', { method: 'POST' }); qc.clear(); nav('/login') }}><LogOut aria-hidden className="h-4 w-4" />Sign out</button>

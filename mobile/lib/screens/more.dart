@@ -125,5 +125,6 @@ class _MoreTabState extends State<MoreTab> {
   }
 
   Widget _title(C c, String t) => Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 8), child: Text(t, style: TextStyle(color: c.ink2, fontWeight: FontWeight.w600, fontSize: 13)));
-  Widget _box(C c, Widget child) => Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: c.surface, borderRadius: BorderRadius.circular(20)), child: child);
+  // Material (not a coloured box) so list rows inside show their tap ripple.
+  Widget _box(C c, Widget child) => Material(color: c.surface, borderRadius: BorderRadius.circular(20), child: Padding(padding: const EdgeInsets.all(16), child: child));
 }
