@@ -187,7 +187,7 @@ class _FramePainter extends CustomPainter {
     final r = Rect.fromLTWH(_frame[0] * s.width, _frame[1] * s.height, _frame[2] * s.width, _frame[3] * s.height);
     final rr = RRect.fromRectAndRadius(r, const Radius.circular(18));
     canvas.drawDRRect(RRect.fromRectAndRadius(Offset.zero & s, Radius.zero), rr, Paint()..color = Colors.black.withValues(alpha: .45));
-    final corner = Paint()..color = const Color(0xFF8A6CF6)..strokeWidth = 4..style = PaintingStyle.stroke..strokeCap = StrokeCap.round;
+    final corner = Paint()..color = Colors.white..strokeWidth = 4..style = PaintingStyle.stroke..strokeCap = StrokeCap.round;
     const l = 28.0;
     for (final (o, dx, dy) in [(r.topLeft, 1.0, 1.0), (r.topRight, -1.0, 1.0), (r.bottomLeft, 1.0, -1.0), (r.bottomRight, -1.0, -1.0)]) {
       canvas.drawLine(o, o + Offset(l * dx, 0), corner);
@@ -242,8 +242,8 @@ class _AnalyzingPageState extends State<AnalyzingPage> with SingleTickerProvider
                       if (reading)
                         AnimatedBuilder(animation: line, builder: (_, __) => Positioned(
                           top: 16 + Curves.easeInOut.transform(line.value) * (box.maxHeight - 32), left: 12, right: 12,
-                          child: Container(height: 3, decoration: BoxDecoration(color: const Color(0xFF3B82F6), borderRadius: BorderRadius.circular(2),
-                              boxShadow: const [BoxShadow(color: Color(0x993B82F6), blurRadius: 14, spreadRadius: 2)])),
+                          child: Container(height: 3, decoration: BoxDecoration(color: c.primary, borderRadius: BorderRadius.circular(2),
+                              boxShadow: [BoxShadow(color: c.primary.withValues(alpha: .6), blurRadius: 14, spreadRadius: 2)])),
                         )),
                     ])),
                   ),

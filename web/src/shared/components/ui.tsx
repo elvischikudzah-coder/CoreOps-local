@@ -189,7 +189,7 @@ export function StatCard({ label, value, hint, icon: Icon, onClick, active, tone
       onClick={go}
       aria-pressed={onClick ? !!active : undefined}
       title={to && !onClick ? 'Open' : undefined}
-      className={`co-lift group flex min-h-[160px] flex-col rounded-[20px] p-4 text-left ${featured ? 'bg-primary text-white' : 'bg-bg'} ${go ? (featured ? 'cursor-pointer hover:bg-primary-deep' : 'cursor-pointer hover:bg-primary-tint') : ''} ${active ? 'ring-2 ring-primary' : ''}`}
+      className={`co-lift group flex min-h-[160px] flex-col rounded-[20px] p-4 text-left ${featured ? 'bg-feature text-white' : 'bg-bg'} ${go ? (featured ? 'cursor-pointer hover:bg-feature/90' : 'cursor-pointer hover:bg-primary-tint') : ''} ${active ? 'ring-2 ring-primary' : ''}`}
     >
       <div className="flex items-start justify-between gap-2">
         <span className={`text-[14px] font-medium ${text('text-white', 'text-ink-strong')}`}>{label}</span>

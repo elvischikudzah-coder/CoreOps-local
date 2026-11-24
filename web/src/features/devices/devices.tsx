@@ -37,13 +37,13 @@ function TrackMap({ trail, className = 'h-[420px] w-full' }: { trail: any[]; cla
     g.clearLayers()
     if (!trail.length) return
     const pts = [...trail].reverse().map((p) => [p.lat, p.lng] as [number, number])
-    L.polyline(pts, { color: '#8b5cf6', weight: 3, opacity: 0.8 }).addTo(g)
-    pts.slice(0, -1).forEach((p) => L.circleMarker(p, { radius: 3, color: '#8b5cf6', fillOpacity: 0.6, weight: 1 }).addTo(g))
+    L.polyline(pts, { color: '#111114', weight: 3, opacity: 0.8 }).addTo(g)
+    pts.slice(0, -1).forEach((p) => L.circleMarker(p, { radius: 3, color: '#111114', fillOpacity: 0.6, weight: 1 }).addTo(g))
     const last = trail[0]
-    if (last.accuracy) L.circle([last.lat, last.lng], { radius: last.accuracy, color: '#8b5cf6', weight: 1, fillOpacity: 0.12 }).addTo(g)
+    if (last.accuracy) L.circle([last.lat, last.lng], { radius: last.accuracy, color: '#111114', weight: 1, fillOpacity: 0.12 }).addTo(g)
     L.marker([last.lat, last.lng], {
       title: `Last position ${dateTime(last.recorded_at)}`,
-      icon: L.divIcon({ className: '', iconSize: [28, 28], iconAnchor: [14, 14], html: '<div class="co-marker selected" style="width:28px;height:28px;background:#8b5cf6"></div>' }),
+      icon: L.divIcon({ className: '', iconSize: [28, 28], iconAnchor: [14, 14], html: '<div class="co-marker selected" style="width:28px;height:28px;background:#111114"></div>' }),
     }).addTo(g)
     // Fit once, then again only when new points arrive.
     if (fitted.current !== trail.length) {

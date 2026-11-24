@@ -8,9 +8,12 @@ import { monthLabel } from '@/shared/lib/format'
 // Chart format (Finity reference): trends are smooth areas — violet with a gradient fill, a second
 // series in cyan — under a headline figure with legend dots; categories are rounded, spaced donuts
 // with the total in the middle. No bar charts.
-export const SERIES = ['rgb(var(--c-primary))', 'rgb(var(--c-primary-light))', 'rgb(var(--c-secondary))', 'rgb(var(--c-coral))']
-const AREA = ['rgb(var(--c-primary-light))', 'rgb(var(--c-secondary))', 'rgb(var(--c-coral))', 'rgb(var(--c-warning))']
-const DONUT = ['rgb(var(--c-primary))', 'rgb(var(--c-secondary))', 'rgb(var(--c-coral))', 'rgb(var(--c-primary-light))', 'rgb(var(--c-warning))', 'rgb(var(--c-ink-4))']
+// Black and white UI: a chart with one series is drawn in ink; colours are used only when a chart
+// compares several series or categories.
+export const MONO = 'rgb(var(--c-ink-strong))'
+export const SERIES = ['rgb(var(--c-chart-1))', 'rgb(var(--c-chart-2))', 'rgb(var(--c-chart-3))', 'rgb(var(--c-chart-4))']
+const AREA = ['rgb(var(--c-chart-1))', 'rgb(var(--c-chart-2))', 'rgb(var(--c-chart-3))', 'rgb(var(--c-chart-4))']
+const DONUT = ['rgb(var(--c-chart-1))', 'rgb(var(--c-chart-2))', 'rgb(var(--c-chart-3))', 'rgb(var(--c-chart-5))', 'rgb(var(--c-chart-4))', 'rgb(var(--c-ink-4))']
 const AXIS = { fontSize: 11, fill: 'rgb(var(--c-ink-3))' }
 
 type Datum = Record<string, any>
@@ -96,7 +99,7 @@ export function ChartCard({
               <p className="font-display text-[26px] font-semibold leading-tight tracking-tight text-ink-strong"><BigNumber text={headline === null ? '—' : fmt(isPct ? Math.round(headline) : headline)} /></p>
             </div>
             <span className="flex flex-wrap items-center gap-3">{s.map((x, i) => (
-              <span key={x.key} className="inline-flex items-center gap-1.5 text-[11px] text-ink-2"><span aria-hidden className="h-2 w-2 rounded-full" style={{ background: AREA[i % AREA.length] }} />{x.label}</span>
+              <span key={x.key} className="inline-flex items-center gap-1.5 text-[11px] text-ink-2"><span aria-hidden className="h-2 w-2 rounded-full" style={{ background: (s.length === 1 ? MONO : AREA[i % AREA.length]) }} />{x.label}</span>
             ))}</span>
           </div>
           <div style={{ height }} className="min-w-0">
@@ -105,18 +108,18 @@ export function ChartCard({
                 <defs>
                   {s.map((x, i) => (
                     <linearGradient key={x.key} id={`${gid}-${i}`} x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor={AREA[i % AREA.length]} stopOpacity={i === 0 ? 0.45 : 0.18} />
-                      <stop offset="100%" stopColor={AREA[i % AREA.length]} stopOpacity={0} />
+                      <stop offset="0%" stopColor={(s.length === 1 ? MONO : AREA[i % AREA.length])} stopOpacity={i === 0 ? 0.45 : 0.18} />
+                      <stop offset="100%" stopColor={(s.length === 1 ? MONO : AREA[i % AREA.length])} stopOpacity={0} />
                     </linearGradient>
                   ))}
                 </defs>
                 <CartesianGrid stroke="rgb(var(--c-line))" strokeDasharray="3 4" vertical={false} />
                 <XAxis dataKey={xKey} tickFormatter={fmtX} tick={AXIS} axisLine={false} tickLine={false} interval="preserveStartEnd" padding={{ left: 6, right: 10 }} />
                 <YAxis tick={AXIS} axisLine={false} tickLine={false} width={44} tickFormatter={axisFmt(format)} />
-                <Tooltip content={<ChartTooltip format={format} />} cursor={{ stroke: 'rgb(var(--c-primary-light))', strokeDasharray: '3 3' }} />
+                <Tooltip content={<ChartTooltip format={format} />} cursor={{ stroke: 'rgb(var(--c-ink-3))', strokeDasharray: '3 3' }} />
                 {s.map((x, i) => (
-                  <Area key={x.key} type="monotone" dataKey={x.key} name={x.label} stroke={AREA[i % AREA.length]} strokeWidth={2} fill={`url(#${gid}-${i})`} fillOpacity={1}
-                    dot={false} activeDot={{ r: 6, fill: AREA[i % AREA.length], stroke: '#fff', strokeWidth: 2 }} />
+                  <Area key={x.key} type="monotone" dataKey={x.key} name={x.label} stroke={(s.length === 1 ? MONO : AREA[i % AREA.length])} strokeWidth={2} fill={`url(#${gid}-${i})`} fillOpacity={1}
+                    dot={false} activeDot={{ r: 6, fill: (s.length === 1 ? MONO : AREA[i % AREA.length]), stroke: '#fff', strokeWidth: 2 }} />
                 ))}
               </AreaChart>
             </ResponsiveContainer>

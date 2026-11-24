@@ -10,6 +10,10 @@ module.exports = {
     extend: {
       colors: {
         primary: { DEFAULT: v('primary'), deep: v('primary-deep'), navy: v('primary-navy'), medium: v('primary-medium'), light: v('primary-light'), pale: v('primary-pale'), tint: v('primary-tint') },
+        'on-primary': v('on-primary'),
+        // Highlighted stat card: black in light mode, charcoal in dark mode (white text on both).
+        feature: v('feature'),
+        chart: { 1: v('chart-1'), 2: v('chart-2'), 3: v('chart-3'), 4: v('chart-4'), 5: v('chart-5') },
         secondary: { DEFAULT: v('secondary'), tint: v('secondary-tint'), ink: v('secondary-ink') },
         coral: { DEFAULT: v('coral'), tint: v('coral-tint') },
         page: v('page'), frame: v('frame'), bg: v('bg'), surface: v('surface'), muted: v('muted'),

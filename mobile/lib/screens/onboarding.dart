@@ -104,7 +104,7 @@ class _Art extends StatelessWidget {
       final w = box.maxWidth, h = box.maxHeight;
       final spots = [const Offset(.12, .28), const Offset(.72, .2), const Offset(.08, .74), const Offset(.74, .76)];
       return Stack(alignment: Alignment.center, children: [
-        AnimatedBuilder(animation: wave, builder: (_, __) => CustomPaint(size: Size(w, h), painter: _Waves(wave.value, c.primary, c.secondary))),
+        AnimatedBuilder(animation: wave, builder: (_, __) => CustomPaint(size: Size(w, h), painter: _Waves(wave.value, c.primary, c.ink3))),
         Container(
           width: 96, height: 96,
           decoration: BoxDecoration(shape: BoxShape.circle, color: c.surface, boxShadow: [BoxShadow(color: c.primary.withValues(alpha: .45), blurRadius: 40, spreadRadius: 4)]),

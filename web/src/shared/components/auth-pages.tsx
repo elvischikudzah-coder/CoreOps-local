@@ -136,7 +136,7 @@ function MapArt() {
     <g key={name} transform={`translate(${p[0]} ${p[1]})`}>
       <circle r="3" fill="rgb(var(--c-secondary))" stroke="#fff" strokeWidth="1.2" />
       <g transform="translate(0 -9)"><rect x="-20" y="-17" width="40" height="17" rx="3" fill="rgb(var(--c-primary-navy))" /><path d="M-3 0 L0 3 L3 0Z" fill="rgb(var(--c-primary-navy))" />
-        <text y="-10" textAnchor="middle" fontSize="5" fill="#B9A8FF">{name}</text><text y="-3" textAnchor="middle" fontSize="6.5" fontWeight="700" fill="#fff">{val}</text></g>
+        <text y="-10" textAnchor="middle" fontSize="5" fill="#C9C9D3">{name}</text><text y="-3" textAnchor="middle" fontSize="6.5" fontWeight="700" fill="#fff">{val}</text></g>
     </g>
   )
   return (
@@ -221,7 +221,7 @@ export function AuthLayout({ v, children, tab }: { v: AuthVariant; children: Rea
 
         <aside className="relative hidden overflow-hidden rounded-[24px] bg-gradient-to-br from-[#2A2347] via-[#17142B] to-[#0A0A0C] p-10 text-white lg:flex lg:flex-col">
           <div aria-hidden className="pointer-events-none absolute inset-0 opacity-[0.12]" style={{ backgroundImage: 'linear-gradient(#fff 1px, transparent 1px), linear-gradient(90deg, #fff 1px, transparent 1px)', backgroundSize: '64px 64px' }} />
-          <div aria-hidden className="pointer-events-none absolute -left-24 -top-24 h-80 w-80 rounded-full bg-[#8A6CF6]/25 blur-3xl" />
+          <div aria-hidden className="pointer-events-none absolute -left-24 -top-24 h-80 w-80 rounded-full bg-white/10 blur-3xl" />
           <div aria-hidden key={slide} className="co-fade relative flex flex-1 select-none items-center"><sl.Art /></div>
           <div className="relative mt-8 text-center">
             <span className="mx-auto mb-6 flex h-14 w-14 items-center justify-center rounded-2xl bg-white/10 ring-1 ring-white/20 backdrop-blur"><MarkTile className="h-10 w-10" /></span>

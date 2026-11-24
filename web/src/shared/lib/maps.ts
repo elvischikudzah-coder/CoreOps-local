@@ -67,7 +67,7 @@ export const STYLE_DAYLIGHT = [
   { elementType: 'geometry', stylers: [{ color: '#f3f5fa' }] },
   { elementType: 'labels.text.fill', stylers: [{ color: '#5b6b86' }] },
   { elementType: 'labels.text.stroke', stylers: [{ color: '#ffffff' }] },
-  { featureType: 'administrative.country', elementType: 'geometry.stroke', stylers: [{ color: '#7B61FF' }, { weight: 1.3 }] },
+  { featureType: 'administrative.country', elementType: 'geometry.stroke', stylers: [{ color: '#55555F' }, { weight: 1.3 }] },
   { featureType: 'administrative.province', elementType: 'geometry.stroke', stylers: [{ color: '#b6c3dc' }] },
   { featureType: 'poi', elementType: 'labels', stylers: [{ visibility: 'off' }] },
   { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#e3efe6' }] },
@@ -137,7 +137,7 @@ export type HeatPoint = { lat: number; lng: number; w: number; r?: number }
 
 /** Teal ramp: pale teal → teal → deep teal. */
 export const HEAT_RAMP: [number, string][] = [
-  [0.0, 'rgba(222,214,255,0)'], [0.06, '#DED6FF'], [0.25, '#A78BFA'], [0.5, '#7B61FF'], [0.75, '#2A2347'], [1.0, '#141024'],
+  [0.0, 'rgba(220,220,226,0)'], [0.06, '#DCDCE2'], [0.25, '#A1A1AA'], [0.5, '#6B6B76'], [0.75, '#2E2E36'], [1.0, '#111114'],
 ]
 
 let palette: Uint8ClampedArray | null = null

@@ -1,4 +1,4 @@
-// The CoreOps mark ("C" + angular "O"), same drawing as the web app.
+// The CoreOps mark ("C" + angular "O"), same drawing as the web app, in black and white.
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -6,19 +6,20 @@ import 'package:flutter_svg/flutter_svg.dart';
 
 const _c = 'M21 9a15 15 0 1 0 10.6 25.6l-4-4A9.4 9.4 0 1 1 27.6 17.4l4-4A14.9 14.9 0 0 0 21 9z';
 const _o = 'M32 15.5l8.5 8.5L32 32.5 23.5 24zM32 20.6L28.6 24l3.4 3.4 3.4-3.4z';
-const _grad = '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9B85FF"/><stop offset="1" stop-color="#5B3FD9"/></linearGradient></defs>';
+/// Black and white: a light tile with a dark mark on dark screens, and the reverse on light ones.
+String markSvg({bool withO = true, bool dark = true}) {
+  final tile = dark ? '#F2F2F6' : '#111114', ink = dark ? '#0A0A0C' : '#FFFFFF';
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="14" fill="$tile"/>'
+      '<path fill="$ink" fill-rule="evenodd" d="$_c"/>${withO ? '<path fill="$ink" fill-rule="evenodd" d="$_o"/>' : ''}</svg>';
+}
 
-String markSvg({bool withO = true}) =>
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">$_grad<rect width="48" height="48" rx="14" fill="url(#g)"/>'
-    '<path fill="#fff" fill-rule="evenodd" d="$_c"/>${withO ? '<path fill="#fff" fill-rule="evenodd" d="$_o"/>' : ''}</svg>';
-
-const _oOnly = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path fill="#fff" fill-rule="evenodd" d="$_o"/></svg>';
+String _oOnly(bool dark) => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path fill="${dark ? '#0A0A0C' : '#FFFFFF'}" fill-rule="evenodd" d="$_o"/></svg>';
 
 class CoreOpsMark extends StatelessWidget {
   final double size;
   const CoreOpsMark({super.key, this.size = 40});
   @override
-  Widget build(BuildContext context) => SvgPicture.string(markSvg(), width: size, height: size);
+  Widget build(BuildContext context) => SvgPicture.string(markSvg(dark: Theme.of(context).brightness == Brightness.dark), width: size, height: size);
 }
 
 /// Loading: the "O" turns and the tile breathes (like the web loader).
@@ -43,6 +44,7 @@ class _LogoLoaderState extends State<LogoLoader> with SingleTickerProviderStateM
   Widget build(BuildContext context) {
     final s = widget.size;
     final reduce = MediaQuery.of(context).disableAnimations;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return Semantics(
       label: widget.label ?? 'Loading',
       child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -58,14 +60,14 @@ class _LogoLoaderState extends State<LogoLoader> with SingleTickerProviderStateM
                 Opacity(
                   opacity: (1 - t) * .5,
                   child: Container(width: s * (1 + t * .6), height: s * (1 + t * .6),
-                      decoration: BoxDecoration(color: const Color(0xFF8A6CF6), borderRadius: BorderRadius.circular(s * .3))),
+                      decoration: BoxDecoration(color: dark ? Colors.white : Colors.black, borderRadius: BorderRadius.circular(s * .3))),
                 ),
-                SvgPicture.string(markSvg(withO: false), width: s, height: s),
+                SvgPicture.string(markSvg(withO: false, dark: dark), width: s, height: s),
                 // The O turns around its own centre (32,24 in the 48-unit drawing).
                 SizedBox(
                   width: s,
                   height: s,
-                  child: Transform.rotate(angle: turn, origin: Offset(s * (32 - 24) / 48, 0), child: SvgPicture.string(_oOnly, width: s, height: s)),
+                  child: Transform.rotate(angle: turn, origin: Offset(s * (32 - 24) / 48, 0), child: SvgPicture.string(_oOnly(dark), width: s, height: s)),
                 ),
               ]);
             },

@@ -17,7 +17,7 @@ class ReceiptsTab extends StatelessWidget {
         IconButton(tooltip: 'Sync now', icon: const Icon(Icons.sync), onPressed: () => Receipts.i.sync()),
       ]),
       floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: c.primary, foregroundColor: Colors.white,
+        backgroundColor: c.primary, foregroundColor: c.onPrimary,
         onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ScanPage())),
         icon: const Icon(Icons.document_scanner_outlined), label: const Text('Scan receipt'),
       ),

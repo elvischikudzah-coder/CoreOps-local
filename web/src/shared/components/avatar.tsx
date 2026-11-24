@@ -3,7 +3,7 @@
 
 export const CARTOON_COUNT = 24
 
-const BG = ['#8A6CF6', '#2DBEB2', '#E08BE8', '#F6C177', '#7DD3FC', '#F87171', '#A3E635', '#C4B5FD']
+const BG = ['#3F3F46', '#2DBEB2', '#E08BE8', '#F6C177', '#7DD3FC', '#F87171', '#A3E635', '#A1A1AA']
 const SKIN = ['#F7D7C4', '#EFC3A4', '#D9A27E', '#B97D55', '#8D5A3B', '#5E3A25']
 const HAIR = ['#2B1B12', '#5B3A1E', '#A0602E', '#E3B04B', '#C7CBD6', '#B4462F']
 const SHIRT = ['#3F3A6B', '#1F5F5B', '#6B2F5F', '#7A4A12', '#24496B', '#5B2B2B']
