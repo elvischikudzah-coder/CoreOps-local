@@ -327,8 +327,8 @@ function IntegrationsTab() {
         <div className="grid gap-3 lg:grid-cols-2">
           {card(ScanText, 'Receipt scanner', ocr.data ? !!ocr.data.configured : null, ocr.data?.configured ? 'Connected' : 'Not set up',
             ocr.data?.configured ? <>Reads receipts on this PC with {ocr.data.engine ?? 'Tesseract'}. {ocr.data.pdf ? 'PDF files supported.' : 'PDF support needs Poppler.'}</> : 'Tesseract OCR isn’t installed on this PC. An administrator can install it (see the README).')}
-          {card(MapIcon, 'Maps', maps.data ? true : null, maps.data?.provider === 'google' ? 'Google Maps' : 'OpenStreetMap',
-            maps.data?.provider === 'google' ? 'Maps and the heat map use Google Maps with your company’s key.' : 'Maps use OpenStreetMap tiles (loaded from the internet). Add a Google Maps key to use Google instead.')}
+          {card(MapIcon, 'Maps', maps.data ? true : null, 'OpenStreetMap',
+            'Maps use MapLibre with OpenStreetMap data from OpenFreeMap, in the CoreOps style. Directions and arrival times come from OSRM and open inside CoreOps.')}
           {card(Globe, 'This PC only', true, 'Local', 'CoreOps runs on this computer. Sign-ins, files and data stay here.')}
           {card(Building2, 'Company', null, '', <>{me.user.tenant_name}{admin && <> · <Link className="link" to="/a/settings">Company settings</Link></>}</>)}
         </div>

@@ -8,6 +8,7 @@ import { Badge, DataTable, DetailList, Drawer, Field, Modal, Notice, PageHeader,
 import { date, money, num, relative } from '@/shared/lib/format'
 import { useCan } from '@/app/session'
 import { vehicleCols } from '@/features/common/shared'
+import { DateInput, Select } from '@/shared/components/pickers'
 
 const usd = (v: number) => money(v)
 const JOB_TYPES = ['Service', 'Repair', 'Inspection', 'Accident']
@@ -22,9 +23,9 @@ function NewJob({ open, onClose }: { open: boolean; onClose: () => void }) {
   return (
     <Modal open={open} onClose={onClose} title="New job" footer={<><button className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy || !f.vehicle_id || !f.description} onClick={save}>Open job</button></>}>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <Field label="Vehicle" required className="sm:col-span-2">{(id) => <select id={id} className="input" value={f.vehicle_id} onChange={(e) => setF({ ...f, vehicle_id: e.target.value })}><option value="">Choose…</option>{data?.items.map((v: any) => <option key={v.id} value={v.id}>{v.registration} · {v.make} {v.model}</option>)}</select>}</Field>
-        <Field label="Job type" required>{(id) => <select id={id} className="input" value={f.job_type} onChange={(e) => setF({ ...f, job_type: e.target.value })}>{JOB_TYPES.map((t) => <option key={t}>{t}</option>)}</select>}</Field>
-        <Field label="Due date">{(id) => <input id={id} type="date" className="input" value={f.due_at} onChange={(e) => setF({ ...f, due_at: e.target.value })} />}</Field>
+        <Field label="Vehicle" required className="sm:col-span-2">{(id) => <Select id={id} className="input" value={f.vehicle_id} onChange={(e) => setF({ ...f, vehicle_id: e.target.value })}><option value="">Choose…</option>{data?.items.map((v: any) => <option key={v.id} value={v.id}>{v.registration} · {v.make} {v.model}</option>)}</Select>}</Field>
+        <Field label="Job type" required>{(id) => <Select id={id} className="input" value={f.job_type} onChange={(e) => setF({ ...f, job_type: e.target.value })}>{JOB_TYPES.map((t) => <option key={t}>{t}</option>)}</Select>}</Field>
+        <Field label="Due date">{(id) => <DateInput id={id} className="input" value={f.due_at} onChange={(e) => setF({ ...f, due_at: e.target.value })} />}</Field>
         <Field label="Reported issue" required className="sm:col-span-2">{(id) => <textarea id={id} className="input h-20 py-2" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />}</Field>
         <Field label="Technician">{(id) => <input id={id} className="input" value={f.technician} onChange={(e) => setF({ ...f, technician: e.target.value })} />}</Field>
       </div>
@@ -54,7 +55,7 @@ function JobDrawer({ job, onClose }: { job: any; onClose: () => void }) {
           {j.invoice_status === 'Disputed' && <Notice tone="warning">Finance disputed this invoice. Update the amounts if needed, then resubmit.</Notice>}
           {editable ? (
             <div className="grid grid-cols-2 gap-4">
-              <Field label="Status" required className="col-span-2">{(id) => <select id={id} className="input" value={cur.status} onChange={(e) => setF({ ...cur, status: e.target.value })}>{STATUSES.map((s) => <option key={s}>{s}</option>)}</select>}</Field>
+              <Field label="Status" required className="col-span-2">{(id) => <Select id={id} className="input" value={cur.status} onChange={(e) => setF({ ...cur, status: e.target.value })}>{STATUSES.map((s) => <option key={s}>{s}</option>)}</Select>}</Field>
               <Field label="Parts total (USD)">{(id) => <input id={id} inputMode="decimal" className="input tabular" value={cur.parts} onChange={(e) => setF({ ...cur, parts: e.target.value.replace(/[^\d.]/g, '') })} />}</Field>
               <Field label="Labour total (USD)">{(id) => <input id={id} inputMode="decimal" className="input tabular" value={cur.labour} onChange={(e) => setF({ ...cur, labour: e.target.value.replace(/[^\d.]/g, '') })} />}</Field>
               <Field label="Technician" className="col-span-2">{(id) => <input id={id} className="input" value={cur.technician} onChange={(e) => setF({ ...cur, technician: e.target.value })} />}</Field>

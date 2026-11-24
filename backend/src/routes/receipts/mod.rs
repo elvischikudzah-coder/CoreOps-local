@@ -4,3 +4,6 @@
 pub mod ocr;
 pub mod reader;
 pub mod review;
+
+/// The CoreOps app's own reading of a photo, merged with the server's.
+pub mod phone;

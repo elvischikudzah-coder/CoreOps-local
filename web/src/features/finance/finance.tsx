@@ -10,6 +10,7 @@ import { useCan, useMe } from '@/app/session'
 import { ExpenseDrawer, RequestDrawer } from '@/features/common/shared'
 import { ReviewPerson } from '@/features/receipts/review'
 import { UserAvatar } from '@/shared/components/avatar'
+import { DateInput } from '@/shared/components/pickers'
 
 const usd = (v: number) => money(v)
 
@@ -411,8 +412,8 @@ export function Reports() {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card title="Expense report" description="All submitted expenses in the period with status, department and processing type.">
           <div className="grid grid-cols-2 gap-4">
-            <Field label="From" required>{(id) => <input id={id} type="date" className="input" value={from} onChange={(e) => setFrom(e.target.value)} />}</Field>
-            <Field label="To" required>{(id) => <input id={id} type="date" className="input" value={to} onChange={(e) => setTo(e.target.value)} />}</Field>
+            <Field label="From" required>{(id) => <DateInput id={id} className="input" value={from} onChange={(e) => setFrom(e.target.value)} />}</Field>
+            <Field label="To" required>{(id) => <DateInput id={id} className="input" value={to} onChange={(e) => setTo(e.target.value)} />}</Field>
           </div>
           <a className="btn-primary mt-5" href={`/api/finance/reports/expenses.xlsx${qs({ from, to })}`}><Download aria-hidden className="h-4 w-4" />Download Excel</a>
         </Card>

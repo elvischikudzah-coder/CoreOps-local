@@ -8,6 +8,7 @@ import { Badge, Card, EmptyState, Field, Notice, PageHeader, Skeleton, StatCard,
 import { UserAvatar } from '@/shared/components/avatar'
 import { date, num, relative } from '@/shared/lib/format'
 import { useMe } from '@/app/session'
+import { DateInput } from '@/shared/components/pickers'
 
 const addDays = (iso: string, n: number) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10) }
 const dayName = (iso: string, today: string) => iso === today ? 'Today' : iso === addDays(today, 1) ? 'Tomorrow' : new Date(iso + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
@@ -107,7 +108,7 @@ export function KitchenOrders() {
   return (
     <>
       <PageHeader title="Food orders" description="What people ordered. Marking an order served also records the meal in daily meal marking."
-        actions={<input type="date" aria-label="Day" className="input w-auto" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} />} />
+        actions={<DateInput aria-label="Day" className="input w-auto" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} />} />
       <StatGrid>
         <StatCard label={`Orders · ${date(day)}`} value={num(items.length)} icon={ChefHat} />
         <StatCard label="Served" value={num(items.filter((i) => i.status === 'Served').length)} icon={Check} />

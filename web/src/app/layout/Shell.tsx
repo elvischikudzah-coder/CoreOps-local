@@ -287,7 +287,7 @@ function UserPill({ me, portal }: { me: Me; portal?: PortalNav }) {
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!open) return
-    const off = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
+    const off = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node) && !(e.target as Element).closest?.('[data-co-popover]')) setOpen(false) }
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
     document.addEventListener('mousedown', off); document.addEventListener('keydown', esc)
     return () => { document.removeEventListener('mousedown', off); document.removeEventListener('keydown', esc) }
@@ -378,6 +378,12 @@ export default function Shell({ me }: { me: Me }) {
   const loc = locate(me, pathname)
   const mainRef = useRef<HTMLElement>(null)
   useEffect(() => { try { localStorage.setItem('co.rail', expanded ? 'labels' : 'icons') } catch {} }, [expanded])
+  // Another tab opened or closed the sidebar: follow it (same value written back = no loop).
+  useEffect(() => {
+    const on = (e: Event) => setExpanded((e as CustomEvent).detail === 'labels')
+    window.addEventListener('co-rail', on)
+    return () => window.removeEventListener('co-rail', on)
+  }, [])
   // Settings → Appearance is stored on the account: apply it here when it differs from this browser.
   useEffect(() => {
     const p = me.prefs

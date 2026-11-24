@@ -15,6 +15,7 @@ import { ChangePasswordForm, ForgotPage, LoginPage, Logo, PasswordRules, pwRules
 import { ChartCard, ChartGrid } from '@/shared/components/charts'
 import { Badge, Card, DataTable, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, SnackbarProvider, Spinner, StatCard, StatGrid, StatusBadge, useApi, useMutate, useSnack } from '@/shared/components/ui'
 import { date, dateTime, num, relative } from '@/shared/lib/format'
+import { Select } from '@/shared/components/pickers'
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 5 * 60_000, refetchOnWindowFocus: () => !isLive() } } })
 const v = { base: '/api/console/auth', product: 'Operator console', tagline: 'Platform Super Admin: companies, modules and platform health.', emailHint: 'Platform staff only. This console runs on this computer only.' }
@@ -102,8 +103,8 @@ function Tenants() {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Company name" required>{(id) => <input id={id} className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />}</Field>
           <Field label="Company email domain" required hint="Users must sign in with this domain, e.g. company.co.zw">{(id) => <input id={id} className="input" value={f.email_domain} onChange={(e) => setF({ ...f, email_domain: e.target.value })} />}</Field>
-          <Field label="Plan" required>{(id) => <select id={id} className="input" value={f.plan} onChange={(e) => setF({ ...f, plan: e.target.value })}>{['trial', 'standard', 'enterprise'].map((p) => <option key={p}>{p}</option>)}</select>}</Field>
-          <Field label="Currency" required>{(id) => <select id={id} className="input" value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value })}>{['USD', 'ZWG', 'ZAR'].map((p) => <option key={p}>{p}</option>)}</select>}</Field>
+          <Field label="Plan" required>{(id) => <Select id={id} className="input" value={f.plan} onChange={(e) => setF({ ...f, plan: e.target.value })}>{['trial', 'standard', 'enterprise'].map((p) => <option key={p}>{p}</option>)}</Select>}</Field>
+          <Field label="Currency" required>{(id) => <Select id={id} className="input" value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value })}>{['USD', 'ZWG', 'ZAR'].map((p) => <option key={p}>{p}</option>)}</Select>}</Field>
           <fieldset className="sm:col-span-2"><legend className="label">Optional modules</legend><div className="flex flex-wrap gap-2">{data?.catalogue.map((m: any) => (
             <label key={m.key} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 ${f.modules.includes(m.key) ? 'border-primary bg-primary-tint' : 'border-line'}`}><input type="checkbox" className="h-4 w-4 accent-primary" checked={f.modules.includes(m.key)} onChange={(e) => setF({ ...f, modules: e.target.checked ? [...f.modules, m.key] : f.modules.filter((x: string) => x !== m.key) })} />{m.name}</label>
           ))}</div></fieldset>

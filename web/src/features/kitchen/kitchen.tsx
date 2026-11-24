@@ -11,6 +11,7 @@ import {
 } from '@/shared/components/ui'
 import { UserAvatar } from '@/shared/components/avatar'
 import { date, dateTime, num, relative, todayISO } from '@/shared/lib/format'
+import { DateInput, TimeInput } from '@/shared/components/pickers'
 
 // ------------------------------------------------------------------ dashboard
 
@@ -28,8 +29,8 @@ export function KitchenDashboard() {
           {data?.can?.mark && <Link className="btn-primary" to="/e/kitchen/daily"><ChefHat aria-hidden className="h-4 w-4" />Mark today's meals</Link>}
         </>} />
       <div className="mb-5 flex flex-wrap items-end gap-3">
-        <Field label="From" optional={false}>{(id) => <input id={id} type="date" className="input w-auto" value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} />}</Field>
-        <Field label="To" optional={false}>{(id) => <input id={id} type="date" className="input w-auto" value={to} max={todayISO()} onChange={(e) => e.target.value && setTo(e.target.value)} />}</Field>
+        <Field label="From" optional={false}>{(id) => <DateInput id={id} className="input w-auto" value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} />}</Field>
+        <Field label="To" optional={false}>{(id) => <DateInput id={id} className="input w-auto" value={to} max={todayISO()} onChange={(e) => e.target.value && setTo(e.target.value)} />}</Field>
         <PillSelect label="Department" value={dept} options={depts} onChange={setDept} align="left" />
       </div>
       <StatGrid>
@@ -162,7 +163,7 @@ export function KitchenSettings() {
         <Card className="max-w-3xl">
           <fieldset disabled={!can} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label="Kitchen name" required className="sm:col-span-2">{(id) => <input id={id} className="input" value={f.kitchen_name} onChange={(e) => setF({ ...f, kitchen_name: e.target.value })} />}</Field>
-            <Field label="Registration cut-off" required hint="Same day. Used when meal registration arrives (Phase 2).">{(id) => <input id={id} type="time" className="input" value={f.registration_cutoff} onChange={(e) => setF({ ...f, registration_cutoff: e.target.value })} />}</Field>
+            <Field label="Registration cut-off" required hint="Same day. Used when meal registration arrives (Phase 2).">{(id) => <TimeInput id={id} className="input" value={f.registration_cutoff} onChange={(e) => setF({ ...f, registration_cutoff: e.target.value })} />}</Field>
             <Field label="Meals per person per day" required>{(id) => <input id={id} type="number" min={1} max={5} className="input" value={f.max_meals_per_day} onChange={(e) => setF({ ...f, max_meals_per_day: e.target.value })} />}</Field>
             <label className="flex items-center gap-2 text-[13px] sm:col-span-2"><input type="checkbox" checked={f.allow_walk_ins} onChange={(e) => setF({ ...f, allow_walk_ins: e.target.checked })} />Allow walk-ins (people who didn't register can still be served)</label>
             <div className="sm:col-span-2">
@@ -210,8 +211,8 @@ export function KitchenSettings() {
       <Modal open={!!mt} onClose={() => setMt(null)} title={mt?.id ? `Edit ${mt.name}` : 'Add meal type'} footer={<><button className="btn-secondary" onClick={() => setMt(null)}>Cancel</button><button className="btn-primary" disabled={busy || !mt?.name?.trim()} onClick={saveType}>Save</button></>}>
         {mt && <div className="grid grid-cols-2 gap-4">
           <Field label="Name" required className="col-span-2">{(id) => <input id={id} className="input" value={mt.name} onChange={(e) => setMt({ ...mt, name: e.target.value })} placeholder="e.g. Lunch" />}</Field>
-          <Field label="Starts" required>{(id) => <input id={id} type="time" className="input" value={mt.starts_at} onChange={(e) => setMt({ ...mt, starts_at: e.target.value })} />}</Field>
-          <Field label="Ends" required>{(id) => <input id={id} type="time" className="input" value={mt.ends_at} onChange={(e) => setMt({ ...mt, ends_at: e.target.value })} />}</Field>
+          <Field label="Starts" required>{(id) => <TimeInput id={id} className="input" value={mt.starts_at} onChange={(e) => setMt({ ...mt, starts_at: e.target.value })} />}</Field>
+          <Field label="Ends" required>{(id) => <TimeInput id={id} className="input" value={mt.ends_at} onChange={(e) => setMt({ ...mt, ends_at: e.target.value })} />}</Field>
           <Field label="Expected meals" className="col-span-2">{(id) => <input id={id} inputMode="numeric" className="input" value={mt.expected_qty} onChange={(e) => setMt({ ...mt, expected_qty: e.target.value.replace(/\D/g, '') })} />}</Field>
           {mt.id && <label className="col-span-2 flex items-center gap-2 text-[13px]"><input type="checkbox" checked={mt.active} onChange={(e) => setMt({ ...mt, active: e.target.checked })} />Active</label>}
         </div>}

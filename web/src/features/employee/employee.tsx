@@ -9,6 +9,7 @@ import { ChangePasswordForm } from '@/shared/components/auth-pages'
 import { date, dateTime, money, num, relative, roleLabel, todayISO } from '@/shared/lib/format'
 import { useCan, useMe } from '@/app/session'
 import { ExpenseDrawer, ReceiptPreview, RequestDrawer } from '@/features/common/shared'
+import { DateInput, Select } from '@/shared/components/pickers'
 
 const usd = (v: number) => money(v)
 
@@ -268,14 +269,14 @@ export function NewExpense() {
           <Card title="Expense details">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field label="Merchant" required error={errors.merchant} className="sm:col-span-2">{(id) => <input id={id} className="input" value={f.merchant} onChange={(e) => set('merchant', e.target.value)} aria-invalid={!!errors.merchant} />}</Field>
-              <Field label="Date on receipt" required error={errors.expense_date}>{(id) => <input id={id} type="date" max={todayISO()} className="input" value={f.expense_date} onChange={(e) => set('expense_date', e.target.value)} />}</Field>
+              <Field label="Date on receipt" required error={errors.expense_date}>{(id) => <DateInput id={id} max={todayISO()} className="input" value={f.expense_date} onChange={(e) => set('expense_date', e.target.value)} />}</Field>
               <Field label="Category" required error={errors.category}>{(id) => (
-                <select id={id} className="input" value={f.category} onChange={(e) => set('category', e.target.value)} aria-invalid={!!errors.category}>
+                <Select id={id} className="input" value={f.category} onChange={(e) => set('category', e.target.value)} aria-invalid={!!errors.category}>
                   <option value="">Choose…</option>{opts?.categories.map((c: string) => <option key={c}>{c}</option>)}
-                </select>)}</Field>
+                </Select>)}</Field>
               <Field label="Amount" required error={errors.amount}>{(id) => <input id={id} inputMode="decimal" className="input tabular" value={f.amount} onChange={(e) => set('amount', e.target.value.replace(/[^\d.]/g, ''))} aria-invalid={!!errors.amount} placeholder="0.00" />}</Field>
               <Field label="Currency" required hint="As printed on the receipt.">{(id) => (
-                <select id={id} className="input" value={f.currency} onChange={(e) => set('currency', e.target.value)}>{opts?.currencies.map((c: string) => <option key={c}>{c}</option>)}</select>)}</Field>
+                <Select id={id} className="input" value={f.currency} onChange={(e) => set('currency', e.target.value)}>{opts?.currencies.map((c: string) => <option key={c}>{c}</option>)}</Select>)}</Field>
               <Field label="Tax / VAT">{(id) => <input id={id} inputMode="decimal" className="input tabular" value={f.tax} onChange={(e) => set('tax', e.target.value.replace(/[^\d.]/g, ''))} />}</Field>
               <Field label="Purpose" className="sm:col-span-2">{(id) => <textarea id={id} className="input h-20 py-2" value={f.description} onChange={(e) => set('description', e.target.value)} />}</Field>
             </div>
@@ -622,11 +623,11 @@ export function NewRequest({ kind }: { kind: 'general' | 'petty_cash' }) {
       <form className="max-w-3xl" onSubmit={(e) => { e.preventDefault(); save(true) }} noValidate>
         <Card title="Request details">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            {kind === 'general' && <Field label="Type" required error={errors.req_type}>{(id) => <select id={id} className="input" value={f.req_type} onChange={(e) => set('req_type', e.target.value)}><option value="">Choose…</option>{opts?.request_types.map((t: string) => <option key={t}>{t}</option>)}</select>}</Field>}
+            {kind === 'general' && <Field label="Type" required error={errors.req_type}>{(id) => <Select id={id} className="input" value={f.req_type} onChange={(e) => set('req_type', e.target.value)}><option value="">Choose…</option>{opts?.request_types.map((t: string) => <option key={t}>{t}</option>)}</Select>}</Field>}
             <Field label={kind === 'general' ? 'Title' : 'Purpose'} required error={errors.title} className={kind === 'general' ? '' : 'sm:col-span-2'}>{(id) => <input id={id} className="input" value={f.title} onChange={(e) => set('title', e.target.value)} aria-invalid={!!errors.title} />}</Field>
             <Field label={kind === 'general' ? 'Estimated amount' : 'Amount'} required={kind === 'petty_cash'} error={errors.amount}>{(id) => <input id={id} inputMode="decimal" className="input tabular" value={f.amount} onChange={(e) => set('amount', e.target.value.replace(/[^\d.]/g, ''))} />}</Field>
-            <Field label="Currency" required>{(id) => <select id={id} className="input" value={f.currency} onChange={(e) => set('currency', e.target.value)}>{opts?.currencies.map((c: string) => <option key={c}>{c}</option>)}</select>}</Field>
-            <Field label="Needed by">{(id) => <input id={id} type="date" min={todayISO()} className="input" value={f.needed_by} onChange={(e) => set('needed_by', e.target.value)} />}</Field>
+            <Field label="Currency" required>{(id) => <Select id={id} className="input" value={f.currency} onChange={(e) => set('currency', e.target.value)}>{opts?.currencies.map((c: string) => <option key={c}>{c}</option>)}</Select>}</Field>
+            <Field label="Needed by">{(id) => <DateInput id={id} min={todayISO()} className="input" value={f.needed_by} onChange={(e) => set('needed_by', e.target.value)} />}</Field>
             <Field label="Business justification" className="sm:col-span-2">{(id) => <textarea id={id} className="input h-24 py-2" value={f.description} onChange={(e) => set('description', e.target.value)} />}</Field>
           </div>
           <div className="mt-5"><Notice>Approver: <b>Finance</b> (set by company policy).</Notice></div>
@@ -645,7 +646,7 @@ export function NewRequest({ kind }: { kind: 'general' | 'petty_cash' }) {
 
 function useMonth() {
   const [month, setMonth] = useState(todayISO().slice(0, 7))
-  return { month, setMonth, input: <input type="month" aria-label="Month" className="input w-auto" value={month} max={todayISO().slice(0, 7)} onChange={(e) => e.target.value && setMonth(e.target.value)} /> }
+  return { month, setMonth, input: <DateInput type="month" aria-label="Month" className="input w-auto" value={month} max={todayISO().slice(0, 7)} onChange={(e) => e.target.value && setMonth(e.target.value)} /> }
 }
 
 export function MealsOverview() {

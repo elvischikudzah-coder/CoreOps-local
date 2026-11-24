@@ -11,6 +11,7 @@ import { useMe } from '@/app/session'
 import { UserTable, UserRowT } from '@/shared/components/user-table'
 import { UserAvatar } from '@/shared/components/avatar'
 import { UserAppCodeButton } from '@/shared/components/app-code'
+import { DateInput, Select } from '@/shared/components/pickers'
 
 const ROLES = [
   { value: 'employee', label: 'Employee', hint: 'Employee portal. Extra features come from groups.' },
@@ -150,9 +151,9 @@ export function InviteUser() {
             <Field label="Company email" required error={errors.email} hint={domain ? `Must end in @${domain}` : undefined}>{(id) => <input id={id} type="email" className="input" value={f.email} onChange={(e) => set('email', e.target.value)} placeholder={domain ? `name@${domain}` : ''} />}</Field>
             <Field label="Employee number">{(id) => <input id={id} className="input" value={f.employee_number} onChange={(e) => set('employee_number', e.target.value)} />}</Field>
             <Field label="Job title">{(id) => <input id={id} className="input" value={f.job_title} onChange={(e) => set('job_title', e.target.value)} />}</Field>
-            <Field label="Department">{(id) => <select id={id} className="input" value={f.department_id} onChange={(e) => set('department_id', e.target.value)}><option value="">None</option>{depts?.items.map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</select>}</Field>
-            <Field label="Role" required hint={ROLES.find((r) => r.value === f.role)?.hint}>{(id) => <select id={id} className="input" value={f.role} onChange={(e) => set('role', e.target.value)}>{ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}</select>}</Field>
-            <Field label="Guest access ends" hint="Set for guests. Access stops automatically after this date.">{(id) => <input id={id} type="date" className="input" value={f.guest_expires_at} onChange={(e) => set('guest_expires_at', e.target.value)} />}</Field>
+            <Field label="Department">{(id) => <Select id={id} className="input" value={f.department_id} onChange={(e) => set('department_id', e.target.value)}><option value="">None</option>{depts?.items.map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</Select>}</Field>
+            <Field label="Role" required hint={ROLES.find((r) => r.value === f.role)?.hint}>{(id) => <Select id={id} className="input" value={f.role} onChange={(e) => set('role', e.target.value)}>{ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}</Select>}</Field>
+            <Field label="Guest access ends" hint="Set for guests. Access stops automatically after this date.">{(id) => <DateInput id={id} className="input" value={f.guest_expires_at} onChange={(e) => set('guest_expires_at', e.target.value)} />}</Field>
           </div>
         </Card>
         <Card title="Access"><GroupPicker value={groups} onChange={setGroups} /></Card>
@@ -250,9 +251,9 @@ export function UserDetail({ id }: { id: string }) {
                   return (
                     <tr key={f.key + a} className="border-b border-line">
                       <td className="py-2">{f.label} <span className="text-ink-3">· {PORTAL_LABEL[f.portal]}</span></td><td className="py-2">{ACTION_LABEL[a]}</td>
-                      <td className="py-2"><select aria-label={`${f.label} ${a}`} className="input h-8 w-36 py-0" value={cur} onChange={(e) => setOverrides([...overrides.filter((o) => !(o.feature === f.key && o.action === a)), ...(e.target.value ? [{ feature: f.key, action: a, effect: e.target.value }] : [])])}>
+                      <td className="py-2"><Select aria-label={`${f.label} ${a}`} className="input h-8 w-36 py-0" value={cur} onChange={(e) => setOverrides([...overrides.filter((o) => !(o.feature === f.key && o.action === a)), ...(e.target.value ? [{ feature: f.key, action: a, effect: e.target.value }] : [])])}>
                         <option value="">From groups</option><option value="allow">Allow</option><option value="deny">Deny</option>
-                      </select></td>
+                      </Select></td>
                     </tr>
                   )
                 }))}
@@ -276,9 +277,9 @@ export function UserDetail({ id }: { id: string }) {
             <Field label="Full name" required className="sm:col-span-2">{(fid) => <input id={fid} className="input" value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} />}</Field>
             <Field label="Employee number">{(fid) => <input id={fid} className="input" value={edit.employee_number} onChange={(e) => setEdit({ ...edit, employee_number: e.target.value })} />}</Field>
             <Field label="Job title">{(fid) => <input id={fid} className="input" value={edit.job_title} onChange={(e) => setEdit({ ...edit, job_title: e.target.value })} />}</Field>
-            <Field label="Department">{(fid) => <select id={fid} className="input" value={edit.department_id} onChange={(e) => setEdit({ ...edit, department_id: e.target.value })}><option value="">None</option>{depts?.items.map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</select>}</Field>
-            <Field label="Role" required>{(fid) => <select id={fid} className="input" value={edit.role} disabled={self} onChange={(e) => setEdit({ ...edit, role: e.target.value })}>{ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}</select>}</Field>
-            <Field label="Guest access ends" className="sm:col-span-2" hint="Clear to make this a regular user.">{(fid) => <input id={fid} type="date" className="input" value={edit.guest_expires_at} onChange={(e) => setEdit({ ...edit, guest_expires_at: e.target.value })} />}</Field>
+            <Field label="Department">{(fid) => <Select id={fid} className="input" value={edit.department_id} onChange={(e) => setEdit({ ...edit, department_id: e.target.value })}><option value="">None</option>{depts?.items.map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</Select>}</Field>
+            <Field label="Role" required>{(fid) => <Select id={fid} className="input" value={edit.role} disabled={self} onChange={(e) => setEdit({ ...edit, role: e.target.value })}>{ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}</Select>}</Field>
+            <Field label="Guest access ends" className="sm:col-span-2" hint="Clear to make this a regular user.">{(fid) => <DateInput id={fid} className="input" value={edit.guest_expires_at} onChange={(e) => setEdit({ ...edit, guest_expires_at: e.target.value })} />}</Field>
           </div>
         )}
       </Modal>
@@ -317,10 +318,10 @@ export function Departments() {
       <Modal open={!!headFor} onClose={() => setHeadFor(null)} title={`Head of ${headFor?.name ?? ''}`} footer={<><button className="btn-secondary" onClick={() => setHeadFor(null)}>Cancel</button><button className="btn-primary" disabled={busy} onClick={saveHead}>Save</button></>}>
         <p className="mb-4 text-[13px] text-ink-2">The head of department gets a gold ring around their profile picture everywhere in CoreOps.</p>
         <Field label="Head of department" optional={false}>{(id) => (
-          <select id={id} className="input" value={head} onChange={(e) => setHead(e.target.value)}>
+          <Select id={id} className="input" value={head} onChange={(e) => setHead(e.target.value)}>
             <option value="">Nobody</option>
             {(people.data?.items ?? []).filter((u: any) => u.status !== 'suspended').map((u: any) => <option key={u.id} value={u.id}>{u.name}{u.department ? ` · ${u.department}` : ''}</option>)}
-          </select>
+          </Select>
         )}</Field>
       </Modal>
       <Modal open={open} onClose={() => setOpen(false)} title="Add department" footer={<><button className="btn-secondary" onClick={() => setOpen(false)}>Cancel</button><button className="btn-primary" disabled={busy || !f.name || !f.code} onClick={save}>Add</button></>}>
@@ -565,8 +566,8 @@ export function Settings() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label="Company name" required hint="Changed by the CoreOps platform team.">{(id) => <input id={id} className="input" value={f.name} disabled />}</Field>
             <Field label="Company email domain" required hint="Everyone signs in with an address on this domain.">{(id) => <input id={id} className="input" value={'@' + f.email_domain} disabled />}</Field>
-            <Field label="Base currency" required>{(id) => <select id={id} className="input" value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value })}>{['USD', 'ZWG', 'ZAR'].map((c) => <option key={c}>{c}</option>)}</select>}</Field>
-            <Field label="Time zone" required>{(id) => <select id={id} className="input" value={f.timezone} onChange={(e) => setF({ ...f, timezone: e.target.value })}>{['Africa/Harare', 'Africa/Johannesburg', 'UTC'].map((c) => <option key={c}>{c}</option>)}</select>}</Field>
+            <Field label="Base currency" required>{(id) => <Select id={id} className="input" value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value })}>{['USD', 'ZWG', 'ZAR'].map((c) => <option key={c}>{c}</option>)}</Select>}</Field>
+            <Field label="Time zone" required>{(id) => <Select id={id} className="input" value={f.timezone} onChange={(e) => setF({ ...f, timezone: e.target.value })}>{['Africa/Harare', 'Africa/Johannesburg', 'UTC'].map((c) => <option key={c}>{c}</option>)}</Select>}</Field>
           </div>
         </Card>
         <Card title="Security">

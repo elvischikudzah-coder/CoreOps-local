@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import { api, ApiError } from '@/shared/lib/api'
 import { DateFilter, DateRange, FilterBanner, FilterMenu, SortMenu, dateBounds, dateLabel } from '@/shared/components/filters'
+import { Select } from '@/shared/components/pickers'
 
 // ------------------------------------------------------------------ data hook
 
@@ -703,9 +704,9 @@ export function DataTable<T extends Record<string, any>>({
           <span className="tabular">{page * size + 1}–{Math.min(filtered.length, (page + 1) * size)} of {filtered.length}</span>
           <div className="flex items-center gap-2">
             <label className="sr-only" htmlFor="rows">Rows per page</label>
-            <select id="rows" className="input h-8 w-auto rounded-md py-0 pl-2 pr-6" value={size} onChange={(e) => { setSize(Number(e.target.value)); setPage(0) }}>
+            <Select id="rows" className="input h-8 w-auto rounded-md py-0 pl-2 pr-6" value={size} onChange={(e) => { setSize(Number(e.target.value)); setPage(0) }}>
               {[25, 50, 100].map((n) => <option key={n} value={n}>{n} rows</option>)}
-            </select>
+            </Select>
             <button className="btn-secondary btn-sm px-2" aria-label="Previous page" disabled={page === 0} onClick={() => setPage(page - 1)}><ChevronLeft aria-hidden className="h-4 w-4" /></button>
             <button className="btn-secondary btn-sm px-2" aria-label="Next page" disabled={page >= pages - 1} onClick={() => setPage(page + 1)}><ChevronRight aria-hidden className="h-4 w-4" /></button>
           </div>
@@ -743,12 +744,16 @@ export function PillSelect<T extends string>({ value, options, onChange, label, 
 }) {
   const [open, setOpen] = useState(false)
   const [hi, setHi] = useState(0)
+  const [q, setQ] = useState('')
   const box = useRef<HTMLDivElement>(null)
   const listId = useId()
   const current = options.find((o) => o.value === value)
+  const all = options
+  const shown = all.filter((o) => o.label.toLowerCase().includes(q.trim().toLowerCase()))
   useEffect(() => {
     if (!open) return
-    setHi(Math.max(0, options.findIndex((o) => o.value === value)))
+    setQ('')
+    setHi(Math.max(0, all.findIndex((o) => o.value === value)))
     const off = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
     document.addEventListener('mousedown', off)
     return () => document.removeEventListener('mousedown', off)
@@ -758,9 +763,9 @@ export function PillSelect<T extends string>({ value, options, onChange, label, 
     if (!open && ['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(e.key)) { e.preventDefault(); setOpen(true); return }
     if (!open) return
     if (e.key === 'Escape') { e.preventDefault(); setOpen(false) }
-    else if (e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => Math.min(h + 1, options.length - 1)) }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => Math.min(h + 1, shown.length - 1)) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setHi((h) => Math.max(h - 1, 0)) }
-    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(options[hi].value) }
+    else if (e.key === 'Enter' || (e.key === ' ' && (e.target as HTMLElement).tagName !== 'INPUT')) { e.preventDefault(); if (shown[hi]) pick(shown[hi].value) }
     else if (e.key === 'Tab') setOpen(false)
   }
   const h = size === 'sm' ? 'h-7 pl-3 pr-2 text-xs' : 'h-8 pl-3.5 pr-2.5 text-[12px]'
@@ -773,9 +778,15 @@ export function PillSelect<T extends string>({ value, options, onChange, label, 
         <ChevronDown aria-hidden className={`h-3.5 w-3.5 shrink-0 text-ink-2 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
-        <ul id={listId} role="listbox" aria-label={label}
-          className={`co-rise absolute top-full z-50 mt-2 max-h-72 min-w-full overflow-y-auto rounded-2xl border border-line bg-surface p-1.5 shadow-pop [animation-duration:.18s] ${align === 'right' ? 'right-0' : 'left-0'}`}>
-          {options.map((o, i) => {
+        <div className={`co-rise absolute top-full z-50 mt-2 min-w-full rounded-2xl border border-line bg-surface p-1.5 shadow-pop [animation-duration:.18s] ${align === 'right' ? 'right-0' : 'left-0'}`}>
+        <label className="relative mb-1 block min-w-[180px]">
+          <Search aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-3" />
+          <input autoFocus value={q} onChange={(e) => { setQ(e.target.value); setHi(0) }} onKeyDown={onKey} placeholder="Search" aria-label="Search"
+            className="h-9 w-full rounded-xl border border-line bg-muted/50 pl-8 pr-2 text-[13px] text-ink-strong outline-none placeholder:text-ink-3 focus:border-ink-3" />
+        </label>
+        <ul id={listId} role="listbox" aria-label={label} className="max-h-64 overflow-y-auto">
+          {shown.length === 0 && <li className="px-3 py-2 text-[13px] text-ink-3">No matches</li>}
+          {shown.map((o, i) => {
             const sel = o.value === value
             return (
               <li key={o.value} id={`${listId}-${i}`} role="option" aria-selected={sel} onMouseEnter={() => setHi(i)} onMouseDown={(e) => { e.preventDefault(); pick(o.value) }}
@@ -785,6 +796,7 @@ export function PillSelect<T extends string>({ value, options, onChange, label, 
             )
           })}
         </ul>
+        </div>
       )}
     </div>
   )

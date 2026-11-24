@@ -289,9 +289,19 @@ async fn withdraw_expense(State(st): State<AppState>, u: AuthUser, Path(id): Pat
 async fn upload_receipt(State(st): State<AppState>, u: AuthUser, mut mp: Multipart) -> AppResult<Json<Value>> {
     u.require("emp.receipts", "create")?;
     let mut out = vec![];
+    // Files, plus an optional "reading" field from the CoreOps app (what the phone read).
+    let mut files: Vec<(String, axum::body::Bytes)> = vec![];
+    let mut reading: Option<String> = None;
     while let Some(field) = mp.next_field().await.map_err(|_| bad("Upload failed."))? {
+        if field.name() == Some("reading") {
+            reading = field.text().await.ok().and_then(|t| crate::routes::receipts::phone::PhoneReading::parse(&t).map(|_| t));
+            continue;
+        }
         let name = field.file_name().unwrap_or("receipt").to_string();
         let data = field.bytes().await.map_err(|_| bad("Upload failed or file too large (max 10 MB)."))?;
+        files.push((name, data));
+    }
+    for (name, data) in files {
         let (mime, ext) = sniff(&data).ok_or_else(|| bad(format!("{name}: only JPEG, PNG or PDF files are accepted.")))?;
         if data.len() > 10 * 1024 * 1024 { return Err(bad(format!("{name} is larger than 10 MB."))); }
         let hash = sha256_hex(&data);
@@ -305,8 +315,8 @@ async fn upload_receipt(State(st): State<AppState>, u: AuthUser, mut mp: Multipa
         // The values are read on request (POST /api/receipts/{id}/read, local Tesseract) and the
         // employee confirms them in the expense form, so the receipt starts as "Needs your review".
         let status = if dup > 0 { "Flagged" } else { "Needs your review" };
-        sqlx::query("INSERT INTO receipts (id, tenant_id, user_id, file_key, original_name, mime, size, sha256, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
-            .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(&key).bind(&name).bind(mime).bind(data.len() as i64).bind(&hash).bind(status).bind(now())
+        sqlx::query("INSERT INTO receipts (id, tenant_id, user_id, file_key, original_name, mime, size, sha256, status, created_at, device_reading) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+            .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(&key).bind(&name).bind(mime).bind(data.len() as i64).bind(&hash).bind(status).bind(now()).bind(&reading)
             .execute(&st.db).await?;
         u.audit(&st, "receipt.uploaded", Some(&id), Some(&name)).await;
         // Also read it in the background, so Finance can compare it with the claim.

@@ -99,8 +99,9 @@ class Api {
   }
 
   /// Uploads files (multipart), e.g. receipt photos.
-  static Future<dynamic> upload(String path, List<File> files, {String field = 'file'}) async {
+  static Future<dynamic> upload(String path, List<File> files, {String field = 'file', Map<String, String> fields = const {}}) async {
     final req = http.MultipartRequest('POST', Uri.parse('${Session.i.server}$path'));
+    req.fields.addAll(fields);
     if (Session.i.token != null) req.headers['Authorization'] = 'Bearer ${Session.i.token}';
     for (final f in files) {
       req.files.add(await http.MultipartFile.fromPath(field, f.path, filename: f.uri.pathSegments.last));

@@ -18,6 +18,7 @@ const FV = () => import('@/features/vehicles/fleet')
 const K = () => import('@/features/kitchen/kitchen')
 const DV = () => import('@/features/devices/devices')
 const KO = () => import('@/features/kitchen/orders')
+const CM = () => import('@/features/operations/compliance-map')
 
 const cache = new Map<string, ComponentType<any>>()
 function L(loader: () => Promise<any>, name: string): ComponentType<any> {
@@ -49,7 +50,7 @@ const ROUTES: R[] = [
   ['/e/meals/summary', () => L(E, 'MealsSummary')],
   ['/e/my-assets', () => L(DV, 'MyAssetsWithLost')],
   ['/e/profile', () => L(ST, 'Settings')],
-  ['/e/compliance', () => L(O, 'ComplianceMap')],
+  ['/e/compliance', () => L(CM, 'ComplianceMap')],
   ['/e/compliance/new', () => L(O, 'LocationCapture')],
   ['/e/compliance/checklists', () => L(O, 'Checklists')],
   ['/e/compliance/:id', () => L(O, 'LocationDetail')],

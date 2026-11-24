@@ -15,6 +15,7 @@ import { UserAvatar } from '@/shared/components/avatar'
 import { Badge, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, StatCard, StatGrid, StatusBadge, useApi, useMutate, useSnack } from '@/shared/components/ui'
 import { date, dateTime, num } from '@/shared/lib/format'
 import { Gauge, Progress } from '@/shared/components/charts'
+import { Select } from '@/shared/components/pickers'
 
 const amount = (v: number | null | undefined, cur?: string | null) => (v === null || v === undefined ? '—' : `${cur ? cur + ' ' : ''}${Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`)
 const CONF_TONE: Record<string, 'success' | 'warning' | 'error'> = { high: 'success', medium: 'warning', low: 'error' }
@@ -58,10 +59,10 @@ function AssignModal({ subject, reviewers, me, current, onClose, onDone }: { sub
     <Modal open onClose={onClose} title={`Assign ${subject.name}’s receipts`} footer={<><button className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy} onClick={save}>Assign</button></>}>
       <p className="mb-4 text-[13px] text-ink-2">The person you choose owns this review: others can look at the receipts but can’t approve them until it’s handed back.</p>
       <Field label="Reviewer" optional={false}>{(id) => (
-        <select id={id} className="input" value={to} onChange={(e) => setTo(e.target.value)}>
+        <Select id={id} className="input" value={to} onChange={(e) => setTo(e.target.value)}>
           <option value="">Nobody (anyone can start it)</option>
           {options.map((r) => <option key={r.id} value={r.id}>{r.name}{r.id === me ? ' (you)' : ''}</option>)}
-        </select>
+        </Select>
       )}</Field>
       {options.length <= 1 && <p className="mt-3 text-xs text-ink-3">Only finance people with “Receipt review” access are listed. Company Admin can give it to more people in Module access.</p>}
     </Modal>

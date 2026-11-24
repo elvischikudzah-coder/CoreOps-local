@@ -10,6 +10,7 @@ import { Badge, DataTable, EmptyState, Field, Modal, Notice, PageHeader, Skeleto
 import { date, dateTime, num } from '@/shared/lib/format'
 import { Gauge, Progress } from '@/shared/components/charts'
 import { useCan } from '@/app/session'
+import { DateInput, TimeInput } from '@/shared/components/pickers'
 
 const amount = (v: number | null | undefined, cur?: string | null) => (v === null || v === undefined ? '—' : `${cur ? cur + ' ' : ''}${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`)
 const CONF_TONE: Record<string, 'success' | 'warning' | 'error'> = { high: 'success', medium: 'warning', low: 'error' }
@@ -246,8 +247,8 @@ function EditReceipt({ value, onClose, onSaved }: { value: any; onClose: () => v
     <Modal open onClose={onClose} title={`Correct receipt ${v.seq}`} wide footer={<><button className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-secondary" disabled={b} onClick={() => save(false)}>Save</button><button className="btn-primary" disabled={b} onClick={() => save(true)}>Save and confirm</button></>}>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field label="Shop name" className="sm:col-span-2">{(id) => <input id={id} className="input" value={v.shop_name ?? ''} onChange={(e) => set('shop_name', e.target.value)} />}</Field>
-        <Field label="Date">{(id) => <input id={id} type="date" className="input" value={v.receipt_date ?? ''} onChange={(e) => set('receipt_date', e.target.value)} />}</Field>
-        <Field label="Time">{(id) => <input id={id} type="time" className="input" value={v.receipt_time ?? ''} onChange={(e) => set('receipt_time', e.target.value)} />}</Field>
+        <Field label="Date">{(id) => <DateInput id={id} className="input" value={v.receipt_date ?? ''} onChange={(e) => set('receipt_date', e.target.value)} />}</Field>
+        <Field label="Time">{(id) => <TimeInput id={id} className="input" value={v.receipt_time ?? ''} onChange={(e) => set('receipt_time', e.target.value)} />}</Field>
         <Field label="Currency" hint="USD, ZWG, ZAR…">{(id) => <input id={id} className="input uppercase" maxLength={3} value={v.currency ?? ''} onChange={(e) => set('currency', e.target.value)} />}</Field>
         <Field label="Total">{(id) => <input id={id} type="number" step="0.01" min="0" className="input" value={v.total ?? ''} onChange={numIn('total')} />}</Field>
         <Field label="Amount tendered">{(id) => <input id={id} type="number" step="0.01" min="0" className="input" value={v.amount_tendered ?? ''} onChange={numIn('amount_tendered')} />}</Field>

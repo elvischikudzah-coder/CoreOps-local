@@ -162,7 +162,7 @@ export function HeatMap() {
             <div className="text-xs text-ink-3">
               <p>Updated {dataUpdatedAt ? relative(new Date(dataUpdatedAt).toISOString()) : '—'}</p>
               <button className="link mt-1 inline-flex items-center gap-1 text-xs" onClick={() => qc.invalidateQueries({ queryKey: ['/api/heatmap'] })}><RefreshCw aria-hidden className="h-3 w-3" />Click to refresh</button>
-              {engine && <p className="mt-2">{engine === 'google' ? 'Base map: Google Maps' : 'Base map: OpenStreetMap (set GOOGLE_MAPS_API_KEY for Google Maps)'}</p>}
+              <p className="mt-2">Base map: OpenStreetMap data (OpenFreeMap), CoreOps style.</p>
             </div>
           </div>
           <div className="relative h-[460px] bg-[#f7f8fa] md:h-[600px]">

@@ -85,4 +85,13 @@ export function useAppearance(): Appearance {
 if (typeof document !== 'undefined') {
   apply(getTheme())
   window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if (getMode() === 'system') { apply(getTheme()); listeners.forEach((l) => l()) } })
+  // Every open tab follows the choice: changing the theme (or text size, motion, sidebar) in one
+  // tab updates the others straight away. Browsers send this event only to the *other* tabs.
+  window.addEventListener('storage', (e) => {
+    if (e.key === KEY || e.key === APP_KEY || e.key === 'co.rail' || e.key === null) {
+      apply(getTheme())
+      listeners.forEach((l) => l())
+      if (e.key === 'co.rail') window.dispatchEvent(new CustomEvent('co-rail', { detail: e.newValue }))
+    }
+  })
 }

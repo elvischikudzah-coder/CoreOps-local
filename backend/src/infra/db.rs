@@ -119,6 +119,11 @@ pub async fn connect(path: &std::path::Path) -> anyhow::Result<SqlitePool> {
     }
     sqlx::raw_sql(include_str!("../../migrations/007_devices.sql")).execute(&pool).await?;
     sqlx::raw_sql(include_str!("../../migrations/008_mobile_orders.sql")).execute(&pool).await?;
+    // The CoreOps app's own reading of a receipt photo (JSON), merged with the server's OCR.
+    let rcols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('receipts')").fetch_all(&pool).await?;
+    if !rcols.iter().any(|c| c == "device_reading") {
+        sqlx::query("ALTER TABLE receipts ADD COLUMN device_reading TEXT").execute(&pool).await?;
+    }
     // One-time: everyone who sees My Meals may also order food.
     let done: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM app_upgrades WHERE name = 'meals.order'").fetch_one(&pool).await?;
     if done == 0 {

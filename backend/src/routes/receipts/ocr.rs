@@ -440,7 +440,20 @@ async fn process(st: &AppState, id: &str) -> Result<(), String> {
         }
     }
     if std::env::var("OCR_KEEP_WORK").is_err() { let _ = tokio::fs::remove_dir_all(&work).await; }
-    let (pages, list) = result?;
+    // Photos from the CoreOps app come with the phone's own reading: merge it in, so a receipt the
+    // server can't read (or reads differently) still reaches review, clearly marked.
+    let phone: Option<String> = sqlx::query_scalar("SELECT r.device_reading FROM ocr_documents d JOIN receipts r ON r.id = d.source_receipt_id WHERE d.id = ?")
+        .bind(id).fetch_optional(&st.db).await.ok().flatten().flatten();
+    let phone = phone.as_deref().and_then(super::phone::PhoneReading::parse);
+    let (pages, mut list) = match (result, &phone) {
+        (Ok(ok), _) => ok,
+        (Err(_), Some(_)) => (1, vec![]),
+        (Err(e), None) => return Err(e),
+    };
+    if let Some(p) = &phone {
+        super::phone::merge(&mut list, p);
+        if crop_keys.is_empty() { crop_keys = vec![None; list.len()]; }
+    }
 
     let mut tx = st.db.begin().await.map_err(|e| e.to_string())?;
     sqlx::query("DELETE FROM ocr_receipts WHERE document_id = ?").bind(id).execute(&mut *tx).await.map_err(|e| e.to_string())?;

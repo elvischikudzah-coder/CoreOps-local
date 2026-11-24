@@ -11,6 +11,7 @@ import {
 } from '@/shared/components/ui'
 import { date, dateTime, money, num, relative, todayISO } from '@/shared/lib/format'
 import { useCan } from '@/app/session'
+import { DateInput, Select } from '@/shared/components/pickers'
 
 const km = (v?: number | null) => (v === null || v === undefined ? '—' : `${num(v)} km`)
 
@@ -192,7 +193,7 @@ function MileageModal({ open, onClose, vehicle }: { open: boolean; onClose: () =
       <div className="space-y-4">
         <p className="text-[13px] text-ink-2">Last recorded: <b className="text-ink-strong">{km(vehicle?.mileage)}</b>. Readings can't go down; unusually large jumps are checked by your fleet manager.</p>
         <Field label="Odometer reading (km)" required error={lower ? `Must be at least ${num(vehicle.mileage)} km.` : undefined}>{(id) => <input id={id} autoFocus inputMode="numeric" className="input tabular" value={reading} onChange={(e) => setReading(e.target.value.replace(/\D/g, ''))} />}</Field>
-        <Field label="Date of reading" required>{(id) => <input id={id} type="date" className="input" value={on} max={todayISO()} onChange={(e) => setOn(e.target.value)} />}</Field>
+        <Field label="Date of reading" required>{(id) => <DateInput id={id} className="input" value={on} max={todayISO()} onChange={(e) => setOn(e.target.value)} />}</Field>
         <Field label="Note">{(id) => <input id={id} className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. after the Bulawayo trip" />}</Field>
       </div>
     </Modal>
@@ -254,8 +255,8 @@ export function ReportIssue() {
       <Card className="max-w-3xl">
         {f.safety_risk && <div className="mb-4"><Notice tone="error">If the vehicle is unsafe, stop driving it and call your fleet contact now{data?.vehicle?.fleet_contact ? `: ${data.vehicle.fleet_contact}` : ''}.</Notice></div>}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label="Vehicle" required>{(id) => <select id={id} className="input" value={vid} onChange={(e) => setVid(e.target.value)}>{items.map((v) => <option key={v.id} value={v.id}>{v.registration} · {v.make} {v.model}</option>)}</select>}</Field>
-          <Field label="Category" required>{(id) => <select id={id} className="input" value={f.category} onChange={(e) => set('category', e.target.value)}><option value="">Choose…</option>{opts.categories.map((c: string) => <option key={c}>{c}</option>)}</select>}</Field>
+          <Field label="Vehicle" required>{(id) => <Select id={id} className="input" value={vid} onChange={(e) => setVid(e.target.value)}>{items.map((v) => <option key={v.id} value={v.id}>{v.registration} · {v.make} {v.model}</option>)}</Select>}</Field>
+          <Field label="Category" required>{(id) => <Select id={id} className="input" value={f.category} onChange={(e) => set('category', e.target.value)}><option value="">Choose…</option>{opts.categories.map((c: string) => <option key={c}>{c}</option>)}</Select>}</Field>
           <Field label="Short summary" required className="sm:col-span-2">{(id) => <input id={id} maxLength={120} className="input" value={f.title} onChange={(e) => set('title', e.target.value)} placeholder="e.g. Grinding noise when braking" />}</Field>
           <Field label="What happened" required className="sm:col-span-2" hint="When it started, what you see, hear or feel.">{(id) => <textarea id={id} rows={4} className="input" value={f.description} onChange={(e) => set('description', e.target.value)} />}</Field>
           <fieldset className="sm:col-span-2">

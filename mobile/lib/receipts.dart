@@ -89,13 +89,20 @@ class Scan {
   final String id, path;
   final DateTime takenAt;
   String status; // Reading | Waiting for internet | Uploading | Synced | Failed
-  String? shop, date, total, error, serverId;
+  String? shop, date, total, error, serverId, number, time, currency;
   int lines;
-  Scan({required this.id, required this.path, required this.takenAt, this.status = 'Reading', this.shop, this.date, this.total, this.error, this.serverId, this.lines = 0});
+  List<String> text; // what the phone read, line by line (sent with the upload)
+  Scan({required this.id, required this.path, required this.takenAt, this.status = 'Reading', this.shop, this.date, this.total, this.error, this.serverId, this.lines = 0,
+      this.number, this.time, this.currency, this.text = const []});
 
-  Map<String, dynamic> toJson() => {'id': id, 'path': path, 'takenAt': takenAt.toIso8601String(), 'status': status, 'shop': shop, 'date': date, 'total': total, 'error': error, 'serverId': serverId, 'lines': lines};
+  /// The phone's reading, sent with the photo; the server merges it with its own.
+  Map<String, dynamic> get reading => {'shop': shop, 'number': number, 'date': date, 'time': time, 'currency': currency, 'total': total, 'lines': text};
+
+  Map<String, dynamic> toJson() => {'id': id, 'path': path, 'takenAt': takenAt.toIso8601String(), 'status': status, 'shop': shop, 'date': date, 'total': total, 'error': error,
+        'serverId': serverId, 'lines': lines, 'number': number, 'time': time, 'currency': currency, 'text': text};
   static Scan fromJson(Map<String, dynamic> j) => Scan(id: j['id'], path: j['path'], takenAt: DateTime.parse(j['takenAt']), status: j['status'], shop: j['shop'], date: j['date'],
-      total: j['total'], error: j['error'], serverId: j['serverId'], lines: j['lines'] ?? 0);
+      total: j['total'], error: j['error'], serverId: j['serverId'], lines: j['lines'] ?? 0, number: j['number'], time: j['time'], currency: j['currency'],
+      text: ((j['text'] as List?) ?? const []).cast<String>());
 }
 
 class Receipts extends ChangeNotifier {
@@ -153,8 +160,12 @@ class Receipts extends ChangeNotifier {
       final p = parseReceipt(lines);
       s
         ..lines = lines.length
+        ..text = lines.take(200).toList()
         ..shop = p['shop']
+        ..number = p['number']
         ..date = p['date']
+        ..time = p['time']
+        ..currency = p['currency']
         ..total = p['total']
         ..error = lines.length < 4 ? 'Little text found — the photo may be hard to read. Retake it if the total is missing.' : null;
     } catch (e) {
@@ -175,7 +186,7 @@ class Receipts extends ChangeNotifier {
         s.status = 'Uploading';
         notifyListeners();
         try {
-          final r = await Api.upload('/api/receipts', [File(s.path)]);
+          final r = await Api.upload('/api/receipts', [File(s.path)], fields: {'reading': jsonEncode(s.reading)});
           s.serverId = ((r['items'] as List).first as Map)['id'] as String?;
           s.status = 'Synced';
           s.error = null;
@@ -193,34 +204,82 @@ class Receipts extends ChangeNotifier {
   }
 }
 
-final _money = RegExp(r'(\d{1,3}(?:[ ,]\d{3})*(?:[.,]\d{2}))');
-final _dateRe = RegExp(r'\b(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{4}-\d{2}-\d{2})\b');
+final _money = RegExp(r'(\d{1,3}(?:[ .,]\d{3})*[.,]\d{2})(?!\d)');
+final _iso = RegExp(r'\b(20\d{2})[-./ ]{1,2}(\d{1,2})[-./ ]{1,2}(\d{1,2})\b');
+final _dmy = RegExp(r'\b(\d{1,2})[-./](\d{1,2})[-./](20\d{2}|\d{2})\b');
+final _time = RegExp(r'\b([01]?\d|2[0-3])[:.]([0-5]\d)(?:[:.][0-5]\d)?\b');
+final _number = RegExp(r'\b([A-Z]{1,5}[- /]?\d{3,}[A-Z0-9-]*)\b');
+final _label = RegExp(r'^(receipt|invoice|tax|vat|date|time|description|amount|total|sub\s*total|change|cash|qty|item|thank|keep|tel|phone|www|cashier|till)\b', caseSensitive: false);
 
-/// Shop (first meaningful line), date, and the total (line with TOTAL / AMOUNT DUE, else the
-/// largest amount). The server re-reads every receipt; this is only for showing it right away.
+/// Normalises "1,845.00", "1.845.00", "1 845,00" to "1845.00".
+String? _amount(String raw) {
+  final m = RegExp(r'^(.*)[.,](\d{2})$').firstMatch(raw.replaceAll(' ', ''));
+  if (m == null) return null;
+  final whole = m.group(1)!.replaceAll(RegExp(r'[.,]'), '');
+  final v = double.tryParse('$whole.${m.group(2)}');
+  return v == null || v <= 0 ? null : v.toStringAsFixed(2);
+}
+
+/// The six receipt fields, from the phone's reading. Values are recognised by their shape
+/// (receipts often print labels and values in separate columns). The server reads every
+/// receipt again and compares; differences are flagged for a person to check.
 Map<String, String?> parseReceipt(List<String> lines) {
-  String? shop, date, total;
-  for (final l in lines.take(4)) {
-    if (RegExp(r'[A-Za-z]{3,}').hasMatch(l) && !RegExp(r'receipt|invoice|tax|vat|tel|www', caseSensitive: false).hasMatch(l)) { shop = l; break; }
+  String? shop, number, date, time, currency, total;
+  // Shop: the first line with real words that isn't a label, a file name or a value.
+  for (final l in lines.take(8)) {
+    final t = l.trim();
+    if (t.contains(':') || _label.hasMatch(t) || RegExp(r'\.(png|jpe?g|pdf)$', caseSensitive: false).hasMatch(t)) continue;
+    if (RegExp(r'[A-Za-z]{3,}').allMatches(t).isEmpty || _iso.hasMatch(t) || _money.hasMatch(t)) continue;
+    if (RegExp(r'invoice|receipt', caseSensitive: false).hasMatch(t)) continue;
+    shop = t;
+    break;
   }
-  for (final l in lines) { final m = _dateRe.firstMatch(l); if (m != null) { date = m.group(1); break; } }
+  for (final l in lines) {
+    final a = _iso.firstMatch(l);
+    if (a != null) { date = '${a.group(1)}-${a.group(2)!.padLeft(2, '0')}-${a.group(3)!.padLeft(2, '0')}'; break; }
+    final b = _dmy.firstMatch(l);
+    if (b != null) {
+      final y = b.group(3)!.length == 2 ? '20${b.group(3)}' : b.group(3)!;
+      date = '$y-${b.group(2)!.padLeft(2, '0')}-${b.group(1)!.padLeft(2, '0')}';
+      break;
+    }
+  }
+  for (final l in lines) {
+    if (_iso.hasMatch(l) || _dmy.hasMatch(l)) continue;
+    final m = _time.firstMatch(l);
+    if (m != null) { time = '${m.group(1)!.padLeft(2, '0')}:${m.group(2)}'; break; }
+  }
+  for (final l in lines) {
+    final u = l.toUpperCase();
+    if (_iso.hasMatch(u) || _time.hasMatch(u) && !u.contains('NO')) continue;
+    final m = _number.firstMatch(u.replaceAll(RegExp(r'^.*?(NO|NUMBER|#)[:.]?\s*'), ''));
+    if (m != null && !RegExp(r'^(USD|ZIG|ZWG|ZAR)').hasMatch(m.group(1)!)) { number = m.group(1)!.replaceAll(' ', ''); break; }
+  }
+  final all = lines.join(' ').toUpperCase();
+  if (RegExp(r'\bZI?G\b|\bZWG\b').hasMatch(all)) {
+    currency = 'ZWG';
+  } else if (RegExp(r'\bUSD\b|US\$').hasMatch(all)) {
+    currency = 'USD';
+  } else if (RegExp(r'\bZAR\b|\bRAND\b').hasMatch(all)) {
+    currency = 'ZAR';
+  }
   for (var k = 0; k < lines.length; k++) {
     final l = lines[k];
     if (RegExp(r'\b(grand\s*)?total\b|amount\s*due|to\s*pay', caseSensitive: false).hasMatch(l) && !RegExp(r'sub\s*-?total|total\s*items', caseSensitive: false).hasMatch(l)) {
       final m = _money.firstMatch(l) ?? (k + 1 < lines.length ? _money.firstMatch(lines[k + 1]) : null);
-      if (m != null) total = m.group(1)!.replaceAll(' ', '').replaceAll(',', '.');
+      if (m != null) total = _amount(m.group(1)!);
     }
   }
   if (total == null) {
     double best = 0;
     for (final l in lines) {
       for (final m in _money.allMatches(l)) {
-        final v = double.tryParse(m.group(1)!.replaceAll(RegExp(r'[ ,](?=\d{3})'), '').replaceAll(',', '.')) ?? 0;
-        if (v > best && v < 100000) { best = v; total = v.toStringAsFixed(2); }
+        final v = double.tryParse(_amount(m.group(1)!) ?? '') ?? 0;
+        if (v > best && v < 10000000) { best = v; total = v.toStringAsFixed(2); }
       }
     }
   }
-  return {'shop': shop, 'date': date, 'total': total};
+  return {'shop': shop, 'number': number, 'date': date, 'time': time, 'currency': currency, 'total': total};
 }
 
 /// Background task (app closed): upload whatever is waiting. Text is read again on the server.

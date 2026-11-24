@@ -1,7 +1,8 @@
 // List filters (reference: "Status ② ⌄" with a checkbox menu): value filters with a count badge,
 // a date filter with presets or a custom range, an order menu, and a banner of active filters.
 import { ReactNode, useEffect, useId, useRef, useState } from 'react'
-import { ArrowDownUp, Calendar, Check, ChevronDown, X } from 'lucide-react'
+import { ArrowDownUp, Calendar, Check, ChevronDown, Search, X } from 'lucide-react'
+import { DateInput } from '@/shared/components/pickers'
 
 export type DateRange = { preset: string; from?: string; to?: string } | null
 
@@ -10,7 +11,7 @@ function usePopover() {
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!open) return
-    const off = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
+    const off = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node) && !(e.target as Element).closest?.('[data-co-popover]')) setOpen(false) }
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
     document.addEventListener('mousedown', off); document.addEventListener('keydown', esc)
     return () => { document.removeEventListener('mousedown', off); document.removeEventListener('keydown', esc) }
@@ -33,6 +34,17 @@ function Panel({ id, children, wide }: { id: string; children: ReactNode; wide?:
   return <div id={id} role="dialog" className={`co-rise absolute right-0 top-full z-40 mt-2 rounded-2xl border border-line bg-surface p-2 shadow-pop [animation-duration:.16s] ${wide ? 'w-72' : 'w-60'}`}>{children}</div>
 }
 
+/** The search box at the top of every menu. */
+export function MenuSearch({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <label className="relative mb-1 block">
+      <Search aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-3" />
+      <input autoFocus value={value} onChange={(e) => onChange(e.target.value)} placeholder="Search" aria-label="Search"
+        className="h-9 w-full rounded-xl border border-line bg-muted/50 pl-8 pr-2 text-[13px] text-ink-strong outline-none placeholder:text-ink-3 focus:border-ink-3" />
+    </label>
+  )
+}
+
 /** Checkbox styled like the reference (rounded square, filled when ticked). */
 export function Tick({ on }: { on: boolean }) {
   return <span aria-hidden className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md border transition ${on ? 'border-primary bg-primary text-white' : 'border-ink-4 bg-transparent'}`}>{on && <Check className="h-3 w-3" strokeWidth={3} />}</span>
@@ -43,14 +55,18 @@ export function FilterMenu({ label, options, selected, onChange }: { label: stri
   const { open, setOpen, box } = usePopover()
   const id = useId()
   const toggle = (v: string) => onChange(selected.includes(v) ? selected.filter((x) => x !== v) : [...selected, v])
+  const [q, setQ] = useState('')
+  const shown = options.filter((o) => (o.label ?? o.value).toLowerCase().includes(q.trim().toLowerCase()))
   return (
     <div ref={box} className="relative">
       <Trigger label={label} count={selected.length} open={open} onClick={() => setOpen(!open)} controls={id} />
       {open && (
         <Panel id={id}>
+          <MenuSearch value={q} onChange={setQ} />
           <p className="px-2.5 pb-1.5 pt-1 text-[11px] text-ink-3">Select {label.toLowerCase()}</p>
           <ul className="max-h-64 overflow-y-auto">
-            {options.map((o) => {
+            {shown.length === 0 && <li className="px-2.5 py-2 text-[13px] text-ink-3">No matches</li>}
+            {shown.map((o) => {
               const on = selected.includes(o.value)
               return (
                 <li key={o.value}>
@@ -127,8 +143,8 @@ export function DateFilter({ label = 'Date', value, onChange }: { label?: string
           <div className="mt-1 border-t border-line px-2.5 pb-1 pt-2">
             <p className="mb-1.5 text-[11px] text-ink-3">Custom range</p>
             <div className="grid grid-cols-2 gap-2">
-              <input type="date" aria-label="From" className="input h-9 rounded-xl px-2 text-[12px]" value={from} onChange={(e) => setFrom(e.target.value)} />
-              <input type="date" aria-label="To" className="input h-9 rounded-xl px-2 text-[12px]" value={to} onChange={(e) => setTo(e.target.value)} />
+              <DateInput aria-label="From" className="input h-9 rounded-xl px-2 text-[12px]" value={from} onChange={(e) => setFrom(e.target.value)} />
+              <DateInput aria-label="To" className="input h-9 rounded-xl px-2 text-[12px]" value={to} onChange={(e) => setTo(e.target.value)} />
             </div>
             <div className="mt-2 flex gap-2">
               {value && <button type="button" className="btn-ghost btn-sm flex-1" onClick={() => { onChange(null); setFrom(''); setTo(''); setOpen(false) }}>Clear</button>}
@@ -146,13 +162,17 @@ export function SortMenu({ options, value, onChange }: { options: { value: strin
   const { open, setOpen, box } = usePopover()
   const id = useId()
   const current = options.find((o) => o.value === value)
+  const [q, setQ] = useState('')
+  const shown = options.filter((o) => o.label.toLowerCase().includes(q.trim().toLowerCase()))
   return (
     <div ref={box} className="relative">
       <Trigger label={current ? `Order: ${current.label}` : 'Order'} count={0} open={open} onClick={() => setOpen(!open)} controls={id} icon={<ArrowDownUp aria-hidden className="h-3.5 w-3.5" />} />
       {open && (
         <Panel id={id} wide>
+          <MenuSearch value={q} onChange={setQ} />
           <p className="px-2.5 pb-1.5 pt-1 text-[11px] text-ink-3">Order list by</p>
-          {options.map((o) => (
+          {shown.length === 0 && <p className="px-2.5 py-2 text-[13px] text-ink-3">No matches</p>}
+          {shown.map((o) => (
             <button key={o.value} type="button" role="radio" aria-checked={o.value === value} onClick={() => { onChange(o.value === value ? '' : o.value); setOpen(false) }}
               className={`flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] hover:bg-muted ${o.value === value ? 'text-ink-strong' : 'text-ink-body'}`}>
               {o.label}{o.value === value && <Check aria-hidden className="h-3.5 w-3.5 text-primary" />}

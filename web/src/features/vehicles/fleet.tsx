@@ -12,6 +12,7 @@ import { UserAvatar } from '@/shared/components/avatar'
 import { date, dateTime, money, num, relative } from '@/shared/lib/format'
 import { useCan } from '@/app/session'
 import { IssueThread, ServicePanel } from '@/features/vehicles/my-vehicle'
+import { DateInput, Select } from '@/shared/components/pickers'
 
 const km = (v?: number | null) => (v === null || v === undefined ? '—' : `${num(v)} km`)
 
@@ -151,9 +152,9 @@ function EditVehicle({ v, onClose }: { v: any; onClose: () => void }) {
       <div className="space-y-5">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           {input('make', 'Make')}{input('model', 'Model')}{input('year', 'Year')}
-          <Field label="Type">{(id) => <select id={id} className="input" value={f.vtype} onChange={(e) => setF({ ...f, vtype: e.target.value })}>{['Car', 'Pickup', 'Truck', 'Van', 'Motorbike'].map((t) => <option key={t}>{t}</option>)}</select>}</Field>
+          <Field label="Type">{(id) => <Select id={id} className="input" value={f.vtype} onChange={(e) => setF({ ...f, vtype: e.target.value })}>{['Car', 'Pickup', 'Truck', 'Van', 'Motorbike'].map((t) => <option key={t}>{t}</option>)}</Select>}</Field>
           {input('colour', 'Colour')}{input('fuel_type', 'Fuel')}{input('engine', 'Engine')}{input('vin', 'VIN')}{input('department', 'Department')}
-          <Field label="Status">{(id) => <select id={id} className="input" value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}>{['Active', 'In garage', 'Off road', 'Retired'].map((t) => <option key={t}>{t}</option>)}</select>}</Field>
+          <Field label="Status">{(id) => <Select id={id} className="input" value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}>{['Active', 'In garage', 'Off road', 'Retired'].map((t) => <option key={t}>{t}</option>)}</Select>}</Field>
           {input('mileage', 'Odometer (km)')}
         </div>
         <p className="text-[12px] font-medium uppercase tracking-wider text-ink-3">Service schedule — due by whichever comes first</p>
@@ -219,8 +220,8 @@ function UploadDocument({ open, onClose, vehicleId, types }: { open: boolean; on
   return (
     <Modal open={open} onClose={onClose} title="Add document" footer={<><button className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy || !file} onClick={save}>Upload</button></>}>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <Field label="Type" required>{(id) => <select id={id} className="input" value={f.doc_type} onChange={(e) => setF({ ...f, doc_type: e.target.value })}>{types.map((t) => <option key={t}>{t}</option>)}</select>}</Field>
-        <Field label="Expires on" hint={['Insurance', 'Licence', 'Inspection'].includes(f.doc_type) ? "Updates the vehicle's expiry date." : undefined}>{(id) => <input id={id} type="date" className="input" value={f.expires_on} onChange={(e) => setF({ ...f, expires_on: e.target.value })} />}</Field>
+        <Field label="Type" required>{(id) => <Select id={id} className="input" value={f.doc_type} onChange={(e) => setF({ ...f, doc_type: e.target.value })}>{types.map((t) => <option key={t}>{t}</option>)}</Select>}</Field>
+        <Field label="Expires on" hint={['Insurance', 'Licence', 'Inspection'].includes(f.doc_type) ? "Updates the vehicle's expiry date." : undefined}>{(id) => <DateInput id={id} className="input" value={f.expires_on} onChange={(e) => setF({ ...f, expires_on: e.target.value })} />}</Field>
         <Field label="Title" className="sm:col-span-2">{(id) => <input id={id} className="input" value={f.title} placeholder={file?.name ?? 'e.g. Insurance certificate 2026'} onChange={(e) => setF({ ...f, title: e.target.value })} />}</Field>
         <Field label="File (PDF, JPEG or PNG, max 10 MB)" required className="sm:col-span-2">{(id) => <input id={id} type="file" accept="application/pdf,image/jpeg,image/png" className="input" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />}</Field>
         <label className="flex items-center gap-2 text-[13px] sm:col-span-2"><input type="checkbox" checked={f.employee_visible} onChange={(e) => setF({ ...f, employee_visible: e.target.checked })} />Drivers of this vehicle can see it</label>
@@ -285,13 +286,13 @@ function IssueDrawer({ id, statuses, onClose }: { id: string | null; statuses: s
           {can('ops.fleet', 'edit') && (
             <div className="space-y-3 rounded-2xl border border-line p-4">
               <p className="font-medium text-ink-strong">Respond</p>
-              <Field label="Change status to">{(id) => <select id={id} className="input" disabled={f.internal} value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}><option value="">Keep “{d.status}”</option>{statuses.filter((s) => s !== d.status).map((s) => <option key={s}>{s}</option>)}</select>}</Field>
+              <Field label="Change status to">{(id) => <Select id={id} className="input" disabled={f.internal} value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}><option value="">Keep “{d.status}”</option>{statuses.filter((s) => s !== d.status).map((s) => <option key={s}>{s}</option>)}</Select>}</Field>
               <Field label="Message">{(id) => <textarea id={id} rows={3} className="input" value={f.message} onChange={(e) => setF({ ...f, message: e.target.value })} />}</Field>
               <label className="flex items-center gap-2 text-[13px]"><input type="checkbox" checked={f.internal} onChange={(e) => setF({ ...f, internal: e.target.checked, status: e.target.checked ? '' : f.status })} />Internal note (not shown to the driver)</label>
               {!d.job_number && !f.internal && (
                 <div className="flex flex-wrap items-center gap-3 text-[13px]">
                   <label className="flex items-center gap-2"><input type="checkbox" checked={f.create_job} onChange={(e) => setF({ ...f, create_job: e.target.checked })} />Open a garage job</label>
-                  {f.create_job && <select aria-label="Job type" className="input w-auto" value={f.job_type} onChange={(e) => setF({ ...f, job_type: e.target.value })}>{['Repair', 'Service', 'Inspection', 'Accident'].map((t) => <option key={t}>{t}</option>)}</select>}
+                  {f.create_job && <Select aria-label="Job type" className="input w-auto" value={f.job_type} onChange={(e) => setF({ ...f, job_type: e.target.value })}>{['Repair', 'Service', 'Inspection', 'Accident'].map((t) => <option key={t}>{t}</option>)}</Select>}
                 </div>
               )}
             </div>

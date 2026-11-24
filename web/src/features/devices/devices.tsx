@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import L from 'leaflet'
+import { MAP_BOX_STYLE, OfflineNote, maplibregl, useCoreOpsMap, type MLMap } from '@/shared/lib/maplibre'
 import {
   ArrowLeft, BatteryMedium, BellRing, CircleCheck, Crosshair, Lock, MapPin, MessageSquare, QrCode, Radar, ShieldAlert, Smartphone, Trash2, TriangleAlert, WifiOff, X,
 } from 'lucide-react'
@@ -14,45 +14,66 @@ import {
 import { UserAvatar } from '@/shared/components/avatar'
 import { date, dateTime, num, relative } from '@/shared/lib/format'
 import { useCan } from '@/app/session'
+import { DateInput, Select } from '@/shared/components/pickers'
 
 const ago = (t?: string | null) => (t ? relative(t) : 'never')
 
 // ------------------------------------------------------------------ map (lost phones only)
 
 function TrackMap({ trail, className = 'h-[420px] w-full' }: { trail: any[]; className?: string }) {
-  const el = useRef<HTMLDivElement>(null)
-  const map = useRef<L.Map | null>(null)
-  const layer = useRef<L.LayerGroup | null>(null)
+  // Same map design as the rest of CoreOps; the trail is drawn in the route green.
+  const box = useRef<HTMLDivElement>(null)
+  const last = trail[0]
+  const data = useRef(trail)
+  data.current = trail
+  const draw = (m: MLMap) => {
+    const pts = [...data.current].reverse().map((p) => [p.lng, p.lat])
+    const line: any = { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: pts } }
+    const dots: any = { type: 'FeatureCollection', features: pts.slice(0, -1).map((c) => ({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: c } })) }
+    const set = (id: string, d: any) => { const src = m.getSource(id) as any; if (src) src.setData(d); else m.addSource(id, { type: 'geojson', data: d }) }
+    set('trail', line); set('trail-dots', dots)
+    if (!m.getLayer('trail')) {
+      m.addLayer({ id: 'trail-glow', type: 'line', source: 'trail', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#5EE6B0', 'line-width': 10, 'line-opacity': 0.18 } })
+      m.addLayer({ id: 'trail', type: 'line', source: 'trail', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#5EE6B0', 'line-width': 3.5 } })
+      m.addLayer({ id: 'trail-dots', type: 'circle', source: 'trail-dots', paint: { 'circle-radius': 3, 'circle-color': '#5EE6B0', 'circle-stroke-color': '#111114', 'circle-stroke-width': 1 } })
+    }
+  }
+  const { map, ready, offline } = useCoreOpsMap(box, { onStyle: draw, ...(last ? { center: [last.lng, last.lat], zoom: 16 } : {}) })
+  const me = useRef<maplibregl.Marker | null>(null)
   const fitted = useRef(0)
   useEffect(() => {
-    if (!el.current || map.current) return
-    map.current = L.map(el.current, { zoomControl: true }).setView([-19, 30], 6)
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap contributors', maxZoom: 19 }).addTo(map.current)
-    layer.current = L.layerGroup().addTo(map.current)
-    return () => { map.current?.remove(); map.current = null }
-  }, [])
-  useEffect(() => {
-    const m = map.current, g = layer.current
-    if (!m || !g) return
-    g.clearLayers()
-    if (!trail.length) return
-    const pts = [...trail].reverse().map((p) => [p.lat, p.lng] as [number, number])
-    L.polyline(pts, { color: '#111114', weight: 3, opacity: 0.8 }).addTo(g)
-    pts.slice(0, -1).forEach((p) => L.circleMarker(p, { radius: 3, color: '#111114', fillOpacity: 0.6, weight: 1 }).addTo(g))
-    const last = trail[0]
-    if (last.accuracy) L.circle([last.lat, last.lng], { radius: last.accuracy, color: '#111114', weight: 1, fillOpacity: 0.12 }).addTo(g)
-    L.marker([last.lat, last.lng], {
-      title: `Last position ${dateTime(last.recorded_at)}`,
-      icon: L.divIcon({ className: '', iconSize: [28, 28], iconAnchor: [14, 14], html: '<div class="co-marker selected" style="width:28px;height:28px;background:#111114"></div>' }),
-    }).addTo(g)
-    // Fit once, then again only when new points arrive.
+    const m = map.current
+    if (!m || !ready || !last) return
+    draw(m)
+    me.current?.remove()
+    const el = document.createElement('span')
+    el.className = 'co-me'
+    el.title = `Last position ${dateTime(last.recorded_at)}`
+    me.current = new maplibregl.Marker({ element: el }).setLngLat([last.lng, last.lat]).addTo(m)
+    // Accuracy circle.
+    const acc: any = { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [last.lng, last.lat] } }
+    const src = m.getSource('acc') as any
+    if (src) src.setData(acc)
+    else {
+      m.addSource('acc', { type: 'geojson', data: acc })
+      m.addLayer({ id: 'acc', type: 'circle', source: 'acc', paint: { 'circle-color': '#5EE6B0', 'circle-opacity': 0.12, 'circle-stroke-color': '#5EE6B0', 'circle-stroke-width': 1,
+        'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 10, Math.max(4, (last.accuracy ?? 20) / 150), 18, Math.max(8, (last.accuracy ?? 20) * 2)] as any } }, 'trail-glow')
+    }
     if (fitted.current !== trail.length) {
       fitted.current = trail.length
-      if (pts.length === 1) m.setView(pts[0], 16)
-      else m.fitBounds(L.latLngBounds(pts).pad(0.3))
+      if (trail.length > 1) {
+        const b = new maplibregl.LngLatBounds()
+        trail.forEach((p) => b.extend([p.lng, p.lat]))
+        m.fitBounds(b, { padding: 60, maxZoom: 17, duration: 0 })
+      } else m.jumpTo({ center: [last.lng, last.lat], zoom: 16 })
     }
-  }, [trail])
-  return <div ref={el} className={`${className} overflow-hidden rounded-2xl`} role="region" aria-label="Map of the lost phone's reported positions" />
+  }, [ready, trail])
+  return (
+    <div className={`co-locmap relative overflow-hidden rounded-2xl ${className}`}>
+      <div ref={box} style={MAP_BOX_STYLE} role="region" aria-label="Map of the lost phone's reported positions" />
+      <OfflineNote show={offline} />
+    </div>
+  )
 }
 
 // ------------------------------------------------------------------ managed phones
@@ -138,7 +159,7 @@ export function PhoneDetail({ id }: { id: string }) {
       {d.state === 'Needs verification' && data.can.manage && (
         <div className="mb-4"><Card title="Verify this phone" description="Its serial number didn't match a registered phone. Link it to the right IT asset.">
           <div className="flex flex-wrap items-end gap-3">
-            <Field label="Registered phone" className="min-w-[280px] flex-1">{(fid) => <select id={fid} className="input" value={link} onChange={(e) => setLink(e.target.value)}><option value="">Choose…</option>{data.candidates.map((a: any) => <option key={a.id} value={a.id}>{a.asset_tag} · {a.make} {a.model} · {a.serial}{a.assigned_name ? ` · ${a.assigned_name}` : ''}</option>)}</select>}</Field>
+            <Field label="Registered phone" className="min-w-[280px] flex-1">{(fid) => <Select id={fid} className="input" value={link} onChange={(e) => setLink(e.target.value)}><option value="">Choose…</option>{data.candidates.map((a: any) => <option key={a.id} value={a.id}>{a.asset_tag} · {a.make} {a.model} · {a.serial}{a.assigned_name ? ` · ${a.assigned_name}` : ''}</option>)}</Select>}</Field>
             <button className="btn-primary" disabled={busy || !link} onClick={verify}><CircleCheck aria-hidden className="h-4 w-4" />Link</button>
           </div>
           {!data.candidates.length && <p className="mt-2 text-[13px] text-ink-3">No unlinked phones in IT assets. <Link className="link" to="/e/it-assets/new">Add the phone</Link> first.</p>}
@@ -299,9 +320,9 @@ function ReportLostModal({ open, onClose, assets }: { open: boolean; onClose: ()
   return (
     <Modal open={open} onClose={onClose} title="Report a lost phone" footer={<><button className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy || !f.asset_id} onClick={save}>Report lost</button></>}>
       <div className="space-y-4">
-        <Field label="Phone" required>{(id) => <select id={id} className="input" value={f.asset_id} onChange={(e) => setF({ ...f, asset_id: e.target.value })}><option value="">Choose…</option>{list.map((a: any) => <option key={a.id} value={a.id}>{a.asset_tag} · {a.make} {a.model}{a.assigned_name ? ` · ${a.assigned_name}` : ''}</option>)}</select>}</Field>
+        <Field label="Phone" required>{(id) => <Select id={id} className="input" value={f.asset_id} onChange={(e) => setF({ ...f, asset_id: e.target.value })}><option value="">Choose…</option>{list.map((a: any) => <option key={a.id} value={a.id}>{a.asset_tag} · {a.make} {a.model}{a.assigned_name ? ` · ${a.assigned_name}` : ''}</option>)}</Select>}</Field>
         <div className="grid grid-cols-2 gap-4">
-          <Field label="Lost on">{(id) => <input id={id} type="date" className="input" value={f.lost_on} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setF({ ...f, lost_on: e.target.value })} />}</Field>
+          <Field label="Lost on">{(id) => <DateInput id={id} className="input" value={f.lost_on} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setF({ ...f, lost_on: e.target.value })} />}</Field>
           <Field label="Last known place">{(id) => <input id={id} className="input" value={f.last_place} onChange={(e) => setF({ ...f, last_place: e.target.value })} />}</Field>
         </div>
         <Field label="What happened">{(id) => <textarea id={id} rows={3} className="input" value={f.circumstances} onChange={(e) => setF({ ...f, circumstances: e.target.value })} />}</Field>
