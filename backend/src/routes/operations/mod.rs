@@ -76,7 +76,7 @@ async fn locations(State(st): State<AppState>, u: AuthUser, Query(q): Query<LocQ
     u.require_any(&[("ops.map", "view"), ("ops.loc_edit", "edit"), ("ops.loc_edit", "manage")])?;
     let like = format!("%{}%", q.q.unwrap_or_default());
     let items = all(sqlx::query(
-        "SELECT l.id, l.name, l.loc_type, l.province, l.partner_status, l.partner_name, l.lat, l.lng, l.position_method, l.gps_verified, l.score, l.updated_at,
+        "SELECT l.id, l.name, l.loc_type, l.province, l.partner_status, l.partner_name, l.lat, l.lng, l.position_method, l.gps_verified, l.score, l.updated_at, l.address,
            (SELECT GROUP_CONCAT(u.name, ', ') FROM location_managers lm JOIN users u ON u.id = lm.user_id WHERE lm.location_id = l.id) AS managers,
            (SELECT name FROM tellers WHERE location_id = l.id AND is_head = 1) AS head_teller,
            (SELECT COUNT(*) FROM tellers WHERE location_id = l.id) AS tellers,
@@ -151,7 +151,7 @@ async fn save_location(st: &AppState, u: &AuthUser, id: &str, b: &LocationBody, 
     let (lat, lng) = (b.lat.ok_or_else(|| bad("Set the position."))?, b.lng.ok_or_else(|| bad("Set the position."))?);
     if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lng) { return Err(bad("Coordinates are out of range.")); }
     let method = b.position_method.clone().unwrap_or_else(|| "Map pin".into());
-    if !["Map pin", "Typed coordinates", "Device GPS"].contains(&method.as_str()) { return Err(bad("Unknown position method.")); }
+    if !["Map pin", "Typed coordinates", "Device GPS", "Address lookup"].contains(&method.as_str()) { return Err(bad("Unknown position method.")); }
     let gps = (method == "Device GPS") as i64;
     let tellers = b.tellers.as_deref().unwrap_or(&[]);
     let tellers: Vec<(&str, bool)> = tellers.iter().map(|t| (t.name.trim(), t.is_head.unwrap_or(false))).filter(|(n, _)| !n.is_empty()).collect();
@@ -205,6 +205,61 @@ async fn create_location(State(st): State<AppState>, u: AuthUser, Json(b): Json<
     let s = record_inspection(&st, &u, &id, &answers).await?;
     u.audit(&st, "location.created", b.name.as_deref(), None).await;
     Ok(Json(json!({"id": id, "score": s})))
+}
+
+// ------------------------------------------------------------------ bulk import
+// Adds many locations at once (e.g. a company's published branch list). They are added WITHOUT an
+// inspection: the score stays empty ("No inspection") until someone inspects them. Positions come
+// from the address ("Address lookup", not GPS-verified). The importer is the Provincial Manager.
+// A location with the same name within ~200 m of an existing one is skipped, so it can be re-run.
+
+#[derive(Deserialize)]
+struct ImportRow {
+    name: Option<String>, loc_type: Option<String>, province: Option<String>, partner_status: Option<String>,
+    partner_name: Option<String>, lat: Option<f64>, lng: Option<f64>, address: Option<String>,
+}
+#[derive(Deserialize)]
+struct ImportBody { items: Vec<ImportRow> }
+
+async fn import_locations(State(st): State<AppState>, u: AuthUser, Json(b): Json<ImportBody>) -> AppResult<Json<Value>> {
+    u.require("ops.loc_add", "create")?;
+    if b.items.is_empty() { return Err(bad("Nothing to import.")); }
+    if b.items.len() > 2000 { return Err(bad("Import at most 2,000 locations at a time.")); }
+    let (mut added, mut skipped) = (0, 0);
+    let mut problems: Vec<String> = vec![];
+    let mut tx = st.db.begin().await?;
+    for (i, r) in b.items.iter().enumerate() {
+        let row = i + 1;
+        let name = r.name.as_deref().unwrap_or("").trim().to_string();
+        let lt = r.loc_type.as_deref().unwrap_or("").trim().to_string();
+        let province = r.province.as_deref().unwrap_or("").trim().to_string();
+        let partner_name = r.partner_name.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let partner = r.partner_status.clone().unwrap_or_else(|| if partner_name.is_some() { "Third-Party Partner".into() } else { "Stand-alone".into() });
+        let problem = if name.is_empty() || name.len() > 120 { Some("name is missing or too long") }
+            else if !LOC_TYPES.contains(&lt.as_str()) { Some("type must be Branch, Booth or Lite Branch") }
+            else if !PROVINCES.contains(&province.as_str()) { Some("unknown province") }
+            else if partner != "Stand-alone" && partner != "Third-Party Partner" { Some("unknown partner status") }
+            else if partner == "Third-Party Partner" && partner_name.is_none() { Some("partner name missing") }
+            else { match (r.lat, r.lng) {
+                (Some(la), Some(ln)) if (-22.6..=-15.4).contains(&la) && (25.0..=33.2).contains(&ln) => None,
+                _ => Some("position missing or outside Zimbabwe"),
+            } };
+        if let Some(p) = problem { if problems.len() < 50 { problems.push(format!("Row {row} ({name}): {p}")); } continue; }
+        let (lat, lng) = (r.lat.unwrap(), r.lng.unwrap());
+        let dup: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM locations WHERE tenant_id = ? AND lower(name) = lower(?) AND abs(lat - ?) < 0.002 AND abs(lng - ?) < 0.002")
+            .bind(&u.tenant_id).bind(&name).bind(lat).bind(lng).fetch_one(&mut *tx).await?;
+        if dup > 0 { skipped += 1; continue; }
+        let id = new_id();
+        let address = r.address.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.chars().take(300).collect::<String>());
+        sqlx::query("INSERT INTO locations (id, tenant_id, name, loc_type, province, partner_status, partner_name, lat, lng, position_method, gps_verified, created_by, created_at, updated_at, address) VALUES (?,?,?,?,?,?,?,?,?,?,0,?,?,?,?)")
+            .bind(&id).bind(&u.tenant_id).bind(&name).bind(&lt).bind(&province).bind(&partner).bind(partner_name)
+            .bind(lat).bind(lng).bind("Address lookup").bind(&u.id).bind(now()).bind(now()).bind(&address).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO location_managers (location_id, user_id, tenant_id, is_primary) VALUES (?,?,?,1)").bind(&id).bind(&u.id).bind(&u.tenant_id).execute(&mut *tx).await?;
+        added += 1;
+    }
+    tx.commit().await?;
+    u.audit(&st, "location.imported", None, Some(&format!("{added} added, {skipped} already there, {} not added", b.items.len() - added - skipped))).await;
+    Ok(Json(json!({"added": added, "skipped": skipped, "problems": problems, "rejected": b.items.len() - added - skipped})))
 }
 
 async fn can_edit_location(st: &AppState, u: &AuthUser, id: &str) -> AppResult<()> {
@@ -621,16 +676,20 @@ async fn heatmap(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Valu
     })))
 }
 
-/// Browser key for the Maps JavaScript API. Restrict it by HTTP referrer in Google Cloud.
-async fn maps_config(State(st): State<AppState>, _u: AuthUser) -> AppResult<Json<Value>> {
-    let key = st.cfg.google_maps_key.clone();
-    Ok(Json(json!({"provider": if key.is_some() { "google" } else { "fallback" }, "google_maps_key": key})))
+/// Maps are MapLibre + OpenStreetMap data (OpenFreeMap). Street view uses Mapillary when the
+/// company has a client token (made for browsers; given only to signed-in users of the company).
+async fn maps_config(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
+    let tok: Option<String> = sqlx::query_scalar("SELECT street_view_token FROM tenants WHERE id = ?")
+        .bind(&u.tenant_id).fetch_one(&st.db).await?;
+    let tok = tok.filter(|t| !t.is_empty()).or_else(|| std::env::var("MAPILLARY_TOKEN").ok().filter(|t| !t.trim().is_empty()));
+    Ok(Json(json!({"provider": "openfreemap", "street_view": tok.is_some(), "street_view_token": tok})))
 }
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/compliance/template", get(template))
         .route("/api/compliance/locations", get(locations).post(create_location))
+        .route("/api/compliance/locations/import", post(import_locations))
         .route("/api/compliance/locations/{id}", get(location).put(update_location))
         .route("/api/compliance/managers", get(candidate_managers))
         .route("/api/compliance/inspections", get(inspections))

@@ -4,12 +4,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import maplibregl, { type Map as MLMap, type Marker } from 'maplibre-gl'
+import { PinStatusToggle, bandKey, usePinStatus } from '@/features/operations/map'
+import { PanelToggle, usePanelOpen } from '@/features/operations/map-split'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import {
   ArrowLeft, Building2, CalendarCheck, Check, ChevronDown, Info, LocateFixed, Plus, Search, ShieldCheck, SlidersHorizontal, Store, Users, House, X,
-  Navigation,
+  Navigation, Upload,
 } from 'lucide-react'
-import { useApi } from '@/shared/components/ui'
+import { useApi, useSnack } from '@/shared/components/ui'
+import { api } from '@/shared/lib/api'
+import { useQueryClient } from '@tanstack/react-query'
 import { CoreOpsMark } from '@/shared/components/logo'
 import { qs } from '@/shared/lib/api'
 import { date } from '@/shared/lib/format'
@@ -53,6 +57,7 @@ function markerEl(l: Loc, selected: boolean) {
   const el = document.createElement('button')
   el.type = 'button'
   el.className = `co-pin${selected ? ' is-selected' : ''}`
+  el.dataset.band = bandKey(l.score)
   el.setAttribute('aria-label', `${l.name}, ${band(l.score).label}${l.score != null ? ` ${l.score}%` : ''}`)
   el.innerHTML = `<span class="co-pin-logo"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#111114" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${GLYPH[l.loc_type] ?? GLYPH.Branch}</svg></span>`
     + `<span class="co-pin-chip"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>${l.score ?? '—'}</span>`
@@ -60,6 +65,8 @@ function markerEl(l: Loc, selected: boolean) {
 }
 
 export function ComplianceMap() {
+  const [panelOpen, setPanelOpen] = usePanelOpen()
+  const [pinStatus, setPinStatus] = usePinStatus()
   const can = useCan()
   const nav = useNavigate()
   const [theme] = useTheme()
@@ -118,9 +125,10 @@ export function ComplianceMap() {
   useEffect(() => {
     const m = map.current
     if (!m || !ready) return
-    m.setStyle(coreOpsStyle(theme))
-    m.once('styledata', () => drawRoute())
-  }, [theme])
+    // Full reload (not a diff) so the colours always change and the route is redrawn after it.
+    m.setStyle(coreOpsStyle(theme), { diff: false })
+    m.once('style.load', () => drawRoute())
+  }, [theme, ready])
 
   // Markers.
   useEffect(() => {
@@ -163,7 +171,11 @@ export function ComplianceMap() {
           if (!rt) return
           setRoute({ km: rt.distance / 1000, min: rt.duration / 60 })
           drawRoute(rt.geometry)
-        }).catch(() => drawRoute({ type: 'LineString', coordinates: [[here[1], here[0]], [sel.lng, sel.lat]] }))
+          // Zoom to the journey (you → location), leaving room for the location card.
+          const b = new maplibregl.LngLatBounds()
+          rt.geometry.coordinates.forEach((c: [number, number]) => b.extend(c))
+          m.fitBounds(b, { padding: { top: 80, bottom: 80, left: 70, right: Math.min(380, (box.current?.clientWidth ?? 800) * 0.4) }, maxZoom: 16, duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1200 })
+        }).catch(() => {})
       return () => { ctl.abort(); m.off('move', place) }
     }
     return () => { m.off('move', place) }
@@ -192,10 +204,11 @@ export function ComplianceMap() {
   const nFilters = Object.values(filters).filter(Boolean).length
 
   return (
-    <div className="co-locmap overflow-hidden rounded-[28px] border border-line bg-surface shadow-lift">
-      <div className="grid h-[calc(100dvh-170px)] min-h-[560px] grid-cols-1 md:grid-cols-[320px_minmax(0,1fr)]">
+    <div className="co-locmap overflow-hidden rounded-[28px] border border-line bg-surface shadow-lift md:h-full">
+      <div className={`co-split grid h-[calc(100dvh-150px)] min-h-[420px] grid-cols-1 grid-rows-[minmax(0,1fr)] md:h-full md:[grid-template-columns:var(--panel)_minmax(0,1fr)] ${panelOpen ? '' : 'is-closed'}`} style={{ ['--panel' as any]: panelOpen ? '320px' : '0px' }}>
         {/* ------------------------------------------------ panel */}
-        <aside className="flex min-h-0 flex-col border-b border-line md:border-b-0 md:border-r" aria-label="Locations">
+        <aside className="co-split-panel relative z-10 flex min-h-0 flex-col overflow-hidden border-b border-line bg-surface md:border-b-0 md:border-r" aria-label="Locations" aria-hidden={!panelOpen || undefined} {...({ inert: !panelOpen ? '' : undefined } as any)}>
+          <div className="flex min-h-0 flex-1 flex-col md:w-[320px]">
           <div className="flex items-center gap-3 px-4 pt-4">
             <button className="co-icon-btn" aria-label="Back" title="Back" onClick={() => nav(-1)}><ArrowLeft aria-hidden className="h-4 w-4" /></button>
             <div className="flex min-w-0 flex-1 items-center justify-center gap-2">
@@ -289,13 +302,19 @@ export function ComplianceMap() {
             })}
           </ul>
           {can('ops.loc_add', 'create') && (
-            <div className="border-t border-line p-3"><Link to="/e/compliance/new" className="btn-secondary w-full"><Plus aria-hidden className="h-4 w-4" />Add location</Link></div>
+            <div className="flex gap-2 border-t border-line p-3">
+              <Link to="/e/compliance/new" className="btn-secondary flex-1"><Plus aria-hidden className="h-4 w-4" />Add location</Link>
+              <ImportLocations />
+            </div>
           )}
+          </div>
         </aside>
 
         {/* ------------------------------------------------ map */}
-        <div className="relative min-h-[420px]">
-          <div ref={box} style={{ position: "absolute", inset: 0 }} role="region" aria-label="Map of locations in Zimbabwe" />
+        <div className="relative isolate min-h-[420px] overflow-hidden">
+          <PanelToggle open={panelOpen} onChange={setPanelOpen} />
+          <div ref={box} style={{ position: "absolute", inset: 0 }} className={pinStatus ? 'co-status-on' : ''} role="region" aria-label="Map of locations in Zimbabwe" />
+          <PinStatusToggle on={pinStatus} onChange={setPinStatus} className="absolute right-3 top-14 z-10" />
           {offline && <div className="absolute left-1/2 top-4 z-10 -translate-x-1/2 rounded-xl bg-surface/95 px-3 py-2 text-[12px] text-ink-2 shadow-pop">Map tiles need internet (OpenFreeMap). Locations are still listed on the left.</div>}
           <button className="co-icon-btn absolute right-3 top-3 z-10 bg-surface shadow-pop" aria-label="Show my location" title="My location" onClick={() => { locate(); if (here) map.current?.flyTo({ center: [here[1], here[0]], zoom: 12 }) }}>
             <LocateFixed aria-hidden className="h-4 w-4" />
@@ -342,5 +361,51 @@ function LocationCard({ l, d, route, x, y, w, h, onClose, onMore, onNavigate }: 
         <button className="h-10 cursor-pointer rounded-xl border border-white/15 bg-white/5 text-[13px] font-medium text-white transition hover:bg-white/10" onClick={onMore}>More Details</button>
       </div>
     </div>
+  )
+}
+
+/** Import many locations from a file (JSON {"items": [...]} or a CSV with columns
+ *  name, loc_type, province, partner_status, partner_name, lat, lng, address). They are added
+ *  without an inspection; ones already on the map (same name, same place) are skipped. */
+function ImportLocations() {
+  const snack = useSnack()
+  const qc = useQueryClient()
+  const input = useRef<HTMLInputElement>(null)
+  const [busy, setBusy] = useState(false)
+  const parse = (text: string, file: string): any[] => {
+    if (file.toLowerCase().endsWith('.json') || text.trim().startsWith('{') || text.trim().startsWith('[')) {
+      const j = JSON.parse(text)
+      return Array.isArray(j) ? j : j.items ?? []
+    }
+    // CSV with a header row; quoted fields may contain commas.
+    const rows = text.split(/\r?\n/).filter((l) => l.trim())
+    const cells = (l: string) => { const out: string[] = []; let cur = '', q = false
+      for (let i = 0; i < l.length; i++) { const c = l[i]; if (q) { if (c === '"' && l[i + 1] === '"') { cur += '"'; i++ } else if (c === '"') q = false; else cur += c } else if (c === '"') q = true; else if (c === ',') { out.push(cur); cur = '' } else cur += c }
+      out.push(cur); return out.map((x) => x.trim()) }
+    const head = cells(rows[0]).map((h) => h.toLowerCase())
+    return rows.slice(1).map((l) => { const v = cells(l); const o: any = {}; head.forEach((h, i) => { o[h] = v[i] }); o.lat = parseFloat(o.lat); o.lng = parseFloat(o.lng); if (!o.partner_name) delete o.partner_name; if (!o.partner_status) delete o.partner_status; return o })
+  }
+  const pick = async (f: File) => {
+    setBusy(true)
+    try {
+      const items = parse(await f.text(), f.name)
+      if (!items.length) throw new Error('No locations found in the file.')
+      const r = await api<any>('/api/compliance/locations/import', { body: { items } })
+      qc.invalidateQueries()
+      snack({ tone: r.rejected ? 'warning' : 'success', message: `${r.added} location${r.added === 1 ? '' : 's'} added${r.skipped ? `, ${r.skipped} already on the map` : ''}${r.rejected ? `, ${r.rejected} not added (${(r.problems ?? [])[0] ?? 'check the file'})` : ''}.` })
+    } catch (e) {
+      snack({ tone: 'error', message: e instanceof SyntaxError ? 'That file could not be read. Use a JSON or CSV file.' : (e as Error).message })
+    } finally {
+      setBusy(false)
+      if (input.current) input.current.value = ''
+    }
+  }
+  return (
+    <>
+      <button className="btn-ghost shrink-0 px-3" disabled={busy} onClick={() => input.current?.click()} title="Import locations from a file (JSON or CSV)" aria-label="Import locations from a file">
+        {busy ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" /> : <Upload aria-hidden className="h-4 w-4" />}Import
+      </button>
+      <input ref={input} type="file" accept=".json,.csv,application/json,text/csv" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) pick(f) }} />
+    </>
   )
 }

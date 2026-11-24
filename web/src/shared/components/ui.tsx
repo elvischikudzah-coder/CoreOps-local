@@ -523,22 +523,26 @@ export function SnackbarProvider({ children }: { children: ReactNode }) {
   const show = useCallback((s: Omit<Snack, 'id'>) => {
     const id = Date.now() + Math.random()
     setItems((x) => [...x.filter((y) => y.message !== s.message), { ...s, id }].slice(-3))
-    const ms = s.tone === 'error' ? 0 : s.tone === 'warning' ? 8000 : 5000
-    if (ms) setTimeout(() => close(id), ms)
-  }, [close])
+  }, [])
   return (
     <SnackCtx.Provider value={show}>
       {children}
-      <div className="pointer-events-none fixed inset-x-0 bottom-4 z-[60] flex flex-col items-center gap-2 px-4">
+      <div className="pointer-events-none fixed inset-x-0 bottom-20 z-[80] flex flex-col items-center gap-2 px-4 md:bottom-6">
         {items.map((s) => {
           const Icon = { success: CheckCircle2, error: XCircle, warning: AlertTriangle, info: Info }[s.tone]
-          const accent = { success: 'border-l-success bg-success-bg', error: 'border-l-error bg-error-bg', warning: 'border-l-warning bg-warning-bg', info: 'border-l-primary bg-primary-tint' }[s.tone]
+          const tone = { success: 'var(--c-success)', error: 'var(--c-error)', warning: 'var(--c-warning)', info: 'var(--c-ink-strong)' }[s.tone]
+          // Errors stay until dismissed; others close when the timer bar runs out (paused on hover / focus).
+          const ms = s.tone === 'error' ? 0 : s.tone === 'warning' ? 8000 : 5000
           return (
-            <div key={s.id} role={s.tone === 'error' ? 'alert' : 'status'} aria-live={s.tone === 'error' ? 'assertive' : 'polite'} className={`pointer-events-auto flex w-full max-w-[480px] items-center gap-3 rounded-lg border border-line border-l-4 px-4 py-3 text-ink shadow-lg ${accent}`}>
-              <Icon aria-hidden className="h-4 w-4 shrink-0 text-ink" />
-              <span className="flex-1">{s.message}</span>
-              {s.action && <button className="link text-[13px]" onClick={() => { s.action!.onClick(); close(s.id) }}>{s.action.label}</button>}
-              <button aria-label="Dismiss" className="cursor-pointer rounded p-1 text-ink-2 hover:bg-white/60" onClick={() => close(s.id)}><X aria-hidden className="h-3.5 w-3.5" /></button>
+            <div key={s.id} role={s.tone === 'error' ? 'alert' : 'status'} aria-live={s.tone === 'error' ? 'assertive' : 'polite'}
+              className="co-snack co-rise pointer-events-auto relative flex w-full max-w-[460px] items-center gap-3 overflow-hidden rounded-2xl border border-line bg-surface py-3 pl-3 pr-2 text-ink-body shadow-pop [animation-duration:.22s]">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full" style={{ background: `rgb(${tone} / .14)`, color: `rgb(${tone})` }}>
+                <Icon aria-hidden className="h-[18px] w-[18px]" />
+              </span>
+              <span className="min-w-0 flex-1 text-[13px] leading-snug text-ink-strong">{s.message}</span>
+              {s.action && <button className="btn-secondary btn-sm shrink-0" onClick={() => { s.action!.onClick(); close(s.id) }}>{s.action.label}</button>}
+              <button aria-label="Dismiss" title="Dismiss" className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-ink-3 transition hover:bg-muted hover:text-ink-strong" onClick={() => close(s.id)}><X aria-hidden className="h-4 w-4" /></button>
+              {ms > 0 && <span aria-hidden className="co-snack-timer absolute bottom-0 left-0 h-[2px] w-full origin-left" style={{ background: `rgb(${tone})`, animationDuration: `${ms}ms` }} onAnimationEnd={() => close(s.id)} />}
             </div>
           )
         })}

@@ -7,14 +7,17 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { Download as ArrowUpRight, Check, Crosshair, LocateFixed, MapPin, Minus, Navigation, Pencil, Plus, Search, Star, Trash2, Undo2, X } from 'lucide-react'
+import { Gauge, Footprints, Car, Camera, Bike, Download as ArrowUpRight, Check, Crosshair, LocateFixed, MapPin, Minus, Navigation, Pencil, Plus, Search, Star, Trash2, Undo2, X } from 'lucide-react'
 import { api } from '@/shared/lib/api'
 import { ChartCard } from '@/shared/components/charts'
 import { Badge, Field, Notice, ScoreBadge, Skeleton, Tabs, complianceBand, useApi, useSnack } from '@/shared/components/ui'
 import { Select } from '@/shared/components/pickers'
 import { date, dateTime } from '@/shared/lib/format'
 import { useMe } from '@/app/session'
-import { LocationCardBody, LocationsMap, MapSplit, PanelHeader, PanelSection, TypeAvatar, band, fmtKm, fmtMin, km, useHere, type Trip } from '@/features/operations/map-split'
+import { LocationCardBody, LocationsMap, MODES, MapSplit, PanelHeader, PanelSection, TypeAvatar, band, fmtKm, fmtMin, km, useHere, type Mode, type Trip } from '@/features/operations/map-split'
+import { TripCard } from '@/features/operations/trip-card'
+import type { Progress } from '@/features/operations/navigation'
+import { StreetView, useStreetViewToken, type SvAt } from '@/features/operations/streetview'
 
 // ================================================================== detail
 
@@ -26,38 +29,57 @@ export function LocationDetail({ id }: { id: string }) {
   const [params, setParams] = useSearchParams()
   const [navigating, setNavigatingState] = useState(params.get('navigate') === '1')
   const setNavigating = (on: boolean) => { setNavigatingState(on); if (!on && params.has('navigate')) setParams({}, { replace: true }) }
-  const [trip, setTrip] = useState<Trip | null>(null)
+  const [, setTrip] = useState<Trip | null>(null)
+  const [progress, setProgress] = useState<Progress | null>(null)
+  const me = useMe()
   const [selected, setSelected] = useState<string | null>(id)
-  const { here, locate } = useHere(navigating)
+  const { here, locate, speed, detected } = useHere(navigating)
+  // How you travel: detected from your speed, or chosen.
+  const [modeChoice, setModeChoice] = useState<'auto' | Mode>('auto')
+  const mode: Mode = modeChoice === 'auto' ? detected ?? 'driving' : modeChoice
+  // Street view (Mapillary): open / where to look / where the viewer stands.
+  const { token: svToken } = useStreetViewToken()
+  const [svOpen, setSvOpen] = useState(false)
+  const [svTarget, setSvTarget] = useState<{ lat: number; lng: number; key: number } | null>(null)
+  const [svAt, setSvAt] = useState<SvAt | null>(null)
   if (error) return <Notice tone="error">{error.message}</Notice>
-  if (isLoading || !data) return <Skeleton className="h-[calc(100dvh-170px)]" />
+  if (isLoading || !data) return <Skeleton className="h-full min-h-[420px] rounded-[28px]" />
   const l = data.location
   const latest = data.inspections[0]
   const answers = latest ? JSON.parse(latest.answers) : {}
   const loc = { ...l, tellers: data.tellers.length, last_inspection: latest?.created_at, managers: data.managers.map((m: any) => m.name).join(', '), head_teller: data.tellers.find((t: any) => t.is_head === 1)?.name }
   const startNav = () => { if (!here) locate(); setSelected(id); setNavigating(true) }
+  const lookAt = (lat: number, lng: number) => setSvTarget({ lat, lng, key: Date.now() })
+  const openStreet = () => { if (!svOpen) lookAt(l.lat, l.lng); setSvOpen(!svOpen) }
+  const modeLabel = MODES.find((m) => m.value === mode)!.label
+  const streetButton = (
+    <div className="mx-4 mt-3">
+      <button className={`w-full ${svOpen ? 'btn-primary' : 'btn-secondary'}`} disabled={!svToken} aria-pressed={svOpen} onClick={openStreet}><Camera aria-hidden className="h-4 w-4" />{svOpen ? 'Hide street view' : 'Street view'}</button>
+      {!svToken && <p className="mt-1.5 text-[11px] text-ink-3">Street view isn’t set up. A Company Admin can add a free Mapillary key in Company settings → Maps.</p>}
+    </div>
+  )
 
   const panel = navigating ? (
     <>
       <PanelHeader title="Navigation" back={() => setNavigating(false)} />
-      <div className="flex items-center gap-3 px-4 pt-4">
-        <TypeAvatar type={l.loc_type} />
-        <div className="min-w-0"><p className="truncate font-semibold text-ink-strong">{l.name}</p><p className="text-[12px] text-ink-3">{l.loc_type} · {l.province}</p></div>
+      <div className="mt-2 min-h-0 flex-1 overflow-y-auto pb-4">
+      <div className="mx-4 mt-4">
+        <p className="mb-1.5 text-[12px] text-ink-3">How you’re travelling</p>
+        <div role="radiogroup" aria-label="Travel mode" className="seg grid w-full grid-cols-4 border border-line">
+          {([['auto', 'Auto', Gauge], ['driving', 'Car', Car], ['cycling', 'Bike', Bike], ['walking', 'Walk', Footprints]] as const).map(([v, label, Icon]) => (
+            <button key={v} role="radio" aria-checked={modeChoice === v} className="flex items-center justify-center gap-1 px-1" onClick={() => setModeChoice(v)} title={v === 'auto' ? 'Detect from your speed' : label}><Icon aria-hidden className="h-3.5 w-3.5" />{label}</button>
+          ))}
+        </div>
+        <p className="mt-1.5 text-[11px] text-ink-3" aria-live="polite">
+          {modeChoice === 'auto'
+            ? detected ? <>Detected: <b className="text-ink-strong">{modeLabel}</b> · {Math.round(speed ?? 0)} km/h</> : 'Detecting from your speed. Using car until you start moving.'
+            : <>Set to <b className="text-ink-strong">{modeLabel}</b>{speed != null ? ` · moving at ${Math.round(speed)} km/h` : ''}{detected && detected !== mode ? ` · looks like ${MODES.find((m) => m.value === detected)!.label.toLowerCase()}` : ''}</>}
+        </p>
       </div>
-      <div className="mx-4 mt-4 grid grid-cols-2 gap-2">
-        <div className="rounded-2xl border border-line p-3"><p className="text-[11px] text-ink-3">Arrive in</p><p className="tabular text-[20px] font-semibold text-ink-strong">{trip ? fmtMin(trip.min) : '—'}</p></div>
-        <div className="rounded-2xl border border-line p-3"><p className="text-[11px] text-ink-3">Distance</p><p className="tabular text-[20px] font-semibold text-ink-strong">{trip ? fmtKm(trip.km) : '—'}</p></div>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-        {!here ? <Notice tone="blue">Allow location access in the browser to get the road route from where you are.</Notice>
-          : !trip ? <p className="text-[13px] text-ink-3">Finding the road route…</p>
-          : <ol className="space-y-1">{trip.steps.map((s, i) => (
-              <li key={i} className="flex items-start gap-3 rounded-xl px-2 py-2 hover:bg-muted">
-                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-semibold text-ink-strong">{i + 1}</span>
-                <span className="min-w-0 flex-1 text-[13px] text-ink-body">{s.text}</span>
-                {s.km > 0 && <span className="tabular shrink-0 text-[12px] text-ink-3">{fmtKm(s.km)}</span>}
-              </li>))}</ol>}
-        <p className="mt-4 text-[11px] text-ink-3">Route: OpenStreetMap road data via OSRM. Updates as you move.</p>
+      {streetButton}
+        <div className="mx-4 mt-4">
+          <TripCard me={me.user} mode={mode} progress={progress} here={here} destination={{ name: l.name, lat: l.lat, lng: l.lng, place: `${l.loc_type} · ${l.province}` }} />
+        </div>
       </div>
       <div className="border-t border-line p-4"><button className="btn-secondary w-full" onClick={() => setNavigating(false)}><X aria-hidden className="h-4 w-4" />End navigation</button></div>
     </>
@@ -75,6 +97,7 @@ export function LocationDetail({ id }: { id: string }) {
           <button className="btn-primary" onClick={startNav}><Navigation aria-hidden className="h-4 w-4" />Navigate</button>
           {data.can_edit && <Link to={`/e/compliance/${id}/edit`} className="btn-secondary"><Pencil aria-hidden className="h-4 w-4" />Inspect</Link>}
         </div>
+        <div className="-mx-4">{streetButton}</div>
         <div className="mt-4"><Tabs label="Sections" value={tab} onChange={setTab} tabs={[{ value: 'overview', label: 'Overview' }, { value: 'checklist', label: 'Checklist' }, { value: 'history', label: 'History', count: data.inspections.length }, { value: 'managers', label: 'Managers', count: data.managers.length }]} /></div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto pb-4">
@@ -82,7 +105,7 @@ export function LocationDetail({ id }: { id: string }) {
           <>
             <PanelSection title="Details">
               <dl className="space-y-2 text-[13px]">
-                {[['Type', l.loc_type], ['Province', l.province], ['Coordinates', `${l.lat.toFixed(5)}, ${l.lng.toFixed(5)}`], ['Position method', l.position_method], ['Added by', l.created_by_name], ['Last updated', dateTime(l.updated_at)]].map(([k, v]) => (
+                {[['Type', l.loc_type], ...(l.address ? [['Address', l.address]] : []), ['Province', l.province], ['Coordinates', `${l.lat.toFixed(5)}, ${l.lng.toFixed(5)}`], ['Position method', l.position_method], ['Added by', l.created_by_name], ['Last updated', dateTime(l.updated_at)]].map(([k, v]) => (
                   <div key={k} className="flex justify-between gap-3"><dt className="text-ink-3">{k}</dt><dd className="text-right text-ink-body">{v ?? '—'}</dd></div>
                 ))}
               </dl>
@@ -126,8 +149,18 @@ export function LocationDetail({ id }: { id: string }) {
 
   return (
     <MapSplit panelWidth={380} panel={panel} map={
-      <LocationsMap locations={[loc]} selected={selected} onSelect={setSelected} here={here} onLocate={locate} navigating={navigating} onTrip={setTrip}
-        card={(x, info) => <LocationCardBody l={x} {...info} navigate={startNav} />} />
+      <div className="absolute inset-0 flex flex-col">
+        <div className={`relative ${svOpen ? 'basis-[52%]' : 'flex-1'}`}>
+          <LocationsMap locations={[loc]} selected={selected} onSelect={setSelected} here={here} onLocate={locate} navigating={navigating} onTrip={setTrip} onProgress={setProgress} mode={mode}
+            street={svOpen && svToken ? { token: svToken, at: svAt, onPick: lookAt } : null}
+            card={(x, info) => <LocationCardBody l={x} {...info} navigate={startNav} />} />
+        </div>
+        {svOpen && svToken && (
+          <div className="relative min-h-0 flex-1 border-t border-line">
+            <StreetView token={svToken} target={svTarget} here={here} destination={{ lat: l.lat, lng: l.lng, name: l.name }} onTarget={lookAt} onAt={setSvAt} onClose={() => setSvOpen(false)} />
+          </div>
+        )}
+      </div>
     } />
   )
 }
@@ -209,7 +242,7 @@ export function LocationCapture({ id }: { id?: string }) {
     }
   }
 
-  if (!tpl || (id && !existing)) return <Skeleton className="h-[calc(100dvh-170px)]" />
+  if (!tpl || (id && !existing)) return <Skeleton className="h-full min-h-[420px] rounded-[28px]" />
   const err = (k: string) => (showErrors ? errors[k] : undefined)
   const bandNow = complianceBand(score)
   const needs = (tpl.categories as any[]).flatMap((c) => c.items.filter((i: any) => answers[i.key]?.answer === 'No').map((i: any) => ({ cat: c.name, ...i })))

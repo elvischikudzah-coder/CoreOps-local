@@ -20,11 +20,18 @@ const LIGHT: P = {
   label: '#5d5d66', label2: '#8a8a94', halo: '#f7f7f9',
 }
 
+/** Turn-by-turn navigation: dark grey-green land, muted green-grey roads, light grey labels. */
+const NAV: P = {
+  land: '#3f4b45', land2: '#43504a', park: '#3b4842', water: '#323d38', build: '#4a5751',
+  minor: '#5a6862', major: '#75847c', motorway: '#8c9a93', rail: '#52605a', border: '#7b8882',
+  label: '#d4dcd7', label2: '#a9b5ae', halo: '#36423c',
+}
+
 const FONT = ['Noto Sans Regular']
 const BOLD = ['Noto Sans Bold']
 
-export function coreOpsStyle(theme: 'dark' | 'light'): StyleSpecification {
-  const c = theme === 'dark' ? DARK : LIGHT
+export function coreOpsStyle(theme: 'dark' | 'light' | 'nav'): StyleSpecification {
+  const c = theme === 'nav' ? NAV : theme === 'dark' ? DARK : LIGHT
   const road = (id: string, classes: string[], color: string, w: [number, number, number, number]) => ({
     id, type: 'line' as const, source: 'osm', 'source-layer': 'transportation',
     filter: ['in', ['get', 'class'], ['literal', classes]] as any,
@@ -43,7 +50,10 @@ export function coreOpsStyle(theme: 'dark' | 'light'): StyleSpecification {
       { id: 'landcover-wood', type: 'fill', source: 'osm', 'source-layer': 'landcover', filter: ['in', ['get', 'class'], ['literal', ['wood', 'forest', 'grass']]], paint: { 'fill-color': c.park, 'fill-opacity': 0.6 } },
       { id: 'water', type: 'fill', source: 'osm', 'source-layer': 'water', paint: { 'fill-color': c.water } },
       { id: 'waterway', type: 'line', source: 'osm', 'source-layer': 'waterway', paint: { 'line-color': c.water, 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.5, 14, 3] } },
-      { id: 'building', type: 'fill', source: 'osm', 'source-layer': 'building', minzoom: 13, paint: { 'fill-color': c.build, 'fill-opacity': 0.8 } },
+      { id: 'building', type: 'fill-extrusion', source: 'osm', 'source-layer': 'building', minzoom: 13,
+        paint: { 'fill-extrusion-color': c.build, 'fill-extrusion-opacity': 0.85,
+          'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 13, 0, 15, ['coalesce', ['get', 'render_height'], 6]],
+          'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0] } },
       road('road-path', ['path', 'track'], c.minor, [0, 0.3, 1, 2]),
       road('road-minor', ['minor', 'service'], c.minor, [0, 0.6, 3, 12]),
       road('road-tertiary', ['tertiary', 'secondary'], c.major, [0.3, 1.2, 4, 16]),

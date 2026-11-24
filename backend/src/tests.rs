@@ -661,3 +661,37 @@ async fn food_orders_for_self_colleagues_and_guests() {
     assert_eq!(k.req("POST", &format!("/api/kitchen/orders/{tid}/served"), Some(json!({}))).await.0, StatusCode::OK);
     assert_eq!(k.req("POST", &format!("/api/kitchen/orders/{tid}/served"), Some(json!({}))).await.0, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn bulk_import_locations_without_inspections() {
+    let (app, _, _st) = setup().await;
+    let (mut c, _) = Client::login(&app, "compliance@demo.co.zw", PW).await;
+    let rows = json!({"items": [
+        {"name": "Mukuru Test Branch", "loc_type": "Branch", "province": "Harare", "lat": -17.8292, "lng": 31.0522, "address": "18 Sam Nujoma Street"},
+        {"name": "Spar Test", "loc_type": "Booth", "province": "Harare", "partner_name": "Spar", "lat": -17.78, "lng": 31.09},
+        {"name": "Outside", "loc_type": "Booth", "province": "Harare", "partner_name": "X", "lat": 51.5, "lng": -0.12},
+        {"name": "Bad type", "loc_type": "Kiosk", "province": "Harare", "lat": -17.8, "lng": 31.0}
+    ]});
+    let (s, r) = c.req("POST", "/api/compliance/locations/import", Some(rows.clone())).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["added"], 2);
+    assert_eq!(r["rejected"], 2);
+    assert_eq!(r["problems"].as_array().unwrap().len(), 2);
+    // Running it again adds nothing new.
+    let (_, again) = c.req("POST", "/api/compliance/locations/import", Some(rows)).await;
+    assert_eq!(again["added"], 0);
+    assert_eq!(again["skipped"], 2);
+    // Imported: no inspection score, position from the address, not GPS-verified, partner set.
+    let (_, list) = c.req("GET", "/api/compliance/locations?q=Test", None).await;
+    let items = list["items"].as_array().unwrap();
+    let b = items.iter().find(|l| l["name"] == "Mukuru Test Branch").unwrap();
+    assert!(b["score"].is_null());
+    assert_eq!(b["position_method"], "Address lookup");
+    assert_eq!(b["gps_verified"], 0);
+    assert_eq!(b["address"], "18 Sam Nujoma Street");
+    let spar = items.iter().find(|l| l["name"] == "Spar Test").unwrap();
+    assert_eq!(spar["partner_status"], "Third-Party Partner");
+    // People without the "add location" right cannot import.
+    let (mut e, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
+    assert_ne!(e.req("POST", "/api/compliance/locations/import", Some(json!({"items": [{"name": "x"}]}))).await.0, StatusCode::OK);
+}

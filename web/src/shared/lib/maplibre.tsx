@@ -21,6 +21,10 @@ type Opts = {
   /** Re-add your own sources and layers (called after load and after every theme change). */
   onStyle?: (m: MLMap) => void
   interactive?: boolean
+  /** 'nav': the dark grey-green navigation look (whatever the app theme). */
+  look?: 'nav' | null
+  /** false: the caller draws its own zoom buttons. */
+  controls?: boolean
 }
 
 export function useCoreOpsMap(box: React.RefObject<HTMLDivElement>, opts: Opts = {}) {
@@ -42,12 +46,12 @@ export function useCoreOpsMap(box: React.RefObject<HTMLDivElement>, opts: Opts =
   useEffect(() => {
     if (!box.current || map.current) return
     const m = new maplibregl.Map({
-      container: box.current, style: coreOpsStyle(theme),
+      container: box.current, style: coreOpsStyle(opts.look ?? theme),
       ...(opts.center ? { center: opts.center, zoom: opts.zoom ?? 14 } : { bounds: ZIMBABWE, fitBoundsOptions: { padding: 24 } }),
       maxBounds: ZIMBABWE_MAX, attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false, interactive: opts.interactive ?? true,
     })
     m.touchZoomRotate.disableRotation()
-    if (opts.interactive !== false) m.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right')
+    if (opts.interactive !== false && opts.controls !== false) m.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right')
     m.on('load', () => {
       // Never further out than the whole of Zimbabwe.
       const probe = m.cameraForBounds(ZIMBABWE, { padding: 24 })
@@ -68,9 +72,10 @@ export function useCoreOpsMap(box: React.RefObject<HTMLDivElement>, opts: Opts =
   useEffect(() => {
     const m = map.current
     if (!m || !ready) return
-    m.setStyle(coreOpsStyle(theme))
+    // A full reload (not a diff) so 'style.load' fires and our route / car / layers are redrawn.
+    m.setStyle(coreOpsStyle(opts.look ?? theme), { diff: false })
     m.once('style.load', () => { addSatellite(m); onStyle.current?.(m) })
-  }, [theme])
+  }, [theme, opts.look])
 
   // Satellite on / off.
   useEffect(() => {

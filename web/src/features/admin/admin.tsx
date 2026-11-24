@@ -551,6 +551,29 @@ export function Audit() {
   )
 }
 
+/** Maps: OpenStreetMap via OpenFreeMap (no key). Street view needs the company's free Mapillary client token. */
+function MapsSettings({ on, settings }: { on: boolean; settings: any }) {
+  const qc = useQueryClient()
+  const { busy, run } = useMutate()
+  const [token, setToken] = useState('')
+  const save = (t: string) => run(() => api('/api/admin/settings', { method: 'PUT', body: { currency: settings.currency, timezone: settings.timezone, street_view_token: t } }), t ? 'Street view is on.' : 'Street view is off.')
+    .then(() => { setToken(''); qc.invalidateQueries() })
+  return (
+    <Card title="Maps and street view" description="Maps use OpenStreetMap data from OpenFreeMap; directions come from OSRM. Nothing here uses Google.">
+      <div className="flex items-center gap-2 text-[13px]"><Badge tone={on ? 'success' : 'neutral'}>{on ? 'Street view on' : 'Street view off'}</Badge><span className="text-ink-3">Street photos from Mapillary, shown during navigation.</span></div>
+      <ol className="mt-3 list-decimal space-y-1 pl-5 text-[13px] text-ink-2">
+        <li>Sign in at mapillary.com/dashboard/developers and register an application (free).</li>
+        <li>Copy its <b className="text-ink-strong">client token</b> (it starts with MLY|) and paste it below.</li>
+      </ol>
+      <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-end">
+        <Field label={on ? 'Replace client token' : 'Mapillary client token'} className="flex-1">{(id) => <input id={id} className="input font-mono text-[13px]" value={token} onChange={(e) => setToken(e.target.value)} placeholder="MLY|…" autoComplete="off" spellCheck={false} />}</Field>
+        <button className="btn-primary" disabled={busy || !token.trim()} onClick={() => save(token.trim())}>Save</button>
+        {on && <button className="btn-ghost" disabled={busy} onClick={() => save('')}>Turn off</button>}
+      </div>
+    </Card>
+  )
+}
+
 export function Settings() {
   const { data } = useApi<any>('/api/admin/settings')
   const qc = useQueryClient()
@@ -570,6 +593,7 @@ export function Settings() {
             <Field label="Time zone" required>{(id) => <Select id={id} className="input" value={f.timezone} onChange={(e) => setF({ ...f, timezone: e.target.value })}>{['Africa/Harare', 'Africa/Johannesburg', 'UTC'].map((c) => <option key={c}>{c}</option>)}</Select>}</Field>
           </div>
         </Card>
+        <MapsSettings on={!!f.street_view} settings={f} />
         <Card title="Security">
           <ul className="space-y-2 text-ink-2">
             <li className="flex items-center gap-2"><ShieldCheck aria-hidden className="h-4 w-4 text-primary" />Passwords: at least 10 characters with letters and numbers.</li>

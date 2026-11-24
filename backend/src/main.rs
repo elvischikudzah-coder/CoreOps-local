@@ -57,7 +57,7 @@ const CONSOLE_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'sel
 /// Company app CSP: also allows the Google Maps JavaScript API (per Google's CSP guide)
 /// and the map tile hosts used when no Google key is configured, plus OpenFreeMap (MapLibre vector
 /// tiles and fonts) and OSRM (road routes on the Booths & Branches map).
-const APP_CSP: &str = "default-src 'self';     script-src 'self' https://*.googleapis.com https://*.gstatic.com https://*.google.com https://*.ggpht.com https://*.googleusercontent.com blob:;     style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;     img-src 'self' data: blob: https://*.tile.openstreetmap.org https://server.arcgisonline.com       https://*.googleapis.com https://*.gstatic.com https://*.google.com https://*.googleusercontent.com https://*.ggpht.com;     font-src 'self' data: https://fonts.gstatic.com;     connect-src 'self' https://*.googleapis.com https://*.google.com https://*.gstatic.com https://tiles.openfreemap.org https://router.project-osrm.org https://server.arcgisonline.com data: blob:;     worker-src blob:; frame-src https://*.google.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+const APP_CSP: &str = "default-src 'self'; script-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https://server.arcgisonline.com https://*.mapillary.com https://*.fbcdn.net; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https://tiles.openfreemap.org https://router.project-osrm.org https://routing.openstreetmap.de https://server.arcgisonline.com https://*.mapillary.com https://*.fbcdn.net data: blob:; worker-src blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 fn security_headers(r: Router, csp: &'static str) -> Router {
     r.layer(SetResponseHeaderLayer::overriding(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY")))
@@ -163,7 +163,6 @@ async fn main() -> anyhow::Result<()> {
         Some(t) => tracing::info!("Receipt scanner: {} at {}{}", t.version, t.tesseract.display(), if t.pdftoppm.is_some() { " (PDF support on)" } else { " (no pdftoppm: PDFs disabled)" }),
         None => tracing::warn!("Tesseract was not found: the Receipt scanner (OCR) will refuse uploads. Install it or set TESSERACT_PATH."),
     }
-    if st.cfg.google_maps_key.is_none() { tracing::warn!("GOOGLE_MAPS_API_KEY is not set: maps use the OpenStreetMap fallback."); }
 
     // Housekeeping: drop expired sessions and links every hour.
     let hk = st.clone();

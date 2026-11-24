@@ -256,3 +256,84 @@ select.input option { background-color: rgb(var(--c-surface)); color: rgb(var(--
 .co-heat-dot { height: 14px; width: 14px; border-radius: 9999px; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.45); cursor: pointer; padding: 0; }
 .co-heat-dot:hover { transform: scale(1.25); }
 .co-locmap .co-mini-select.co-picker { display: inline-flex; align-items: center; gap: 4px; padding-right: 8px; }
+
+/* Snackbar timer: runs down, pauses while the pointer or focus is on the snackbar. */
+@keyframes co-snack-timer { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+.co-snack-timer { animation-name: co-snack-timer; animation-timing-function: linear; animation-fill-mode: forwards; opacity: .7; }
+.co-snack:hover .co-snack-timer, .co-snack:focus-within .co-snack-timer { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) { .co-snack-timer { animation-timing-function: steps(1, end); } }
+
+/* Street view position on the map: a dot with a cone showing which way the photo looks. */
+.co-sv { position: relative; display: block; width: 44px; height: 44px; pointer-events: none; }
+.co-sv-cone { position: absolute; left: 50%; bottom: 50%; width: 36px; height: 30px; transform: translateX(-50%); background: radial-gradient(ellipse at 50% 100%, rgba(125,183,255,.65), rgba(125,183,255,0) 70%); clip-path: polygon(50% 100%, 0 0, 100% 0); }
+.co-sv-dot { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; transform: translate(-50%, -50%); border-radius: 9999px; background: #7DB7FF; border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+
+/* Compliance colours on pins (map toggle). Off: the plain white pins. */
+.co-status-on .co-pin[data-band] .co-pin-logo { transition: background .2s, transform .15s; }
+.co-status-on .co-pin[data-band='good'] .co-pin-logo { background: rgb(var(--c-success)); }
+.co-status-on .co-pin[data-band='risk'] .co-pin-logo { background: rgb(var(--c-warning)); }
+.co-status-on .co-pin[data-band='bad'] .co-pin-logo { background: rgb(var(--c-error)); }
+.co-status-on .co-pin[data-band='none'] .co-pin-logo { background: #9a9aa4; }
+.co-status-on .co-pin[data-band]:not([data-band='none']) .co-pin-logo svg { stroke: #fff; }
+.co-status-on .co-pin[data-band='good'] .co-pin-chip { color: rgb(var(--c-success)); border-color: rgb(var(--c-success) / .6); }
+.co-status-on .co-pin[data-band='risk'] .co-pin-chip { color: rgb(var(--c-warning)); border-color: rgb(var(--c-warning) / .6); }
+.co-status-on .co-pin[data-band='bad'] .co-pin-chip { color: rgb(var(--c-error)); border-color: rgb(var(--c-error) / .6); }
+.co-status-btn .co-status-dots { display: inline-flex; gap: 2px; filter: grayscale(1); opacity: .55; transition: filter .15s, opacity .15s; }
+.co-status-btn .co-status-dots i { display: block; width: 5px; height: 12px; border-radius: 3px; }
+.co-status-btn.is-on .co-status-dots { filter: none; opacity: 1; }
+.co-status-btn.is-on { box-shadow: 0 0 0 2px rgb(var(--c-ink-strong) / .5); }
+
+/* Map pages fill the space under the breadcrumb exactly: no page scrollbar; panels scroll inside. */
+.co-page:has(> .co-locmap) { min-height: 0; }
+@media (min-width: 768px) { #main:has(> .co-page > .co-locmap) { overflow: hidden; } }
+/* Side panel lists: a visible, thin scrollbar of their own; scrolling stays inside the panel. */
+.co-locmap aside .overflow-y-auto { scrollbar-width: thin; scrollbar-color: rgb(var(--c-ink-4)) transparent; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.co-locmap aside .overflow-y-auto::-webkit-scrollbar { width: 8px; }
+.co-locmap aside .overflow-y-auto::-webkit-scrollbar-thumb { background: rgb(var(--c-ink-4)); border-radius: 8px; border: 2px solid rgb(var(--c-surface)); }
+.co-locmap aside .overflow-y-auto::-webkit-scrollbar-track { background: transparent; }
+
+/* You, while navigating: a dark disc with the travel-mode glyph and a green heading arrow. */
+.co-veh { position: relative; display: block; width: 44px; height: 44px; }
+.co-veh-body { position: absolute; inset: 4px; display: flex; align-items: center; justify-content: center; border-radius: 9999px; background: #111114; color: #fff; border: 3px solid #5EE6B0; box-shadow: 0 4px 14px rgba(0,0,0,.45); }
+.co-veh-arrow { position: absolute; inset: -9px; transition: transform .6s ease, opacity .3s; }
+.co-veh-arrow::before { content: ''; position: absolute; left: 50%; top: 0; transform: translateX(-50%); border-left: 7px solid transparent; border-right: 7px solid transparent; border-bottom: 11px solid #5EE6B0; filter: drop-shadow(0 1px 2px rgba(0,0,0,.4)); }
+
+/* Compliance toggle: the score chip shows only with compliance colours on. */
+.co-pin[data-band] .co-pin-chip { display: none; }
+.co-status-on .co-pin[data-band] .co-pin-chip { display: inline-flex; }
+/* Trip timeline: the next turn pulses softly. */
+@keyframes co-trip-pulse { 0% { box-shadow: 0 0 0 0 rgb(var(--c-ink-strong) / .4); } 100% { box-shadow: 0 0 0 9px rgb(var(--c-ink-strong) / 0); } }
+.co-trip-now { animation: co-trip-pulse 1.6s ease-out infinite; }
+@media (prefers-reduced-motion: reduce) { .co-trip-now { animation: none; } }
+
+/* Pins: a little smaller (30 px marker, 15 px glyph, tighter score chip). */
+.co-pin { gap: 3px; transform: translateY(-15px); }
+.co-pin-logo { height: 30px; width: 30px; box-shadow: 0 2px 6px rgba(0,0,0,.4); }
+.co-pin-logo svg { width: 15px; height: 15px; }
+.co-pin-chip { gap: 2px; padding: 1px 5px; font-size: 9.5px; border-radius: 5px; }
+.co-pin-chip svg { width: 9px; height: 9px; }
+.co-pin.is-selected .co-pin-logo { box-shadow: 0 0 0 2.5px #5EE6B0, 0 2px 8px rgba(0,0,0,.45); }
+
+/* Map zoom pair in the app's own style (same as the other map buttons). */
+.co-mapctl .co-zoom button { display: flex; width: 34px; height: 34px; align-items: center; justify-content: center; color: rgb(var(--c-ink-body)); cursor: pointer; transition: background .15s, color .15s; }
+.co-mapctl .co-zoom button:hover { background: rgb(var(--c-muted)); color: rgb(var(--c-ink-strong)); }
+.co-mapctl .co-zoom-sep { display: block; height: 1px; margin: 0 7px; background: rgb(var(--c-line)); }
+.co-mapctl .co-icon-btn[aria-pressed='true'] { color: rgb(var(--c-ink-strong)); box-shadow: 0 0 0 2px #5EE6B0, 0 4px 14px rgba(0,0,0,.25); }
+
+/* Truck (driving) and destination pin while navigating. */
+.co-truck { display: block; width: 38px; height: 69px; pointer-events: none; }
+.co-truck svg { display: block; filter: drop-shadow(0 1px 1px rgba(0,0,0,.25)); }
+.co-dest { display: flex; flex-direction: column; align-items: center; pointer-events: none; }
+.co-dest-label { margin-top: -2px; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 600; color: #e8eeea; text-shadow: 0 1px 2px rgba(0,0,0,.7); }
+
+/* Side panel slide (arrow on its edge). The map keeps its pins inside; the panel sits above it. */
+.co-split { transition: grid-template-columns .28s cubic-bezier(.2,.7,.2,1); }
+@media (prefers-reduced-motion: reduce) { .co-split { transition: none; } }
+@media (min-width: 768px) { .co-split.is-closed .co-split-panel { border-right-width: 0; } }
+.co-panel-toggle { height: 44px; width: 22px; align-items: center; justify-content: center; border-radius: 0 12px 12px 0; border: 1px solid rgb(var(--c-line)); border-left: 0;
+  background: rgb(var(--c-surface)); color: rgb(var(--c-ink-body)); box-shadow: 0 4px 14px rgba(0,0,0,.18); cursor: pointer; transition: background .15s, color .15s; }
+.co-panel-toggle:hover { background: rgb(var(--c-muted)); color: rgb(var(--c-ink-strong)); }
+.co-panel-toggle:focus-visible { outline: 2px solid rgb(var(--c-ink-strong)); outline-offset: 2px; }
+
+/* You while navigating: the flat navigation arrow. */
+.co-navarrow { display: block; width: 64px; height: 64px; pointer-events: none; filter: drop-shadow(0 2px 3px rgba(0,0,0,.35)); }

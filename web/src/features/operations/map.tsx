@@ -3,7 +3,7 @@
 //   LocationMap — locations as round markers with a score chip
 //   PickerMap   — click or drag the pin to set a position
 //   HeatMapView — population heat (MapLibre heatmap / circles) with labels, callouts and locations
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { complianceBand } from '@/shared/components/ui'
 import { MAP_BOX_STYLE, OfflineNote, maplibregl, useCoreOpsMap, type MLMap } from '@/shared/lib/maplibre'
 import type { HeatPoint } from '@/shared/lib/maps'
@@ -17,11 +17,44 @@ const GLYPH: Record<string, string> = {
 }
 const SHIELD = '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>'
 
+/** Compliance band of a score, used to colour pins when status colours are on. */
+export function bandKey(score?: number | null): 'good' | 'risk' | 'bad' | 'none' {
+  return score == null ? 'none' : score >= 80 ? 'good' : score >= 50 ? 'risk' : 'bad'
+}
+
+// Status colours on pins: one setting for every map, remembered in this browser and kept in
+// step across open tabs (like the theme). Off = the plain white pins.
+const PIN_KEY = 'co.pinStatus'
+const readPinStatus = () => { try { return localStorage.getItem(PIN_KEY) === 'on' } catch { return false } }
+export function usePinStatus(): [boolean, (on: boolean) => void] {
+  const [on, setOn] = useState(readPinStatus)
+  useEffect(() => {
+    const sync = () => setOn(readPinStatus())
+    const storage = (e: StorageEvent) => { if (e.key === PIN_KEY) sync() }
+    window.addEventListener('co-pin-status', sync)
+    window.addEventListener('storage', storage)
+    return () => { window.removeEventListener('co-pin-status', sync); window.removeEventListener('storage', storage) }
+  }, [])
+  const set = (v: boolean) => { try { localStorage.setItem(PIN_KEY, v ? 'on' : 'off') } catch { /* private mode */ } setOn(v); window.dispatchEvent(new Event('co-pin-status')) }
+  return [on, set]
+}
+
+/** Map button: compliance colours on the pins on / off. */
+export function PinStatusToggle({ on, onChange, className = '' }: { on: boolean; onChange: (v: boolean) => void; className?: string }) {
+  return (
+    <button className={`co-icon-btn co-status-btn bg-surface shadow-pop ${on ? 'is-on' : ''} ${className}`} role="switch" aria-checked={on}
+      aria-label="Compliance colours on pins" title={on ? 'Compliance colours: on' : 'Compliance colours: off'} onClick={() => onChange(!on)}>
+      <span aria-hidden className="co-status-dots"><i style={{ background: 'rgb(var(--c-success))' }} /><i style={{ background: 'rgb(var(--c-warning))' }} /><i style={{ background: 'rgb(var(--c-error))' }} /></span>
+    </button>
+  )
+}
+
 /** Round logo marker with a score chip (same look as Booths & Branches). */
-export function pinElement(glyph: string, chip: string | null, label: string, selected = false) {
+export function pinElement(glyph: string, chip: string | null, label: string, selected = false, score?: number | null) {
   const el = document.createElement('button')
   el.type = 'button'
   el.className = `co-pin${selected ? ' is-selected' : ''}`
+  if (arguments.length >= 5) el.dataset.band = bandKey(score)
   el.setAttribute('aria-label', label)
   el.title = label
   el.innerHTML = `<span class="co-pin-logo"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#111114" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${GLYPH[glyph] ?? GLYPH.pin}</svg></span>`
@@ -34,6 +67,7 @@ export function pinElement(glyph: string, chip: string | null, label: string, se
 type LocMapProps = { locations: any[]; selected?: string | null; onSelect?: (id: string) => void; layer?: 'map' | 'satellite'; className?: string }
 
 export function LocationMap({ locations, selected, onSelect, layer = 'map', className = 'h-full w-full' }: LocMapProps) {
+  const [status, setStatus] = usePinStatus()
   const box = useRef<HTMLDivElement>(null)
   const single = locations.length === 1 ? locations[0] : null
   const { map, ready, offline } = useCoreOpsMap(box, { satellite: layer === 'satellite', ...(single ? { center: [single.lng, single.lat], zoom: 15 } : {}) })
@@ -46,7 +80,7 @@ export function LocationMap({ locations, selected, onSelect, layer = 'map', clas
     if (!m || !ready) return
     markers.current.forEach((mk) => mk.remove())
     markers.current = locations.map((l) => {
-      const el = pinElement(l.loc_type, l.score != null ? String(l.score) : '—', `${l.name} — ${complianceBand(l.score).label}`, l.id === selected)
+      const el = pinElement(l.loc_type, l.score != null ? String(l.score) : '—', `${l.name} — ${complianceBand(l.score).label}`, l.id === selected, l.score)
       el.addEventListener('click', (e) => { e.stopPropagation(); cb.current?.(l.id) })
       return new maplibregl.Marker({ element: el, anchor: 'top' }).setLngLat([l.lng, l.lat]).addTo(m)
     })
@@ -63,7 +97,8 @@ export function LocationMap({ locations, selected, onSelect, layer = 'map', clas
   }, [ready, selected])
   return (
     <div className={`co-locmap relative ${className}`}>
-      <div ref={box} style={MAP_BOX_STYLE} role="region" aria-label="Map of locations" />
+      <div ref={box} style={MAP_BOX_STYLE} className={status ? 'co-status-on' : ''} role="region" aria-label="Map of locations" />
+      <PinStatusToggle on={status} onChange={setStatus} className="absolute right-3 top-3 z-10" />
       <OfflineNote show={offline} />
     </div>
   )

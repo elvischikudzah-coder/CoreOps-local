@@ -1,0 +1,1896 @@
+{
+ "source": "Mukuru Zimbabwe directory (wap.mukuru.com), positions from OpenStreetMap Nominatim",
+ "note": "Locations are added without inspections. Positions are from the address, not GPS.",
+ "items": [
+  {
+   "name": "Mukuru Greenfields Lite branch",
+   "loc_type": "Lite Branch",
+   "province": "Harare",
+   "partner_status": "Stand-alone",
+   "lat": -17.826744,
+   "lng": 31.048917,
+   "address": "Corner Samora Machel & Hampden Street, Showgrounds, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Spar Athienitis",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Spar Athienitis",
+   "lat": -17.820756,
+   "lng": 31.047772,
+   "address": "147 Fife Avenue, Five Avenue Shopping Centre, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Spar Cardinals",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Spar Cardinals",
+   "lat": -17.779068,
+   "lng": 31.126606,
+   "address": "Spar Cardinals, 719 Enterprise Road, Harare"
+  },
+  {
+   "name": "Mukuru Arundel Village",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Arundel Village",
+   "lat": -17.758265,
+   "lng": 31.052252,
+   "address": "51 Quorn Avenue, Mt Pleasant Harare"
+  },
+  {
+   "name": "Mukuru Spar Montagu",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Spar Montagu",
+   "lat": -17.903516,
+   "lng": 31.166053,
+   "address": "Montagu Shopping Centre, Cnr J Chinamano & Harare Street (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Gain Cash Carry Hatcliffe",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Gain Cash Carry Hatcliffe",
+   "lat": -17.698997,
+   "lng": 31.102821,
+   "address": "16734 Scam Way. Hatcliffe, Harare"
+  },
+  {
+   "name": "Mukuru Spar Acardia",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Spar Acardia",
+   "lat": -17.846868,
+   "lng": 31.053431,
+   "address": "10 Stuhardt Place, Arcadia, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Finworld Rezende",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Finworld Rezende",
+   "lat": -17.83801,
+   "lng": 31.045851,
+   "address": "52 Rezende Street, Harare"
+  },
+  {
+   "name": "Mukuru Norbet House Harare",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Norbet House Harare",
+   "lat": -17.828461,
+   "lng": 31.046727,
+   "address": "6 Union Avenue, Corner Kwame Khrumah and Harare street, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Texas Meats Nelson Mandela",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Texas Meats Nelson Mandela",
+   "lat": -17.828945,
+   "lng": 31.049732,
+   "address": "Corner Nelson Mandela and Sam Nujoma Streets, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Suppliers Supermarket Budiriro",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Suppliers Supermarket Budiriro",
+   "lat": -17.897112,
+   "lng": 30.934797,
+   "address": "Stand number 5538, Budiriro 4, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Chikka Chicken Chinhoyi Street",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Chikka Chicken Chinhoyi Street",
+   "lat": -17.842767,
+   "lng": 31.042728,
+   "address": "Chikka Chicken, 130 Chinhoyi Street, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Metro Peech & Browne Harare Msasa",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Metro Peech & Browne Harare Msasa",
+   "lat": -17.840248,
+   "lng": 31.120876,
+   "address": "142 Mutare Road, Msasa, Harare"
+  },
+  {
+   "name": "Mukuru Choice Supermarket Glenview",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Choice Supermarket Glenview",
+   "lat": -17.909441,
+   "lng": 30.943362,
+   "address": "Stand 9516, 14th Avenue, Glen View, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Finworld- Food Emporium Harare",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Finworld- Food Emporium Harare",
+   "lat": -17.826147,
+   "lng": 31.049471,
+   "address": "Stand number 14-11249 Samora machel Avenue Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Food Chain Group Mbuya Nehanda",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Food Chain Group Mbuya Nehanda",
+   "lat": -17.836387,
+   "lng": 31.042394,
+   "address": "Stand 125, 69 Mbuya Nehanda Street & Bute Street, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Gain Cash and Carry, Chinhoyi Street",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Gain Cash and Carry, Chinhoyi Street",
+   "lat": -17.842767,
+   "lng": 31.042728,
+   "address": "104 Chinhoyi street Harare"
+  },
+  {
+   "name": "Mukuru Caledonia",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Caledonia",
+   "lat": -17.845048,
+   "lng": 31.235041,
+   "address": "326 Phase 2, Eastview, Caledonia, Harare"
+  },
+  {
+   "name": "Mukuru Spar Braeside",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Spar Braeside",
+   "lat": -17.839128,
+   "lng": 31.064533,
+   "address": "1 Horatio Avenue, Braeside, Harare"
+  },
+  {
+   "name": "Mukuru Ashbrittle Auto Centre Harare",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Ashbrittle Auto Centre Harare",
+   "lat": -17.77292,
+   "lng": 31.056487,
+   "address": "11 The Chase, Ashbrittle, Emerald Hill, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Medistat Pharmacy Mufakose",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Medistat Pharmacy Mufakose",
+   "lat": -17.866964,
+   "lng": 31.008374,
+   "address": "Area X, Mufakose, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Pick and Pay Sam Nujoma",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Pick and Pay Sam Nujoma",
+   "lat": -17.830805,
+   "lng": 31.049979,
+   "address": "TM PNP CNR JASON MOYO AND SAM NUJOMA, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Pick and Pay Chiremba",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Pick and Pay Chiremba",
+   "lat": -17.846789,
+   "lng": 31.077637,
+   "address": "TM PNP, 18311 PNP CHIREMBA ,CHIREMBA RD, HILLSIDE, HARARE (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Gain Cash and Carry, Sam Mujoma",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Gain Cash and Carry, Sam Mujoma",
+   "lat": -17.815527,
+   "lng": 31.047679,
+   "address": "14859 Cnr Sam Nujoma and Robson Manyika, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Bigsave Budiriro 5",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Bigsave Budiriro 5",
+   "lat": -17.90121,
+   "lng": 30.950087,
+   "address": "Shop No 13283, Budiriro 5 Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Metro Peech & Browne Sunningdale",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Metro Peech & Browne Sunningdale",
+   "lat": -17.86725,
+   "lng": 31.049635,
+   "address": "40600 Boshoff Drive corner Seke Road, Sunningdale, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Metro Peech & Browne Chiremba",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Metro Peech & Browne Chiremba",
+   "lat": -17.846789,
+   "lng": 31.077637,
+   "address": "179 Chiremba Road, Chadcombe, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Spar Hatfield",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Spar Hatfield",
+   "lat": -17.873174,
+   "lng": 31.08215,
+   "address": "Spar Hatfeld, 237B Kilwinning Road, Hatfeld, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Spar Ballantyne",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Spar Ballantyne",
+   "lat": -17.773068,
+   "lng": 31.100808,
+   "address": "Spar Ballantyne, 107A & 109A, Wellburn Avenue, Colne Valley, Harare"
+  },
+  {
+   "name": "Mukuru Harare DTMFI",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Mukuru Harare DTMFI",
+   "lat": -17.831937,
+   "lng": 31.048647,
+   "address": "Shop no 3 Stand 695 Speke Ave, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Gain Cash and Carry, Graniteside",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Gain Cash and Carry, Graniteside",
+   "lat": -17.850806,
+   "lng": 31.050751,
+   "address": "41 Telford Rd Graniteside, Harare"
+  },
+  {
+   "name": "Mukuru Metro Hyper Market Msasa",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Metro Hyper Market Msasa",
+   "lat": -17.84662,
+   "lng": 31.106792,
+   "address": "Msasa Road, Harare"
+  },
+  {
+   "name": "Mukuru Pick and Pay Machipisa",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Pick and Pay Machipisa",
+   "lat": -17.892214,
+   "lng": 30.99074,
+   "address": "TM PNP MACHIPISA, STAND # 4060/61 MACHIPISA, JABABVU DR, MACHIPISA, HARARE (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Pick and Pay Kenneth Kaunda",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Pick and Pay Kenneth Kaunda",
+   "lat": -17.831712,
+   "lng": 31.048601,
+   "address": "TM PNP KENNETH KAUNDA AND ANGWA, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru BM Avondale",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "BM Avondale",
+   "lat": -17.80217,
+   "lng": 31.038146,
+   "address": "Shop 16, Avondale Shopping Centre, Avondale, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru BM Belgravia",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "BM Belgravia",
+   "lat": -17.769413,
+   "lng": 31.034143,
+   "address": "Belgravia Shopping Centre, Second St, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru BM Borrowdale",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "BM Borrowdale",
+   "lat": -17.757299,
+   "lng": 31.108096,
+   "address": "Shop 39, Sam Levy's Village, Borrowdale Road, Borrowdale, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru BM Chisipite",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "BM Chisipite",
+   "lat": -17.788451,
+   "lng": 31.118514,
+   "address": "Hindhead Avenue, Chisipite Shopping Centre, Chisipite, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru BM Eastlea",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "BM Eastlea",
+   "lat": -17.814981,
+   "lng": 31.078578,
+   "address": "Eastlea Shopping Centre, Samora Machel Avenue, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru BM Mount Pleasant",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "BM Mount Pleasant",
+   "lat": -17.773289,
+   "lng": 31.052805,
+   "address": "Bond Street Shopping Centre, The Chase, Mount Pleasant, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru BM Westgate",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "BM Westgate",
+   "lat": -17.765377,
+   "lng": 30.973891,
+   "address": "Westgate Shopping Centre, Westgate, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Bon Marche Brooke",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Bon Marche Brooke",
+   "lat": -17.749364,
+   "lng": 31.061689,
+   "address": "806/807 Corner Fairway and Crowhill Borrowdale Brooke, Harare, Zimbabwe (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru C Rules Investments Warren Park D",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "C Rules Investments Warren Park D",
+   "lat": -17.824428,
+   "lng": 30.969362,
+   "address": "Stand Number 9541, Warren Park D, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Camar Investments Mbare Harare",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Camar Investments Mbare Harare",
+   "lat": -17.923258,
+   "lng": 30.984895,
+   "address": "OK Complex Stand No 30075, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Chakaza Supermarket Glen view 7 Harare",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Chakaza Supermarket Glen view 7 Harare",
+   "lat": -17.914193,
+   "lng": 30.943934,
+   "address": "Stand number 127 Amalinda Turn Glenview, Harare, Glenview, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Choppies Bishop Gaul Harare",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Choppies Bishop Gaul Harare",
+   "lat": -17.83585,
+   "lng": 31.022938,
+   "address": "Shop number 22 Big B Mall, Bishop Gaul Avenue, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Choppies Supermarket Machipisa Harare",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Choppies Supermarket Machipisa Harare",
+   "lat": -17.892809,
+   "lng": 30.988911,
+   "address": "978-984 Street 10227, Jabvu Drive, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Curverid Tobacco",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Curverid Tobacco",
+   "lat": -17.85613,
+   "lng": 31.030469,
+   "address": "28 Simon Mazorodze Southerton, Harare"
+  },
+  {
+   "name": "Mukuru DSTV Avondale",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "DSTV Avondale",
+   "lat": -17.803676,
+   "lng": 31.037153,
+   "address": "DSTV Pasangano,20 King George Rd, Avondale, Harare"
+  },
+  {
+   "name": "Mukuru DSTV Joina City",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "DSTV Joina City",
+   "lat": -17.831575,
+   "lng": 31.047615,
+   "address": "105 First Floor, Joina City Mall, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Electrosales Harare Street Harare",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Electrosales Harare Street Harare",
+   "lat": -17.835379,
+   "lng": 31.041541,
+   "address": "105 Harare street"
+  },
+  {
+   "name": "Mukuru Farm Shop Kenneth Kaunda",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Farm Shop Kenneth Kaunda",
+   "lat": -17.834488,
+   "lng": 31.052452,
+   "address": "75 Kenneth Kaunda Avenue, Harare"
+  },
+  {
+   "name": "Mukuru Farmshop Speke Ave",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Farmshop Speke Ave",
+   "lat": -17.831373,
+   "lng": 31.051031,
+   "address": "94 Speke Avenue Harare"
+  },
+  {
+   "name": "Mukuru Finworld- Food World Mbuya Nehanda Harare",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Finworld- Food World Mbuya Nehanda Harare",
+   "lat": -17.836387,
+   "lng": 31.042394,
+   "address": "Stand Number 122 Mbuya Nehanda Street Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru First One Supermarket Mabvuku",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "First One Supermarket Mabvuku",
+   "lat": -17.836032,
+   "lng": 31.192448,
+   "address": "First One Supermarket, 101 Tafara Way, Kamunhu Shopping Centre, Mabvuku, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Golden Stairs Spar",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Golden Stairs Spar",
+   "lat": -17.770364,
+   "lng": 31.034467,
+   "address": "Number 14 Ashbrittle, Emerald Hill, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Harare - Old Mutual Centre",
+   "loc_type": "Branch",
+   "province": "Harare",
+   "partner_status": "Stand-alone",
+   "lat": -17.791208,
+   "lng": 31.043236,
+   "address": "Old Mutual House, 18 Sam Nujoma Street, Cnr Speke/Sam Nujoma, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Harare Branch",
+   "loc_type": "Branch",
+   "province": "Harare",
+   "partner_status": "Stand-alone",
+   "lat": -17.770577,
+   "lng": 31.047909,
+   "address": "Harare"
+  },
+  {
+   "name": "Mukuru Harare OK Mart",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Harare OK Mart",
+   "lat": -17.858204,
+   "lng": 31.053095,
+   "address": "7 Ramon Road, Granitside, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Kuwadzana Mart",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Kuwadzana Mart",
+   "lat": -17.822446,
+   "lng": 30.932395,
+   "address": "Stand number 8139 Kuwadzana 2 Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Medvil Pharmacy Kuwadzana",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Medvil Pharmacy Kuwadzana",
+   "lat": -17.828092,
+   "lng": 30.918809,
+   "address": "Medvil pharmacy 8190 , Kuwadzana 5, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Megasave Workington",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Megasave Workington",
+   "lat": -17.847695,
+   "lng": 31.021703,
+   "address": "16 Burnley Road, Workington, Harare"
+  },
+  {
+   "name": "Mukuru Metro Peech & Browne Mbare",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Metro Peech & Browne Mbare",
+   "lat": -17.85393,
+   "lng": 31.038832,
+   "address": "Shop 6, Stand number 5942 Anglebecks Plot, Matapi Mbare, Harare Zimbabwe (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Mufakose Post Office",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Mufakose Post Office",
+   "lat": -17.867582,
+   "lng": 30.925073,
+   "address": "Post Office Mufakose, Mukonde Rd, Mufakose, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Tendeseka",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Mukuru Tendeseka",
+   "lat": -17.822656,
+   "lng": 31.081081,
+   "address": "Tendeseka Office Park, 1 Renfrew Road, Eastlea, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru MunakiriLeaf Tobacco",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "MunakiriLeaf Tobacco",
+   "lat": -17.853775,
+   "lng": 31.004812,
+   "address": "7753 Cnr Canberra and Greennock Road, Workington, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Musarurwa Supermarket Harare",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Musarurwa Supermarket Harare",
+   "lat": -17.868548,
+   "lng": 31.054121,
+   "address": "Sunningdale 2 shops, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Mutumba Complex Glen Norah",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Mutumba Complex Glen Norah",
+   "lat": -17.905015,
+   "lng": 30.968854,
+   "address": "Stand Number 7597, Mutumba Complex, Glen Norah, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Muzezewa General Dealer Harare",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Muzezewa General Dealer Harare",
+   "lat": -17.832,
+   "lng": 30.913946,
+   "address": "Stand number 10378, Kuwadzana 2 Shopping Center, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru N Richards Graniteside",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "N Richards Graniteside",
+   "lat": -17.858225,
+   "lng": 31.051539,
+   "address": "Stand Number 16995, Sande Cres/ Boshoff Dr, Graniteside, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Novatek Epworth Harare",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Novatek Epworth Harare",
+   "lat": -17.881565,
+   "lng": 31.161031,
+   "address": "5049 Overspill Epworth, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru OK Ardbennie",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Ardbennie",
+   "lat": -17.857981,
+   "lng": 31.036495,
+   "address": "Stand 156 Ardbennie Road, Harare, Zimbabwe"
+  },
+  {
+   "name": "Mukuru OK Fife Avenue",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Fife Avenue",
+   "lat": -17.818531,
+   "lng": 31.055005,
+   "address": "1704A Fife Avenue, Harare, Zimbabwe"
+  },
+  {
+   "name": "Mukuru OK Glen Norah",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Glen Norah",
+   "lat": -17.8993,
+   "lng": 31.003199,
+   "address": "Stand No. 7105 Glen Norah B, Harare, Zimbabwe"
+  },
+  {
+   "name": "Mukuru OK Harare Avonlea",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Harare Avonlea",
+   "lat": -17.776159,
+   "lng": 31.010785,
+   "address": "Shop 8, Avonlea Shopping Centre, Greencroft, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru OK Harare First st",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Harare First st",
+   "lat": -17.829368,
+   "lng": 31.049152,
+   "address": "Cnr First St/Nelson Mandela Ave, Harare"
+  },
+  {
+   "name": "Mukuru OK Harare Marimba",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Harare Marimba",
+   "lat": -17.826147,
+   "lng": 31.049471,
+   "address": "Shop 1, Marimba Shopping Centre, S. Machel Ave, Belvedere, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru OK Harare Mbare",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Harare Mbare",
+   "lat": -17.859378,
+   "lng": 31.037563,
+   "address": "Stand 29629, Mbare Musika, Mbare, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru OK Harare Mbuya Nehanda",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Harare Mbuya Nehanda",
+   "lat": -17.836387,
+   "lng": 31.042394,
+   "address": "Stand 118 Mbuya Nehanda Street, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Ok Harare Mufakose",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Ok Harare Mufakose",
+   "lat": -17.882198,
+   "lng": 30.933345,
+   "address": "9874 Mufarinya St, Mufakose, Harare"
+  },
+  {
+   "name": "Mukuru OK Harare Waterfalls",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Harare Waterfalls",
+   "lat": -17.8993,
+   "lng": 31.003199,
+   "address": "Parktown Shops Waterfalls, 6th Ave, Waterfalls, Harare"
+  },
+  {
+   "name": "Mukuru OK Houghton Park",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Houghton Park",
+   "lat": -17.878672,
+   "lng": 31.016408,
+   "address": "189 Ardbennie, Houghton Park, Harare, Zimbabwe"
+  },
+  {
+   "name": "Mukuru OK Julius Nyerere",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Julius Nyerere",
+   "lat": -17.827238,
+   "lng": 31.047346,
+   "address": "2326A Julius Nyerere Way, Harare, Zimbabwe"
+  },
+  {
+   "name": "Mukuru OK Kuwadzana 2",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Kuwadzana 2",
+   "lat": -17.828092,
+   "lng": 30.918809,
+   "address": "Stand No. 8143, Kuwadzana 2, Harare, Zimbabwe (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru OK Kuwadzana 5",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Kuwadzana 5",
+   "lat": -17.828092,
+   "lng": 30.918809,
+   "address": "Stand No. 8196, Kuwadzana 5, Harare, Zimbabwe (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru OK Mabelreign",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Mabelreign",
+   "lat": -17.789903,
+   "lng": 30.998618,
+   "address": "386 Mabelreign, Harare, Zimbabwe"
+  },
+  {
+   "name": "Mukuru OK Mabvuku",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Mabvuku",
+   "lat": -17.834665,
+   "lng": 31.187722,
+   "address": "Stand number 11501 Kamunhu Shopping centre Mabvuku, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru OK Malvern",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Malvern",
+   "lat": -17.914867,
+   "lng": 31.00364,
+   "address": "223 Malvern Township, Waterfalls, Harare, Zimbabwe"
+  },
+  {
+   "name": "Mukuru OK Mbuya Nehanda",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Mbuya Nehanda",
+   "lat": -17.836387,
+   "lng": 31.042394,
+   "address": "5950 Mbuya Nehanda Street, Harare, Zimbabwe"
+  },
+  {
+   "name": "Mukuru OK Queensdale",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Queensdale",
+   "lat": -17.855314,
+   "lng": 31.087222,
+   "address": "Stand 5832 Shaftsbury Avenue, Harare, Zimbabwe"
+  },
+  {
+   "name": "Mukuru OK Robson Manyika",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Robson Manyika",
+   "lat": -17.83308,
+   "lng": 31.051102,
+   "address": "5974 Robson Manyika Street, Harare, Zimbabwe"
+  },
+  {
+   "name": "Mukuru OK Sanganayi",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Sanganayi",
+   "lat": -17.80105,
+   "lng": 30.968437,
+   "address": "Lot 31 Of Lot 4 Kirkman Road, Tynwald, Harare, Zimbabwe (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Pamhofu Abbattoir",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Pamhofu Abbattoir",
+   "lat": -17.832,
+   "lng": 30.913946,
+   "address": "Stand number 10378, Kuwadzana 2 SHOPPING Center, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Rhodesville Drive Thru",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Rhodesville Drive Thru",
+   "lat": -17.813361,
+   "lng": 31.10785,
+   "address": "30 Rhodesville Avenue, Harare"
+  },
+  {
+   "name": "Mukuru Spar Kamfinsa",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Spar Kamfinsa",
+   "lat": -17.804534,
+   "lng": 31.124946,
+   "address": "Shop 1 & 2 Kamfinsa Shopping Centre, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Spar Queensdale",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Spar Queensdale",
+   "lat": -17.918817,
+   "lng": 31.166637,
+   "address": "162, Chiremba Road, Harare"
+  },
+  {
+   "name": "Mukuru Special Mobile payments (Events)",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Special Mobile payments (Events)",
+   "lat": -17.822656,
+   "lng": 31.081081,
+   "address": "Block 2 Tendeseka Office park, Eastlea, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru St Johns College CP",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "St Johns College CP",
+   "lat": -17.787519,
+   "lng": 31.031989,
+   "address": "Harare, Zimbabwe"
+  },
+  {
+   "name": "Mukuru Suburban Harare",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Suburban Harare",
+   "lat": -17.833689,
+   "lng": 30.979468,
+   "address": "Harare"
+  },
+  {
+   "name": "Mukuru Tsokachena Mabvuku Harare",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Tsokachena Mabvuku Harare",
+   "lat": -17.836032,
+   "lng": 31.192448,
+   "address": "93 Tafara Way,Kamunhu Shopping Centre, Mabvuku, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Zapalala Harare CBD",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Zapalala Harare CBD",
+   "lat": -17.830879,
+   "lng": 31.040713,
+   "address": "Number 14 Park Street Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Gweru Lite",
+   "loc_type": "Lite Branch",
+   "province": "Midlands",
+   "partner_status": "Stand-alone",
+   "lat": -19.452737,
+   "lng": 29.818471,
+   "address": "66 3rd street Gweru"
+  },
+  {
+   "name": "Mukuru Gain Gweru",
+   "loc_type": "Booth",
+   "province": "Midlands",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Gain Gweru",
+   "lat": -19.454308,
+   "lng": 29.820215,
+   "address": "Stand 1844/5,Main Street, Gweru (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru N Richards Gweru",
+   "loc_type": "Booth",
+   "province": "Midlands",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "N Richards Gweru",
+   "lat": -19.45484,
+   "lng": 29.812608,
+   "address": "2 Leopold Takawira Gweru"
+  },
+  {
+   "name": "Mukuru OK Gweru",
+   "loc_type": "Booth",
+   "province": "Midlands",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Gweru",
+   "lat": -19.445205,
+   "lng": 29.805354,
+   "address": "151 Cnr R Mugabe & Mainstreet Gweru Zimbabwe (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru OKmart Gweru",
+   "loc_type": "Booth",
+   "province": "Midlands",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OKmart Gweru",
+   "lat": -19.45588,
+   "lng": 29.831043,
+   "address": "8451 Mvuma Road, Gweru, Zimbabwe"
+  },
+  {
+   "name": "Mukuru Gain Bulawayo Mega",
+   "loc_type": "Booth",
+   "province": "Bulawayo",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Gain Bulawayo Mega",
+   "lat": -20.15647,
+   "lng": 28.583015,
+   "address": "68 Jason Moyo, Bulawayo"
+  },
+  {
+   "name": "Mukuru Zapalala Bulawayo Herbet Chitepo",
+   "loc_type": "Booth",
+   "province": "Bulawayo",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Zapalala Bulawayo Herbet Chitepo",
+   "lat": -20.14329,
+   "lng": 28.582968,
+   "address": "82 H Chitepo St Bulawayo"
+  },
+  {
+   "name": "Mukuru Three Queens Pvt Ltd Mahutshula",
+   "loc_type": "Booth",
+   "province": "Bulawayo",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Three Queens Pvt Ltd Mahutshula",
+   "lat": -20.112391,
+   "lng": 28.636183,
+   "address": "No 4741, Mahatshula north Bulawayo (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Tiger Wheel & Tyre Bulawayo",
+   "loc_type": "Booth",
+   "province": "Bulawayo",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Tiger Wheel & Tyre Bulawayo",
+   "lat": -20.171406,
+   "lng": 28.574697,
+   "address": "Tiger Wheel & Tyre Corner Plumtree Road and Manchester Road Bulawayo"
+  },
+  {
+   "name": "Mukuru Farmshop Bulawayo",
+   "loc_type": "Booth",
+   "province": "Bulawayo",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Farmshop Bulawayo",
+   "lat": -20.148042,
+   "lng": 28.587951,
+   "address": "62 George silundika Bulawayo"
+  },
+  {
+   "name": "Mukuru N Richards Bulawayo",
+   "loc_type": "Booth",
+   "province": "Mashonaland West",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "N Richards Bulawayo",
+   "lat": -18.342828,
+   "lng": 29.91737,
+   "address": "1 Cnr Waverly &Wingrove roads Bulawayo (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Bulawayo OK Mart",
+   "loc_type": "Booth",
+   "province": "Bulawayo",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Bulawayo OK Mart",
+   "lat": -20.165832,
+   "lng": 28.575596,
+   "address": "2 Josiah Chinamano Road Bulawayo"
+  },
+  {
+   "name": "Mukuru Labtouch Construction Pvt Ltd Cowdray Park",
+   "loc_type": "Booth",
+   "province": "Bulawayo",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Labtouch Construction Pvt Ltd Cowdray Park",
+   "lat": -20.086531,
+   "lng": 28.519134,
+   "address": "Stand 22505,Cowdray Park, Bulawayo (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru OK Bulawayo Lobengula",
+   "loc_type": "Booth",
+   "province": "Bulawayo",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Bulawayo Lobengula",
+   "lat": -20.142999,
+   "lng": 28.581852,
+   "address": "Stand 2596B, Lobengula Street, Bulawayo (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Spar Bulawayo",
+   "loc_type": "Booth",
+   "province": "Bulawayo",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Spar Bulawayo",
+   "lat": -20.151406,
+   "lng": 28.583477,
+   "address": "65 Joshua Nkomo St Bulawayo"
+  },
+  {
+   "name": "Mukuru Uncle Freeman's Bulawayo",
+   "loc_type": "Booth",
+   "province": "Bulawayo",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Uncle Freeman's Bulawayo",
+   "lat": -20.14329,
+   "lng": 28.582968,
+   "address": "35c 13th Avenue between lobengula Street and Herbert Chitepo, Bulawayo (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Bulawayo Branch",
+   "loc_type": "Branch",
+   "province": "Bulawayo",
+   "partner_status": "Stand-alone",
+   "lat": -20.14691,
+   "lng": 28.575353,
+   "address": "63 Jason Moyo Btwn 5th & 6th Ave Bulawayo (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru SWC Trust Makoni",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "SWC Trust Makoni",
+   "lat": -18.019015,
+   "lng": 31.096174,
+   "address": "5456 Njenje Road, Seke, Chitungwiza (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Town Centre Lite branch",
+   "loc_type": "Lite Branch",
+   "province": "Harare",
+   "partner_status": "Stand-alone",
+   "lat": -18.019015,
+   "lng": 31.096174,
+   "address": "Mabamba Complex, Shop 10 Town Centre, Unit D Seke, Chitungwiza (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Caremax Pharmacy Zengeza 2",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Caremax Pharmacy Zengeza 2",
+   "lat": -18.001943,
+   "lng": 31.060871,
+   "address": "Shop 13643 Zengeza 2, Chitungwiza (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Nyamunda Stores Zengeza 2",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Nyamunda Stores Zengeza 2",
+   "lat": -17.892568,
+   "lng": 30.934727,
+   "address": "Nyamunda stores,Shopping centre, Zengeza 2, Chitungwiza (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru OK St Marys",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK St Marys",
+   "lat": -17.997029,
+   "lng": 31.062085,
+   "address": "310 Huruyadzo, St Marys, Chitungwiza, Zimbabwe (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Spar Mutare",
+   "loc_type": "Booth",
+   "province": "Manicaland",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Spar Mutare",
+   "lat": -18.976772,
+   "lng": 32.668216,
+   "address": "73 Herbert Chitepo Road Mutare"
+  },
+  {
+   "name": "Mukuru Metro Peech & Browne Mutare City Center",
+   "loc_type": "Booth",
+   "province": "Manicaland",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Metro Peech & Browne Mutare City Center",
+   "lat": -18.968632,
+   "lng": 32.672087,
+   "address": "10 Second St, Mutare, Zimbabwe"
+  },
+  {
+   "name": "Mukuru Legends Groceries Chikanga Mutare",
+   "loc_type": "Booth",
+   "province": "Manicaland",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Legends Groceries Chikanga Mutare",
+   "lat": -18.969961,
+   "lng": 32.637468,
+   "address": "4451, Chikanga 2, Mutare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Major Save Groceries Dangamvura",
+   "loc_type": "Booth",
+   "province": "Manicaland",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Major Save Groceries Dangamvura",
+   "lat": -19.00844,
+   "lng": 32.590551,
+   "address": "5364 Area 3, Dangamvura, Mutare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Rollben Supermarket Chitakatira Vumba",
+   "loc_type": "Booth",
+   "province": "Manicaland",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Rollben Supermarket Chitakatira Vumba",
+   "lat": -19.134913,
+   "lng": 32.678986,
+   "address": "45995,Chitakatira Growth,Lower Vumba,Mutare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Farm Shop Mutare",
+   "loc_type": "Booth",
+   "province": "Manicaland",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Farm Shop Mutare",
+   "lat": -18.971305,
+   "lng": 32.669599,
+   "address": "9 First street Mutare"
+  },
+  {
+   "name": "Mukuru Gain Cash and Carry Yeovil Mutare",
+   "loc_type": "Booth",
+   "province": "Manicaland",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Gain Cash and Carry Yeovil Mutare",
+   "lat": -18.977989,
+   "lng": 32.660843,
+   "address": "8 Railway Avenue Mutare"
+  },
+  {
+   "name": "Mukuru Gibson Mall Branch Mutare",
+   "loc_type": "Branch",
+   "province": "Manicaland",
+   "partner_status": "Stand-alone",
+   "lat": -18.966828,
+   "lng": 32.674608,
+   "address": "16 Herbert Chitepo Street, Mutare"
+  },
+  {
+   "name": "Mukuru Mutare Branch",
+   "loc_type": "Branch",
+   "province": "Manicaland",
+   "partner_status": "Stand-alone",
+   "lat": -18.977539,
+   "lng": 32.666518,
+   "address": "No. 6 NFU Building 1st Ave Btwn Main Str & 2nd St Mutare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru OK Mutare",
+   "loc_type": "Booth",
+   "province": "Manicaland",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Mutare",
+   "lat": -18.975648,
+   "lng": 32.66938,
+   "address": "58 Corner R. Mugabe / H. Chitepo, Mutare, Zimbabwe"
+  },
+  {
+   "name": "Mukuru OK Mutare",
+   "loc_type": "Booth",
+   "province": "Manicaland",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Mutare",
+   "lat": -18.975648,
+   "lng": 32.66938,
+   "address": "Shop 21 FML Centre Herbert Chitepo St Mutare"
+  },
+  {
+   "name": "Mukuru OKmart Mutare",
+   "loc_type": "Booth",
+   "province": "Manicaland",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OKmart Mutare",
+   "lat": -18.980122,
+   "lng": 32.660119,
+   "address": "18-20 Chipanda Street, Mutare, Zimbabwe"
+  },
+  {
+   "name": "Mukuru Rollben Supermarket Penhalonga",
+   "loc_type": "Booth",
+   "province": "Manicaland",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Rollben Supermarket Penhalonga",
+   "lat": -18.967635,
+   "lng": 32.666235,
+   "address": "Box 48, Penhalonga, Mutare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Spar Kwekwe",
+   "loc_type": "Booth",
+   "province": "Midlands",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Spar Kwekwe",
+   "lat": -18.926975,
+   "lng": 29.806924,
+   "address": "2524 Robert Mugabe Way, Kwekwe, Zimbabwe"
+  },
+  {
+   "name": "Mukuru Farm Shop Kwekwe",
+   "loc_type": "Booth",
+   "province": "Midlands",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Farm Shop Kwekwe",
+   "lat": -18.944277,
+   "lng": 29.836437,
+   "address": "No 3, Venturas Building, 8th Street, Kwekwe (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Metro Peech & Browne Kwekwe",
+   "loc_type": "Booth",
+   "province": "Midlands",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Metro Peech & Browne Kwekwe",
+   "lat": -18.918279,
+   "lng": 29.813566,
+   "address": "8 cobar street kwekwe"
+  },
+  {
+   "name": "Mukuru OK Kwekwe",
+   "loc_type": "Booth",
+   "province": "Midlands",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Kwekwe",
+   "lat": -18.927747,
+   "lng": 29.806853,
+   "address": "2523 R G Mugabe Way, Kwekwe, Zimbabwe"
+  },
+  {
+   "name": "Mukuru OK Kwekwe",
+   "loc_type": "Booth",
+   "province": "Midlands",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Kwekwe",
+   "lat": -18.927747,
+   "lng": 29.806853,
+   "address": "Stand 2523 Robert Mugabe Way Kwekwe"
+  },
+  {
+   "name": "Mukuru Masvingo Branch",
+   "loc_type": "Branch",
+   "province": "Masvingo",
+   "partner_status": "Stand-alone",
+   "lat": -20.079094,
+   "lng": 30.831437,
+   "address": "shop 406-8 N. Richards Building R. G. Mugabe Way, Masvingo (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Cheure Supermarket Mucheke F Masvingo",
+   "loc_type": "Booth",
+   "province": "Masvingo",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Cheure Supermarket Mucheke F Masvingo",
+   "lat": -20.084274,
+   "lng": 30.811771,
+   "address": "Stand 30162, Mucheke F, Masvingo (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Nyaningwe Supermarket Masvingo",
+   "loc_type": "Booth",
+   "province": "Masvingo",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Nyaningwe Supermarket Masvingo",
+   "lat": -20.072558,
+   "lng": 30.832843,
+   "address": "41 Hughes Street Masvingo"
+  },
+  {
+   "name": "Mukuru N and R Wholesale Rutenga",
+   "loc_type": "Booth",
+   "province": "Masvingo",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "N and R Wholesale Rutenga",
+   "lat": -21.232738,
+   "lng": 30.727467,
+   "address": "Stand 92, Rutenga, Masvingo (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Metro Peech & Browne Masvingo",
+   "loc_type": "Booth",
+   "province": "Masvingo",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Metro Peech & Browne Masvingo",
+   "lat": -21.047452,
+   "lng": 31.67378,
+   "address": "7448 Welby Road Masvingo"
+  },
+  {
+   "name": "Mukuru Chesvingo Sisk Masvingo",
+   "loc_type": "Booth",
+   "province": "Masvingo",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Chesvingo Sisk Masvingo",
+   "lat": -20.935192,
+   "lng": 30.730465,
+   "address": "1710 Chesvingo Business Centre Masvingo (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Chingwangwa Ngundu",
+   "loc_type": "Booth",
+   "province": "Masvingo",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Chingwangwa Ngundu",
+   "lat": -20.128041,
+   "lng": 30.802726,
+   "address": "Beitbridge Highway, Masvingo"
+  },
+  {
+   "name": "Mukuru Masvingo - N Richards Building",
+   "loc_type": "Branch",
+   "province": "Masvingo",
+   "partner_status": "Stand-alone",
+   "lat": -20.079094,
+   "lng": 30.831437,
+   "address": "N. Richards Building, Shop 406Â8, Robert Mugabe Way, Masvingo (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Mutema Supermarket Nyika",
+   "loc_type": "Booth",
+   "province": "Masvingo",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Mutema Supermarket Nyika",
+   "lat": -19.993298,
+   "lng": 31.591377,
+   "address": "Stand No 745 Nyika, Masvingo"
+  },
+  {
+   "name": "Mukuru N Richards Bradburn Cash and Carry Masvingo",
+   "loc_type": "Booth",
+   "province": "Masvingo",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "N Richards Bradburn Cash and Carry Masvingo",
+   "lat": -20.069093,
+   "lng": 30.829663,
+   "address": "Stand 2325, Corner Bradburn and J Tongogara Street, Masvingo (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru N Richards City Cash Masvingo",
+   "loc_type": "Booth",
+   "province": "Masvingo",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "N Richards City Cash Masvingo",
+   "lat": -20.072558,
+   "lng": 30.832843,
+   "address": "Stand No 7446, Hughes Street, Masvingo (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru OK Masvingo",
+   "loc_type": "Booth",
+   "province": "Masvingo",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Masvingo",
+   "lat": -20.071482,
+   "lng": 30.831781,
+   "address": "224/225 Corner J. Tongogara And S. Muzenda Road, Masvingo, Zimbabwe"
+  },
+  {
+   "name": "Mukuru OK Masvingo",
+   "loc_type": "Booth",
+   "province": "Masvingo",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Masvingo",
+   "lat": -20.071482,
+   "lng": 30.831781,
+   "address": "Hoffmeyer Street, Masvingo"
+  },
+  {
+   "name": "Mukuru OK Karoi",
+   "loc_type": "Booth",
+   "province": "Mashonaland West",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Karoi",
+   "lat": -16.818589,
+   "lng": 29.687063,
+   "address": "Stand No. 52A, Karoi Township, Harare, Zimbabwe"
+  },
+  {
+   "name": "Mukuru Farm Shop Chinhoyi",
+   "loc_type": "Booth",
+   "province": "Mashonaland West",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Farm Shop Chinhoyi",
+   "lat": -17.362148,
+   "lng": 30.19452,
+   "address": "29 Magamba Way, Chinhoyi CBD (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Gokwe Farmshop",
+   "loc_type": "Booth",
+   "province": "Midlands",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Gokwe Farmshop",
+   "lat": -18.061149,
+   "lng": 28.777834,
+   "address": "1028 Business Stands Gokwe (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Gwesela Supermarket Zhombe",
+   "loc_type": "Booth",
+   "province": "Midlands",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Gwesela Supermarket Zhombe",
+   "lat": -18.680129,
+   "lng": 29.349526,
+   "address": "Shop Number 18 Zhombe, Gokwe (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Farmshop Marondera",
+   "loc_type": "Booth",
+   "province": "Mashonaland East",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Farmshop Marondera",
+   "lat": -18.190434,
+   "lng": 31.541351,
+   "address": "31 4th Street Marondera"
+  },
+  {
+   "name": "Mukuru Bon Marche Marondera",
+   "loc_type": "Booth",
+   "province": "Mashonaland East",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Bon Marche Marondera",
+   "lat": -18.188665,
+   "lng": 31.543429,
+   "address": "63 4th Street, Marondera, Zimbabwe"
+  },
+  {
+   "name": "Mukuru Gain Cash and Carry Marondera Main",
+   "loc_type": "Booth",
+   "province": "Mashonaland East",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Gain Cash and Carry Marondera Main",
+   "lat": -18.183514,
+   "lng": 31.546021,
+   "address": "Number 12 Antwerp Road, Marondera (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Megasave Marondera",
+   "loc_type": "Booth",
+   "province": "Mashonaland East",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Megasave Marondera",
+   "lat": -18.184153,
+   "lng": 31.536661,
+   "address": "280 Shepperton Road, Shepperton Industrial, Marondera (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru N Richards Marondera",
+   "loc_type": "Booth",
+   "province": "Mashonaland East",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "N Richards Marondera",
+   "lat": -18.187423,
+   "lng": 31.555496,
+   "address": "Stand 2141/2 Cnr Sheffield/ Nyaguwe road Marondera (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru OK Kadoma",
+   "loc_type": "Booth",
+   "province": "Mashonaland West",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Kadoma",
+   "lat": -18.674162,
+   "lng": 30.286568,
+   "address": "2069 Cameron Square, Kadoma, Zimbabwe"
+  },
+  {
+   "name": "Mukuru Zapalala Kadoma",
+   "loc_type": "Booth",
+   "province": "Mashonaland West",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Zapalala Kadoma",
+   "lat": -18.338007,
+   "lng": 29.914181,
+   "address": "1072 Cameroon Square Kadoma (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Metro Gwanda",
+   "loc_type": "Booth",
+   "province": "Matabeleland South",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Metro Gwanda",
+   "lat": -20.939736,
+   "lng": 29.004108,
+   "address": "93-96, 2 Avenue, Gwanda"
+  },
+  {
+   "name": "Mukuru Gain Gwanda",
+   "loc_type": "Booth",
+   "province": "Matabeleland South",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Gain Gwanda",
+   "lat": -20.934316,
+   "lng": 29.007098,
+   "address": "Stand 603, Industrial Site Gwanda"
+  },
+  {
+   "name": "Mukuru OK Gwanda",
+   "loc_type": "Booth",
+   "province": "Matabeleland South",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Gwanda",
+   "lat": -20.945035,
+   "lng": 29.006601,
+   "address": "907 - 922 NSSA Complex Gwanda, Zimbabwe"
+  },
+  {
+   "name": "Mukuru N Richards Beitbridge",
+   "loc_type": "Booth",
+   "province": "Matabeleland South",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "N Richards Beitbridge",
+   "lat": -22.203152,
+   "lng": 29.992396,
+   "address": "Stand 1397, Beitbridge Township, Shop 10 & 15, ZESA Complex (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Mega Mart Rusape",
+   "loc_type": "Booth",
+   "province": "Manicaland",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Mega Mart Rusape",
+   "lat": -18.53311,
+   "lng": 32.127658,
+   "address": "2475 Chingaira Street Rusape"
+  },
+  {
+   "name": "Mukuru Masamvu Rusape",
+   "loc_type": "Booth",
+   "province": "Manicaland",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Masamvu Rusape",
+   "lat": -18.547091,
+   "lng": 32.130294,
+   "address": "387 Mutare Rd Rusape (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru OK Rusape",
+   "loc_type": "Booth",
+   "province": "Manicaland",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Rusape",
+   "lat": -18.53229,
+   "lng": 32.126252,
+   "address": "38/40 Tongogara Street Rusape Zimbabwe"
+  },
+  {
+   "name": "Mukuru Romsey Supermarket",
+   "loc_type": "Booth",
+   "province": "Midlands",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Romsey Supermarket",
+   "lat": -20.301028,
+   "lng": 30.051166,
+   "address": "Number 5748, Makwasha, Zvishavane (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru OK Chegutu",
+   "loc_type": "Booth",
+   "province": "Mashonaland West",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Chegutu",
+   "lat": -18.131592,
+   "lng": 30.14701,
+   "address": "530 Henry Hartley avenue Chegutu"
+  },
+  {
+   "name": "Mukuru Tongogara Refugee Camp Chipangayi",
+   "loc_type": "Booth",
+   "province": "Manicaland",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Tongogara Refugee Camp Chipangayi",
+   "lat": -20.262934,
+   "lng": 32.354043,
+   "address": "Post Office box: 60, Chipangayi, Chipinge (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Tripple S Investments Mt Selinda",
+   "loc_type": "Booth",
+   "province": "Manicaland",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Tripple S Investments Mt Selinda",
+   "lat": -20.427348,
+   "lng": 32.680352,
+   "address": "Stand No 4,Chako Business Centre,Mt Selinda Chipinge (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru OK Chipinge",
+   "loc_type": "Booth",
+   "province": "Manicaland",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Chipinge",
+   "lat": -20.179554,
+   "lng": 32.61382,
+   "address": "13 Main St Chipinge"
+  },
+  {
+   "name": "Mukuru Metro Peech & Browne Chiredzi",
+   "loc_type": "Booth",
+   "province": "Masvingo",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Metro Peech & Browne Chiredzi",
+   "lat": -21.046945,
+   "lng": 31.674504,
+   "address": "592 baobab road, Chiredzi"
+  },
+  {
+   "name": "Mukuru N Richards Cash and Carry Chiredzi (Hardware)",
+   "loc_type": "Booth",
+   "province": "Masvingo",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "N Richards Cash and Carry Chiredzi (Hardware)",
+   "lat": -21.045309,
+   "lng": 31.673916,
+   "address": "Stand 70, Knobthorn Road, Chiredzi"
+  },
+  {
+   "name": "Mukuru N Richards Chiredzi (Wholesale)",
+   "loc_type": "Booth",
+   "province": "Masvingo",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "N Richards Chiredzi (Wholesale)",
+   "lat": -21.045309,
+   "lng": 31.673916,
+   "address": "Stand 73 Knobthorn Rd., Chiredzi (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru OK Chiredzi",
+   "loc_type": "Booth",
+   "province": "Masvingo",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Chiredzi",
+   "lat": -21.044905,
+   "lng": 31.669569,
+   "address": "Stand 628 Chiredzi"
+  },
+  {
+   "name": "Mukuru Electrosales Victoria Falls",
+   "loc_type": "Booth",
+   "province": "Matabeleland North",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Electrosales Victoria Falls",
+   "lat": -17.936328,
+   "lng": 25.836743,
+   "address": "Stand 437, Miles Road Industrial Sites Victoria Falls"
+  },
+  {
+   "name": "Mukuru OK Victoria Falls",
+   "loc_type": "Booth",
+   "province": "Matabeleland North",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Victoria Falls",
+   "lat": -17.976672,
+   "lng": 25.828955,
+   "address": "282 Holland Drive Victoria Falls"
+  },
+  {
+   "name": "Mukuru OK Victoria Falls",
+   "loc_type": "Booth",
+   "province": "Matabeleland North",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "OK Victoria Falls",
+   "lat": -17.976672,
+   "lng": 25.828955,
+   "address": "320 Laxim Building, Victoria Falls, Zimbabwe"
+  },
+  {
+   "name": "Mukuru South Avenue Harare",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "South Avenue Harare",
+   "lat": -17.833942,
+   "lng": 31.051188,
+   "address": "Stand 628, Salisbury Township, Harare"
+  },
+  {
+   "name": "Mukuru Southern skies center complex Simon Mazorodze",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Southern skies center complex Simon Mazorodze",
+   "lat": -17.885266,
+   "lng": 31.011191,
+   "address": "712 Simon Mazorodze Road Harare"
+  },
+  {
+   "name": "Mukuru Madokero commercial center",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Madokero commercial center",
+   "lat": -17.793625,
+   "lng": 30.956771,
+   "address": "Madokero Commercial Centre, Kirkman Road, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Finworld- Cameroon Street",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Finworld- Cameroon Street",
+   "lat": -17.831373,
+   "lng": 31.051031,
+   "address": "Corner cameroon street and speke Ave, Harare (position approximate: placed from part of the address; check on site)"
+  },
+  {
+   "name": "Mukuru Finworld- Jason Moyo",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Finworld- Jason Moyo",
+   "lat": -17.830648,
+   "lng": 31.049112,
+   "address": "2 Jason Moyo ave Harare"
+  },
+  {
+   "name": "Mukuru Gibson Investments Fife Avenue",
+   "loc_type": "Booth",
+   "province": "Harare",
+   "partner_status": "Third-Party Partner",
+   "partner_name": "Gibson Investments Fife Avenue",
+   "lat": -17.818531,
+   "lng": 31.055005,
+   "address": "Shop 12 Corner 6th and five Avenue, Harare (position approximate: placed from part of the address; check on site)"
+  }
+ ]
+}

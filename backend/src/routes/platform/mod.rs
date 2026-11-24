@@ -42,7 +42,7 @@ async fn overview(State(st): State<AppState>, p: PlatformUser) -> AppResult<Json
                 Some(t) => format!("{} on this PC{}", t.version, if t.pdftoppm.is_some() { " · PDF on" } else { " · images only (install Poppler for PDF)" }),
                 None => "Not available — install Tesseract".to_string(),
             }},
-            {"service": "Maps", "status": if st.cfg.google_maps_key.is_some() { "Google Maps" } else { "OpenStreetMap (set GOOGLE_MAPS_API_KEY for Google Maps)" }},
+            {"service": "Maps", "status": "OpenStreetMap data (OpenFreeMap) · routes OSRM · street view Mapillary when a company sets it"},
         ],
     })))
 }

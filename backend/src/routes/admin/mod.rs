@@ -599,14 +599,15 @@ async fn audit_log(State(st): State<AppState>, u: AuthUser, Query(q): Query<Audi
 
 async fn get_settings(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("adm.settings", "view")?;
-    let (name, domain, currency, tz, plan): (String, String, String, String, String) = sqlx::query_as(
-        "SELECT name, email_domain, currency, timezone, plan FROM tenants WHERE id = ?",
+    let (name, domain, currency, tz, plan, sv): (String, String, String, String, String, Option<String>) = sqlx::query_as(
+        "SELECT name, email_domain, currency, timezone, plan, street_view_token FROM tenants WHERE id = ?",
     ).bind(&u.tenant_id).fetch_one(&st.db).await?;
-    Ok(Json(json!({"name": name, "email_domain": domain, "currency": currency, "timezone": tz, "plan": plan})))
+    Ok(Json(json!({"name": name, "email_domain": domain, "currency": currency, "timezone": tz, "plan": plan,
+        "street_view": sv.as_deref().is_some_and(|t| !t.is_empty())})))
 }
 
 #[derive(Deserialize)]
-struct SettingsBody { currency: Option<String>, timezone: Option<String> }
+struct SettingsBody { currency: Option<String>, timezone: Option<String>, street_view_token: Option<String> }
 
 async fn put_settings(State(st): State<AppState>, u: AuthUser, Json(b): Json<SettingsBody>) -> AppResult<Json<Value>> {
     u.require("adm.settings", "manage")?;
@@ -614,6 +615,16 @@ async fn put_settings(State(st): State<AppState>, u: AuthUser, Json(b): Json<Set
     if !["USD", "ZWG", "ZAR"].contains(&cur.as_str()) { return Err(bad("Choose USD, ZWG or ZAR.")); }
     sqlx::query("UPDATE tenants SET currency = ?, timezone = ? WHERE id = ?")
         .bind(&cur).bind(req_str(&b.timezone, "Time zone")?).bind(&u.tenant_id).execute(&st.db).await?;
+    // Absent: unchanged. Empty: street view off. Otherwise a Mapillary client token ("MLY|…").
+    if let Some(t) = &b.street_view_token {
+        let t = t.trim();
+        if !t.is_empty() && (t.len() > 200 || !t.starts_with("MLY|") || t.chars().any(|c| c.is_whitespace())) {
+            return Err(bad("Paste the Mapillary client token. It starts with MLY|."));
+        }
+        sqlx::query("UPDATE tenants SET street_view_token = ? WHERE id = ?")
+            .bind(if t.is_empty() { None } else { Some(t) }).bind(&u.tenant_id).execute(&st.db).await?;
+        u.audit(&st, "settings.street_view", None, Some(if t.is_empty() { "off" } else { "on" })).await;
+    }
     u.audit(&st, "settings.updated", None, Some(&cur)).await;
     Ok(Json(json!({ "ok": true })))
 }

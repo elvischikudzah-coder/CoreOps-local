@@ -124,6 +124,16 @@ pub async fn connect(path: &std::path::Path) -> anyhow::Result<SqlitePool> {
     if !rcols.iter().any(|c| c == "device_reading") {
         sqlx::query("ALTER TABLE receipts ADD COLUMN device_reading TEXT").execute(&pool).await?;
     }
+    // Street address of a location (imported locations are placed from it).
+    let lcols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('locations')").fetch_all(&pool).await?;
+    if !lcols.iter().any(|c| c == "address") {
+        sqlx::query("ALTER TABLE locations ADD COLUMN address TEXT").execute(&pool).await?;
+    }
+    // Street view (Mapillary) client key, set by the Company Admin.
+    let tcols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('tenants')").fetch_all(&pool).await?;
+    if !tcols.iter().any(|c| c == "street_view_token") {
+        sqlx::query("ALTER TABLE tenants ADD COLUMN street_view_token TEXT").execute(&pool).await?;
+    }
     // One-time: everyone who sees My Meals may also order food.
     let done: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM app_upgrades WHERE name = 'meals.order'").fetch_one(&pool).await?;
     if done == 0 {
