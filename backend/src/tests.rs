@@ -597,3 +597,67 @@ async fn mdm_enroll_then_track_only_when_lost() {
     assert_eq!(e3["state"], "Needs verification");
 }
 
+
+#[tokio::test]
+async fn mobile_app_signs_in_once_with_a_code() {
+    let (app, _, _st) = setup().await;
+    let (mut c, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
+    let (s, code) = c.req("POST", "/api/me/app-code", Some(json!({}))).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(code["qr_svg"].as_str().unwrap().contains("<svg"));
+    let typed = code["code"].as_str().unwrap().to_lowercase(); // case and dash don't matter
+    let (s, r) = phone_req(&app, "POST", "/api/mobile/signin", None, json!({"code": typed, "device_name": "Pixel"})).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let token = r["token"].as_str().unwrap().to_string();
+    assert!(token.starts_with("app_"));
+    // The app's session works like the web one, with the same permissions.
+    let me = app.clone().oneshot(Request::builder().uri("/api/me").header(header::AUTHORIZATION, format!("Bearer {token}")).body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(me.status(), StatusCode::OK);
+    let fin = app.clone().oneshot(Request::builder().uri("/api/finance/dashboard").header(header::AUTHORIZATION, format!("Bearer {token}")).body(Body::empty()).unwrap()).await.unwrap();
+    assert!(fin.status() == StatusCode::FORBIDDEN || fin.status() == StatusCode::NOT_FOUND);
+    // A code works once.
+    assert_eq!(phone_req(&app, "POST", "/api/mobile/signin", None, json!({"code": typed})).await.0, StatusCode::BAD_REQUEST);
+    // Only the Company Admin creates codes for other people.
+    let (_, me) = c.req("GET", "/api/me", None).await;
+    let chipo = me["user"]["id"].as_str().unwrap().to_string();
+    assert_eq!(c.req("POST", &format!("/api/admin/users/{chipo}/app-code"), Some(json!({}))).await.0, StatusCode::FORBIDDEN);
+    let (mut a, _) = Client::login(&app, "admin@demo.co.zw", PW).await;
+    let (s, r) = a.req("POST", &format!("/api/admin/users/{chipo}/app-code"), Some(json!({}))).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(phone_req(&app, "POST", "/api/mobile/signin", None, json!({"code": r["code"]})).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn food_orders_for_self_colleagues_and_guests() {
+    let (app, _, _st) = setup().await;
+    let tomorrow = (chrono::Utc::now() + chrono::Duration::hours(2) + chrono::Duration::days(1)).format("%Y-%m-%d").to_string();
+    let (mut t, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
+    let (s, o) = t.req("GET", &format!("/api/meals/orders?date={tomorrow}"), None).await;
+    assert_eq!(s, StatusCode::OK, "{o}");
+    let lunch = o["meal_types"].as_array().unwrap().iter().find(|m| m["name"] == "Lunch").unwrap()["id"].as_str().unwrap().to_string();
+    let chipo = o["colleagues"].as_array().unwrap().iter().find(|p| p["name"] == "Chipo Marufu").expect("same department")["id"].as_str().unwrap().to_string();
+    assert_eq!(t.req("POST", "/api/meals/orders", Some(json!({"date": tomorrow, "meal_type_id": lunch, "for": "self"}))).await.0, StatusCode::OK);
+    // Kitchen allows one meal a day by default.
+    let breakfast = o["meal_types"].as_array().unwrap().iter().find(|m| m["name"] == "Breakfast").unwrap()["id"].as_str().unwrap().to_string();
+    assert_eq!(t.req("POST", "/api/meals/orders", Some(json!({"date": tomorrow, "meal_type_id": breakfast, "for": "self"}))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(t.req("POST", "/api/meals/orders", Some(json!({"date": tomorrow, "meal_type_id": lunch, "for": "colleague", "user_id": chipo}))).await.0, StatusCode::OK);
+    // Not for someone in another department.
+    let (mut a, _) = Client::login(&app, "admin@demo.co.zw", PW).await;
+    let (_, users) = a.req("GET", "/api/admin/users", None).await;
+    let farai = users["items"].as_array().unwrap().iter().find(|u| u["email"] == "finance@demo.co.zw").unwrap()["id"].as_str().unwrap().to_string();
+    assert_eq!(t.req("POST", "/api/meals/orders", Some(json!({"date": tomorrow, "meal_type_id": lunch, "for": "colleague", "user_id": farai}))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(t.req("POST", "/api/meals/orders", Some(json!({"date": tomorrow, "meal_type_id": lunch, "for": "guest", "guest_name": "Mr Dube", "guest_company": "Client Ltd"}))).await.0, StatusCode::OK);
+    // Chipo was told, sees the order and can cancel it.
+    let (mut c, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
+    let (_, n) = c.req("GET", "/api/notifications", None).await;
+    assert!(n["items"].as_array().unwrap().iter().any(|x| x["kind"] == "meal.ordered"));
+    let (_, mine) = c.req("GET", "/api/meals/orders", None).await;
+    assert_eq!(mine["orders"].as_array().unwrap().len(), 1);
+    // The kitchen sees 3 orders for tomorrow and serves Tariro's (also recorded as a meal).
+    let (mut k, _) = Client::login(&app, "kitchen@demo.co.zw", PW).await;
+    let (_, ko) = k.req("GET", &format!("/api/kitchen/orders?date={tomorrow}"), None).await;
+    assert_eq!(ko["items"].as_array().unwrap().len(), 3);
+    let tid = ko["items"].as_array().unwrap().iter().find(|x| x["name"] == "Tariro Ncube").unwrap()["id"].as_str().unwrap().to_string();
+    assert_eq!(k.req("POST", &format!("/api/kitchen/orders/{tid}/served"), Some(json!({}))).await.0, StatusCode::OK);
+    assert_eq!(k.req("POST", &format!("/api/kitchen/orders/{tid}/served"), Some(json!({}))).await.0, StatusCode::BAD_REQUEST);
+}
