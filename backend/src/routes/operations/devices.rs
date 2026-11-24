@@ -1,6 +1,6 @@
 //! CoreOps' own MDM for company-owned Android phones (IT Asset Management).
 //!
-//! The CoreOps Device app runs on each phone as Android Device Owner. It enrolls with a code
+//! The CoreOps app runs on each company phone as Android Device Owner. It enrolls with a code
 //! from a QR, then checks in on a timer: it sends status (no location), receives commands
 //! (lock, ring, lock-screen message, wipe) and learns whether it is in lost mode.
 //!
@@ -35,12 +35,12 @@ use crate::{
     util::*,
 };
 
-pub const ADMIN_COMPONENT: &str = "co.coreops.device/co.coreops.device.AdminReceiver";
+pub const ADMIN_COMPONENT: &str = "co.coreops.app/co.coreops.app.mdm.AdminReceiver";
 const COMMANDS: &[&str] = &["lock", "ring", "message", "wipe", "sync"];
 const MAX_POINTS: usize = 500;
 
 fn apk_path() -> std::path::PathBuf {
-    std::path::PathBuf::from(std::env::var("DEVICE_APK").unwrap_or_else(|_| "../mdm-android/dist/coreops-device.apk".into()))
+    std::path::PathBuf::from(std::env::var("DEVICE_APK").unwrap_or_else(|_| "../mobile/dist/coreops.apk".into()))
 }
 
 /// RFC 4648 base64url without padding (what Android provisioning expects for checksums).
@@ -101,7 +101,7 @@ async fn app_apk() -> AppResult<Response> {
     let bytes = tokio::fs::read(apk_path()).await.map_err(|_| AppError::NotFound)?;
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, "application/vnd.android.package-archive")
-        .header(header::CONTENT_DISPOSITION, "attachment; filename=\"coreops-device.apk\"")
+        .header(header::CONTENT_DISPOSITION, "attachment; filename=\"coreops.apk\"")
         .body(Body::from(bytes)).unwrap())
 }
 
@@ -417,7 +417,7 @@ async fn create_code(State(st): State<AppState>, u: AuthUser, Json(b): Json<Code
     if !(1..=90).contains(&days) { return Err(bad("A code can be valid for 1 to 90 days.")); }
     let server = req_str(&b.server_url, "Server address")?.trim_end_matches('/').to_string();
     if !valid_server_url(&server) { return Err(bad("Enter the address phones use to reach CoreOps, e.g. https://coreops.yourcompany.co.zw")); }
-    let apk = tokio::fs::read(apk_path()).await.map_err(|_| bad("The CoreOps Device app hasn't been built on this server yet (mdm-android/dist/coreops-device.apk)."))?;
+    let apk = tokio::fs::read(apk_path()).await.map_err(|_| bad("The CoreOps app hasn't been built on this server yet (mobile/dist/coreops.apk)."))?;
     let apk_sum = b64url(&Sha256::digest(&apk));
     // Signing certificate digest written by the build script (hex), if present.
     let sig = tokio::fs::read_to_string(apk_path().with_extension("sig")).await.ok()

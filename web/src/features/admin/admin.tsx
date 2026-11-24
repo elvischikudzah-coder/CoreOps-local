@@ -10,6 +10,7 @@ import { date, dateTime, num, relative, roleLabel } from '@/shared/lib/format'
 import { useMe } from '@/app/session'
 import { UserTable, UserRowT } from '@/shared/components/user-table'
 import { UserAvatar } from '@/shared/components/avatar'
+import { UserAppCodeButton } from '@/shared/components/app-code'
 
 const ROLES = [
   { value: 'employee', label: 'Employee', hint: 'Employee portal. Extra features come from groups.' },
@@ -217,6 +218,7 @@ export function UserDetail({ id }: { id: string }) {
           <button className="btn-secondary" onClick={() => setEdit({ name: u.name, employee_number: u.employee_number ?? '', department_id: u.department_id ?? '', job_title: u.job_title ?? '', role: u.role, guest_expires_at: u.guest_expires_at?.slice(0, 10) ?? '' })}>Edit details</button>
           {!self && u.status !== 'suspended' && <button className="btn-secondary" disabled={busy} onClick={sendLink}><Mail aria-hidden className="h-4 w-4" />Email password link</button>}
           {!self && <button className="btn-secondary" onClick={() => setPwOpen(true)}><KeyRound aria-hidden className="h-4 w-4" />Set temporary password</button>}
+          {u.status === 'active' && u.role !== 'garage' && <UserAppCodeButton userId={u.id} name={u.name} />}
           {!self && (u.status === 'suspended' ? <button className="btn-primary" disabled={busy} onClick={() => setStatus('active')}>Reactivate</button> : <button className="btn-danger" disabled={busy} onClick={() => setStatus('suspended')}><Ban aria-hidden className="h-4 w-4" />Suspend</button>)}
         </>}>
         <div className="mt-3 flex flex-wrap gap-2"><StatusBadge status={u.status} />{u.must_change_password === 1 && <Badge tone="warning">Must change temporary password</Badge>}{u.guest_expires_at && <Badge tone="warning" icon={Clock}>Guest until {date(u.guest_expires_at)}</Badge>}{data.portals.map((p: string) => <Badge key={p} tone="blue">{({ employee: 'Employee', finance: 'Finance', admin: 'Company Admin', garage: 'Garage' } as any)[p]} portal</Badge>)}</div>

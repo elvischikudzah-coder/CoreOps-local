@@ -15,6 +15,7 @@ import { CARTOON_COUNT, Cartoon, UserAvatar } from '@/shared/components/avatar'
 import { Appearance, ThemeMode, getAppearance, getMode, setAppearance, setTheme, useAppearance, useThemeMode } from '@/shared/lib/theme'
 import { Switch } from '@/shared/components/user-table'
 import { useMe } from '@/app/session'
+import { MyAppCode } from '@/shared/components/app-code'
 
 type Tab = 'profile' | 'security' | 'account' | 'appearance' | 'integrations'
 const TABS: { key: Tab; label: string; icon: any }[] = [
@@ -182,6 +183,9 @@ function SecurityTab({ data }: { data: any }) {
         </Row>
         <Row title="Two-step verification" text="A code from an authenticator app on top of your password.">
           <p className="rounded-2xl bg-bg px-4 py-3 text-[12px] text-ink-2">Not available in this local build yet. Your account is protected by your password and by signing out devices you don’t use.</p>
+        </Row>
+        <Row title="CoreOps mobile app" text="Sign in on your phone: scan this QR code with the app, or type the code. Each code works once and expires after 15 minutes.">
+          <MyAppCode />
         </Row>
         <Row title="Browsers and devices" text="Where you’re signed in now. Sign out anything you don’t recognise." last>
           {sessions.isLoading ? <Skeleton className="h-24" /> : (

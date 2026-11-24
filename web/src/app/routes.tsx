@@ -17,6 +17,7 @@ const MV = () => import('@/features/vehicles/my-vehicle')
 const FV = () => import('@/features/vehicles/fleet')
 const K = () => import('@/features/kitchen/kitchen')
 const DV = () => import('@/features/devices/devices')
+const KO = () => import('@/features/kitchen/orders')
 
 const cache = new Map<string, ComponentType<any>>()
 function L(loader: () => Promise<any>, name: string): ComponentType<any> {
@@ -76,6 +77,8 @@ const ROUTES: R[] = [
   ['/e/my-vehicle/issues', () => L(MV, 'MyIssues')],
   ['/e/my-vehicle/issues/:id', () => L(MV, 'MyIssue')],
   ['/k/dashboard', () => L(K, 'KitchenDashboard')],
+  ['/k/orders', () => L(KO, 'KitchenOrders')],
+  ['/e/meals/order', () => L(KO, 'OrderFood')],
   ['/k/staff', () => L(K, 'KitchenStaff')],
   ['/k/settings', () => L(K, 'KitchenSettings')],
   ['/e/it-assets', () => L(O, 'AssetsOverview')],
