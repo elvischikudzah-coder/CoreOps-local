@@ -12,8 +12,8 @@ import {
 } from '@/shared/components/ui'
 import { date, dateTime, money, num, relative, todayISO } from '@/shared/lib/format'
 import { useCan, useMe } from '@/app/session'
-import { LocationMap, PickerMap, distanceKm } from '@/features/operations/map'
 import { fleetVehicleCols } from '@/features/common/shared'
+import { RequestsPerDayCard } from '@/features/kitchen/lunch'
 import { DateInput, Select } from '@/shared/components/pickers'
 
 const usd = (v: number) => money(v)
@@ -30,16 +30,14 @@ export function KitchenOverview() {
   const days: string[] = data?.days ?? []
   const perDay = days.map((d, i) => ({ name: d.slice(8), value: data.per_day[i] })).filter((_, i) => days[i] <= todayISO())
   const total = (data?.per_day ?? []).reduce((a: number, b: number) => a + b, 0)
-  const active = (data?.rows ?? []).filter((r: any) => r.total > 0).length
   const working = perDay.filter((d) => d.value > 0).length
   return (
     <>
-      <PageHeader title="Kitchen" description="Daily meal marking replaces the monthly Excel sheet. Totals are calculated automatically." actions={<><Link to="/e/kitchen/daily" className="btn-primary"><ChefHat aria-hidden className="h-4 w-4" />Mark today's meals</Link></>} />
+      <PageHeader title="Kitchen" description="Lunch orders and daily marking fill the lunch sheets automatically." actions={<><Link to="/e/kitchen/daily" className="btn-primary"><ChefHat aria-hidden className="h-4 w-4" />Mark today's meals</Link></>} />
       <StatGrid>
         <StatCard label="Meals today" to="/e/kitchen/daily" value={num(data?.today)} icon={ChefHat} trend={data?.per_day} rows={[['Busiest day', num(Math.max(0, ...(data?.per_day ?? [0])))]]} />
         <StatCard label="Meals this month" to="/e/kitchen/summary" value={num(total)} icon={ChefHat} trend={(data?.per_day ?? []).reduce((acc: number[], v: number) => [...acc, (acc[acc.length - 1] ?? 0) + v], [])} rows={[['Serving days', num(working)]]} />
-        <StatCard label="Employees eating this month" to="/e/kitchen/summary" value={num(active)} icon={Users} />
-        <StatCard label="Average per serving day" to="/e/kitchen/summary" value={working ? (total / working).toFixed(1) : '—'} icon={ChefHat} />
+        <RequestsPerDayCard />
       </StatGrid>
       <ChartGrid>
         <ChartCard title="Meals per day" description="This month" data={perDay} loading={isLoading} />
@@ -86,46 +84,6 @@ export function KitchenDaily() {
             ))}
             {!items.length && <EmptyState title="No one matches" />}
           </ul>
-        )}
-      </div>
-    </>
-  )
-}
-
-export function KitchenSummary() {
-  const [month, setMonth] = useState(todayISO().slice(0, 7))
-  const [from, setFrom] = useState(todayISO().slice(0, 8) + '01')
-  const [to, setTo] = useState(todayISO())
-  const { data, isLoading } = useApi<any>(`/api/kitchen/summary?month=${month}`)
-  const days: string[] = data?.days ?? []
-  return (
-    <>
-      <PageHeader title="Monthly summary" description="The same grid as the old Excel sheet: 1 means the person ate that day." actions={<>
-        <DateInput type="month" aria-label="Month" className="input w-auto" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} />
-        <a className="btn-primary" href={`/api/kitchen/export.xlsx?month=${month}`}><Download aria-hidden className="h-4 w-4" />Download month</a>
-      </>} />
-      <Card title="Download any period" className="mb-6">
-        <div className="flex flex-wrap items-end gap-3">
-          <Field label="From" required>{(id) => <DateInput id={id} className="input" value={from} onChange={(e) => setFrom(e.target.value)} />}</Field>
-          <Field label="To" required>{(id) => <DateInput id={id} className="input" value={to} onChange={(e) => setTo(e.target.value)} />}</Field>
-          <a className="btn-secondary" href={`/api/kitchen/export.xlsx${qs({ from, to })}`}><Download aria-hidden className="h-4 w-4" />Download Excel</a>
-        </div>
-      </Card>
-      <div className="card overflow-x-auto">
-        {isLoading ? <div className="p-4"><Skeleton className="h-60" /></div> : (
-          <table className="text-[12px]">
-            <thead className="bg-muted/60"><tr><th className="sticky left-0 bg-muted px-3 py-2 text-left">Employee</th>{days.map((d) => <th key={d} className="w-7 px-1 py-2 text-center font-medium text-ink-2">{Number(d.slice(8))}</th>)}<th className="px-3 py-2 text-right">Total</th></tr></thead>
-            <tbody>
-              {(data?.rows ?? []).map((r: any) => (
-                <tr key={r.name + r.employee_number} className="border-t border-line">
-                  <td className="sticky left-0 whitespace-nowrap bg-white px-3 py-1.5"><span className="font-medium">{r.name}</span> <span className="text-ink-2">{r.employee_number}</span></td>
-                  {r.marks.map((m: boolean, i: number) => <td key={i} className={`text-center ${m ? 'bg-primary-tint font-semibold text-ink-strong' : ''}`}>{m ? 1 : ''}</td>)}
-                  <td className="tabular px-3 text-right font-semibold">{r.total}</td>
-                </tr>
-              ))}
-              <tr className="border-t-2 border-line bg-muted/50 font-semibold"><td className="sticky left-0 bg-muted px-3 py-1.5">Total per day</td>{(data?.per_day ?? []).map((n: number, i: number) => <td key={i} className="tabular text-center">{n || ''}</td>)}<td className="tabular px-3 text-right">{(data?.per_day ?? []).reduce((a: number, b: number) => a + b, 0)}</td></tr>
-            </tbody>
-          </table>
         )}
       </div>
     </>

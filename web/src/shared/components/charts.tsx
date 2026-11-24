@@ -13,7 +13,7 @@ import { monthLabel } from '@/shared/lib/format'
 export const MONO = 'rgb(var(--c-ink-strong))'
 export const SERIES = ['rgb(var(--c-chart-1))', 'rgb(var(--c-chart-2))', 'rgb(var(--c-chart-3))', 'rgb(var(--c-chart-4))']
 const AREA = ['rgb(var(--c-chart-1))', 'rgb(var(--c-chart-2))', 'rgb(var(--c-chart-3))', 'rgb(var(--c-chart-4))']
-const DONUT = ['rgb(var(--c-chart-1))', 'rgb(var(--c-chart-2))', 'rgb(var(--c-chart-3))', 'rgb(var(--c-chart-5))', 'rgb(var(--c-chart-4))', 'rgb(var(--c-ink-4))']
+const DONUT = ['rgb(var(--c-chart-1))', 'rgb(var(--c-chart-2))', 'rgb(var(--c-chart-3))', 'rgb(var(--c-chart-4))', 'rgb(var(--c-chart-5))', 'rgb(var(--c-ink-4))']
 const AXIS = { fontSize: 11, fill: 'rgb(var(--c-ink-3))' }
 
 type Datum = Record<string, any>

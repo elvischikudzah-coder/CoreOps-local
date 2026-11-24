@@ -16,6 +16,8 @@ import { date, dateTime } from '@/shared/lib/format'
 import { useMe } from '@/app/session'
 import { LocationCardBody, LocationsMap, MODES, MapSplit, PanelHeader, PanelSection, TypeAvatar, band, fmtKm, fmtMin, km, useHere, type Mode, type Trip } from '@/features/operations/map-split'
 import { TripCard } from '@/features/operations/trip-card'
+import { VoiceControls, useVoiceGuidance, useVoiceSettings } from '@/features/operations/voice'
+import { OfflinePanel } from '@/features/operations/offline-panel'
 import type { Progress } from '@/features/operations/navigation'
 import { StreetView, useStreetViewToken, type SvAt } from '@/features/operations/streetview'
 
@@ -42,6 +44,9 @@ export function LocationDetail({ id }: { id: string }) {
   const [svOpen, setSvOpen] = useState(false)
   const [svTarget, setSvTarget] = useState<{ lat: number; lng: number; key: number } | null>(null)
   const [svAt, setSvAt] = useState<SvAt | null>(null)
+  // Spoken directions, driven by real progress along the route.
+  const [voice, setVoice] = useVoiceSettings()
+  const { repeat, supported: voiceOk } = useVoiceGuidance(progress, navigating, data?.location?.name ?? 'your destination', voice)
   if (error) return <Notice tone="error">{error.message}</Notice>
   if (isLoading || !data) return <Skeleton className="h-full min-h-[420px] rounded-[28px]" />
   const l = data.location
@@ -76,10 +81,12 @@ export function LocationDetail({ id }: { id: string }) {
             : <>Set to <b className="text-ink-strong">{modeLabel}</b>{speed != null ? ` · moving at ${Math.round(speed)} km/h` : ''}{detected && detected !== mode ? ` · looks like ${MODES.find((m) => m.value === detected)!.label.toLowerCase()}` : ''}</>}
         </p>
       </div>
+      <VoiceControls settings={voice} onChange={setVoice} onRepeat={repeat} available={voiceOk} />
       {streetButton}
         <div className="mx-4 mt-4">
           <TripCard me={me.user} mode={mode} progress={progress} here={here} destination={{ name: l.name, lat: l.lat, lng: l.lng, place: `${l.loc_type} · ${l.province}` }} />
         </div>
+        <OfflinePanel routeId={progress?.route?.id ?? null} />
       </div>
       <div className="border-t border-line p-4"><button className="btn-secondary w-full" onClick={() => setNavigating(false)}><X aria-hidden className="h-4 w-4" />End navigation</button></div>
     </>

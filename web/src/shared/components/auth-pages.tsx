@@ -169,7 +169,7 @@ function AccessArt() {
     <div className="relative mx-auto h-[390px] w-full max-w-[420px]">
       <div className={`${card} left-[6%] top-[10px] w-[230px]`}>
         <div className="flex items-center gap-2"><span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary-tint text-[10px] text-primary">◎</span>
-          <div><p className="text-[9px] font-medium text-ink">Demographic heat map</p><p className="text-[7px] text-ink-3">Maps and locations</p></div><span className="ml-auto rounded bg-primary-tint px-1.5 text-[7px] text-primary">3 people</span></div>
+          <div><p className="text-[9px] font-medium text-ink">Locations map</p><p className="text-[7px] text-ink-3">Maps and locations</p></div><span className="ml-auto rounded bg-primary-tint px-1.5 text-[7px] text-primary">3 people</span></div>
         {people.map(([i, n, src, c]) => (
           <div key={n} className="mt-2 flex items-center gap-2 border-t border-line pt-2">
             <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary-light text-[7px] font-medium text-white">{i}</span>
@@ -186,7 +186,7 @@ function AccessArt() {
       </div>
       <div className={`${card} bottom-[16px] left-[14%] flex w-[240px] items-center gap-2 py-2.5`}>
         <span className="flex h-6 w-6 items-center justify-center rounded-full bg-success-bg text-[10px] text-success">✓</span>
-        <p className="text-[8px] text-ink">Tariro added to <b>Demographic heat map</b>. The change applies within seconds.</p>
+        <p className="text-[8px] text-ink">Tariro added to <b>Locations map</b>. The change applies within seconds.</p>
       </div>
     </div>
   )

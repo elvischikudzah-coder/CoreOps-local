@@ -268,9 +268,7 @@ pub async fn demo(st: &AppState) -> anyhow::Result<()> {
     }
     // Small modules given to single people (shown as "Direct" in Company Admin → Module access).
     for (email, feature, actions) in [
-        ("admin@demo.co.zw", "ops.heatmap", &["view"][..]),
         ("admin@demo.co.zw", "emp.ocr", &["view", "create"][..]),
-        ("compliance@demo.co.zw", "ops.heatmap", &["view"][..]),
         ("tariro@demo.co.zw", "emp.ocr", &["view", "create"][..]),
     ] {
         for a in actions {

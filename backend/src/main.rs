@@ -57,7 +57,7 @@ const CONSOLE_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'sel
 /// Company app CSP: also allows the Google Maps JavaScript API (per Google's CSP guide)
 /// and the map tile hosts used when no Google key is configured, plus OpenFreeMap (MapLibre vector
 /// tiles and fonts) and OSRM (road routes on the Booths & Branches map).
-const APP_CSP: &str = "default-src 'self'; script-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https://server.arcgisonline.com https://*.mapillary.com https://*.fbcdn.net; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https://tiles.openfreemap.org https://router.project-osrm.org https://routing.openstreetmap.de https://server.arcgisonline.com https://*.mapillary.com https://*.fbcdn.net data: blob:; worker-src blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+const APP_CSP: &str = "default-src 'self'; script-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https://server.arcgisonline.com https://*.mapillary.com https://*.fbcdn.net; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https://tiles.openfreemap.org https://router.project-osrm.org https://routing.openstreetmap.de https://server.arcgisonline.com https://*.mapillary.com https://*.fbcdn.net data: blob:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 fn security_headers(r: Router, csp: &'static str) -> Router {
     r.layer(SetResponseHeaderLayer::overriding(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY")))
@@ -180,6 +180,7 @@ async fn main() -> anyhow::Result<()> {
     routes::operations::vehicles::spawn_reminders(st.db.clone());
     // Lost-phone location history is deleted after the retention period.
     routes::operations::devices::spawn_housekeeping(st.db.clone());
+    routes::operations::lunch::spawn_sync(st.db.clone());
 
     let app = app_router(st.clone());
     let console = console_router(st.clone());

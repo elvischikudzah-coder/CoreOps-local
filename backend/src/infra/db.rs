@@ -119,11 +119,22 @@ pub async fn connect(path: &std::path::Path) -> anyhow::Result<SqlitePool> {
     }
     sqlx::raw_sql(include_str!("../../migrations/007_devices.sql")).execute(&pool).await?;
     sqlx::raw_sql(include_str!("../../migrations/008_mobile_orders.sql")).execute(&pool).await?;
+    sqlx::raw_sql(include_str!("../../migrations/009_kitchen_lunch.sql")).execute(&pool).await?;
+    // Dietary needs (asked the first time someone opens the food portal) and the dish ordered.
+    let ucols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('users')").fetch_all(&pool).await?;
+    for (col, ty) in [("dietary", "TEXT"), ("dietary_note", "TEXT"), ("dietary_set_at", "TEXT")] {
+        if !ucols.iter().any(|c| c == col) { sqlx::query(&format!("ALTER TABLE users ADD COLUMN {col} {ty}")).execute(&pool).await?; }
+    }
+    let ocols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('meal_orders')").fetch_all(&pool).await?;
+    if !ocols.iter().any(|c| c == "dish_id") { sqlx::query("ALTER TABLE meal_orders ADD COLUMN dish_id TEXT").execute(&pool).await?; }
     // The CoreOps app's own reading of a receipt photo (JSON), merged with the server's OCR.
     let rcols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('receipts')").fetch_all(&pool).await?;
     if !rcols.iter().any(|c| c == "device_reading") {
         sqlx::query("ALTER TABLE receipts ADD COLUMN device_reading TEXT").execute(&pool).await?;
     }
+    // The demographic heat map was removed: drop access rows that pointed at it.
+    sqlx::query("DELETE FROM group_permissions WHERE feature = 'ops.heatmap'").execute(&pool).await?;
+    sqlx::query("DELETE FROM user_overrides WHERE feature = 'ops.heatmap'").execute(&pool).await?;
     // Street address of a location (imported locations are placed from it).
     let lcols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('locations')").fetch_all(&pool).await?;
     if !lcols.iter().any(|c| c == "address") {

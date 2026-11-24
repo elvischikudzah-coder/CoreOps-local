@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
-  Banknote, Blocks, Car, ChefHat, ClipboardCheck, FileBarChart, FileCheck, Flame, Laptop, LineChart, Map as MapIcon, MapPinPlus, Pencil, Receipt,
+  Banknote, Blocks, Car, ChefHat, ClipboardCheck, FileBarChart, FileCheck, Laptop, LineChart, Map as MapIcon, MapPinPlus, Pencil, Receipt,
   RotateCcw, ScanLine, ScanText, Search, ShieldAlert, TriangleAlert, UserMinus, UserPlus, Users, Utensils, Wallet, Wrench, FileText, LayoutDashboard,
 } from 'lucide-react'
 import { api } from '@/shared/lib/api'
@@ -16,7 +16,6 @@ const INFO: Record<string, { text: string; icon: any; cat: Cat; tint: string }> 
   'ops.loc_add': { text: 'Capture a new location: details, tellers, managers, GPS pin and first checklist.', icon: MapPinPlus, cat: 'Maps and locations', tint: 'from-primary to-violet' },
   'ops.loc_edit': { text: 'Edit locations they manage, or any location with Manage.', icon: Pencil, cat: 'Maps and locations', tint: 'from-violet to-primary' },
   'ops.inspections': { text: 'View the checklist history and submit new inspections.', icon: ClipboardCheck, cat: 'Maps and locations', tint: 'from-cyan to-primary' },
-  'ops.heatmap': { text: 'Zimbabwe demographic heat map: population, coverage gaps and compliance risk.', icon: Flame, cat: 'Maps and locations', tint: 'from-violet to-pink-500' },
   'emp.ocr': { text: 'Scan receipt photos and PDFs; many receipts per file, with shop, date, time, total and change.', icon: ScanText, cat: 'Money and receipts', tint: 'from-violet to-primary' },
   'emp.expenses': { text: 'Claim expenses and follow them through approval.', icon: Receipt, cat: 'Money and receipts', tint: 'from-primary to-cyan' },
   'emp.receipts': { text: 'Upload receipts and link them to expenses.', icon: ScanLine, cat: 'Money and receipts', tint: 'from-cyan to-primary' },

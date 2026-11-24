@@ -1,5 +1,6 @@
 // Kitchen portal — Phase 1: dashboard, kitchen staff and roles, kitchen settings.
 // Everything shown here is read from and saved to the server; the server checks kit.* permissions.
+import { M365Settings } from '@/features/kitchen/lunch'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
@@ -136,7 +137,7 @@ export function KitchenSettings() {
   const { data, isLoading } = useApi<any>('/api/kitchen/settings')
   const qc = useQueryClient()
   const { busy, run } = useMutate()
-  const [tab, setTab] = useState<'general' | 'meals' | 'locations'>('general')
+  const [tab, setTab] = useState<'general' | 'meals' | 'locations' | 'm365'>('general')
   const [f, setF] = useState<any>(null)
   const [mt, setMt] = useState<any>(null)
   const [loc, setLoc] = useState<any>(null)
@@ -157,13 +158,13 @@ export function KitchenSettings() {
       <PageHeader title="Kitchen settings" description={data.settings.updated_at ? `Last changed ${dateTime(data.settings.updated_at)}${data.settings.updated_by ? ` by ${data.settings.updated_by}` : ''}.` : 'Not saved yet — these are the defaults.'} />
       {!can && <div className="mb-4"><Notice tone="blue">You can view these settings. Kitchen Managers can change them.</Notice></div>}
       <div className="mb-4"><Tabs label="Settings sections" value={tab} onChange={setTab} tabs={[
-        { value: 'general', label: 'Meal policies' }, { value: 'meals', label: 'Meal types', count: data.meal_types.length }, { value: 'locations', label: 'Locations', count: data.locations.length },
+        { value: 'general', label: 'Meal policies' }, { value: 'meals', label: 'Meal types', count: data.meal_types.length }, { value: 'locations', label: 'Locations', count: data.locations.length }, { value: 'm365', label: 'Microsoft 365' },
       ]} /></div>
       {tab === 'general' && (
         <Card className="max-w-3xl">
           <fieldset disabled={!can} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label="Kitchen name" required className="sm:col-span-2">{(id) => <input id={id} className="input" value={f.kitchen_name} onChange={(e) => setF({ ...f, kitchen_name: e.target.value })} />}</Field>
-            <Field label="Registration cut-off" required hint="Same day. Used when meal registration arrives (Phase 2).">{(id) => <TimeInput id={id} className="input" value={f.registration_cutoff} onChange={(e) => setF({ ...f, registration_cutoff: e.target.value })} />}</Field>
+            <Field label="Registration cut-off" required hint="Lunch orders for today close at this time (the kitchen can still order on someone’s behalf).">{(id) => <TimeInput id={id} className="input" value={f.registration_cutoff} onChange={(e) => setF({ ...f, registration_cutoff: e.target.value })} />}</Field>
             <Field label="Meals per person per day" required>{(id) => <input id={id} type="number" min={1} max={5} className="input" value={f.max_meals_per_day} onChange={(e) => setF({ ...f, max_meals_per_day: e.target.value })} />}</Field>
             <label className="flex items-center gap-2 text-[13px] sm:col-span-2"><input type="checkbox" checked={f.allow_walk_ins} onChange={(e) => setF({ ...f, allow_walk_ins: e.target.checked })} />Allow walk-ins (people who didn't register can still be served)</label>
             <div className="sm:col-span-2">
@@ -180,6 +181,7 @@ export function KitchenSettings() {
           {can && <div className="mt-6 flex justify-end border-t border-line pt-4"><button className="btn-primary" disabled={busy || !f.kitchen_name.trim()} onClick={saveGeneral}><Settings2 aria-hidden className="h-4 w-4" />Save settings</button></div>}
         </Card>
       )}
+      {tab === 'm365' && <div className="max-w-3xl"><M365Settings /></div>}
       {tab === 'meals' && (
         <Card title="Meal types" description="Service times and how many meals you normally prepare." actions={can && <button className="btn-primary btn-sm" onClick={() => setMt({ name: '', starts_at: '12:00', ends_at: '14:00', expected_qty: '', sort: data.meal_types.length })}><Plus aria-hidden className="h-4 w-4" />Add meal type</button>}>
           {data.meal_types.length ? (

@@ -8,6 +8,7 @@ pub mod kitchen;
 pub mod devices;
 /// Food orders (for yourself, colleagues in your department, guests).
 pub mod orders;
+pub mod lunch;
 
 use axum::{
     Json, Router,
@@ -319,6 +320,7 @@ async fn kitchen_mark(State(st): State<AppState>, u: AuthUser, Json(b): Json<Mar
         sqlx::query("DELETE FROM meal_entries WHERE tenant_id = ? AND user_id = ? AND meal_date = ?").bind(&u.tenant_id).bind(&b.user_id).bind(&b.date).execute(&st.db).await?;
     }
     if b.date < today() { u.audit(&st, "meal.past_date_changed", Some(&b.user_id), Some(&b.date)).await; }
+    lunch::mark_dirty(&st.db, &u.tenant_id).await;
     Ok(Json(json!({"ok": true})))
 }
 
@@ -582,100 +584,6 @@ async fn assign_asset(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
     Ok(Json(json!({"ok": true})))
 }
 
-// ================================================================== Demographic heat map
-
-/// Province: (name, population 2022 census, area km², centroid lat, centroid lng).
-/// Source: ZimStat 2022 Population and Housing Census, provincial totals (rounded figures;
-/// verify against the latest ZimStat release before using them for decisions).
-const PROVINCE_STATS: &[(&str, i64, i64, f64, f64)] = &[
-    ("Harare", 2_427_209, 872, -17.83, 31.05),
-    ("Bulawayo", 665_952, 479, -20.15, 28.58),
-    ("Manicaland", 2_037_703, 36_459, -19.05, 32.35),
-    ("Mashonaland Central", 1_384_891, 28_347, -16.80, 31.35),
-    ("Mashonaland East", 1_731_173, 32_230, -18.15, 31.95),
-    ("Mashonaland West", 1_893_584, 57_441, -17.30, 29.55),
-    ("Masvingo", 1_638_528, 56_566, -20.65, 31.00),
-    ("Matabeleland North", 827_645, 75_025, -18.60, 27.40),
-    ("Matabeleland South", 760_345, 54_172, -21.15, 29.25),
-    ("Midlands", 1_811_905, 49_166, -19.30, 29.80),
-];
-
-/// Towns: (name, province, lat, lng, approximate urban population).
-const TOWNS: &[(&str, &str, f64, f64, i64)] = &[
-    ("Harare", "Harare", -17.8292, 31.0522, 1_490_000),
-    ("Chitungwiza", "Harare", -18.0127, 31.0756, 371_000),
-    ("Epworth", "Harare", -17.8900, 31.1475, 225_000),
-    ("Bulawayo", "Bulawayo", -20.1500, 28.5833, 666_000),
-    ("Mutare", "Manicaland", -18.9707, 32.6709, 225_000),
-    ("Gweru", "Midlands", -19.4500, 29.8167, 158_000),
-    ("Kwekwe", "Midlands", -18.9281, 29.8149, 119_000),
-    ("Kadoma", "Mashonaland West", -18.3333, 29.9153, 117_000),
-    ("Masvingo", "Masvingo", -20.0637, 30.8277, 90_000),
-    ("Chinhoyi", "Mashonaland West", -17.3667, 30.2000, 91_000),
-    ("Ruwa", "Mashonaland East", -17.8897, 31.2447, 85_000),
-    ("Norton", "Mashonaland West", -17.8833, 30.7000, 80_000),
-    ("Marondera", "Mashonaland East", -18.1853, 31.5519, 72_000),
-    ("Chegutu", "Mashonaland West", -18.1302, 30.1407, 55_000),
-    ("Bindura", "Mashonaland Central", -17.3019, 31.3306, 50_000),
-    ("Zvishavane", "Midlands", -20.3267, 30.0665, 50_000),
-    ("Beitbridge", "Matabeleland South", -22.2167, 30.0000, 50_000),
-    ("Redcliff", "Midlands", -19.0333, 29.7833, 40_000),
-    ("Victoria Falls", "Matabeleland North", -17.9318, 25.8307, 35_000),
-    ("Hwange", "Matabeleland North", -18.3646, 26.4981, 33_000),
-    ("Rusape", "Manicaland", -18.5278, 32.1283, 30_000),
-    ("Chiredzi", "Masvingo", -21.0500, 31.6667, 30_000),
-    ("Karoi", "Mashonaland West", -16.8099, 29.6925, 30_000),
-    ("Gokwe", "Midlands", -18.2048, 28.9349, 30_000),
-    ("Kariba", "Mashonaland West", -16.5167, 28.8000, 27_000),
-    ("Chipinge", "Manicaland", -20.1883, 32.6236, 25_000),
-    ("Gwanda", "Matabeleland South", -20.9333, 29.0000, 22_000),
-    ("Shurugwi", "Midlands", -19.6700, 30.0000, 21_000),
-    ("Triangle", "Masvingo", -21.0333, 31.4500, 20_000),
-    ("Plumtree", "Matabeleland South", -20.4833, 27.8167, 15_000),
-    ("Mutoko", "Mashonaland East", -17.3970, 32.2268, 13_000),
-    ("Murehwa", "Mashonaland East", -17.6431, 31.7843, 12_000),
-    ("Nyanga", "Manicaland", -18.2167, 32.7500, 10_000),
-    ("Mvurwi", "Mashonaland Central", -17.0333, 30.8500, 10_000),
-    ("Shamva", "Mashonaland Central", -17.3100, 31.5700, 10_000),
-    ("Lupane", "Matabeleland North", -18.9315, 27.8070, 8_000),
-];
-
-async fn heatmap(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
-    u.require("ops.heatmap", "view")?;
-    let locations = all(sqlx::query(
-        "SELECT l.id, l.name, l.loc_type, l.province, l.lat, l.lng, l.score,
-           (SELECT COUNT(*) FROM inspections i WHERE i.location_id = l.id) AS inspections,
-           (SELECT COUNT(*) FROM tellers t WHERE t.location_id = l.id) AS tellers
-         FROM locations l WHERE l.tenant_id = ? ORDER BY l.name",
-    ).bind(&u.tenant_id), &st.db).await?;
-    let agg: Vec<(String, i64, Option<f64>, i64)> = sqlx::query_as(
-        "SELECT province, COUNT(*), AVG(score), SUM(CASE WHEN score IS NOT NULL AND score < 50 THEN 1 ELSE 0 END) FROM locations WHERE tenant_id = ? GROUP BY province",
-    ).bind(&u.tenant_id).fetch_all(&st.db).await?;
-    let provinces: Vec<Value> = PROVINCE_STATS.iter().map(|(name, pop, area, lat, lng)| {
-        let a = agg.iter().find(|r| r.0 == *name);
-        let count = a.map(|r| r.1).unwrap_or(0);
-        let urban: i64 = TOWNS.iter().filter(|t| t.1 == *name).map(|t| t.4).sum();
-        json!({
-            "name": name, "population": pop, "area_km2": area, "lat": lat, "lng": lng,
-            "density": (*pop as f64 / *area as f64).round(),
-            "rural_population": (pop - urban).max(0),
-            "locations": count,
-            "people_per_location": if count > 0 { Some(pop / count) } else { None },
-            "avg_score": a.and_then(|r| r.2).map(|s| s.round()),
-            "non_compliant": a.map(|r| r.3).unwrap_or(0),
-        })
-    }).collect();
-    let towns: Vec<Value> = TOWNS.iter().map(|(n, p, lat, lng, pop)| json!({"name": n, "province": p, "lat": lat, "lng": lng, "population": pop})).collect();
-    Ok(Json(json!({
-        "locations": locations, "provinces": provinces, "towns": towns,
-        "total_population": PROVINCE_STATS.iter().map(|p| p.1).sum::<i64>(),
-        "sources": {
-            "population": "ZimStat 2022 Population and Housing Census (provincial totals)",
-            "towns": "Approximate urban populations, 2022",
-        },
-    })))
-}
-
 /// Maps are MapLibre + OpenStreetMap data (OpenFreeMap). Street view uses Mapillary when the
 /// company has a client token (made for browsers; given only to signed-in users of the company).
 async fn maps_config(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
@@ -693,7 +601,6 @@ pub fn routes() -> Router<AppState> {
         .route("/api/compliance/locations/{id}", get(location).put(update_location))
         .route("/api/compliance/managers", get(candidate_managers))
         .route("/api/compliance/inspections", get(inspections))
-        .route("/api/heatmap", get(heatmap))
         .route("/api/config/maps", get(maps_config))
         .route("/api/kitchen/daily", get(kitchen_daily))
         .route("/api/kitchen/mark", post(kitchen_mark))
@@ -708,5 +615,6 @@ pub fn routes() -> Router<AppState> {
         .merge(kitchen::routes())
         .merge(devices::routes())
         .merge(orders::routes())
+        .merge(lunch::routes())
         .route("/api/it-assets/{id}/assign", post(assign_asset))
 }

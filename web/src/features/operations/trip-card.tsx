@@ -28,7 +28,7 @@ export function TripCard({ me, mode, progress, destination, here }: {
 
   const remainingMin = progress?.remainingMin ?? r?.min ?? 0
   const eta = Date.now() + remainingMin * 60000
-  const statusText = { finding: here ? 'Finding the road route…' : 'Waiting for your location…', retrying: 'Road route not reached yet. Trying again…', rerouting: 'Off the route. Finding a new one…', 'on-route': (progress?.alongKm ?? 0) > 0.02 ? 'On the way' : 'Ready to go', arrived: 'Arrived' }[status]
+  const statusText = { finding: here ? 'Finding the road route…' : 'Waiting for your location…', retrying: 'Road route not reached yet. Trying again…', rerouting: 'Off the route. Finding a new one…', 'on-route': (progress?.alongKm ?? 0) > 0.02 ? 'On the way' : 'Ready to go', arrived: 'Arrived', 'off-route-offline': 'Off the route – offline' }[status]
   const copy = () => { navigator.clipboard?.writeText(`${destination.lat.toFixed(6)}, ${destination.lng.toFixed(6)}`).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500) }) }
   const steps = r?.steps ?? []
   const last = steps.length - 1
@@ -58,7 +58,7 @@ export function TripCard({ me, mode, progress, destination, here }: {
         <div className="flex items-start justify-between gap-3" aria-live="polite">
           <div className="min-w-0">
             <p className="text-[14px] font-medium">{statusText}</p>
-            <p className="text-[12px] text-ink-3">{r ? (status === 'arrived' ? `Arrived ${clock(progress!.reachedAt[last] ?? Date.now())}` : `Arrives ${dayWord(eta)} ${clock(eta)}`) : 'Route: OpenStreetMap data'}</p>
+            <p className="text-[12px] text-ink-3">{status === 'off-route-offline' ? 'Showing your GPS position. A new route will be calculated when you’re back online.' : r ? (status === 'arrived' ? `Arrived ${clock(progress!.reachedAt[last] ?? Date.now())}` : `Arrives ${dayWord(eta)} ${clock(eta)}`) : 'Route: OpenStreetMap data'}</p>
           </div>
           {r && status !== 'arrived' && <div className="shrink-0 text-right"><p className="tabular text-[16px] font-semibold">{left(remainingMin)}</p><p className="text-[12px] text-ink-3">{fmtKm(progress?.remainingKm ?? r.km)} left</p></div>}
         </div>

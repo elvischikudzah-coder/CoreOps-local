@@ -330,18 +330,16 @@ async fn module_access_adds_and_removes_single_modules() {
     let add_loc = modules.iter().find(|m| m["key"] == "ops.loc_add").unwrap();
     assert!(add_loc["members"].as_array().unwrap().iter().any(|m| m["email"] == "compliance@demo.co.zw" && m["groups"][0] == "Compliance Officers"));
 
-    // Give Tariro just the demographic map.
+    // Give Tariro just the locations map.
     let (mut tariro, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
-    assert_eq!(tariro.req("GET", "/api/heatmap", None).await.0, StatusCode::FORBIDDEN);
-    let (s, r) = admin.req("POST", "/api/admin/module-access/ops.heatmap/members", Some(json!({"user_id": id("tariro@demo.co.zw")}))).await;
+    assert_eq!(tariro.req("GET", "/api/compliance/locations", None).await.0, StatusCode::FORBIDDEN);
+    let (s, r) = admin.req("POST", "/api/admin/module-access/ops.map/members", Some(json!({"user_id": id("tariro@demo.co.zw")}))).await;
     assert_eq!(s, StatusCode::OK);
     assert!(r["warning"].is_null());
-    let (s, heat) = tariro.req("GET", "/api/heatmap", None).await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(heat["provinces"].as_array().unwrap().len(), 10);
-    assert_eq!(tariro.req("GET", "/api/compliance/locations", None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(tariro.req("GET", "/api/compliance/locations", None).await.0, StatusCode::OK);
+    assert_ne!(tariro.req("POST", "/api/compliance/locations/import", Some(json!({"items": [{"name": "x"}]}))).await.0, StatusCode::OK);
     let (_, me) = tariro.req("GET", "/api/me", None).await;
-    assert!(nav_paths(&me).contains(&"/e/heatmap".to_string()));
+    assert!(nav_paths(&me).contains(&"/e/compliance".to_string()));
 
     // Take "Add locations" from one Compliance Officer; the rest of the group stays.
     let cid = id("compliance@demo.co.zw");
@@ -628,38 +626,98 @@ async fn mobile_app_signs_in_once_with_a_code() {
 }
 
 #[tokio::test]
-async fn food_orders_for_self_colleagues_and_guests() {
-    let (app, _, _st) = setup().await;
-    let tomorrow = (chrono::Utc::now() + chrono::Duration::hours(2) + chrono::Duration::days(1)).format("%Y-%m-%d").to_string();
+async fn lunch_today_only_marked_automatically_and_on_the_sheet() {
+    let (app, _, st) = setup().await;
+    // The kitchen manager keeps today's orders open for the test and puts two dishes on the menu.
+    let (mut k, _) = Client::login(&app, "kitchen@demo.co.zw", PW).await;
+    let (s, r) = k.req("PUT", "/api/kitchen/settings", Some(json!({"kitchen_name": "Canteen", "registration_cutoff": "23:59", "max_meals_per_day": 1}))).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
     let (mut t, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
-    let (s, o) = t.req("GET", &format!("/api/meals/orders?date={tomorrow}"), None).await;
-    assert_eq!(s, StatusCode::OK, "{o}");
-    let lunch = o["meal_types"].as_array().unwrap().iter().find(|m| m["name"] == "Lunch").unwrap()["id"].as_str().unwrap().to_string();
+    let (s0, o0) = t.req("GET", "/api/meals/orders", None).await;
+    assert_eq!(s0, StatusCode::OK, "{o0}");
+    let today = o0["today"].as_str().unwrap().to_string();
+    let tomorrow = (chrono::NaiveDate::parse_from_str(&today, "%Y-%m-%d").unwrap() + chrono::Duration::days(1)).to_string();
+    let (s, d1) = k.req("POST", "/api/kitchen/dishes", Some(json!({"date": today, "name": "Sadza and beef stew"}))).await;
+    assert_eq!(s, StatusCode::OK, "{d1}");
+    let stew = d1["id"].as_str().unwrap().to_string();
+    assert_eq!(k.req("POST", "/api/kitchen/dishes", Some(json!({"date": today, "name": "Rice and chicken", "description": "With greens"}))).await.0, StatusCode::OK);
+
+    // First visit: dietary needs not set yet; only known options are kept.
+    let (_, o) = t.req("GET", "/api/meals/orders", None).await;
+    assert_eq!(o["dietary_set"], false);
+    assert_eq!(o["dishes"].as_array().unwrap().len(), 2);
+    assert_eq!(t.req("PUT", "/api/meals/dietary", Some(json!({"items": ["Halal", "Made up"], "note": "No chilli"}))).await.0, StatusCode::OK);
+    let (_, diet) = t.req("GET", "/api/meals/dietary", None).await;
+    assert_eq!(diet["set"], true);
+    assert_eq!(diet["items"], json!(["Halal"]));
+
+    // Lunch for today only; one per person.
+    assert_eq!(t.req("POST", "/api/meals/orders", Some(json!({"date": tomorrow, "for": "self"}))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(t.req("POST", "/api/meals/orders", Some(json!({"for": "self", "dish_id": stew}))).await.0, StatusCode::OK);
+    assert_eq!(t.req("POST", "/api/meals/orders", Some(json!({"for": "self"}))).await.0, StatusCode::BAD_REQUEST);
+    // Colleagues in the same department only; guests allowed.
     let chipo = o["colleagues"].as_array().unwrap().iter().find(|p| p["name"] == "Chipo Marufu").expect("same department")["id"].as_str().unwrap().to_string();
-    assert_eq!(t.req("POST", "/api/meals/orders", Some(json!({"date": tomorrow, "meal_type_id": lunch, "for": "self"}))).await.0, StatusCode::OK);
-    // Kitchen allows one meal a day by default.
-    let breakfast = o["meal_types"].as_array().unwrap().iter().find(|m| m["name"] == "Breakfast").unwrap()["id"].as_str().unwrap().to_string();
-    assert_eq!(t.req("POST", "/api/meals/orders", Some(json!({"date": tomorrow, "meal_type_id": breakfast, "for": "self"}))).await.0, StatusCode::BAD_REQUEST);
-    assert_eq!(t.req("POST", "/api/meals/orders", Some(json!({"date": tomorrow, "meal_type_id": lunch, "for": "colleague", "user_id": chipo}))).await.0, StatusCode::OK);
-    // Not for someone in another department.
+    assert_eq!(t.req("POST", "/api/meals/orders", Some(json!({"for": "colleague", "user_id": chipo}))).await.0, StatusCode::OK);
     let (mut a, _) = Client::login(&app, "admin@demo.co.zw", PW).await;
     let (_, users) = a.req("GET", "/api/admin/users", None).await;
     let farai = users["items"].as_array().unwrap().iter().find(|u| u["email"] == "finance@demo.co.zw").unwrap()["id"].as_str().unwrap().to_string();
-    assert_eq!(t.req("POST", "/api/meals/orders", Some(json!({"date": tomorrow, "meal_type_id": lunch, "for": "colleague", "user_id": farai}))).await.0, StatusCode::BAD_REQUEST);
-    assert_eq!(t.req("POST", "/api/meals/orders", Some(json!({"date": tomorrow, "meal_type_id": lunch, "for": "guest", "guest_name": "Mr Dube", "guest_company": "Client Ltd"}))).await.0, StatusCode::OK);
-    // Chipo was told, sees the order and can cancel it.
+    assert_eq!(t.req("POST", "/api/meals/orders", Some(json!({"for": "colleague", "user_id": farai}))).await.0, StatusCode::BAD_REQUEST);
+    // Only the kitchen orders on behalf of anyone.
+    assert_eq!(t.req("POST", "/api/meals/orders", Some(json!({"for": "employee", "user_id": farai}))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(t.req("POST", "/api/meals/orders", Some(json!({"for": "guest", "guest_name": "Mr Dube", "guest_company": "Client Ltd"}))).await.0, StatusCode::OK);
+
+    // Marked automatically: on the employee side straight away.
+    let (_, mine) = t.req("GET", "/api/meals/mine", None).await;
+    assert!(mine["days"].as_array().unwrap().iter().any(|d| d == &json!(today)) || today[..7] != chrono::Utc::now().format("%Y-%m").to_string());
+    // Chipo was told, sees it and cancels: the mark goes too.
     let (mut c, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
     let (_, n) = c.req("GET", "/api/notifications", None).await;
     assert!(n["items"].as_array().unwrap().iter().any(|x| x["kind"] == "meal.ordered"));
-    let (_, mine) = c.req("GET", "/api/meals/orders", None).await;
-    assert_eq!(mine["orders"].as_array().unwrap().len(), 1);
-    // The kitchen sees 3 orders for tomorrow and serves Tariro's (also recorded as a meal).
-    let (mut k, _) = Client::login(&app, "kitchen@demo.co.zw", PW).await;
-    let (_, ko) = k.req("GET", &format!("/api/kitchen/orders?date={tomorrow}"), None).await;
-    assert_eq!(ko["items"].as_array().unwrap().len(), 3);
-    let tid = ko["items"].as_array().unwrap().iter().find(|x| x["name"] == "Tariro Ncube").unwrap()["id"].as_str().unwrap().to_string();
-    assert_eq!(k.req("POST", &format!("/api/kitchen/orders/{tid}/served"), Some(json!({}))).await.0, StatusCode::OK);
-    assert_eq!(k.req("POST", &format!("/api/kitchen/orders/{tid}/served"), Some(json!({}))).await.0, StatusCode::BAD_REQUEST);
+    let (_, co) = c.req("GET", "/api/meals/orders", None).await;
+    let cid = co["orders"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!(c.req("DELETE", &format!("/api/meals/orders/{cid}"), None).await.0, StatusCode::OK);
+    let marked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM meal_entries WHERE user_id = ? AND meal_date = ?").bind(&chipo).bind(&today).fetch_one(&st.db).await.unwrap();
+    assert_eq!(marked, 0);
+
+    // The kitchen orders for Farai (another department) on their behalf.
+    let (s, r) = k.req("POST", "/api/meals/orders", Some(json!({"for": "employee", "user_id": farai}))).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let (_, ko) = k.req("GET", &format!("/api/kitchen/orders?date={today}"), None).await;
+    let items = ko["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3); // Tariro, Mr Dube, Farai
+    let tr = items.iter().find(|x| x["name"] == "Tariro Ncube").unwrap();
+    assert_eq!(tr["dish"], "Sadza and beef stew");
+    assert!(tr["dietary"].as_str().unwrap().contains("Halal"));
+    let (_, rq) = k.req("GET", "/api/kitchen/requests?days=7", None).await;
+    assert_eq!(rq["days"].as_array().unwrap().last().unwrap()["requests"], 3);
+
+    // A sheet for today (every weekday): employees with their number, the guest as "External".
+    let (s, sh) = k.req("POST", "/api/kitchen/sheets", Some(json!({"start": today, "end": today, "weekdays": [0, 1, 2, 3, 4, 5, 6]}))).await;
+    assert_eq!(s, StatusCode::OK, "{sh}");
+    let (_, g) = k.req("GET", &format!("/api/kitchen/sheets/{}", sh["id"].as_str().unwrap()), None).await;
+    let rows = g["rows"].as_array().unwrap();
+    let guest = rows.iter().find(|r| r["name"] == "Mr Dube (Client Ltd)").unwrap();
+    assert_eq!(guest["number"], "External");
+    assert_eq!(guest["marks"], json!([true]));
+    assert_eq!(rows.iter().find(|r| r["name"] == "Tariro Ncube").unwrap()["marks"], json!([true]));
+    assert_eq!(rows.iter().find(|r| r["name"] == "Chipo Marufu").unwrap()["marks"], json!([false]));
+    assert!(g["per_day"][0].as_i64().unwrap() >= 3); // ours plus the demo data's
+    // Bad sheets are refused; an employee can't change sheets.
+    assert_eq!(k.req("POST", "/api/kitchen/sheets", Some(json!({"start": today, "end": "2000-01-01"}))).await.0, StatusCode::BAD_REQUEST);
+    assert_ne!(t.req("POST", "/api/kitchen/sheets", Some(json!({"start": today, "end": today}))).await.0, StatusCode::OK);
+    // The workbook builds (one tab per sheet).
+    let tenant: String = sqlx::query_scalar("SELECT tenant_id FROM users WHERE email = 'kitchen@demo.co.zw'").fetch_one(&st.db).await.unwrap();
+    let bytes = crate::routes::operations::lunch::workbook(&st.db, &tenant).await.unwrap();
+    assert!(bytes.len() > 1000 && bytes.starts_with(b"PK"));
+    // Microsoft 365: validated; the secret is never sent back.
+    assert_eq!(k.req("PUT", "/api/kitchen/m365", Some(json!({"directory_id": "nope", "client_id": "x"}))).await.0, StatusCode::BAD_REQUEST);
+    let ok = json!({"directory_id": "11111111-2222-3333-4444-555555555555", "client_id": "66666666-7777-8888-9999-000000000000", "client_secret": "s3cret",
+                    "target_kind": "sharepoint", "target": "https://demo.sharepoint.com/sites/Kitchen", "folder": "Lunch", "file_name": "Register", "enabled": false});
+    assert_eq!(k.req("PUT", "/api/kitchen/m365", Some(ok)).await.0, StatusCode::OK);
+    let (_, m) = k.req("GET", "/api/kitchen/m365", None).await;
+    assert_eq!(m["has_secret"], true);
+    assert!(m.get("client_secret").is_none());
+    assert_eq!(m["file_name"], "Register.xlsx");
 }
 
 #[tokio::test]

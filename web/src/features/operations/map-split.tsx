@@ -434,7 +434,7 @@ export function LocationsMap({ locations, selected, onSelect, here = null, onLoc
     let retry: ReturnType<typeof setTimeout> | undefined
     const savedKey = `${sel.id}|${mode}`
     // No connection: use the copy saved when this journey was last planned (route + every turn).
-    const useSaved = async () => {
+    const fromSaved = async () => {
       const saved = await savedRouteFor(savedKey)
       if (!saved || ctl.signal.aborted) return false
       apply(saved.route, false)
@@ -456,12 +456,12 @@ export function LocationsMap({ locations, selected, onSelect, here = null, onLoc
       if (navigating) cacheJourney(savedKey, sel.name, mode, { id: sel.id, name: sel.name, lat: sel.lat, lng: sel.lng }, route).catch(() => {})
     }
     ;(async () => {
-      if (!navigator.onLine && await useSaved()) return
+      if (!navigator.onLine && await fromSaved()) return
       const res = await fetchRoute(mode, from, sel, ctl.signal).catch(() => null)
       if (ctl.signal.aborted) return
       if (!res) {
         if (!navigator.onLine) markOffline()
-        if (plan.current?.key !== key && await useSaved()) return
+        if (plan.current?.key !== key && await fromSaved()) return
         if (ctl.signal.aborted) return
         emit({ ...(prog.current ?? startProgress(null, 'retrying')), status: plan.current?.key === key ? (navigator.onLine ? 'on-route' : 'off-route-offline') : 'retrying' })
         retry = setTimeout(() => setAttempt((a) => a + 1), navigator.onLine ? 6000 : 15000)
@@ -480,6 +480,8 @@ export function LocationsMap({ locations, selected, onSelect, here = null, onLoc
     const pl = plan.current
     if (!m || !ready || !navigating || !here || !pl || pl.key !== key) return
     const r = pl.route
+    // Arrived: the journey is over; walking on from the car is not "leaving the route".
+    if (prog.current?.status === 'arrived' && prog.current.route === r) { setVehicleAt({ p: [here[1], here[0]], heading: null }); return }
     const at = locate(r, [here[1], here[0]])
     // Not started yet (you haven't moved along the route) and within 500 m of where it begins:
     // the route starts at the nearest road, so wait there instead of calling it "off the route".
@@ -607,7 +609,7 @@ export function LocationsMap({ locations, selected, onSelect, here = null, onLoc
   return (
     <>
       <div ref={box} style={MAP_BOX_STYLE} className={status ? 'co-status-on' : ''} role="region" aria-label={pick ? 'Map: click or drag the pin to set the position' : 'Map of locations in Zimbabwe'} />
-      <OfflineNote show={offline} />
+      {navigating ? <ConnectionPill routeId={plan.current?.route.id ?? null} /> : <OfflineNote show={offline} />}
       <div className="absolute right-3 top-3 z-10 flex flex-col gap-2">
         {onLocate && <button className="co-icon-btn bg-surface shadow-pop" aria-label="Show my location" title="My location" onClick={() => { onLocate(); if (here) map.current?.flyTo({ center: [here[1], here[0]], zoom: 12 }) }}><LocateFixed aria-hidden className="h-4 w-4" /></button>}
         {locations.length > 0 && <PinStatusToggle on={status} onChange={setStatus} />}
@@ -642,6 +644,25 @@ export function LocationsMap({ locations, selected, onSelect, here = null, onLoc
         </FloatingCard>
       )}
     </>
+  )
+}
+
+/** Connection / offline map state during navigation (Online, Offline – using saved map, Downloading, Partially saved). */
+function ConnectionPill({ routeId }: { routeId: string | null }) {
+  const st = useOfflineStatus()
+  const dl = st.download && st.download.routeId === routeId ? st.download : null
+  const saved = routeId ? st.saved[routeId] : undefined
+  const [tone, label, detail] = dl
+    ? ['busy', `Downloading offline map ${Math.round((dl.done / Math.max(1, dl.total)) * 100)}%`, `${fmtBytes(dl.bytes)} saved so far`]
+    : !st.online
+      ? saved?.complete ? ['off', 'Offline – using saved map', 'Directions continue from the saved route.'] : ['warn', 'Offline – map partly saved', 'Some map areas may be blank; directions continue.']
+      : saved && !saved.complete ? ['warn', 'Online – map partly saved', `${saved.failed} map pieces couldn’t be saved.`]
+      : saved?.complete ? ['ok', 'Online – offline map ready', fmtBytes(saved.bytes)] : ['ok', 'Online', 'Connected']
+  const dot = { ok: 'rgb(var(--c-success))', busy: 'rgb(var(--c-ink-strong))', off: 'rgb(var(--c-ink-3))', warn: 'rgb(var(--c-warning))' }[tone]
+  return (
+    <div role="status" aria-live="polite" title={detail} className="absolute left-3 top-3 z-10 flex items-center gap-2 rounded-xl border border-line bg-surface/95 px-3 py-1.5 text-[12px] font-medium text-ink-strong shadow-pop backdrop-blur">
+      <span aria-hidden className={`h-2 w-2 rounded-full ${tone === 'busy' ? 'animate-pulse' : ''}`} style={{ background: dot }} />{label}
+    </div>
   )
 }
 

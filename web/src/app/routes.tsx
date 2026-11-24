@@ -7,7 +7,6 @@ const F = () => import('@/features/finance/finance')
 const A = () => import('@/features/admin/admin')
 const O = () => import('@/features/operations/operations')
 const G = () => import('@/features/garage/garage')
-const H = () => import('@/features/operations/heatmap')
 const OC = () => import('@/features/receipts/scanner')
 const AC = () => import('@/features/admin/access')
 const RV = () => import('@/features/receipts/review')
@@ -18,6 +17,7 @@ const FV = () => import('@/features/vehicles/fleet')
 const K = () => import('@/features/kitchen/kitchen')
 const DV = () => import('@/features/devices/devices')
 const KO = () => import('@/features/kitchen/orders')
+const KL = () => import('@/features/kitchen/lunch')
 const CM = () => import('@/features/operations/compliance-map')
 
 const cache = new Map<string, ComponentType<any>>()
@@ -55,7 +55,6 @@ const ROUTES: R[] = [
   ['/e/compliance/checklists', () => L(O, 'Checklists')],
   ['/e/compliance/:id', () => L(O, 'LocationDetail')],
   ['/e/compliance/:id/edit', () => L(O, 'LocationCapture')],
-  ['/e/heatmap', () => L(H, 'HeatMap')],
   ['/e/ocr', () => L(OC, 'OcrScan')],
   ['/e/ocr/receipts', () => L(OC, 'OcrReceipts'), { scope: 'mine' }],
   ['/e/ocr/:id', () => L(OC, 'OcrDocument')],
@@ -66,7 +65,7 @@ const ROUTES: R[] = [
   ['/a/access', () => L(AC, 'ModuleAccess')],
   ['/e/kitchen', () => L(O, 'KitchenOverview')],
   ['/e/kitchen/daily', () => L(O, 'KitchenDaily')],
-  ['/e/kitchen/summary', () => L(O, 'KitchenSummary')],
+  ['/e/kitchen/summary', () => L(KL, 'LunchSheets')],
   ['/e/fleet', () => L(O, 'FleetOverview')],
   ['/e/fleet/vehicles', () => L(O, 'FleetVehicles')],
   ['/e/fleet/records', () => L(O, 'FleetRecords')],
@@ -79,6 +78,8 @@ const ROUTES: R[] = [
   ['/e/my-vehicle/issues/:id', () => L(MV, 'MyIssue')],
   ['/k/dashboard', () => L(K, 'KitchenDashboard')],
   ['/k/orders', () => L(KO, 'KitchenOrders')],
+  ['/k/dishes', () => L(KL, 'KitchenDishes')],
+  ['/k/sheets', () => L(KL, 'LunchSheets')],
   ['/e/meals/order', () => L(KO, 'OrderFood')],
   ['/k/staff', () => L(K, 'KitchenStaff')],
   ['/k/settings', () => L(K, 'KitchenSettings')],

@@ -1,11 +1,12 @@
-//! Food orders (Kitchen module): order a meal for today or the coming week, for yourself, for a
-//! colleague in your own department, or for a guest. The kitchen sees the day's orders and marks
-//! them served — which also records the meal in daily meal marking (`meal_entries`).
+//! Food orders (Kitchen module): LUNCH, for TODAY only — for yourself, a colleague in your own
+//! department, or a guest. Kitchen staff can also order on behalf of any employee. An order marks
+//! the person as having lunch straight away (`meal_entries`), so the employee's side, the kitchen
+//! and the attendance sheets all show it at once; cancelling removes the mark again.
 //!
-//! Rules (server-side): ordering needs `emp.meals` create; colleagues must be active and in the
-//! orderer's department (and eligible under kitchen settings); same-day orders close at the
-//! kitchen's registration cut-off (company time zone); at most the kitchen's meals-per-day per
-//! person; up to 10 guests per person per day.
+//! Rules (server-side): ordering needs `emp.meals` create (kitchen staff: `kit.dashboard` view or
+//! `ops.kitchen` create); colleagues must be active and in the orderer's department (and eligible
+//! under kitchen settings); orders close at the kitchen's registration cut-off (company time zone)
+//! except for kitchen staff; one lunch per person per day; up to 10 guests per person per day.
 
 use axum::{
     Json, Router,
@@ -25,7 +26,6 @@ use crate::{
     util::*,
 };
 
-const MAX_DAYS_AHEAD: i64 = 7;
 const MAX_GUESTS: i64 = 10;
 
 /// Company time zones in use are fixed-offset (no daylight saving in the region).
@@ -38,22 +38,43 @@ fn offset_hours(tz: &str) -> i32 {
     }
 }
 
-struct Policy { today: NaiveDate, now_hhmm: String, cutoff: String, max_per_day: i64, eligible: Vec<String> }
+struct Policy { today: NaiveDate, now_hhmm: String, cutoff: String, eligible: Vec<String> }
 
 async fn policy(st: &AppState, tenant: &str) -> AppResult<Policy> {
     let tz: String = sqlx::query_scalar("SELECT timezone FROM tenants WHERE id = ?").bind(tenant).fetch_one(&st.db).await?;
     let local = Utc::now().with_timezone(&FixedOffset::east_opt(offset_hours(&tz) * 3600).unwrap());
     let s: Option<(String, i64, String)> = sqlx::query_as("SELECT registration_cutoff, max_meals_per_day, eligible_departments FROM kitchen_settings WHERE tenant_id = ?")
         .bind(tenant).fetch_optional(&st.db).await?;
-    let (cutoff, max, elig) = s.unwrap_or(("10:00".into(), 1, "[]".into()));
-    Ok(Policy { today: local.date_naive(), now_hhmm: local.format("%H:%M").to_string(), cutoff, max_per_day: max, eligible: serde_json::from_str(&elig).unwrap_or_default() })
+    let (cutoff, _max, elig) = s.unwrap_or(("10:00".into(), 1, "[]".into()));
+    Ok(Policy { today: local.date_naive(), now_hhmm: local.format("%H:%M").to_string(), cutoff, eligible: serde_json::from_str(&elig).unwrap_or_default() })
 }
 
-/// Whether ordering for `day` is still open. Pure, for tests.
-pub fn open_for(day: NaiveDate, today: NaiveDate, now_hhmm: &str, cutoff: &str) -> Result<(), String> {
-    if day < today { return Err("You can't order for a past day.".into()); }
-    if day > today + Duration::days(MAX_DAYS_AHEAD) { return Err(format!("You can order up to {MAX_DAYS_AHEAD} days ahead.")); }
-    if day == today && now_hhmm >= cutoff { return Err(format!("Orders for today closed at {cutoff}. Ask the kitchen about a walk-in.")); }
+/// Whether lunch can be ordered for `day`: today only; after the cut-off only by the kitchen. Pure, for tests.
+pub fn open_for(day: NaiveDate, today: NaiveDate, now_hhmm: &str, cutoff: &str, kitchen: bool) -> Result<(), String> {
+    if day != today { return Err("Lunch can be ordered for today only.".into()); }
+    if !kitchen && now_hhmm >= cutoff { return Err(format!("Lunch orders for today closed at {cutoff}. Ask the kitchen.")); }
+    Ok(())
+}
+
+/// Kitchen staff: may order on behalf of anyone and after the cut-off.
+fn is_kitchen(u: &AuthUser) -> bool { u.perms.can("kit.dashboard", "view") || u.perms.can("ops.kitchen", "create") }
+
+/// The "Lunch" meal type if the kitchen defined one (orders are lunch only).
+async fn lunch_type(st: &AppState, tenant: &str) -> AppResult<Option<String>> {
+    Ok(sqlx::query_scalar("SELECT id FROM kitchen_meal_types WHERE tenant_id = ? AND active = 1 AND lower(name) LIKE '%lunch%' ORDER BY sort LIMIT 1").bind(tenant).fetch_optional(&st.db).await?)
+}
+
+/// Record (or remove) "had lunch" for a person on a day, kept in step with their orders.
+async fn sync_mark(st: &AppState, tenant: &str, user: &str, day: &str, by: &str) -> AppResult<()> {
+    let active: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM meal_orders WHERE tenant_id = ? AND for_user_id = ? AND order_date = ? AND status != 'Cancelled'")
+        .bind(tenant).bind(user).bind(day).fetch_one(&st.db).await?;
+    if active > 0 {
+        sqlx::query("INSERT OR IGNORE INTO meal_entries (tenant_id, user_id, meal_date, marked_by, created_at) VALUES (?,?,?,?,?)")
+            .bind(tenant).bind(user).bind(day).bind(by).bind(now()).execute(&st.db).await?;
+    } else {
+        sqlx::query("DELETE FROM meal_entries WHERE tenant_id = ? AND user_id = ? AND meal_date = ?").bind(tenant).bind(user).bind(day).execute(&st.db).await?;
+    }
+    super::lunch::mark_dirty(&st.db, tenant).await;
     Ok(())
 }
 
@@ -66,50 +87,59 @@ async fn options(State(st): State<AppState>, u: AuthUser, Query(q): Query<DayQ>)
     let p = policy(&st, &u.tenant_id).await?;
     let day = q.date.as_deref().and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()).unwrap_or(p.today);
     let dept: Option<String> = sqlx::query_scalar("SELECT department_id FROM users WHERE id = ?").bind(&u.id).fetch_one(&st.db).await?;
-    let meal_types = all(sqlx::query("SELECT id, name, starts_at, ends_at FROM kitchen_meal_types WHERE tenant_id = ? AND active = 1 ORDER BY sort, starts_at").bind(&u.tenant_id), &st.db).await?;
+    let dishes = all(sqlx::query("SELECT id, name, description FROM kitchen_dishes WHERE tenant_id = ? AND dish_date = ? ORDER BY created_at").bind(&u.tenant_id).bind(p.today.to_string()), &st.db).await?;
+    let diet_set: Option<String> = sqlx::query_scalar("SELECT dietary_set_at FROM users WHERE id = ?").bind(&u.id).fetch_one(&st.db).await?;
     let colleagues = match &dept {
         Some(d) => all(sqlx::query("SELECT id, name, avatar, job_title FROM users WHERE tenant_id = ? AND department_id = ? AND status = 'active' AND role != 'garage' AND id != ? ORDER BY name")
             .bind(&u.tenant_id).bind(d).bind(&u.id), &st.db).await?,
         None => vec![],
     };
     let mine = all(sqlx::query(
-        "SELECT o.id, o.order_date, o.status, o.guest_name, o.guest_company, o.note, o.created_at, mt.name AS meal, f.name AS for_name, o.for_user_id,
-                ob.name AS ordered_by_name, o.ordered_by = ? AS mine
-         FROM meal_orders o LEFT JOIN kitchen_meal_types mt ON mt.id = o.meal_type_id LEFT JOIN users f ON f.id = o.for_user_id LEFT JOIN users ob ON ob.id = o.ordered_by
-         WHERE o.tenant_id = ? AND o.order_date >= ? AND (o.ordered_by = ? OR o.for_user_id = ?) AND o.status != 'Cancelled' ORDER BY o.order_date, mt.sort, o.created_at"
+        "SELECT o.id, o.order_date, o.status, o.guest_name, o.guest_company, o.note, o.created_at, 'Lunch' AS meal, f.name AS for_name, o.for_user_id,
+                ob.name AS ordered_by_name, o.ordered_by = ? AS mine, k.name AS dish
+         FROM meal_orders o LEFT JOIN kitchen_dishes k ON k.id = o.dish_id LEFT JOIN users f ON f.id = o.for_user_id LEFT JOIN users ob ON ob.id = o.ordered_by
+         WHERE o.tenant_id = ? AND o.order_date >= ? AND (o.ordered_by = ? OR o.for_user_id = ?) AND o.status != 'Cancelled' ORDER BY o.order_date, o.created_at"
     ).bind(&u.id).bind(&u.tenant_id).bind(p.today.to_string()).bind(&u.id).bind(&u.id), &st.db).await?;
     Ok(Json(json!({
-        "date": day.to_string(), "today": p.today.to_string(), "cutoff": p.cutoff, "open": open_for(day, p.today, &p.now_hhmm, &p.cutoff).err(),
-        "max_per_day": p.max_per_day, "max_days_ahead": MAX_DAYS_AHEAD, "max_guests": MAX_GUESTS,
-        "meal_types": meal_types, "colleagues": colleagues, "orders": mine, "can_order": u.perms.can("emp.meals", "create"),
+        "date": day.to_string(), "today": p.today.to_string(), "cutoff": p.cutoff, "open": open_for(day, p.today, &p.now_hhmm, &p.cutoff, is_kitchen(&u)).err(),
+        "max_guests": MAX_GUESTS, "meal": "Lunch", "dishes": dishes, "dietary_set": diet_set.is_some(),
+        "colleagues": colleagues, "orders": mine, "can_order": u.perms.can("emp.meals", "create") || is_kitchen(&u), "kitchen": is_kitchen(&u),
     })))
 }
 
 #[derive(Deserialize)]
-struct OrderBody { date: Option<String>, meal_type_id: Option<String>, r#for: Option<String>, user_id: Option<String>, guest_name: Option<String>, guest_company: Option<String>, note: Option<String> }
+struct OrderBody { date: Option<String>, r#for: Option<String>, user_id: Option<String>, guest_name: Option<String>, guest_company: Option<String>, note: Option<String>, dish_id: Option<String> }
 
 async fn place(State(st): State<AppState>, u: AuthUser, Json(b): Json<OrderBody>) -> AppResult<Json<Value>> {
-    u.require("emp.meals", "create")?;
+    let kitchen = is_kitchen(&u);
+    if !kitchen { u.require("emp.meals", "create")?; }
     let p = policy(&st, &u.tenant_id).await?;
-    let day = NaiveDate::parse_from_str(&req_str(&b.date, "Date")?, "%Y-%m-%d").map_err(|_| bad("Choose a date."))?;
-    open_for(day, p.today, &p.now_hhmm, &p.cutoff).map_err(bad)?;
-    let meal = match b.meal_type_id.as_deref().filter(|s| !s.is_empty()) {
-        Some(m) => {
-            let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM kitchen_meal_types WHERE id = ? AND tenant_id = ? AND active = 1").bind(m).bind(&u.tenant_id).fetch_one(&st.db).await?;
-            if n == 0 { return Err(bad("Choose a meal.")); }
-            Some(m.to_string())
+    let day = match b.date.as_deref().filter(|d| !d.is_empty()) {
+        Some(d) => NaiveDate::parse_from_str(d, "%Y-%m-%d").map_err(|_| bad("Choose a date."))?,
+        None => p.today,
+    };
+    open_for(day, p.today, &p.now_hhmm, &p.cutoff, kitchen).map_err(bad)?;
+    let meal = lunch_type(&st, &u.tenant_id).await?;
+    let dish = match b.dish_id.as_deref().filter(|s| !s.is_empty()) {
+        Some(d) => {
+            let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM kitchen_dishes WHERE id = ? AND tenant_id = ? AND dish_date = ?").bind(d).bind(&u.tenant_id).bind(day.to_string()).fetch_one(&st.db).await?;
+            if n == 0 { return Err(bad("That dish isn't on today's menu.")); }
+            Some(d.to_string())
         }
-        None => {
-            let any: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM kitchen_meal_types WHERE tenant_id = ? AND active = 1").bind(&u.tenant_id).fetch_one(&st.db).await?;
-            if any > 0 { return Err(bad("Choose a meal.")); }
-            None
-        }
+        None => None,
     };
     let my_dept: Option<String> = sqlx::query_scalar("SELECT department_id FROM users WHERE id = ?").bind(&u.id).fetch_one(&st.db).await?;
     let kind = b.r#for.as_deref().unwrap_or("self");
     let note = b.note.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.chars().take(200).collect::<String>());
     let (for_user, guest, guest_co, for_name): (Option<String>, Option<String>, Option<String>, String) = match kind {
         "self" => (Some(u.id.clone()), None, None, "you".into()),
+        // Kitchen staff ordering on behalf of any employee.
+        "employee" if kitchen => {
+            let who = req_str(&b.user_id, "Employee")?;
+            let name: Option<String> = sqlx::query_scalar("SELECT name FROM users WHERE id = ? AND tenant_id = ? AND status = 'active' AND role != 'garage'")
+                .bind(&who).bind(&u.tenant_id).fetch_optional(&st.db).await?;
+            (Some(who), None, None, name.ok_or_else(|| bad("Choose an employee."))?)
+        }
         "colleague" => {
             let who = req_str(&b.user_id, "Colleague")?;
             let r: Option<(String, Option<String>)> = sqlx::query_as("SELECT name, department_id FROM users WHERE id = ? AND tenant_id = ? AND status = 'active' AND role != 'garage'")
@@ -137,21 +167,26 @@ async fn place(State(st): State<AppState>, u: AuthUser, Json(b): Json<OrderBody>
         }
         let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM meal_orders WHERE for_user_id = ? AND order_date = ? AND status != 'Cancelled'")
             .bind(fu).bind(day.to_string()).fetch_one(&st.db).await?;
-        if n >= p.max_per_day { return Err(bad(format!("{} already {} {} meal(s) ordered for {}.", if kind == "self" { "You" } else { for_name.as_str() }, if kind == "self" { "have" } else { "has" }, n, date_label(day, p.today)))); }
-        if let Some(m) = &meal {
-            let dup: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM meal_orders WHERE for_user_id = ? AND order_date = ? AND meal_type_id = ? AND status != 'Cancelled'")
-                .bind(fu).bind(day.to_string()).bind(m).fetch_one(&st.db).await?;
-            if dup > 0 { return Err(bad("This meal is already ordered for that person.")); }
-        }
+        if n >= 1 { return Err(bad(format!("{} already {} lunch ordered for {}.", if kind == "self" { "You" } else { for_name.as_str() }, if kind == "self" { "have" } else { "has" }, date_label(day, p.today)))); }
     }
     let id = new_id();
-    sqlx::query("INSERT INTO meal_orders (id, tenant_id, order_date, meal_type_id, for_user_id, guest_name, guest_company, ordered_by, department_id, note, status, created_at)
-                 VALUES (?,?,?,?,?,?,?,?,?,?, 'Ordered', ?)")
-        .bind(&id).bind(&u.tenant_id).bind(day.to_string()).bind(&meal).bind(&for_user).bind(&guest).bind(&guest_co).bind(&u.id).bind(&my_dept).bind(&note).bind(now())
+    // Charged to the department of the person eating (the orderer's for guests).
+    let charge_dept: Option<String> = match &for_user {
+        Some(fu) => sqlx::query_scalar("SELECT department_id FROM users WHERE id = ?").bind(fu).fetch_one(&st.db).await?,
+        None => my_dept.clone(),
+    };
+    sqlx::query("INSERT INTO meal_orders (id, tenant_id, order_date, meal_type_id, for_user_id, guest_name, guest_company, ordered_by, department_id, note, status, created_at, dish_id)
+                 VALUES (?,?,?,?,?,?,?,?,?,?, 'Ordered', ?, ?)")
+        .bind(&id).bind(&u.tenant_id).bind(day.to_string()).bind(&meal).bind(&for_user).bind(&guest).bind(&guest_co).bind(&u.id).bind(&charge_dept).bind(&note).bind(now()).bind(&dish)
         .execute(&st.db).await?;
-    if kind == "colleague" {
+    // Marked as having lunch straight away (employee side, kitchen and sheets).
+    match &for_user {
+        Some(fu) => sync_mark(&st, &u.tenant_id, fu, &day.to_string(), &u.id).await?,
+        None => super::lunch::mark_dirty(&st.db, &u.tenant_id).await,
+    }
+    if kind == "colleague" || kind == "employee" {
         notify::send(&st, &u.tenant_id, &[for_user.clone().unwrap_or_default()], &Note {
-            kind: "meal.ordered", title: format!("{} ordered food for you", u.name),
+            kind: "meal.ordered", title: if kind == "employee" { "The kitchen ordered lunch for you".into() } else { format!("{} ordered lunch for you", u.name) },
             body: format!("For {}. You can cancel it in Meals → Order food before the cut-off.", date_label(day, p.today)),
             link: Some("/e/meals/order".into()), dedupe: None,
         }).await;
@@ -164,17 +199,22 @@ fn date_label(day: NaiveDate, today: NaiveDate) -> String {
     if day == today { "today".into() } else if day == today + Duration::days(1) { "tomorrow".into() } else { day.format("%a %-d %b").to_string() }
 }
 
-/// Cancel before the cut-off: whoever ordered it, or the person it's for.
+/// Cancel before the cut-off: whoever ordered it, or the person it's for; kitchen staff at any time today.
 async fn cancel(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
-    u.require("emp.meals", "view")?;
-    let r: Option<(String, String)> = sqlx::query_as("SELECT order_date, status FROM meal_orders WHERE id = ? AND tenant_id = ? AND (ordered_by = ? OR for_user_id = ?)")
-        .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(&u.id).fetch_optional(&st.db).await?;
-    let (day, status) = r.ok_or(AppError::NotFound)?;
+    let kitchen = is_kitchen(&u);
+    if !kitchen { u.require("emp.meals", "view")?; }
+    let r: Option<(String, String, Option<String>)> = sqlx::query_as("SELECT order_date, status, for_user_id FROM meal_orders WHERE id = ? AND tenant_id = ? AND (? OR ordered_by = ? OR for_user_id = ?)")
+        .bind(&id).bind(&u.tenant_id).bind(kitchen).bind(&u.id).bind(&u.id).fetch_optional(&st.db).await?;
+    let (day, status, for_user) = r.ok_or(AppError::NotFound)?;
     if status != "Ordered" { return Err(bad("Only orders that haven't been served can be cancelled.")); }
     let p = policy(&st, &u.tenant_id).await?;
     let d = NaiveDate::parse_from_str(&day, "%Y-%m-%d").map_err(|_| bad("Bad date."))?;
-    open_for(d, p.today, &p.now_hhmm, &p.cutoff).map_err(|_| bad(format!("Changes for {} closed at {}. Tell the kitchen.", date_label(d, p.today), p.cutoff)))?;
+    open_for(d, p.today, &p.now_hhmm, &p.cutoff, kitchen).map_err(|_| bad(format!("Changes for {} closed at {}. Tell the kitchen.", date_label(d, p.today), p.cutoff)))?;
     sqlx::query("UPDATE meal_orders SET status = 'Cancelled', cancelled_at = ? WHERE id = ?").bind(now()).bind(&id).execute(&st.db).await?;
+    match &for_user {
+        Some(fu) => sync_mark(&st, &u.tenant_id, fu, &day, &u.id).await?,
+        None => super::lunch::mark_dirty(&st.db, &u.tenant_id).await,
+    }
     u.audit(&st, "meal.order_cancelled", Some(&day), None).await;
     Ok(Json(json!({"ok": true})))
 }
@@ -186,17 +226,18 @@ async fn kitchen_orders(State(st): State<AppState>, u: AuthUser, Query(q): Query
     let p = policy(&st, &u.tenant_id).await?;
     let day = q.date.as_deref().and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()).unwrap_or(p.today).to_string();
     let items = all(sqlx::query(
-        "SELECT o.id, o.status, o.guest_name, o.guest_company, o.note, o.created_at, o.served_at, mt.name AS meal, mt.id AS meal_type_id,
-                COALESCE(f.name, o.guest_name) AS name, f.avatar, f.id AS user_id, o.for_user_id IS NULL AS guest, d.name AS department, ob.name AS ordered_by_name
-         FROM meal_orders o LEFT JOIN kitchen_meal_types mt ON mt.id = o.meal_type_id LEFT JOIN users f ON f.id = o.for_user_id
+        "SELECT o.id, o.status, o.guest_name, o.guest_company, o.note, o.created_at, o.served_at, 'Lunch' AS meal, k.name AS dish,
+                COALESCE(f.name, o.guest_name) AS name, f.avatar, f.id AS user_id, CASE WHEN f.guest_expires_at IS NOT NULL THEN 'External' ELSE f.employee_number END AS employee_number, f.dietary, f.dietary_note,
+                o.for_user_id IS NULL AS guest, d.name AS department, ob.name AS ordered_by_name
+         FROM meal_orders o LEFT JOIN kitchen_dishes k ON k.id = o.dish_id LEFT JOIN users f ON f.id = o.for_user_id
          LEFT JOIN departments d ON d.id = o.department_id LEFT JOIN users ob ON ob.id = o.ordered_by
-         WHERE o.tenant_id = ? AND o.order_date = ? AND o.status != 'Cancelled' ORDER BY mt.sort, name"
+         WHERE o.tenant_id = ? AND o.order_date = ? AND o.status != 'Cancelled' ORDER BY name"
     ).bind(&u.tenant_id).bind(&day), &st.db).await?;
     let by_meal = all(sqlx::query(
-        "SELECT IFNULL(mt.name, 'Meal') AS name, COUNT(*) AS value, SUM(o.status = 'Served') AS served, SUM(o.for_user_id IS NULL) AS guests
-         FROM meal_orders o LEFT JOIN kitchen_meal_types mt ON mt.id = o.meal_type_id WHERE o.tenant_id = ? AND o.order_date = ? AND o.status != 'Cancelled' GROUP BY 1 ORDER BY MIN(mt.sort)"
+        "SELECT IFNULL(k.name, 'No dish chosen') AS name, COUNT(*) AS value, SUM(o.status = 'Served') AS served, SUM(o.for_user_id IS NULL) AS guests
+         FROM meal_orders o LEFT JOIN kitchen_dishes k ON k.id = o.dish_id WHERE o.tenant_id = ? AND o.order_date = ? AND o.status != 'Cancelled' GROUP BY 1 ORDER BY 2 DESC"
     ).bind(&u.tenant_id).bind(&day), &st.db).await?;
-    Ok(Json(json!({"date": day, "items": items, "by_meal": by_meal, "can_serve": u.perms.can("ops.kitchen", "create")})))
+    Ok(Json(json!({"date": day, "today": p.today.to_string(), "items": items, "by_dish": by_meal, "can_serve": u.perms.can("ops.kitchen", "create"), "can_order": is_kitchen(&u)})))
 }
 
 /// The kitchen hands the meal over: the order is served and, for employees, the meal is recorded
@@ -210,6 +251,7 @@ async fn serve(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) 
         sqlx::query("INSERT OR IGNORE INTO meal_entries (tenant_id, user_id, meal_date, marked_by, created_at) VALUES (?,?,?,?,?)")
             .bind(&u.tenant_id).bind(fu).bind(r["order_date"].as_str()).bind(&u.id).bind(now()).execute(&st.db).await?;
     }
+    super::lunch::mark_dirty(&st.db, &u.tenant_id).await;
     u.audit(&st, "meal.order_served", Some(&id), None).await;
     Ok(Json(json!({"ok": true})))
 }
@@ -229,11 +271,12 @@ mod tests {
     #[test]
     fn cutoff_and_window() {
         let t = NaiveDate::from_ymd_opt(2026, 11, 24).unwrap();
-        assert!(open_for(t, t, "09:59", "10:00").is_ok());
-        assert!(open_for(t, t, "10:00", "10:00").is_err());
-        assert!(open_for(t + Duration::days(1), t, "23:00", "10:00").is_ok());
-        assert!(open_for(t - Duration::days(1), t, "08:00", "10:00").is_err());
-        assert!(open_for(t + Duration::days(8), t, "08:00", "10:00").is_err());
+        assert!(open_for(t, t, "09:59", "10:00", false).is_ok());
+        assert!(open_for(t, t, "10:00", "10:00", false).is_err());
+        assert!(open_for(t, t, "15:00", "10:00", true).is_ok()); // the kitchen, after the cut-off
+        assert!(open_for(t + Duration::days(1), t, "08:00", "10:00", false).is_err()); // not tomorrow
+        assert!(open_for(t + Duration::days(1), t, "08:00", "10:00", true).is_err());
+        assert!(open_for(t - Duration::days(1), t, "08:00", "10:00", false).is_err());
         assert_eq!(offset_hours("Africa/Harare"), 2);
     }
 }

@@ -72,7 +72,6 @@ pub static FEATURES: &[Feature] = &[
     f!("ops.loc_add", "Add locations", "employee", Some("compliance"), ["create"]),
     f!("ops.loc_edit", "Edit locations", "employee", Some("compliance"), ["edit", "manage"]),
     f!("ops.inspections", "Inspections and checklists", "employee", Some("compliance"), ["view", "create"]),
-    f!("ops.heatmap", "Demographic heat map", "employee", Some("compliance"), ["view"]),
     f!("ops.kitchen", "Kitchen (meal marking)", "employee", Some("kitchen"), ["view", "create", "manage"]),
     f!("ops.fleet", "Fleet", "employee", Some("fleet_garage"), ["view", "create", "edit"]),
     f!("ops.it_assets", "IT Assets Registry", "employee", Some("it_assets"), ["view", "create", "edit", "manage"]),
@@ -413,7 +412,6 @@ static NAV: &[Def] = &[
     ("employee", "Operations", "compliance", "Booths and Branches", "map-pin", "/e/compliance", Some("ops.map"), &[
         ("Overview (map and list)", "/e/compliance", V), ("Add location", "/e/compliance/new", "ops.loc_add:create"),
         ("Checklists", "/e/compliance/checklists", "ops.inspections:view")]),
-    ("employee", "Operations", "heatmap", "Demographic map", "flame", "/e/heatmap", Some("ops.heatmap"), &[]),
     ("employee", "Operations", "kitchen", "Kitchen", "chef-hat", "/e/kitchen", Some("ops.kitchen"), &[
         ("Overview", "/e/kitchen", V), ("Daily meals", "/e/kitchen/daily", C),
         ("Monthly summary", "/e/kitchen/summary", V)]),
@@ -447,6 +445,8 @@ static NAV: &[Def] = &[
     // ---- Kitchen
     ("kitchen", "Overview", "kdash", "Dashboard", "layout-dashboard", "/k/dashboard", Some("kit.dashboard"), &[]),
     ("kitchen", "Overview", "korders", "Food orders", "utensils", "/k/orders", Some("kit.dashboard"), &[]),
+    ("kitchen", "Overview", "kdishes", "Daily dishes", "chef-hat", "/k/dishes", Some("kit.dashboard"), &[]),
+    ("kitchen", "Overview", "ksheets", "Lunch sheets", "calendar", "/k/sheets", Some("kit.dashboard"), &[]),
     ("kitchen", "Administration", "kstaff", "Kitchen staff", "users", "/k/staff", Some("kit.staff"), &[]),
     ("kitchen", "Administration", "ksettings", "Kitchen settings", "settings", "/k/settings", Some("kit.settings"), &[]),
     // ---- Company Admin
@@ -572,7 +572,7 @@ mod tests {
         let mods = ["compliance".to_string()];
         let p = compute("employee", &mods, &g(&[("ops.compliance", "view"), ("ops.compliance", "create")]), &[], &[]);
         assert!(p.can("ops.map", "view") && p.can("ops.loc_add", "create") && p.can("ops.inspections", "create"));
-        assert!(!p.has("ops.heatmap") && !p.has("ops.loc_edit"));
+        assert!(!p.has("ops.loc_edit"));
     }
 
     #[test]
@@ -603,11 +603,10 @@ mod tests {
     #[test]
     fn single_small_module_by_person() {
         let mods = ["compliance".to_string()];
-        let p = compute("employee", &mods, &[], &[], &[("ops.heatmap".into(), "view".into(), "allow".into())]);
-        assert!(p.can("ops.heatmap", "view") && !p.has("ops.map"));
+        let p = compute("employee", &mods, &[], &[], &[("ops.map".into(), "view".into(), "allow".into())]);
+        assert!(p.can("ops.map", "view") && !p.has("ops.loc_add") && !p.has("ops.loc_edit"));
         let nav = build_nav(&p);
-        assert!(nav[0].items.iter().any(|i| i.path == "/e/heatmap"));
-        assert!(!nav[0].items.iter().any(|i| i.key == "compliance"));
+        assert!(nav[0].items.iter().any(|i| i.path == "/e/compliance"));
     }
 
     #[test]

@@ -2,11 +2,9 @@
 // CoreOps style, locked to Zimbabwe (see shared/lib/maplibre.tsx).
 //   LocationMap — locations as round markers with a score chip
 //   PickerMap   — click or drag the pin to set a position
-//   HeatMapView — population heat (MapLibre heatmap / circles) with labels, callouts and locations
 import { useEffect, useRef, useState } from 'react'
 import { complianceBand } from '@/shared/components/ui'
 import { MAP_BOX_STYLE, OfflineNote, maplibregl, useCoreOpsMap, type MLMap } from '@/shared/lib/maplibre'
-import type { HeatPoint } from '@/shared/lib/maps'
 import { useTheme } from '@/shared/lib/theme'
 
 const GLYPH: Record<string, string> = {
@@ -141,116 +139,4 @@ export function PickerMap({ lat, lng, onPick, layer = 'map' }: PickerProps) {
       <OfflineNote show={offline} />
     </div>
   )
-}
-
-// ================================================================== heat map
-
-export type HeatLabel = { lat: number; lng: number; text: string }
-export type HeatCallout = { lat: number; lng: number; title: string; value: string }
-export type HeatDot = { id: string; lat: number; lng: number; color: string; title: string }
-export type HeatFocus = { lat: number; lng: number; zoom: number; n: number } | null
-type HeatProps = {
-  points: HeatPoint[]; mode: 'dots' | 'smooth'; labels?: HeatLabel[]; callouts?: HeatCallout[]; dots?: HeatDot[]; onDot?: (id: string) => void
-  focus?: HeatFocus; intensity?: number; radius?: number; className?: string; onEngine?: (e: 'google' | 'leaflet') => void
-}
-
-/** Monochrome ramp (black-and-white UI): light on the dark map, dark on the light map. */
-function ramp(dark: boolean): any[] {
-  return dark
-    ? ['interpolate', ['linear'], ['heatmap-density'], 0, 'rgba(255,255,255,0)', 0.15, 'rgba(160,160,172,.35)', 0.45, 'rgba(200,200,210,.6)', 0.75, 'rgba(232,232,238,.8)', 1, 'rgba(255,255,255,.95)']
-    : ['interpolate', ['linear'], ['heatmap-density'], 0, 'rgba(17,17,20,0)', 0.15, 'rgba(120,120,132,.3)', 0.45, 'rgba(80,80,92,.55)', 0.75, 'rgba(40,40,48,.75)', 1, 'rgba(17,17,20,.9)']
-}
-
-export function HeatMapView({ points, mode, labels = [], callouts = [], dots = [], onDot, focus, intensity = 1.3, radius = 1, className }: HeatProps) {
-  const [theme] = useTheme()
-  const box = useRef<HTMLDivElement>(null)
-  const state = useRef({ points, mode, intensity, radius, theme })
-  state.current = { points, mode, intensity, radius, theme }
-  const draw = (m: MLMap) => {
-    const s = state.current
-    const max = Math.max(1, ...s.points.map((p) => p.w))
-    const data: any = { type: 'FeatureCollection', features: s.points.map((p) => ({ type: 'Feature', properties: { w: p.w / max, r: p.r ?? 1 }, geometry: { type: 'Point', coordinates: [p.lng, p.lat] } })) }
-    const src = m.getSource('heat') as maplibregl.GeoJSONSource | undefined
-    if (src) src.setData(data)
-    else m.addSource('heat', { type: 'geojson', data })
-    for (const id of ['heat-smooth', 'heat-dots']) if (m.getLayer(id)) m.removeLayer(id)
-    const before = m.getStyle().layers.find((l) => l.type === 'symbol')?.id
-    const dark = s.theme === 'dark'
-    if (s.mode === 'smooth') {
-      m.addLayer({ id: 'heat-smooth', type: 'heatmap', source: 'heat', paint: {
-        'heatmap-weight': ['get', 'w'],
-        'heatmap-intensity': ['interpolate', ['linear'], ['zoom'], 5, 1.6 * s.intensity, 12, 3 * s.intensity],
-        'heatmap-radius': ['interpolate', ['exponential', 1.6], ['zoom'], 5, 30 * s.radius, 8, 75 * s.radius, 12, 200 * s.radius],
-        'heatmap-color': ramp(dark) as any, 'heatmap-opacity': 0.9,
-      } }, before)
-    } else {
-      m.addLayer({ id: 'heat-dots', type: 'circle', source: 'heat', paint: {
-        // Zoom must be the outermost expression in MapLibre: scale each stop by the point's weight.
-        'circle-radius': ['interpolate', ['exponential', 1.6], ['zoom'],
-          5, ['*', 6, ['^', ['get', 'w'], 0.5], s.radius, ['get', 'r']],
-          8, ['*', 12, ['^', ['get', 'w'], 0.5], s.radius, ['get', 'r']],
-          12, ['*', 26, ['^', ['get', 'w'], 0.5], s.radius, ['get', 'r']]] as any,
-        'circle-color': dark ? '#f2f2f6' : '#111114',
-        'circle-opacity': ['*', ['interpolate', ['linear'], ['get', 'w'], 0, 0.3, 1, 0.9], Math.min(1, s.intensity / 1.3)] as any,
-        'circle-blur': 0.25,
-      } }, before)
-    }
-  }
-  const { map, ready, offline } = useCoreOpsMap(box, { onStyle: draw })
-  useEffect(() => { if (map.current && ready) draw(map.current) }, [ready, points, mode, intensity, radius, theme])
-
-  // Labels, callouts and location dots are HTML markers on top of the heat.
-  const extras = useRef<maplibregl.Marker[]>([])
-  const cb = useRef(onDot)
-  cb.current = onDot
-  useEffect(() => {
-    const m = map.current
-    if (!m || !ready) return
-    extras.current.forEach((mk) => mk.remove())
-    const out: maplibregl.Marker[] = []
-    for (const l of labels) {
-      const el = document.createElement('div')
-      el.className = 'co-heat-label'
-      el.textContent = l.text
-      out.push(new maplibregl.Marker({ element: el }).setLngLat([l.lng, l.lat]).addTo(m))
-    }
-    for (const c of callouts) {
-      const el = document.createElement('div')
-      el.className = 'co-heat-callout'
-      el.innerHTML = `<b></b><span></span>`
-      el.querySelector('b')!.textContent = c.title
-      el.querySelector('span')!.textContent = c.value
-      out.push(new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, -8] }).setLngLat([c.lng, c.lat]).addTo(m))
-    }
-    for (const d of dots) {
-      const el = document.createElement('button')
-      el.type = 'button'
-      el.className = 'co-heat-dot'
-      el.style.background = d.color
-      el.title = d.title
-      el.setAttribute('aria-label', d.title)
-      if (cb.current) el.addEventListener('click', (e) => { e.stopPropagation(); cb.current?.(d.id) })
-      else el.style.cursor = 'default'
-      out.push(new maplibregl.Marker({ element: el }).setLngLat([d.lng, d.lat]).addTo(m))
-    }
-    extras.current = out
-  }, [ready, labels, callouts, dots])
-
-  useEffect(() => {
-    if (ready && focus) map.current?.flyTo({ center: [focus.lng, focus.lat], zoom: focus.zoom, duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 900 })
-  }, [ready, focus?.n])
-
-  return (
-    <div className={`co-locmap ${className ?? ''}`}>
-      <div ref={box} style={MAP_BOX_STYLE} role="region" aria-label="Population heat map of Zimbabwe" />
-      <OfflineNote show={offline} />
-    </div>
-  )
-}
-
-export function distanceKm(a: [number, number], b: [number, number]) {
-  const R = 6371, toR = (d: number) => (d * Math.PI) / 180
-  const dLat = toR(b[0] - a[0]), dLng = toR(b[1] - a[1])
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(toR(a[0])) * Math.cos(toR(b[0])) * Math.sin(dLng / 2) ** 2
-  return 2 * R * Math.asin(Math.sqrt(h))
 }
