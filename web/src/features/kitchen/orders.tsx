@@ -41,8 +41,8 @@ export function OrderFood() {
   return (
     <>
       <PageHeader title="Order lunch" description={`Lunch for today, ${date(today)}. Orders close at ${data.cutoff}. You can order for yourself, a colleague in your department, or a guest.`} />
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-        <Card title="Today’s lunch" className="xl:col-span-2" actions={<button className="link text-[13px]" onClick={() => setDietOpen(true)}>Dietary needs{myDiet ? `: ${myDiet}` : ''}</button>}>
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(300px,380px)]">
+        <Card title="Today’s lunch" className="min-w-0" actions={<button className="link text-[13px]" onClick={() => setDietOpen(true)}>Dietary needs{myDiet ? `: ${myDiet}` : ''}</button>}>
           {data.open && <div className="mb-4"><Notice tone="warning">{data.open}</Notice></div>}
           <p className="mb-2 text-[13px] font-medium text-ink-strong">Who is it for?</p>
           <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -79,7 +79,7 @@ export function OrderFood() {
           <Field label="Note for the kitchen">{(id) => <input id={id} className="input" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} placeholder="e.g. small portion" />}</Field>
           <div className="mt-4 flex justify-end border-t border-line pt-4"><button className="btn-primary" disabled={busy || !ready} onClick={place}><ChefHat aria-hidden className="h-4 w-4" />Order lunch</button></div>
         </Card>
-        <Card title="Today’s orders" description="Your lunch, and lunches you ordered for others.">
+        <Card title="Today’s orders" className="lg:sticky lg:top-4" description="Your lunch, and lunches you ordered for others.">
           {todays.length ? (
             <ul className="divide-y divide-line">
               {todays.map((o: any) => (

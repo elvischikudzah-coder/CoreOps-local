@@ -2,6 +2,7 @@
 // (free, no key). Our own colours — dark grey land, lighter roads, quiet labels — instead of the
 // stock OpenStreetMap look; a light version for light mode. Layers follow the OpenMapTiles schema.
 import type { StyleSpecification, LngLatBoundsLike } from 'maplibre-gl'
+import { LOCAL_MAP, localFonts, localTiles } from '@/shared/lib/localmap'
 
 /** Zimbabwe: the map can't be panned or zoomed out beyond the country. */
 export const ZIMBABWE: LngLatBoundsLike = [[25.2, -22.45], [33.1, -15.6]]
@@ -41,8 +42,11 @@ export function coreOpsStyle(theme: 'dark' | 'light' | 'nav'): StyleSpecificatio
   return {
     version: 8,
     name: `CoreOps ${theme}`,
-    glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
-    sources: { osm: { type: 'vector', url: 'https://tiles.openfreemap.org/planet', attribution: '© OpenStreetMap contributors · OpenFreeMap' } },
+    // The offline map on this server when it has one; otherwise OpenFreeMap.
+    glyphs: LOCAL_MAP?.available && LOCAL_MAP.fonts ? localFonts() : 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+    sources: { osm: LOCAL_MAP?.available
+      ? { type: 'vector', tiles: [localTiles()], minzoom: 0, maxzoom: 14, bounds: [24.6, -22.9, 33.7, -15.1], attribution: '© OpenStreetMap contributors · offline map on this server' }
+      : { type: 'vector', url: 'https://tiles.openfreemap.org/planet', attribution: '© OpenStreetMap contributors · OpenFreeMap' } },
     layers: [
       { id: 'background', type: 'background', paint: { 'background-color': c.land } },
       { id: 'landuse', type: 'fill', source: 'osm', 'source-layer': 'landuse', paint: { 'fill-color': c.land2 } },

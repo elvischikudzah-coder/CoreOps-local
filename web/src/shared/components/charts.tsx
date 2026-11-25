@@ -14,7 +14,7 @@ export const MONO = 'rgb(var(--c-ink-strong))'
 export const SERIES = ['rgb(var(--c-chart-1))', 'rgb(var(--c-chart-2))', 'rgb(var(--c-chart-3))', 'rgb(var(--c-chart-4))']
 const AREA = ['rgb(var(--c-chart-1))', 'rgb(var(--c-chart-2))', 'rgb(var(--c-chart-3))', 'rgb(var(--c-chart-4))']
 const DONUT = ['rgb(var(--c-chart-1))', 'rgb(var(--c-chart-2))', 'rgb(var(--c-chart-3))', 'rgb(var(--c-chart-4))', 'rgb(var(--c-chart-5))', 'rgb(var(--c-ink-4))']
-const AXIS = { fontSize: 11, fill: 'rgb(var(--c-ink-3))' }
+const AXIS = { fontSize: 11, fill: 'rgb(var(--c-ink-2))' }
 
 type Datum = Record<string, any>
 type Series = { key: string; label: string }
@@ -99,7 +99,7 @@ export function ChartCard({
               <p className="font-display text-[26px] font-semibold leading-tight tracking-tight text-ink-strong"><BigNumber text={headline === null ? '—' : fmt(isPct ? Math.round(headline) : headline)} /></p>
             </div>
             <span className="flex flex-wrap items-center gap-3">{s.map((x, i) => (
-              <span key={x.key} className="inline-flex items-center gap-1.5 text-[11px] text-ink-2"><span aria-hidden className="h-2 w-2 rounded-full" style={{ background: (s.length === 1 ? MONO : AREA[i % AREA.length]) }} />{x.label}</span>
+              <span key={x.key} className="inline-flex items-center gap-1.5 text-[11px] text-ink-2"><span aria-hidden className="h-2.5 w-2.5 rounded-full" style={{ background: (s.length === 1 ? MONO : AREA[i % AREA.length]) }} />{x.label}</span>
             ))}</span>
           </div>
           <div style={{ height }} className="min-w-0">
@@ -108,8 +108,8 @@ export function ChartCard({
                 <defs>
                   {s.map((x, i) => (
                     <linearGradient key={x.key} id={`${gid}-${i}`} x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor={(s.length === 1 ? MONO : AREA[i % AREA.length])} stopOpacity={i === 0 ? 0.45 : 0.18} />
-                      <stop offset="100%" stopColor={(s.length === 1 ? MONO : AREA[i % AREA.length])} stopOpacity={0} />
+                      <stop offset="0%" stopColor={(s.length === 1 ? MONO : AREA[i % AREA.length])} stopOpacity={i === 0 ? 0.6 : 0.32} />
+                      <stop offset="100%" stopColor={(s.length === 1 ? MONO : AREA[i % AREA.length])} stopOpacity={0.06} />
                     </linearGradient>
                   ))}
                 </defs>
@@ -118,7 +118,7 @@ export function ChartCard({
                 <YAxis tick={AXIS} axisLine={false} tickLine={false} width={44} tickFormatter={axisFmt(format)} />
                 <Tooltip content={<ChartTooltip format={format} />} cursor={{ stroke: 'rgb(var(--c-ink-3))', strokeDasharray: '3 3' }} />
                 {s.map((x, i) => (
-                  <Area key={x.key} type="monotone" dataKey={x.key} name={x.label} stroke={(s.length === 1 ? MONO : AREA[i % AREA.length])} strokeWidth={2} fill={`url(#${gid}-${i})`} fillOpacity={1}
+                  <Area key={x.key} type="monotone" dataKey={x.key} name={x.label} stroke={(s.length === 1 ? MONO : AREA[i % AREA.length])} strokeWidth={2.75} fill={`url(#${gid}-${i})`} fillOpacity={1}
                     dot={false} activeDot={{ r: 6, fill: (s.length === 1 ? MONO : AREA[i % AREA.length]), stroke: '#fff', strokeWidth: 2 }} />
                 ))}
               </AreaChart>
@@ -149,7 +149,7 @@ function Donut({ rows, xKey, valueKey, fmt }: { rows: Datum[]; xKey: string; val
       <div className="relative mx-auto h-[190px] w-full max-w-[230px]">
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>
-            <Pie data={items} dataKey="value" nameKey="name" innerRadius="62%" outerRadius="100%" paddingAngle={items.length > 1 ? 3 : 0} cornerRadius={10} stroke="none" startAngle={90} endAngle={-270}>
+            <Pie data={items} dataKey="value" nameKey="name" innerRadius="56%" outerRadius="100%" paddingAngle={items.length > 1 ? 2 : 0} cornerRadius={8} stroke="none" startAngle={90} endAngle={-270}>
               {items.map((x, i) => <Cell key={x.name} fill={DONUT[i % DONUT.length]} />)}
             </Pie>
             <Tooltip content={({ active, payload }: any) => active && payload?.length ? <div className="rounded-xl bg-primary px-3 py-2 text-xs text-white shadow-pop">{payload[0].name}: <b>{fmt(payload[0].value)}</b></div> : null} />
@@ -163,7 +163,7 @@ function Donut({ rows, xKey, valueKey, fmt }: { rows: Datum[]; xKey: string; val
       <ul className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2.5">
         {items.map((x, i) => (
           <li key={x.name} className="min-w-0 text-[12px]">
-            <span className="flex items-center gap-1.5 text-ink"><span aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ background: DONUT[i % DONUT.length] }} /><span className="truncate" title={x.name}>{x.name}</span></span>
+            <span className="flex items-center gap-1.5 text-ink"><span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: DONUT[i % DONUT.length] }} /><span className="truncate" title={x.name}>{x.name}</span></span>
             <span className="ml-3.5 block tabular-nums text-ink-3">{fmt(x.value)} · {total ? Math.round((x.value / total) * 100) : 0}%</span>
           </li>
         ))}

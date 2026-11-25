@@ -18,6 +18,30 @@ export function ReceiptPreview({ id, mime }: { id: string; mime: string }) {
   )
 }
 
+/** The receipt beside an expense: the image fills the panel; PDFs open in a new tab. */
+export function ReceiptPanel({ receipt, loading }: { receipt?: any; loading?: boolean }) {
+  const url = receipt ? `/api/receipts/${receipt.id}/file` : ''
+  return (
+    <>
+      <div className="flex items-center justify-between gap-3 border-b border-line px-6 py-4">
+        <div className="min-w-0"><h3 className="text-lg font-semibold">Receipt</h3><p className="truncate text-[12px] text-ink-3">{receipt ? receipt.original_name : loading ? 'Loading…' : 'No receipt attached'}</p></div>
+        {receipt && <a href={url} target="_blank" rel="noreferrer" className="btn-secondary btn-sm"><ExternalLink aria-hidden className="h-3.5 w-3.5" />Open original</a>}
+      </div>
+      <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-6">
+        {loading ? <Skeleton className="h-full w-full" />
+          : !receipt ? (
+            <div className="text-center"><FileText aria-hidden className="mx-auto mb-3 h-10 w-10 text-ink-4" /><p className="font-medium text-ink-strong">No receipt attached</p><p className="mt-1 text-[13px] text-ink-3">The employee didn’t upload evidence for this expense.</p></div>
+          ) : receipt.mime === 'application/pdf' ? (
+            <div className="text-center"><FileText aria-hidden className="mx-auto mb-3 h-10 w-10 text-ink-3" /><p className="mb-4 font-medium text-ink-strong">PDF receipt</p><a href={url} target="_blank" rel="noreferrer" className="btn-primary"><ExternalLink aria-hidden className="h-4 w-4" />Open PDF</a></div>
+          ) : (
+            <a href={url} target="_blank" rel="noreferrer" title="Open original receipt" className="block max-h-full"><img src={url} alt={`Receipt: ${receipt.original_name}`} className="max-h-[calc(100dvh-140px)] w-auto max-w-full rounded-xl border border-line bg-surface object-contain shadow-sm" /></a>
+          )}
+      </div>
+      {receipt && <p className="border-t border-line px-6 py-3 text-[12px] text-ink-3">Original evidence, kept unchanged. Values were read on this PC and checked by the employee.</p>}
+    </>
+  )
+}
+
 /** Expense detail drawer. Finance users with approve rights get the decision panel. */
 export function ExpenseDrawer({ id, onClose, financeMode }: { id: string | null; onClose: () => void; financeMode?: boolean }) {
   const { data, isLoading } = useApi<any>(id ? `/api/expenses/${id}` : null)
@@ -57,6 +81,7 @@ export function ExpenseDrawer({ id, onClose, financeMode }: { id: string | null;
           {e.status === 'Draft' && <button className="btn-primary" disabled={busy} onClick={submit}>Submit</button>}
         </>
       ) : null)}
+      aside={<ReceiptPanel receipt={data?.receipt} loading={isLoading || !e} />}
     >
       {isLoading || !e ? <div className="space-y-3"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-40" /></div> : (
         <div className="space-y-6">
@@ -70,7 +95,7 @@ export function ExpenseDrawer({ id, onClose, financeMode }: { id: string | null;
             ['Employee', e.employee], ['Department', e.department], ['Date', date(e.expense_date)], ['Category', e.category],
             ['Description', e.description || '—'], ['Submitted', dateTime(e.created_at)], ['Decided by', e.decided_by], ['Decision note', e.decision_note],
           ]} />
-          <section>
+          <section className="lg:hidden">
             <h3 className="mb-2 font-semibold">Receipt</h3>
             {data.receipt ? (
               <div className="space-y-2">
@@ -100,9 +125,12 @@ export function RequestDrawer({ id, onClose, financeMode }: { id: string | null;
   const [note, setNote] = useState('')
   const r = data?.request
   const canDecide = financeMode && r?.status === 'Pending approval' && r?.user_id !== me.user.id && (r?.kind === 'petty_cash' ? can('fin.petty_cash', 'approve') : can('fin.exceptions', 'approve'))
+  // The approver the requester chose (petty cash) decides first; Finance gives the final approval.
+  const asApprover = !financeMode && r?.status === 'Awaiting approver' && r?.approver_id === me.user.id
   const decide = async (decision: string) => {
-    const ok = await run(() => api(`/api/finance/requests/${id}/decision`, { body: { decision, note } }), decision === 'approve' ? 'Request approved.' : 'Request rejected.')
-    if (ok) { qc.invalidateQueries(); onClose() }
+    const ok = await run(() => api(asApprover ? `/api/requests/${id}/approver-decision` : `/api/finance/requests/${id}/decision`, { body: { decision, note } }),
+      asApprover ? (decision === 'approve' ? 'Approved. It has gone to Finance for final approval.' : 'Request rejected.') : decision === 'approve' ? 'Request approved.' : 'Request rejected.')
+    if (ok) { setNote(''); qc.invalidateQueries(); onClose() }
   }
   const cancel = async () => {
     const ok = await run(() => api(`/api/requests/${id}/cancel`, { method: 'POST' }), 'Request cancelled.')
@@ -114,12 +142,12 @@ export function RequestDrawer({ id, onClose, financeMode }: { id: string | null;
       onClose={onClose}
       title={r ? `${r.reference} · ${r.title}` : 'Request'}
       subtitle={r && <StatusBadge status={r.status} />}
-      footer={r && (canDecide ? (
+      footer={r && (canDecide || asApprover ? (
         <>
           <button className="btn-secondary" disabled={busy || !note.trim()} onClick={() => decide('reject')}>Reject</button>
-          <button className="btn-primary" disabled={busy} onClick={() => decide('approve')}>{r.kind === 'petty_cash' ? 'Approve and issue float' : 'Approve'}</button>
+          <button className="btn-primary" disabled={busy} onClick={() => decide('approve')}>{asApprover ? 'Approve and send to Finance' : r.kind === 'petty_cash' ? 'Final approval and issue float' : 'Approve'}</button>
         </>
-      ) : !financeMode && r.user_id === me.user.id && ['Draft', 'Pending approval'].includes(r.status) ? <button className="btn-secondary" disabled={busy} onClick={cancel}>Cancel request</button> : null)}
+      ) : !financeMode && r.user_id === me.user.id && ['Draft', 'Awaiting approver', 'Pending approval'].includes(r.status) ? <button className="btn-secondary" disabled={busy} onClick={cancel}>Cancel request</button> : null)}
     >
       {isLoading || !r ? <Skeleton className="h-40" /> : (
         <div className="space-y-6">
@@ -127,12 +155,36 @@ export function RequestDrawer({ id, onClose, financeMode }: { id: string | null;
             <div className="rounded-lg bg-muted px-4 py-3"><p className="text-xs text-ink-2">Requested</p><p className="tabular text-xl font-semibold">{r.amount !== null ? money(r.amount, r.currency) : '—'}</p></div>
             <div className="rounded-lg bg-muted px-4 py-3"><p className="text-xs text-ink-2">Needed by</p><p className="text-xl font-semibold">{date(r.needed_by)}</p></div>
           </div>
-          <DetailList items={[['Employee', r.employee], ['Type', r.req_type], ['Submitted', dateTime(r.created_at)], ['Last updated', dateTime(r.updated_at)], ['Description', r.description || '—']]} />
-          {canDecide && <Field label="Note" hint="Required to reject.">{(fid) => <textarea id={fid} className="input h-20 py-2" value={note} onChange={(x) => setNote(x.target.value)} />}</Field>}
+          <DetailList items={[['Employee', r.employee], ['Type', r.req_type], ['Submitted', dateTime(r.created_at)], ['Last updated', dateTime(r.updated_at)],
+            ...(r.kind === 'petty_cash' ? [['Approver', r.approver ? `${r.approver}${r.approver_decided_at ? ` · decided ${dateTime(r.approver_decided_at)}` : ''}` : r.batch_ref ? 'Issued directly by Finance' : 'Finance'] as [string, string]] : []),
+            ...(r.department ? [['Department float', `${r.department}${r.batch_ref ? ` · ${r.batch_ref}` : ''}`] as [string, string]] : []),
+            ['Description', r.description || '—']]} />
+          {r.kind === 'petty_cash' && !r.batch_ref && <PettySteps status={r.status} approver={r.approver} />}
+          {(canDecide || asApprover) && <Field label="Note" hint="Required to reject.">{(fid) => <textarea id={fid} className="input h-20 py-2" value={note} onChange={(x) => setNote(x.target.value)} />}</Field>}
           <section><h3 className="mb-3 font-semibold">Approval timeline</h3><Timeline events={data.events} /></section>
         </div>
       )}
     </Drawer>
+  )
+}
+
+/** Where a petty-cash request is: requester → approver → Finance. */
+function PettySteps({ status, approver }: { status: string; approver?: string }) {
+  const rejected = status === 'Rejected'
+  const step = ['Approved', 'Fulfilled'].includes(status) ? 3 : status === 'Pending approval' ? 2 : status === 'Awaiting approver' ? 1 : 0
+  const steps = ['Submitted', `${approver ?? 'Approver'} approves`, 'Finance final approval']
+  return (
+    <ol className="grid grid-cols-3 gap-2 text-[12px]">
+      {steps.map((t, i) => {
+        const done = i < step || (i === 0 && step > 0)
+        const now = i === step && !rejected
+        return (
+          <li key={t} className={`rounded-xl border px-3 py-2 ${done ? 'border-ink-strong bg-muted font-medium text-ink-strong' : now ? 'border-ink-3 text-ink-strong' : 'border-line text-ink-3'}`}>
+            <span className="block text-[11px] text-ink-3">Step {i + 1}{done ? ' · done' : now ? ' · now' : ''}</span>{t}
+          </li>
+        )
+      })}
+    </ol>
   )
 }
 

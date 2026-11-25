@@ -31,15 +31,15 @@ export function Dashboard() {
     <>
       <PageHeader hero title={`Welcome back, ${me.user.name.split(' ')[0]}`} description="Users, groups and what each person can access — all in one place." actions={<Link to="/a/users/invite" className="btn-primary"><UserPlus aria-hidden className="h-4 w-4" />Invite user</Link>} />
       <StatGrid>
-        <StatCard label="Total users" value={num(c.total)} icon={UsersIcon} hint="In your company" onClick={() => nav('/a/users')} featured />
+        <StatCard label="Total users" value={num(c.total)} icon={UsersIcon} hint="In your company" onClick={() => nav('/a/users')} />
         <StatCard label="Active" to="/a/users" value={num(c.active)} icon={UserCheck} tone="success" />
         <StatCard label="Waiting to set a password" to="/a/users" value={num(c.invited)} icon={Mail} tone="warning" />
         <StatCard label="Enabled modules" value={num(c.modules)} icon={Puzzle} onClick={() => nav('/a/modules')} />
       </StatGrid>
-      <ChartGrid>
+      <div className="mb-6 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
+        <ForYouCard />
         <ChartCard title="People" description="Where your users work" panelLabel="Users by department" data={data?.by_department} kind="hbar" loading={isLoading} />
-        <ChartCard title="Roles" description="How access is split" panelLabel="Users by role" data={(data?.by_role ?? []).map((r: any) => ({ ...r, name: roleLabel(r.name) }))} kind="hbar" loading={isLoading} />
-      </ChartGrid>
+      </div>
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         <Card title="Recent admin activity" pad={false}>
           {isLoading ? <div className="p-5"><Skeleton className="h-24" /></div> : (data?.recent ?? []).length === 0 ? <EmptyState title="No activity yet" /> : (
@@ -144,8 +144,8 @@ export function InviteUser() {
   return (
     <>
       <PageHeader title="Invite user" description="Users sign in with their company email. Choose how they get their first password." />
-      <div className="grid max-w-5xl grid-cols-1 gap-6">
-        <Card title="Person">
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
+        <Card title="Person" className="xl:row-span-2">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label="Full name" required error={errors.name}>{(id) => <input id={id} className="input" value={f.name} onChange={(e) => set('name', e.target.value)} />}</Field>
             <Field label="Company email" required error={errors.email} hint={domain ? `Must end in @${domain}` : undefined}>{(id) => <input id={id} type="email" className="input" value={f.email} onChange={(e) => set('email', e.target.value)} placeholder={domain ? `name@${domain}` : ''} />}</Field>
@@ -193,7 +193,7 @@ export function UserDetail({ id }: { id: string }) {
   const { data: catalog } = useApi<any>('/api/admin/catalog')
   const qc = useQueryClient()
   const { busy, run } = useMutate()
-  const [tab, setTab] = useState('access')
+  const [tab, setTab] = useState('groups')
   const [pwOpen, setPwOpen] = useState(false)
   const [pw, setPw] = useState('')
   const [edit, setEdit] = useState<any>(null)
@@ -225,12 +225,10 @@ export function UserDetail({ id }: { id: string }) {
         <div className="mt-3 flex flex-wrap gap-2"><StatusBadge status={u.status} />{u.must_change_password === 1 && <Badge tone="warning">Must change temporary password</Badge>}{u.guest_expires_at && <Badge tone="warning" icon={Clock}>Guest until {date(u.guest_expires_at)}</Badge>}{data.portals.map((p: string) => <Badge key={p} tone="blue">{({ employee: 'Employee', finance: 'Finance', admin: 'Company Admin', garage: 'Garage' } as any)[p]} portal</Badge>)}</div>
       </PageHeader>
       {u.status === 'invited' && <div className="mb-6"><Notice>This user hasn't set a password yet. They can use the link in their invitation email, or you can email a new link.</Notice></div>}
-      <Tabs label="Sections" value={tab} onChange={setTab} tabs={[{ value: 'access', label: 'Access' }, { value: 'overrides', label: 'Per-person access' }, { value: 'profile', label: 'Profile' }, { value: 'activity', label: 'Activity' }]} />
+      <Tabs label="Sections" value={tab} onChange={setTab} tabs={[{ value: 'groups', label: `Groups (${data.groups.length})` }, { value: 'access', label: 'Effective access' }, { value: 'overrides', label: 'Per-person access' }, { value: 'profile', label: 'Profile' }, { value: 'activity', label: 'Activity' }]} />
+      {tab === 'groups' && <UserGroups userId={u.id} name={u.name} memberOf={data.groups.map((g: any) => g.id)} />}
       {tab === 'access' && (
-        <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-          <Card title="Groups" actions={<button className="btn-primary btn-sm" disabled={busy} onClick={saveGroups}>Save groups</button>}>
-            {groups && <GroupPicker value={groups} onChange={setGroups} />}
-          </Card>
+        <div className="grid grid-cols-1 gap-6">
           <Card title="Effective access" description="What this person can use right now, and where each permission comes from." pad={false}>
             {data.effective.length === 0 ? <EmptyState title="No features" text="Add this person to a group." /> : (
               <ul className="divide-y divide-line">{Object.entries(data.effective.reduce((m: any, e: any) => { (m[e.label] ??= []).push(e); return m }, {})).map(([label, list]: any) => (
@@ -308,13 +306,6 @@ export function Departments() {
         <StatCard label="Departments" value={num(items.length)} icon={Building2} />
         <StatCard label="Employees assigned" to="/a/users" value={num(items.reduce((s: number, d: any) => s + d.employees, 0))} icon={UsersIcon} />
       </StatGrid>
-      <ChartGrid><ChartCard title="Employees per department" data={items.map((d: any) => ({ name: d.name, value: d.employees }))} kind="hbar" loading={isLoading} /></ChartGrid>
-      <DataTable loading={isLoading} rows={items} onRowClick={canManage ? (r) => { setHeadFor(r); setHead(r.head_user_id ?? '') } : undefined} columns={[
-        { key: 'name', header: 'Name', className: 'font-medium' }, { key: 'code', header: 'Code' },
-        { key: 'head_name', header: 'Head of department', filter: false, render: (r) => r.head_user_id
-          ? <span className="flex items-center gap-2.5"><UserAvatar id={r.head_user_id} name={r.head_name} avatar={r.head_avatar} head size={32} /><span className="font-medium text-ink-strong">{r.head_name}</span></span>
-          : <span className="text-ink-3">{canManage ? 'Not set — click to choose' : 'Not set'}</span> },
-        { key: 'employees', header: 'Employees', align: 'right' }, { key: 'created_at', header: 'Created', render: (r) => date(r.created_at) }]} />
       <Modal open={!!headFor} onClose={() => setHeadFor(null)} title={`Head of ${headFor?.name ?? ''}`} footer={<><button className="btn-secondary" onClick={() => setHeadFor(null)}>Cancel</button><button className="btn-primary" disabled={busy} onClick={saveHead}>Save</button></>}>
         <p className="mb-4 text-[13px] text-ink-2">The head of department gets a gold ring around their profile picture everywhere in CoreOps.</p>
         <Field label="Head of department" optional={false}>{(id) => (
@@ -334,131 +325,9 @@ export function Departments() {
   )
 }
 
-export function Groups() {
-  const { data, isLoading } = useApi<any>('/api/admin/groups')
-  const nav = useNavigate()
-  const qc = useQueryClient()
-  const { busy, run } = useMutate()
-  const [open, setOpen] = useState(false)
-  const [name, setName] = useState('')
-  const create = async () => { const r = await run(() => api<any>('/api/admin/groups', { body: { name, description: '', permissions: [], portals: ['employee'] } }), 'Group created. Now choose its features.'); if (r) { qc.invalidateQueries(); nav(`/a/groups/${r.id}`) } }
-  return (
-    <>
-      <PageHeader title="Roles and groups" description="Groups grant features. Put people in groups to give them access; changes apply within seconds on every device." actions={<button className="btn-primary" onClick={() => setOpen(true)}><Plus aria-hidden className="h-4 w-4" />Create group</button>} />
-      <DataTable loading={isLoading} rows={data?.items} onRowClick={(r) => nav(`/a/groups/${r.id}`)} searchKeys={['name', 'description']} columns={[
-        { key: 'name', header: 'Group', render: (r) => <span><span className="block font-medium">{r.name}{r.is_guest && <Badge tone="warning"> Guest</Badge>}</span><span className="block max-w-md text-xs text-ink-2">{r.description}</span></span>, value: (r) => r.name },
-        { key: 'members', header: 'Members', align: 'right' }, { key: 'features', header: 'Features', align: 'right' },
-        { key: 'portals', header: 'Portal links', render: (r) => <span className="flex flex-wrap gap-1">{r.portals.map((p: string) => <Badge key={p} tone="blue">{PORTAL_LABEL[p]}</Badge>)}</span> },
-      ]} />
-      <Modal open={open} onClose={() => setOpen(false)} title="Create group" footer={<><button className="btn-secondary" onClick={() => setOpen(false)}>Cancel</button><button className="btn-primary" disabled={busy || !name.trim()} onClick={create}>Create</button></>}>
-        <Field label="Group name" required>{(id) => <input id={id} className="input" value={name} onChange={(e) => setName(e.target.value)} />}</Field>
-      </Modal>
-    </>
-  )
-}
-
-export function GroupEditor({ id }: { id: string }) {
-  const { data, isLoading } = useApi<any>(`/api/admin/groups/${id}`)
-  const { data: catalog } = useApi<any>('/api/admin/catalog')
-  const { data: users } = useApi<any>('/api/admin/users')
-  const nav = useNavigate()
-  const qc = useQueryClient()
-  const { busy, run } = useMutate()
-  const [g, setG] = useState<any>(null)
-  const [del, setDel] = useState(false)
-  const [memberQ, setMemberQ] = useState('')
-  useEffect(() => {
-    if (data) setG({ ...data, perms: new Set(data.permissions.map((p: any) => `${p.feature}|${p.action}`)), member_ids: data.members.map((m: any) => m.id), policy: data.policy ?? {} })
-  }, [data])
-  const byPortal = useMemo(() => {
-    const m: Record<string, any[]> = {}
-    ;(catalog?.features ?? []).forEach((f: any) => (m[f.portal] ??= []).push(f))
-    return m
-  }, [catalog])
-  if (isLoading || !g || !catalog) return <Skeleton className="h-64" />
-  const toggle = (k: string) => { const s = new Set(g.perms); s.has(k) ? s.delete(k) : s.add(k); setG({ ...g, perms: s }) }
-  const save = async () => {
-    const permissions = [...g.perms].map((k: any) => { const [feature, action] = k.split('|'); return { feature, action } })
-    const num = (v: any) => (v === '' || v === null || v === undefined ? null : Number(v))
-    const ok = await run(() => api(`/api/admin/groups/${id}`, { method: 'PUT', body: { name: g.name, description: g.description, is_guest: g.is_guest, guest_days: g.is_guest ? Number(g.guest_days || 14) : null, permissions, portals: g.portals, member_ids: g.member_ids, policy: { limit_per_claim: num(g.policy.limit_per_claim), monthly_limit: num(g.policy.monthly_limit), auto_approve_up_to: num(g.policy.auto_approve_up_to), receipt_required_above: num(g.policy.receipt_required_above) } } }), 'Group saved. Members see the change within seconds.')
-    if (ok) qc.invalidateQueries()
-  }
-  const remove = async () => { const ok = await run(() => api(`/api/admin/groups/${id}`, { method: 'DELETE' }), 'Group deleted.'); if (ok) { qc.invalidateQueries(); nav('/a/groups') } }
-  const filteredUsers = (users?.items ?? []).filter((u: any) => !memberQ || u.name.toLowerCase().includes(memberQ.toLowerCase()) || u.email.includes(memberQ.toLowerCase()))
-  return (
-    <>
-      <Link to="/a/groups" className="link mb-4 inline-flex items-center gap-1 text-[13px]"><ArrowLeft aria-hidden className="h-3.5 w-3.5" />All groups</Link>
-      <PageHeader title={g.name} description="Choose which features members get, which portals they can switch to, and the group's expense policy."
-        actions={<><button className="btn-secondary" onClick={() => setDel(true)}><Trash2 aria-hidden className="h-4 w-4" />Delete</button><button className="btn-primary" disabled={busy} onClick={save}>Save group</button></>} />
-      <div className="grid grid-cols-1 gap-6">
-        <Card title="Details">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <Field label="Name" required>{(fid) => <input id={fid} className="input" value={g.name} onChange={(e) => setG({ ...g, name: e.target.value })} />}</Field>
-            <Field label="Description" className="md:col-span-2">{(fid) => <input id={fid} className="input" value={g.description} onChange={(e) => setG({ ...g, description: e.target.value })} />}</Field>
-            <label className="flex items-center gap-2"><input type="checkbox" className="h-4 w-4 accent-primary" checked={g.is_guest} onChange={(e) => setG({ ...g, is_guest: e.target.checked })} />Guest group (time-limited access)</label>
-            {g.is_guest && <Field label="Default access length (days)" required>{(fid) => <input id={fid} type="number" min={1} max={365} className="input" value={g.guest_days ?? 14} onChange={(e) => setG({ ...g, guest_days: e.target.value })} />}</Field>}
-          </div>
-        </Card>
-        <Card title="Features" description="Members get exactly these. Company Admin features can't be granted through groups.">
-          <div className="space-y-6">
-            {Object.entries(byPortal).map(([portal, feats]) => (
-              <div key={portal}>
-                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-2">{PORTAL_LABEL[portal]} portal</h3>
-                <div className="overflow-x-auto rounded-lg border border-line">
-                  <table className="w-full min-w-[720px] text-[13px]">
-                    <thead className="bg-muted/60"><tr><th className="px-3 py-2 text-left font-semibold">Feature</th>{catalog.actions.map((a: string) => <th key={a} className="px-2 py-2 text-center font-semibold">{ACTION_LABEL[a]}</th>)}</tr></thead>
-                    <tbody>{feats.map((f: any) => (
-                      <tr key={f.key} className="border-t border-line">
-                        <td className="px-3 py-2 font-medium">{f.label}</td>
-                        {catalog.actions.map((a: string) => (
-                          <td key={a} className="px-2 py-2 text-center">
-                            {f.actions.includes(a) ? <input type="checkbox" aria-label={`${f.label}: ${ACTION_LABEL[a]}`} className="h-4 w-4 cursor-pointer accent-primary" checked={g.perms.has(`${f.key}|${a}`)} onChange={() => toggle(`${f.key}|${a}`)} /> : <span aria-hidden className="text-ink-3">·</span>}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}</tbody>
-                  </table>
-                </div>
-              </div>
-            ))}
-          </div>
-        </Card>
-        <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-          <Card title="Cross-portal links" description="Which portals members may open. A portal's features also need to be ticked above.">
-            <div className="flex flex-wrap gap-3">
-              {catalog.portals.map((p: string) => (
-                <label key={p} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-4 py-2 ${g.portals.includes(p) ? 'border-primary bg-primary-tint' : 'border-line'}`}>
-                  <input type="checkbox" className="h-4 w-4 accent-primary" checked={g.portals.includes(p)} onChange={(e) => setG({ ...g, portals: e.target.checked ? [...g.portals, p] : g.portals.filter((x: string) => x !== p) })} />{PORTAL_LABEL[p]}
-                </label>
-              ))}
-            </div>
-          </Card>
-          <Card title="Expense policy" description="Applied to members' claims. Leave empty for no limit.">
-            <div className="grid grid-cols-2 gap-4">
-              {[['limit_per_claim', 'Limit per claim'], ['monthly_limit', 'Monthly limit'], ['auto_approve_up_to', 'Auto-approve up to'], ['receipt_required_above', 'Receipt required above']].map(([k, l]) => (
-                <Field key={k} label={`${l} (USD)`}>{(fid) => <input id={fid} inputMode="decimal" className="input tabular" value={g.policy[k] ?? ''} onChange={(e) => setG({ ...g, policy: { ...g.policy, [k]: e.target.value.replace(/[^\d.]/g, '') } })} />}</Field>
-              ))}
-            </div>
-          </Card>
-        </div>
-        <Card title={`Members (${g.member_ids.length})`}>
-          <input aria-label="Search people" className="input mb-3 max-w-xs" placeholder="Search people…" value={memberQ} onChange={(e) => setMemberQ(e.target.value)} />
-          <div className="grid max-h-80 grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
-            {filteredUsers.map((u: any) => (
-              <label key={u.id} className={`flex cursor-pointer items-center gap-3 rounded-lg border p-2.5 ${g.member_ids.includes(u.id) ? 'border-primary bg-primary-tint' : 'border-line hover:bg-muted'}`}>
-                <input type="checkbox" className="h-4 w-4 accent-primary" checked={g.member_ids.includes(u.id)} onChange={(e) => setG({ ...g, member_ids: e.target.checked ? [...g.member_ids, u.id] : g.member_ids.filter((x: string) => x !== u.id) })} />
-                <span className="min-w-0"><span className="block truncate font-medium">{u.name}</span><span className="block truncate text-xs text-ink-2">{roleLabel(u.role)} · {u.email}</span></span>
-              </label>
-            ))}
-          </div>
-        </Card>
-      </div>
-      <Modal open={del} onClose={() => setDel(false)} title="Delete group?" footer={<><button className="btn-secondary" onClick={() => setDel(false)}>Cancel</button><button className="btn-danger" disabled={busy} onClick={remove}>Delete group</button></>}>
-        <p>Members of <b>{g.name}</b> lose the features it grants. This can't be undone.</p>
-      </Modal>
-    </>
-  )
-}
+export { Groups, GroupEditor } from '@/features/admin/groups'
+import { UserGroups } from '@/features/admin/groups'
+import { ForYouCard } from '@/shared/components/for-you'
 
 export function PortalMatrix() {
   const { data, isLoading } = useApi<any>('/api/admin/groups')
@@ -584,7 +453,7 @@ export function Settings() {
   return (
     <>
       <PageHeader title="Company settings" />
-      <div className="grid max-w-4xl grid-cols-1 gap-6">
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
         <Card title="Profile" actions={<button className="btn-primary btn-sm" disabled={busy} onClick={() => run(() => api('/api/admin/settings', { method: 'PUT', body: f }), 'Settings saved.').then(() => qc.invalidateQueries())}>Save</button>}>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label="Company name" required hint="Changed by the CoreOps platform team.">{(id) => <input id={id} className="input" value={f.name} disabled />}</Field>

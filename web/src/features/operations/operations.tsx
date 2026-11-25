@@ -15,6 +15,7 @@ import { useCan, useMe } from '@/app/session'
 import { fleetVehicleCols } from '@/features/common/shared'
 import { RequestsPerDayCard } from '@/features/kitchen/lunch'
 import { DateInput, Select } from '@/shared/components/pickers'
+import { ForYouCard } from '@/shared/components/for-you'
 
 const usd = (v: number) => money(v)
 
@@ -35,14 +36,14 @@ export function KitchenOverview() {
     <>
       <PageHeader title="Kitchen" description="Lunch orders and daily marking fill the lunch sheets automatically." actions={<><Link to="/e/kitchen/daily" className="btn-primary"><ChefHat aria-hidden className="h-4 w-4" />Mark today's meals</Link></>} />
       <StatGrid>
-        <StatCard label="Meals today" to="/e/kitchen/daily" value={num(data?.today)} icon={ChefHat} trend={data?.per_day} rows={[['Busiest day', num(Math.max(0, ...(data?.per_day ?? [0])))]]} />
-        <StatCard label="Meals this month" to="/e/kitchen/summary" value={num(total)} icon={ChefHat} trend={(data?.per_day ?? []).reduce((acc: number[], v: number) => [...acc, (acc[acc.length - 1] ?? 0) + v], [])} rows={[['Serving days', num(working)]]} />
+        <StatCard label="Meals today" to="/e/kitchen/daily" value={num(data?.today)} icon={ChefHat} period="day" trend={data?.per_day} rows={[['Busiest day', num(Math.max(0, ...(data?.per_day ?? [0])))]]} />
+        <StatCard label="Meals this month" to="/e/kitchen/summary" value={num(total)} icon={ChefHat} period="day" trend={(data?.per_day ?? []).reduce((acc: number[], v: number) => [...acc, (acc[acc.length - 1] ?? 0) + v], [])} rows={[['Serving days', num(working)]]} />
         <RequestsPerDayCard />
       </StatGrid>
-      <ChartGrid>
+      <div className="mb-6 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
+        <ForYouCard />
         <ChartCard title="Meals per day" description="This month" data={perDay} loading={isLoading} />
-        <ChartCard title="Meals by department" description="This month" data={data?.by_department} kind="hbar" loading={isLoading} />
-      </ChartGrid>
+      </div>
     </>
   )
 }
@@ -93,6 +94,7 @@ export function KitchenDaily() {
 // ================================================================== Fleet
 
 export function FleetOverview() {
+  const nav = useNavigate()
   const { data, isLoading } = useApi<any>('/api/fleet/vehicles')
   const { data: jobs } = useApi<any>('/api/garage/jobs')
   const items = data?.items ?? []
@@ -109,10 +111,13 @@ export function FleetOverview() {
         <StatCard label="Driver reports to answer" to="/e/fleet/issues" value={num(reports)} icon={AlertTriangle} />
         <StatCard label="Service cost this month" to="/e/fleet/records" value={usd(costMonth)} icon={Car} />
       </StatGrid>
-      <ChartGrid>
+      <div className="mb-6 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
+        <ForYouCard />
         <ChartCard title="Service jobs over time" data={jobs?.over_time} loading={!jobs} />
-        <ChartCard title="Service cost by vehicle" data={items.map((v: any) => ({ name: v.registration, value: v.service_cost }))} kind="hbar" loading={isLoading} format={usd} />
-      </ChartGrid>
+      </div>
+      <div className="mb-3 flex items-center justify-between"><h2 className="text-lg font-semibold">Needs attention</h2><Link to="/e/fleet/vehicles" className="link text-[13px]">All vehicles</Link></div>
+      <DataTable loading={isLoading} rows={items.filter((v: any) => ['Due soon', 'Due', 'Overdue'].includes(v.service_status) || (v.open_issues ?? 0) > 0)}
+        columns={fleetVehicleCols as any} onRowClick={(r: any) => nav(`/e/fleet/vehicles/${r.id}`)} emptyTitle="Nothing needs attention" emptyText="No service is due and no driver reports are open." />
     </>
   )
 }
@@ -172,10 +177,27 @@ export function AssetsOverview() {
         <StatCard label="In stock" to="/e/it-assets/registry" of={(a) => a.status === 'In stock'} value={num(items.filter((a: any) => a.status === 'In stock').length)} icon={Laptop} />
         <StatCard label="Warranty ending in 30 days" to="/e/it-assets/registry" value={num(soon)} icon={AlertTriangle} tone="warning" />
       </StatGrid>
-      <ChartGrid>
+      <div className="mb-6 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
+        <ForYouCard />
         <ChartCard title="Devices by type" data={data?.by_type} kind="hbar" loading={isLoading} />
-        <ChartCard title="Devices by status" data={data?.by_status} kind="hbar" loading={isLoading} />
-      </ChartGrid>
+      </div>
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
+      <section className="min-w-0">
+      <div className="mb-3 flex items-center justify-between"><h2 className="text-lg font-semibold">Warranty ending soon</h2><Link to="/e/it-assets/registry" className="link text-[13px]">Asset registry</Link></div>
+      <div className="mb-6"><DataTable loading={isLoading} rows={items.filter((a: any) => a.warranty_end && a.warranty_end <= new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10)).sort((a: any, b: any) => a.warranty_end.localeCompare(b.warranty_end))}
+        emptyTitle="No warranties ending in the next 30 days" columns={[
+          { key: 'asset_tag', header: 'Asset tag', className: 'font-medium' }, { key: 'device', header: 'Device', render: (r: any) => `${r.make} ${r.model}` },
+          { key: 'assigned_name', header: 'Assigned to', render: (r: any) => r.assigned_name ?? 'In stock' }, { key: 'warranty_end', header: 'Warranty ends', render: (r: any) => date(r.warranty_end) },
+        ]} /></div>
+      </section>
+      <section className="min-w-0">
+      <h2 className="mb-3 text-lg font-semibold">In stock, ready to assign</h2>
+      <DataTable loading={isLoading} rows={items.filter((a: any) => a.status === 'In stock')} emptyTitle="Nothing in stock" columns={[
+        { key: 'asset_tag', header: 'Asset tag', className: 'font-medium' }, { key: 'device_type', header: 'Type' }, { key: 'device', header: 'Device', render: (r: any) => `${r.make} ${r.model}` },
+        { key: 'serial', header: 'Serial number' },
+      ]} />
+      </section>
+      </div>
     </>
   )
 }

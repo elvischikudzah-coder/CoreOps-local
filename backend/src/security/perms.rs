@@ -399,7 +399,7 @@ static NAV: &[Def] = &[
         ("My requests", "/e/requests/mine", V)]),
     ("employee", "Main", "petty", "Petty Cash", "wallet", "/e/petty-cash", Some("emp.petty_cash"), &[
         ("Overview", "/e/petty-cash", V), ("Request petty cash", "/e/petty-cash/new", C),
-        ("My petty cash", "/e/petty-cash/mine", V)]),
+        ("My petty cash", "/e/petty-cash/mine", V), ("Approvals", "/e/petty-cash/approvals", V)]),
     ("employee", "Main", "meals", "Meals", "utensils", "/e/meals", Some("emp.meals"), &[
         ("Overview", "/e/meals", V), ("Order food", "/e/meals/order", C), ("Monthly summary", "/e/meals/summary", V)]),
     ("employee", "Main", "myassets", "My Assets", "laptop", "/e/my-assets", Some("emp.assets"), &[]),

@@ -13,6 +13,7 @@ import {
 import { UserAvatar } from '@/shared/components/avatar'
 import { date, dateTime, num, relative, todayISO } from '@/shared/lib/format'
 import { DateInput, TimeInput } from '@/shared/components/pickers'
+import { ForYouCard } from '@/shared/components/for-you'
 
 // ------------------------------------------------------------------ dashboard
 
@@ -36,16 +37,16 @@ export function KitchenDashboard() {
       </div>
       <StatGrid>
         <StatCard label="Meals today" value={num(c.today)} icon={Utensils} rows={[['Yesterday', num(c.yesterday)], ['Expected today', c.expected_today ? num(c.expected_today) : 'Not set']]} />
-        <StatCard label="Meals in period" value={num(c.period)} icon={CalendarDays} trend={(data?.per_day ?? []).map((d: any) => d.value)} rows={[['This week', num(c.week)], ['This month', num(c.month)]]} />
+        <StatCard label="Meals in period" value={num(c.period)} icon={CalendarDays} period="day" trend={(data?.per_day ?? []).map((d: any) => d.value)} rows={[['This week', num(c.week)], ['This month', num(c.month)]]} />
         <StatCard label="Average per serving day" value={c.average_per_day ? num(c.average_per_day) : '—'} icon={ChefHat} rows={[['Serving days', num(c.serving_days)]]} />
         <StatCard label="Participation" value={c.eligible ? `${c.participation}%` : '—'} icon={Percent} rows={[['People who ate', num(c.eaters)], ['Eligible', num(c.eligible)]]} />
       </StatGrid>
-      <ChartGrid>
+      <div className="mb-6 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2 xl:grid-cols-3">
+        <ForYouCard />
         <ChartCard title="Meals per day" description={`${date(data?.period?.from)} – ${date(data?.period?.to)}`} data={(data?.per_day ?? []).map((d: any) => ({ name: d.name.slice(5), value: d.value }))} kind="line" loading={isLoading} />
         <ChartCard title="Meals by department" description="In the period" data={data?.by_department} kind="hbar" loading={isLoading} />
-      </ChartGrid>
-      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <ChartCard title="Busiest days of the week" data={data?.by_weekday} loading={isLoading} />
+      </div>
+      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card title="Meal service" description="From kitchen settings" actions={data?.can?.settings && <Link className="link text-[13px]" to="/k/settings">Settings</Link>}>
           {isLoading ? <Skeleton className="h-24" /> : (data?.meal_types?.length ? (
             <ul className="space-y-2">{data.meal_types.map((m: any) => <li key={m.id} className="flex items-center justify-between text-[13px]"><span className="font-medium text-ink-strong">{m.name}</span><span className="text-ink-2">{m.starts_at}–{m.ends_at}{m.expected_qty ? ` · ${num(m.expected_qty)} expected` : ''}</span></li>)}</ul>

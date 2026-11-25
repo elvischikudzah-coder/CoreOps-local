@@ -20,7 +20,7 @@
   --c-primary: 14 14 20;        --c-primary-deep: 0 0 0;    --c-primary-navy: 24 24 32; --c-primary-medium: 60 60 72; --c-primary-light: 120 120 134;
   --c-primary-pale: 218 218 226; --c-primary-tint: 234 234 240; --c-on-primary: 255 255 255; --c-feature: 14 14 20;
   /* Charts: a monochrome ramp (darkest first) to match the black-and-white UI. */
-  --c-chart-1: 22 22 26;        --c-chart-2: 78 78 88;      --c-chart-3: 124 124 135;  --c-chart-4: 163 163 173;  --c-chart-5: 198 198 206;
+  --c-chart-1: 10 10 14;        --c-chart-2: 72 72 82;      --c-chart-3: 120 120 132;  --c-chart-4: 160 160 172;  --c-chart-5: 190 190 202;
   --c-secondary: 90 90 104;     --c-secondary-tint: 236 236 242; --c-secondary-ink: 40 40 50;
   --c-coral: 110 110 124;       --c-coral-tint: 236 236 242;
   --c-violet: 120 120 134;      --c-violet-tint: 234 234 240;
@@ -42,7 +42,7 @@
   --c-primary: 242 242 246;     --c-primary-deep: 255 255 255; --c-primary-navy: 44 44 52; --c-primary-medium: 210 210 218; --c-primary-light: 150 150 162;
   --c-primary-pale: 58 58 68;   --c-primary-tint: 40 40 48;  --c-on-primary: 10 10 12;  --c-feature: 52 52 62;
   /* Charts (dark): the same ramp, lightest first. */
-  --c-chart-1: 244 244 246;     --c-chart-2: 196 196 204;   --c-chart-3: 148 148 158;  --c-chart-4: 106 106 116;  --c-chart-5: 74 74 82;
+  --c-chart-1: 255 255 255;     --c-chart-2: 205 205 214;   --c-chart-3: 160 160 172;  --c-chart-4: 124 124 136;  --c-chart-5: 96 96 108;
   --c-secondary: 170 170 182;   --c-secondary-tint: 40 40 48; --c-secondary-ink: 220 220 228;
   --c-coral: 150 150 162;       --c-coral-tint: 40 40 48;
   --c-violet: 150 150 162;      --c-violet-tint: 40 40 48;
@@ -339,3 +339,8 @@ select.input option { background-color: rgb(var(--c-surface)); color: rgb(var(--
 .co-range::-moz-range-thumb { width: 14px; height: 14px; border-radius: 9999px; background: rgb(var(--c-ink-strong)); border: 2px solid rgb(var(--c-surface)); }
 .co-range:disabled { opacity: .45; cursor: not-allowed; }
 .co-range:focus-visible { outline: 2px solid rgb(var(--c-ink-strong)); outline-offset: 3px; }
+
+/* Microsoft 365-style panel sliding in from the right. */
+@keyframes co-flyout-in { from { transform: translateX(40px); opacity: .4; } to { transform: none; opacity: 1; } }
+.co-flyout { animation: co-flyout-in .22s cubic-bezier(.2,.7,.2,1); }
+@media (prefers-reduced-motion: reduce) { .co-flyout { animation: none; } }

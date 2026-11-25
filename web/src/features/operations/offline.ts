@@ -11,6 +11,7 @@
 import { useEffect, useState } from 'react'
 import type { Route } from '@/features/operations/navigation'
 
+import { LOCAL_MAP, localTiles } from '@/shared/lib/localmap'
 export const CACHE = 'co-map-v1'
 export const EXPIRE_DAYS = 30
 const TILEJSON = 'https://tiles.openfreemap.org/planet'
@@ -174,10 +175,10 @@ export async function cacheJourney(key: string, name: string, mode: string, dest
     if (prev?.complete) { set({ saved: { ...status.saved, [rec.id]: { complete: true, failed: 0, bytes: rec.bytes } } }); return }
     await makeRoom(rec.id)
     const c = await caches.open(CACHE)
-    const tpl = await tileTemplate(c)
+    const tpl = LOCAL_MAP?.available ? localTiles() : await tileTemplate(c)
     if (!tpl) { set({ saved: { ...status.saved, [rec.id]: { complete: false, failed: 1, bytes: 0 } } }); return }
     const urls = [
-      ...FONTS.flatMap((f) => FONT_RANGES.map((r) => `https://tiles.openfreemap.org/fonts/${encodeURIComponent(f)}/${r}.pbf`)),
+      ...FONTS.flatMap((f) => FONT_RANGES.map((r) => LOCAL_MAP?.available && LOCAL_MAP.fonts ? `${location.origin}/map/fonts/${encodeURIComponent(f)}/${r}.pbf` : `https://tiles.openfreemap.org/fonts/${encodeURIComponent(f)}/${r}.pbf`)),
       ...corridorTiles(route.coords).map((t) => tpl.replace('{z}', String(t.z)).replace('{x}', String(t.x)).replace('{y}', String(t.y))),
     ]
     let done = 0, failed = 0, bytes = 0

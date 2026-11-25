@@ -43,9 +43,29 @@ async fn mark_all_read(State(st): State<AppState>, u: AuthUser) -> AppResult<Jso
     Ok(Json(json!({"ok": true})))
 }
 
+/// The signed-in person's recent activity: what they did (audit log, sign-ins left out) and what
+/// others did to their expenses and requests (approvals, payments, …). Only their own.
+async fn activity(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
+    let items = all(sqlx::query(
+        "SELECT * FROM (
+           SELECT 'you' AS who, a.action AS action, a.target AS target, a.detail AS detail, NULL AS actor, NULL AS link, a.created_at AS created_at
+             FROM audit_log a WHERE a.tenant_id = ?1 AND a.actor_id = ?2 AND a.action NOT LIKE 'auth.%' AND a.action NOT LIKE 'session.%'
+           UNION ALL
+           SELECT 'others', ev.event, COALESCE(e.reference, r.reference), COALESCE(e.merchant, r.title), ev.actor_name,
+                  CASE WHEN e.id IS NOT NULL THEN '/e/expenses/all' WHEN r.kind = 'petty_cash' THEN '/e/petty-cash/mine' ELSE '/e/requests/mine' END, ev.created_at
+             FROM entity_events ev
+             LEFT JOIN expenses e ON ev.entity_type = 'expense' AND e.id = ev.entity_id
+             LEFT JOIN requests r ON ev.entity_type = 'request' AND r.id = ev.entity_id
+            WHERE ev.tenant_id = ?1 AND (e.user_id = ?2 OR r.user_id = ?2) AND COALESCE(ev.actor_name, '') <> ?3
+         ) ORDER BY created_at DESC LIMIT 20",
+    ).bind(&u.tenant_id).bind(&u.id).bind(&u.name), &st.db).await?;
+    Ok(Json(json!({"items": items})))
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/notifications", get(list))
+        .route("/api/notifications/activity", get(activity))
         .route("/api/notifications/read-all", post(mark_all_read))
         .route("/api/notifications/{id}/read", post(mark_read))
 }

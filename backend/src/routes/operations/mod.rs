@@ -9,6 +9,7 @@ pub mod devices;
 /// Food orders (for yourself, colleagues in your department, guests).
 pub mod orders;
 pub mod lunch;
+pub mod maptiles;
 
 use axum::{
     Json, Router,
@@ -83,26 +84,28 @@ async fn locations(State(st): State<AppState>, u: AuthUser, Query(q): Query<LocQ
            (SELECT COUNT(*) FROM tellers WHERE location_id = l.id) AS tellers,
            (SELECT MAX(created_at) FROM inspections WHERE location_id = l.id) AS last_inspection,
            EXISTS(SELECT 1 FROM location_managers WHERE location_id = l.id AND user_id = ?) AS is_manager
-         FROM locations l WHERE l.tenant_id = ? AND (? IS NULL OR l.province = ?) AND (? IS NULL OR l.loc_type = ?)
+         FROM locations l WHERE l.tenant_id = ? AND l.removed_at IS NULL AND (? IS NULL OR l.province = ?) AND (? IS NULL OR l.loc_type = ?)
            AND (? IS NULL OR l.partner_status = ?) AND (? IS NULL OR EXISTS(SELECT 1 FROM location_managers WHERE location_id = l.id AND user_id = ?))
            AND l.name LIKE ? ORDER BY l.name"
     ).bind(&u.id).bind(&u.tenant_id).bind(&q.province).bind(&q.province).bind(&q.r#type).bind(&q.r#type)
      .bind(&q.partner).bind(&q.partner).bind(&q.manager).bind(&q.manager).bind(&like), &st.db).await?;
     let mut trend = all(sqlx::query("SELECT substr(created_at,1,7) AS name, ROUND(AVG(score)) AS value FROM inspections WHERE tenant_id = ? GROUP BY 1 ORDER BY 1 DESC LIMIT 6").bind(&u.tenant_id), &st.db).await?;
     trend.reverse();
-    let by_province = all(sqlx::query("SELECT province AS name, COUNT(*) AS value FROM locations WHERE tenant_id = ? GROUP BY 1 ORDER BY 2 DESC").bind(&u.tenant_id), &st.db).await?;
+    let by_province = all(sqlx::query("SELECT province AS name, COUNT(*) AS value FROM locations WHERE tenant_id = ? AND removed_at IS NULL GROUP BY 1 ORDER BY 2 DESC").bind(&u.tenant_id), &st.db).await?;
     let managers = all(sqlx::query("SELECT DISTINCT u.id, u.name FROM location_managers lm JOIN users u ON u.id = lm.user_id WHERE lm.tenant_id = ? ORDER BY u.name").bind(&u.tenant_id), &st.db).await?;
-    Ok(Json(json!({"items": items, "trend": trend, "by_province": by_province, "managers": managers, "provinces": PROVINCES, "types": LOC_TYPES})))
+    let can_remove_any = u.perms.can("ops.loc_edit", "manage");
+    let can_remove_own = can_remove_any || u.perms.can("ops.loc_edit", "edit");
+    Ok(Json(json!({"items": items, "trend": trend, "by_province": by_province, "managers": managers, "provinces": PROVINCES, "types": LOC_TYPES, "can_remove_any": can_remove_any, "can_remove_own": can_remove_own})))
 }
 
 async fn location(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     u.require_any(&[("ops.map", "view"), ("ops.loc_edit", "edit"), ("ops.loc_edit", "manage")])?;
-    let l = one(sqlx::query("SELECT l.*, (SELECT name FROM users WHERE id = l.created_by) AS created_by_name FROM locations l WHERE l.id = ? AND l.tenant_id = ?").bind(&id).bind(&u.tenant_id), &st.db).await?.ok_or(AppError::NotFound)?;
+    let l = one(sqlx::query("SELECT l.*, (SELECT name FROM users WHERE id = l.created_by) AS created_by_name FROM locations l WHERE l.id = ? AND l.tenant_id = ? AND l.removed_at IS NULL").bind(&id).bind(&u.tenant_id), &st.db).await?.ok_or(AppError::NotFound)?;
     let managers = all(sqlx::query("SELECT u.id, u.name, lm.is_primary FROM location_managers lm JOIN users u ON u.id = lm.user_id WHERE lm.location_id = ? ORDER BY lm.is_primary DESC, u.name").bind(&id), &st.db).await?;
     let tellers = all(sqlx::query("SELECT id, name, is_head FROM tellers WHERE location_id = ? ORDER BY position").bind(&id), &st.db).await?;
     let inspections = all(sqlx::query("SELECT i.id, i.score, i.yes_count, i.no_count, i.na_count, i.answers, i.created_at, u.name AS submitted_by FROM inspections i JOIN users u ON u.id = i.submitted_by WHERE i.location_id = ? ORDER BY i.created_at DESC").bind(&id), &st.db).await?;
     let can_edit = u.perms.can("ops.loc_edit", "manage") || (u.perms.can("ops.loc_edit", "edit") && managers.iter().any(|m| m["id"].as_str() == Some(&u.id)));
-    Ok(Json(json!({"location": l, "managers": managers, "tellers": tellers, "inspections": inspections, "can_edit": can_edit})))
+    Ok(Json(json!({"location": l, "managers": managers, "tellers": tellers, "inspections": inspections, "can_edit": can_edit, "can_remove": can_edit})))
 }
 
 async fn candidate_managers(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
@@ -247,7 +250,7 @@ async fn import_locations(State(st): State<AppState>, u: AuthUser, Json(b): Json
             } };
         if let Some(p) = problem { if problems.len() < 50 { problems.push(format!("Row {row} ({name}): {p}")); } continue; }
         let (lat, lng) = (r.lat.unwrap(), r.lng.unwrap());
-        let dup: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM locations WHERE tenant_id = ? AND lower(name) = lower(?) AND abs(lat - ?) < 0.002 AND abs(lng - ?) < 0.002")
+        let dup: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM locations WHERE tenant_id = ? AND removed_at IS NULL AND lower(name) = lower(?) AND abs(lat - ?) < 0.002 AND abs(lng - ?) < 0.002")
             .bind(&u.tenant_id).bind(&name).bind(lat).bind(lng).fetch_one(&mut *tx).await?;
         if dup > 0 { skipped += 1; continue; }
         let id = new_id();
@@ -264,7 +267,7 @@ async fn import_locations(State(st): State<AppState>, u: AuthUser, Json(b): Json
 }
 
 async fn can_edit_location(st: &AppState, u: &AuthUser, id: &str) -> AppResult<()> {
-    let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM locations WHERE id = ? AND tenant_id = ?").bind(id).bind(&u.tenant_id).fetch_one(&st.db).await?;
+    let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM locations WHERE id = ? AND tenant_id = ? AND removed_at IS NULL").bind(id).bind(&u.tenant_id).fetch_one(&st.db).await?;
     if exists == 0 { return Err(AppError::NotFound); }
     if u.perms.can("ops.loc_edit", "manage") { return Ok(()); }
     u.require("ops.loc_edit", "edit")?;
@@ -281,9 +284,33 @@ async fn update_location(State(st): State<AppState>, u: AuthUser, Path(id): Path
     Ok(Json(json!({"ok": true, "score": s})))
 }
 
+#[derive(Deserialize)]
+struct RemoveBody { ids: Vec<String>, reason: Option<String> }
+
+/// Remove locations from the map. Provincial Managers can remove the locations they are assigned
+/// to; people with full manage rights can remove any. Removal is soft: the record and its
+/// inspection history stay (for the audit), but it no longer appears anywhere.
+async fn remove_locations(State(st): State<AppState>, u: AuthUser, Json(b): Json<RemoveBody>) -> AppResult<Json<Value>> {
+    u.require_any(&[("ops.loc_edit", "edit"), ("ops.loc_edit", "manage")])?;
+    if b.ids.is_empty() { return Err(bad("Choose at least one location.")); }
+    if b.ids.len() > 1000 { return Err(bad("Remove at most 1,000 locations at a time.")); }
+    let reason = b.reason.filter(|r| !r.trim().is_empty());
+    let mut removed = Vec::new();
+    let mut refused = 0;
+    for id in &b.ids {
+        if can_edit_location(&st, &u, id).await.is_err() { refused += 1; continue; }
+        let name: Option<String> = sqlx::query_scalar("UPDATE locations SET removed_at = ?, removed_by = ?, removed_reason = ? WHERE id = ? AND tenant_id = ? AND removed_at IS NULL RETURNING name")
+            .bind(now()).bind(&u.id).bind(&reason).bind(id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
+        if let Some(n) = name { removed.push(n); }
+    }
+    if removed.is_empty() { return Err(bad("You can only remove locations you are assigned to as a Provincial Manager.")); }
+    u.audit(&st, "location.removed", Some(&removed.join(", ").chars().take(400).collect::<String>()), Some(&format!("{} removed{}", removed.len(), reason.as_deref().map(|r| format!(" · {r}")).unwrap_or_default()))).await;
+    Ok(Json(json!({"removed": removed.len(), "refused": refused})))
+}
+
 async fn inspections(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("ops.inspections", "view")?;
-    let items = all(sqlx::query("SELECT i.id, i.score, i.yes_count, i.no_count, i.na_count, i.created_at, l.name AS location, l.id AS location_id, l.loc_type, u.name AS submitted_by FROM inspections i JOIN locations l ON l.id = i.location_id JOIN users u ON u.id = i.submitted_by WHERE i.tenant_id = ? ORDER BY i.created_at DESC LIMIT 500").bind(&u.tenant_id), &st.db).await?;
+    let items = all(sqlx::query("SELECT i.id, i.score, i.yes_count, i.no_count, i.na_count, i.created_at, l.name AS location, l.id AS location_id, l.loc_type, u.name AS submitted_by FROM inspections i JOIN locations l ON l.id = i.location_id JOIN users u ON u.id = i.submitted_by WHERE i.tenant_id = ? AND l.removed_at IS NULL ORDER BY i.created_at DESC LIMIT 500").bind(&u.tenant_id), &st.db).await?;
     Ok(Json(json!({"items": items})))
 }
 
@@ -598,6 +625,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/compliance/template", get(template))
         .route("/api/compliance/locations", get(locations).post(create_location))
         .route("/api/compliance/locations/import", post(import_locations))
+        .route("/api/compliance/locations/remove", post(remove_locations))
         .route("/api/compliance/locations/{id}", get(location).put(update_location))
         .route("/api/compliance/managers", get(candidate_managers))
         .route("/api/compliance/inspections", get(inspections))

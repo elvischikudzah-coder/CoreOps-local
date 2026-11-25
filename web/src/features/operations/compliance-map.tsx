@@ -9,9 +9,10 @@ import { PanelToggle, usePanelOpen } from '@/features/operations/map-split'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import {
   ArrowLeft, Building2, CalendarCheck, Check, ChevronDown, Info, LocateFixed, Plus, Search, ShieldCheck, SlidersHorizontal, Store, Users, House, X,
-  Navigation, Upload,
+  Navigation, Upload, Trash2,
 } from 'lucide-react'
-import { useApi, useSnack } from '@/shared/components/ui'
+import { Field, Modal, useApi, useMutate, useSnack } from '@/shared/components/ui'
+import { provinceBounds, showProvinces } from '@/features/operations/provinces'
 import { api } from '@/shared/lib/api'
 import { useQueryClient } from '@tanstack/react-query'
 import { CoreOpsMark } from '@/shared/components/logo'
@@ -69,6 +70,7 @@ export function ComplianceMap() {
   const [pinStatus, setPinStatus] = usePinStatus()
   const can = useCan()
   const nav = useNavigate()
+  const snack = useSnack()
   const [theme] = useTheme()
   const [q, setQ] = useState('')
   const [type, setType] = useState('')
@@ -87,6 +89,21 @@ export function ComplianceMap() {
   const meMarker = useRef<Marker | null>(null)
   const [ready, setReady] = useState(false)
   const [offline, setOffline] = useState(false)
+  // Removing locations (Provincial Managers: their own; full managers: any).
+  const [selecting, setSelecting] = useState(false)
+  const [picked, setPicked] = useState<string[]>([])
+  const [confirmRemove, setConfirmRemove] = useState(false)
+  const [reason, setReason] = useState('')
+  const qcRemove = useQueryClient()
+  const { busy: removing, run: runRemove } = useMutate()
+  const canRemove = (l: Loc) => !!data?.can_remove_any || (!!data?.can_remove_own && !!l.is_manager)
+  const doRemove = async () => {
+    const r = await runRemove(() => api<any>('/api/compliance/locations/remove', { body: { ids: picked, reason } }))
+    if (r) {
+      snack({ tone: 'success', message: `${r.removed} location${r.removed === 1 ? '' : 's'} removed from the map.${r.refused ? ` ${r.refused} you don’t manage were kept.` : ''}` })
+      setConfirmRemove(false); setSelecting(false); setPicked([]); setReason(''); setSelected(null); qcRemove.invalidateQueries()
+    }
+  }
 
   const all: Loc[] = data?.items ?? []
   const items = useMemo(() => {
@@ -129,6 +146,25 @@ export function ComplianceMap() {
     m.setStyle(coreOpsStyle(theme), { diff: false })
     m.once('style.load', () => drawRoute())
   }, [theme, ready])
+
+  // Province borders (dashed, named); the filtered province is outlined and the rest dimmed.
+  useEffect(() => {
+    const m = map.current
+    if (!m || !ready) return
+    const run = () => { showProvinces(m, filters.province || null, theme === 'dark') }
+    if (m.isStyleLoaded()) run(); else m.once('idle', run)
+  }, [ready, filters.province, theme])
+  // Filtering by province zooms the map to that province; clearing it shows all of Zimbabwe.
+  const firstFit = useRef(true)
+  useEffect(() => {
+    const m = map.current
+    if (!m || !ready) return
+    if (firstFit.current) { firstFit.current = false; if (!filters.province) return }
+    const anim = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 900
+    if (!filters.province) { m.fitBounds(ZIMBABWE as any, { padding: 24, duration: anim }); return }
+    provinceBounds(filters.province).then((b) => { if (b) m.fitBounds(b, { padding: 48, duration: anim }) })
+    setSelected(null)
+  }, [filters.province, ready])
 
   // Markers.
   useEffect(() => {
@@ -208,7 +244,7 @@ export function ComplianceMap() {
       <div className={`co-split grid h-[calc(100dvh-150px)] min-h-[420px] grid-cols-1 grid-rows-[minmax(0,1fr)] md:h-full md:[grid-template-columns:var(--panel)_minmax(0,1fr)] ${panelOpen ? '' : 'is-closed'}`} style={{ ['--panel' as any]: panelOpen ? '320px' : '0px' }}>
         {/* ------------------------------------------------ panel */}
         <aside className="co-split-panel relative z-10 flex min-h-0 flex-col overflow-hidden border-b border-line bg-surface md:border-b-0 md:border-r" aria-label="Locations" aria-hidden={!panelOpen || undefined} {...({ inert: !panelOpen ? '' : undefined } as any)}>
-          <div className="flex min-h-0 flex-1 flex-col md:w-[320px]">
+          <div className="co-panel-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain md:w-[320px]">
           <div className="flex items-center gap-3 px-4 pt-4">
             <button className="co-icon-btn" aria-label="Back" title="Back" onClick={() => nav(-1)}><ArrowLeft aria-hidden className="h-4 w-4" /></button>
             <div className="flex min-w-0 flex-1 items-center justify-center gap-2">
@@ -276,7 +312,19 @@ export function ComplianceMap() {
             </div>
           </div>
 
-          <ul className="mt-3 min-h-0 flex-1 overflow-y-auto px-2 pb-3" aria-live="polite">
+          {data?.can_remove_own && (
+            <div className="mx-4 mt-3 flex items-center gap-2 text-[12px]">
+              {selecting ? <>
+                <span className="flex-1 text-ink-body">{picked.length ? `${picked.length} selected` : 'Tick the locations to remove'}</span>
+                <button className="btn-ghost btn-sm" onClick={() => setPicked(items.filter(canRemove).map((l) => l.id))}>All shown</button>
+                <button className="btn-ghost btn-sm" onClick={() => { setSelecting(false); setPicked([]) }}>Cancel</button>
+              </> : <>
+                <span className="flex-1 text-ink-3">{items.length} location{items.length === 1 ? '' : 's'}{filters.province ? ` in ${filters.province}` : ''}</span>
+                <button className="btn-ghost btn-sm" onClick={() => setSelecting(true)}><Trash2 aria-hidden className="h-3.5 w-3.5" />Remove locations</button>
+              </>}
+            </div>
+          )}
+          <ul className="mt-3 px-2 pb-3" aria-live="polite">
             {isLoading && Array.from({ length: 6 }).map((_, i) => <li key={i} className="mx-2 my-2 h-12 animate-pulse rounded-xl bg-muted" />)}
             {error && <li className="px-3 py-6 text-center text-[13px] text-ink-3">Locations could not be loaded.</li>}
             {!isLoading && !items.length && !error && <li className="px-3 py-10 text-center text-[13px] text-ink-3">No locations match.</li>}
@@ -285,8 +333,10 @@ export function ComplianceMap() {
               const d = fmtKm(km(here, l))
               return (
                 <li key={l.id} id={`loc-${l.id}`}>
-                  <button onClick={() => setSelected(l.id)} aria-pressed={l.id === selected}
-                    className={`flex w-full cursor-pointer items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition ${l.id === selected ? 'bg-muted' : 'hover:bg-muted/60'}`}>
+                  <button onClick={() => selecting ? (canRemove(l) && setPicked(picked.includes(l.id) ? picked.filter((x) => x !== l.id) : [...picked, l.id])) : setSelected(l.id)}
+                    aria-pressed={selecting ? picked.includes(l.id) : l.id === selected} disabled={selecting && !canRemove(l)} title={selecting && !canRemove(l) ? 'Only its assigned Provincial Managers can remove this location' : undefined}
+                    className={`flex w-full cursor-pointer items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-45 ${(selecting ? picked.includes(l.id) : l.id === selected) ? 'bg-muted' : 'hover:bg-muted/60'}`}>
+                    {selecting && <span aria-hidden className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md border ${picked.includes(l.id) ? 'border-ink-strong bg-ink-strong text-on-primary' : 'border-ink-4'}`}>{picked.includes(l.id) && <Check className="h-3 w-3" strokeWidth={3} />}</span>}
                     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#111114] ring-1 ring-black/5" style={{ background: "#fff" }}><TypeIcon type={l.loc_type} className="h-[18px] w-[18px]" /></span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[13px] font-medium text-ink-strong">{l.name}</span>
@@ -301,8 +351,12 @@ export function ComplianceMap() {
               )
             })}
           </ul>
-          {can('ops.loc_add', 'create') && (
-            <div className="flex gap-2 border-t border-line p-3">
+          {selecting ? (
+            <div className="sticky bottom-0 z-10 flex gap-2 border-t border-line bg-surface p-3">
+              <button className="btn-danger flex-1" disabled={!picked.length} onClick={() => setConfirmRemove(true)}><Trash2 aria-hidden className="h-4 w-4" />Remove {picked.length || ''} from the map</button>
+            </div>
+          ) : can('ops.loc_add', 'create') && (
+            <div className="sticky bottom-0 z-10 flex gap-2 border-t border-line bg-surface p-3">
               <Link to="/e/compliance/new" className="btn-secondary flex-1"><Plus aria-hidden className="h-4 w-4" />Add location</Link>
               <ImportLocations />
             </div>
@@ -325,6 +379,11 @@ export function ComplianceMap() {
           )}
         </div>
       </div>
+      <Modal open={confirmRemove} onClose={() => setConfirmRemove(false)} title={`Remove ${picked.length} location${picked.length === 1 ? '' : 's'}?`}
+        footer={<><button className="btn-secondary" onClick={() => setConfirmRemove(false)}>Cancel</button><button className="btn-danger" disabled={removing} onClick={doRemove}><Trash2 aria-hidden className="h-4 w-4" />Remove</button></>}>
+        <p className="mb-3 text-[14px]">{all.filter((l) => picked.includes(l.id)).slice(0, 6).map((l) => l.name).join(', ')}{picked.length > 6 ? ` and ${picked.length - 6} more` : ''} will no longer appear on the map, in lists or checklists. Their inspection history is kept for the audit.</p>
+        <Field label="Reason">{(id) => <input id={id} className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Closed, duplicate, wrong position" />}</Field>
+      </Modal>
     </div>
   )
 }

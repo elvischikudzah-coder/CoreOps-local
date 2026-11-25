@@ -10,7 +10,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Gauge, Footprints, Car, Camera, Bike, Download as ArrowUpRight, Check, Crosshair, LocateFixed, MapPin, Minus, Navigation, Pencil, Plus, Search, Star, Trash2, Undo2, X } from 'lucide-react'
 import { api } from '@/shared/lib/api'
 import { ChartCard } from '@/shared/components/charts'
-import { Badge, Field, Notice, ScoreBadge, Skeleton, Tabs, complianceBand, useApi, useSnack } from '@/shared/components/ui'
+import { Badge, Field, Modal, Notice, ScoreBadge, Skeleton, Tabs, complianceBand, useApi, useSnack } from '@/shared/components/ui'
 import { Select } from '@/shared/components/pickers'
 import { date, dateTime } from '@/shared/lib/format'
 import { useMe } from '@/app/session'
@@ -28,6 +28,20 @@ export function LocationDetail({ id }: { id: string }) {
   const { data, isLoading, error } = useApi<any>(`/api/compliance/locations/${id}`)
   const { data: tpl } = useApi<any>('/api/compliance/template')
   const [tab, setTab] = useState('overview')
+  // Remove this location from the map (its assigned Provincial Managers, or full managers).
+  const [removeOpen, setRemoveOpen] = useState(false)
+  const [removeReason, setRemoveReason] = useState('')
+  const [removing, setRemoving] = useState(false)
+  const snackRm = useSnack()
+  const qcRm = useQueryClient()
+  const removeIt = async () => {
+    setRemoving(true)
+    try {
+      await api('/api/compliance/locations/remove', { body: { ids: [id], reason: removeReason } })
+      snackRm({ tone: 'success', message: 'Location removed from the map.' })
+      qcRm.invalidateQueries(); nav('/e/compliance')
+    } catch (e) { snackRm({ tone: 'error', message: (e as Error).message }) } finally { setRemoving(false) }
+  }
   const [params, setParams] = useSearchParams()
   const [navigating, setNavigatingState] = useState(params.get('navigate') === '1')
   const setNavigating = (on: boolean) => { setNavigatingState(on); if (!on && params.has('navigate')) setParams({}, { replace: true }) }
@@ -67,7 +81,7 @@ export function LocationDetail({ id }: { id: string }) {
   const panel = navigating ? (
     <>
       <PanelHeader title="Navigation" back={() => setNavigating(false)} />
-      <div className="mt-2 min-h-0 flex-1 overflow-y-auto pb-4">
+      <div className="pb-4">
       <div className="mx-4 mt-4">
         <p className="mb-1.5 text-[12px] text-ink-3">How you’re travelling</p>
         <div role="radiogroup" aria-label="Travel mode" className="seg grid w-full grid-cols-4 border border-line">
@@ -88,7 +102,7 @@ export function LocationDetail({ id }: { id: string }) {
         </div>
         <OfflinePanel routeId={progress?.route?.id ?? null} />
       </div>
-      <div className="border-t border-line p-4"><button className="btn-secondary w-full" onClick={() => setNavigating(false)}><X aria-hidden className="h-4 w-4" />End navigation</button></div>
+      <div className="sticky bottom-0 z-10 border-t border-line bg-surface p-4"><button className="btn-secondary w-full" onClick={() => setNavigating(false)}><X aria-hidden className="h-4 w-4" />End navigation</button></div>
     </>
   ) : (
     <>
@@ -107,7 +121,7 @@ export function LocationDetail({ id }: { id: string }) {
         <div className="-mx-4">{streetButton}</div>
         <div className="mt-4"><Tabs label="Sections" value={tab} onChange={setTab} tabs={[{ value: 'overview', label: 'Overview' }, { value: 'checklist', label: 'Checklist' }, { value: 'history', label: 'History', count: data.inspections.length }, { value: 'managers', label: 'Managers', count: data.managers.length }]} /></div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto pb-4">
+      <div className="pb-4">
         {tab === 'overview' && (
           <>
             <PanelSection title="Details">
@@ -145,6 +159,12 @@ export function LocationDetail({ id }: { id: string }) {
             </ul>
           </div>
         )}
+        {tab === 'overview' && data.can_remove && (
+          <PanelSection title="Remove from the map">
+            <p className="mb-3 text-[12px] text-ink-3">Closed, a duplicate or in the wrong place? Removing hides it everywhere; its inspection history is kept.</p>
+            <button className="btn-secondary w-full text-error" onClick={() => setRemoveOpen(true)}><Trash2 aria-hidden className="h-4 w-4" />Remove location</button>
+          </PanelSection>
+        )}
         {tab === 'managers' && (
           <PanelSection title="Provincial Managers" description="All assigned managers have full edit rights.">
             <ul className="space-y-2 text-[13px]">{data.managers.map((m: any) => <li key={m.id} className="flex items-center gap-2"><span className="flex h-8 w-8 items-center justify-center rounded-full bg-muted text-xs font-semibold text-ink-strong">{m.name.split(' ').map((s: string) => s[0]).join('').slice(0, 2)}</span>{m.name}{m.is_primary === 1 && <Badge tone="blue">Primary</Badge>}</li>)}</ul>
@@ -155,6 +175,12 @@ export function LocationDetail({ id }: { id: string }) {
   )
 
   return (
+    <>
+    <Modal open={removeOpen} onClose={() => setRemoveOpen(false)} title={`Remove ${l.name}?`}
+      footer={<><button className="btn-secondary" onClick={() => setRemoveOpen(false)}>Cancel</button><button className="btn-danger" disabled={removing} onClick={removeIt}><Trash2 aria-hidden className="h-4 w-4" />Remove</button></>}>
+      <p className="mb-3 text-[14px]">It will no longer appear on the map, in lists or checklists. Its inspection history is kept for the audit.</p>
+      <Field label="Reason">{(fid) => <input id={fid} className="input" value={removeReason} onChange={(e) => setRemoveReason(e.target.value)} placeholder="e.g. Closed, duplicate, wrong position" />}</Field>
+    </Modal>
     <MapSplit panelWidth={380} panel={panel} map={
       <div className="absolute inset-0 flex flex-col">
         <div className={`relative ${svOpen ? 'basis-[52%]' : 'flex-1'}`}>
@@ -169,6 +195,7 @@ export function LocationDetail({ id }: { id: string }) {
         )}
       </div>
     } />
+    </>
   )
 }
 
@@ -265,7 +292,7 @@ export function LocationCapture({ id }: { id?: string }) {
           <ScoreBadge score={score} />
         </div>
       </div>
-      <div className="mt-2 min-h-0 flex-1 overflow-y-auto">
+      <div className="mt-2">
         <PanelSection title="Location details">
           <div className="space-y-3">
             <Field label="Name" required error={err('name')}>{(fid) => <input id={fid} className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. HUKUNCHIPS 1ST" aria-invalid={!!err('name')} />}</Field>
@@ -366,7 +393,7 @@ export function LocationCapture({ id }: { id?: string }) {
           <p className="mt-3 text-[12px] text-ink-3">Score {score ?? '—'}% · <b className="text-ink-strong">{bandNow.label}</b> (Yes ÷ (Yes + No), N/A excluded)</p>
         </PanelSection>
       </div>
-      <div className="flex gap-2 border-t border-line p-4">
+      <div className="sticky bottom-0 z-10 flex gap-2 border-t border-line bg-surface p-4">
         <button className="btn-ghost flex-1" onClick={() => nav(-1)}>Cancel</button>
         <button className="btn-primary flex-[2]" disabled={busy} onClick={submit}>{id ? 'Save inspection' : 'Submit'}</button>
       </div>
@@ -414,7 +441,7 @@ export function Checklists() {
           <div className="w-40"><Select value={sort} onValue={setSort} options={['Newest', 'Lowest score', 'Location']} aria-label="Sort by" className="input h-8 rounded-lg px-3 text-[12px]" /></div>
         </div>
       </div>
-      <div className="mt-3 min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+      <div className="mt-3 px-2 pb-3">
         {error ? <div className="px-2"><Notice tone="error">{error.message}</Notice></div>
           : isLoading ? <div className="space-y-2 px-2">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-16" />)}</div>
           : shown.length === 0 ? <p className="px-2 text-[13px] text-ink-3">No inspections match.</p>

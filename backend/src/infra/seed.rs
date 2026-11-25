@@ -485,24 +485,6 @@ pub async fn demo(st: &AppState) -> anyhow::Result<()> {
         }
     }
 
-    // ---------------------------------------------------------------- tenant 2 (for isolation checks)
-    let t2 = new_id();
-    sqlx::query("INSERT INTO tenants (id, name, email_domain, plan, currency, created_at) VALUES (?, 'Acme Mining', 'acme.co.zw', 'standard', 'USD', ?)")
-        .bind(&t2).bind(now()).execute(db).await?;
-    default_groups(db, &t2).await?;
-    for (email, name, role, groups) in [("admin@acme.co.zw", "Acme Admin", "company_admin", vec![]), ("worker@acme.co.zw", "Acme Worker", "employee", vec!["General Employees"])] {
-        let id = new_id();
-        sqlx::query("INSERT INTO users (id, tenant_id, email, name, role, status, password_hash, created_at) VALUES (?,?,?,?,?, 'active', ?, ?)")
-            .bind(&id).bind(&t2).bind(email).bind(name).bind(role).bind(&pw).bind(now()).execute(db).await?;
-        for g in groups {
-            let gid = group_id(db, &t2, g).await?;
-            sqlx::query("INSERT INTO group_members (group_id, user_id, tenant_id) VALUES (?,?,?)").bind(gid).bind(&id).bind(&t2).execute(db).await?;
-        }
-        if role == "employee" {
-            sqlx::query("INSERT INTO expenses (id, tenant_id, user_id, reference, merchant, expense_date, category, amount, currency, status, processing, created_at, updated_at) VALUES (?,?,?, 'EXP-01001', 'Acme Secret Supplier', ?, 'Other', 99900, 'USD', 'Pending approval', 'Manual', ?, ?)")
-                .bind(new_id()).bind(&t2).bind(&id).bind(today()).bind(now()).bind(now()).execute(db).await?;
-        }
-    }
     tracing::info!("Demo data created. Demo password for demo users: {DEMO_PASSWORD}");
     Ok(())
 }

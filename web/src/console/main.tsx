@@ -3,7 +3,7 @@ import '@/shared/lib/theme'
 import '@/shared/styles/styles.css'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useNavigate, useParams } from 'react-router-dom'
+import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useNavigate } from 'react-router-dom'
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Activity, ArrowLeft, Ban, Building2, CheckCircle2, ExternalLink, History, Inbox, KeyRound, LogOut, Mail, Moon, Plus, Puzzle, ShieldCheck, Sun, UserCog, Users } from 'lucide-react'
 import { useTheme } from '@/shared/lib/theme'
@@ -12,13 +12,12 @@ import { UserTable } from '@/shared/components/user-table'
 import { api, ApiError, onAuthError } from '@/shared/lib/api'
 import { isLive, useLiveUpdates } from '@/shared/lib/realtime'
 import { ChangePasswordForm, ForgotPage, LoginPage, Logo, PasswordRules, pwRules, SetPasswordPage } from '@/shared/components/auth-pages'
-import { ChartCard, ChartGrid } from '@/shared/components/charts'
 import { Badge, Card, DataTable, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, SnackbarProvider, Spinner, StatCard, StatGrid, StatusBadge, useApi, useMutate, useSnack } from '@/shared/components/ui'
 import { date, dateTime, num, relative } from '@/shared/lib/format'
 import { Select } from '@/shared/components/pickers'
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 5 * 60_000, refetchOnWindowFocus: () => !isLive() } } })
-const v = { base: '/api/console/auth', product: 'Operator console', tagline: 'Platform Super Admin: companies, modules and platform health.', emailHint: 'Platform staff only. This console runs on this computer only.' }
+const v = { base: '/api/console/auth', product: 'Operator console', tagline: 'Operator console: your company, its modules and system health.', emailHint: 'Platform staff only. This console runs on this computer only.' }
 const inboxHint = <Notice>Open the <Link className="link" to="/mailbox">local inbox</Link> to find the link.</Notice>
 
 // ------------------------------------------------------------------ local inbox (no sign-in; this listener is bound to 127.0.0.1)
@@ -63,62 +62,31 @@ function Overview() {
   const c = data?.cards ?? {}
   return (
     <>
-      <PageHeader title="Platform overview" description="Aggregate health and usage. Tenant documents and employee records are not browsable from here." />
+      <PageHeader title="System overview" description={`${data?.company?.name ?? 'Your company'} on this installation. Employee records are not browsable from here.`} />
       <StatGrid>
-        <StatCard label="Companies" to="/tenants" value={num(c.tenants)} hint={`${num(c.new_this_month)} new this month`} icon={Building2} />
-        <StatCard label="Active / suspended" to="/tenants" value={`${num(c.active)} / ${num(c.suspended)}`} icon={CheckCircle2} />
-        <StatCard label="Users across companies" to="/tenants" value={num(c.users)} icon={Users} />
+        <StatCard label="Users" to="/company" value={num(c.users)} hint={`${num(c.active_users)} active`} icon={Users} />
         <StatCard label="Signed-in sessions" value={num(c.sessions)} icon={Activity} />
+        <StatCard label="Modules on" to="/company" value={c.modules_total ? `${num(c.modules)} of ${num(c.modules_total)}` : '—'} icon={Puzzle} />
+        <StatCard label="Emails sent" value={num(c.emails)} icon={Mail} />
       </StatGrid>
-      <ChartGrid>
-        <ChartCard title="Module adoption" description="Companies using each module" data={data?.adoption} kind="hbar" loading={isLoading} />
-        <ChartCard title="Companies by plan" data={data?.by_plan} kind="hbar" loading={isLoading} />
-      </ChartGrid>
-      <DataTable loading={isLoading} rows={data?.health} rowKey="service" columns={[{ key: 'service', header: 'Service', className: 'font-medium' }, { key: 'status', header: 'Status', render: (r) => <Badge tone={r.status === 'Operational' ? 'success' : 'neutral'}>{r.status}</Badge> }]} />
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
+        <section className="min-w-0"><h2 className="mb-3 text-lg font-semibold">Service health</h2><DataTable loading={isLoading} rows={data?.health} rowKey="service" columns={[{ key: 'service', header: 'Service', className: 'font-medium' }, { key: 'status', header: 'Status', render: (r) => <Badge tone={r.status === 'Operational' ? 'success' : 'neutral'}>{r.status}</Badge> }]} /></section>
+        <Card title="Company" actions={<Link to="/company" className="link text-[13px]">Open</Link>}>
+          {isLoading ? <Skeleton className="h-20" /> : (
+            <div className="flex items-center gap-3">
+              <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-muted text-ink-strong"><Building2 aria-hidden className="h-5 w-5" /></span>
+              <span><span className="mb-1 block text-[15px] font-semibold text-ink-strong">{data?.company?.name}</span><StatusBadge status={data?.company?.status === 'active' ? 'Active' : 'suspended'} /></span>
+            </div>
+          )}
+        </Card>
+      </div>
     </>
   )
 }
 
-function Tenants() {
-  const { data, isLoading } = useApi<any>('/api/console/tenants')
-  const nav = useNavigate()
-  const qc = useQueryClient()
-  const { busy, run } = useMutate()
-  const [open, setOpen] = useState(false)
-  const [f, setF] = useState<any>({ name: '', email_domain: '', plan: 'standard', currency: 'USD', modules: [], admin_name: '', admin_email: '' })
-  const create = async () => {
-    const r = await run(() => api<any>('/api/console/tenants', { body: f }), `Company created. ${f.admin_email} was emailed a link to set their password.`)
-    if (r) { setOpen(false); qc.invalidateQueries(); nav(`/tenants/${r.id}`) }
-  }
-  return (
-    <>
-      <PageHeader title="Companies" description="Each company is fully isolated. Its users sign in with their company email domain." actions={<button className="btn-primary" onClick={() => setOpen(true)}><Plus aria-hidden className="h-4 w-4" />Add company</button>} />
-      <DataTable loading={isLoading} rows={data?.items} onRowClick={(r) => nav(`/tenants/${r.id}`)} searchKeys={['name', 'email_domain']} columns={[
-        { key: 'name', header: 'Company', className: 'font-medium' }, { key: 'email_domain', header: 'Email domain', render: (r) => '@' + r.email_domain },
-        { key: 'plan', header: 'Plan' }, { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status === 'active' ? 'Active' : 'suspended'} /> },
-        { key: 'users', header: 'Users', align: 'right' }, { key: 'modules', header: 'Modules', render: (r) => <span className="flex flex-wrap gap-1">{r.modules.length ? r.modules.map((m: string) => <Badge key={m} tone="blue">{data.catalogue.find((c: any) => c.key === m)?.name.split(' (')[0]}</Badge>) : <span className="text-ink-3">Core only</span>}</span> },
-        { key: 'created_at', header: 'Created', render: (r) => date(r.created_at) },
-      ]} />
-      <Modal open={open} onClose={() => setOpen(false)} title="Add company" wide footer={<><button className="btn-secondary" onClick={() => setOpen(false)}>Cancel</button><button className="btn-primary" disabled={busy} onClick={create}>Create and email admin</button></>}>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label="Company name" required>{(id) => <input id={id} className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />}</Field>
-          <Field label="Company email domain" required hint="Users must sign in with this domain, e.g. company.co.zw">{(id) => <input id={id} className="input" value={f.email_domain} onChange={(e) => setF({ ...f, email_domain: e.target.value })} />}</Field>
-          <Field label="Plan" required>{(id) => <Select id={id} className="input" value={f.plan} onChange={(e) => setF({ ...f, plan: e.target.value })}>{['trial', 'standard', 'enterprise'].map((p) => <option key={p}>{p}</option>)}</Select>}</Field>
-          <Field label="Currency" required>{(id) => <Select id={id} className="input" value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value })}>{['USD', 'ZWG', 'ZAR'].map((p) => <option key={p}>{p}</option>)}</Select>}</Field>
-          <fieldset className="sm:col-span-2"><legend className="label">Optional modules</legend><div className="flex flex-wrap gap-2">{data?.catalogue.map((m: any) => (
-            <label key={m.key} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 ${f.modules.includes(m.key) ? 'border-primary bg-primary-tint' : 'border-line'}`}><input type="checkbox" className="h-4 w-4 accent-primary" checked={f.modules.includes(m.key)} onChange={(e) => setF({ ...f, modules: e.target.checked ? [...f.modules, m.key] : f.modules.filter((x: string) => x !== m.key) })} />{m.name}</label>
-          ))}</div></fieldset>
-          <Field label="Company Admin name" required>{(id) => <input id={id} className="input" value={f.admin_name} onChange={(e) => setF({ ...f, admin_name: e.target.value })} />}</Field>
-          <Field label="Company Admin email" required hint="Gets a link to set their password.">{(id) => <input id={id} type="email" className="input" value={f.admin_email} onChange={(e) => setF({ ...f, admin_email: e.target.value })} />}</Field>
-        </div>
-      </Modal>
-    </>
-  )
-}
-
-function TenantDetail() {
-  const { id } = useParams()
-  const { data, isLoading } = useApi<any>(`/api/console/tenants/${id}`)
+function Company() {
+  const base = '/api/console/company'
+  const { data, isLoading } = useApi<any>(base)
   const qc = useQueryClient()
   const { busy, run } = useMutate()
   const [mods, setMods] = useState<string[] | null>(null)
@@ -131,14 +99,13 @@ function TenantDetail() {
   const refresh = () => qc.invalidateQueries()
   return (
     <>
-      <Link to="/tenants" className="link mb-4 inline-flex items-center gap-1 text-[13px]"><ArrowLeft aria-hidden className="h-3.5 w-3.5" />All companies</Link>
-      <PageHeader title={data.name} description={`@${data.email_domain} · ${data.plan} plan · ${data.users} users (${data.active_users} active)`} actions={
+      <PageHeader title={data.name} description={`@${data.email_domain} · ${data.currency} · ${data.users} users (${data.active_users} active)`} actions={
         data.status === 'active'
-          ? <button className="btn-danger" disabled={busy} onClick={() => run(() => api(`/api/console/tenants/${id}/status`, { body: { status: 'suspended' } }), 'Company suspended. All its users were signed out.').then(refresh)}><Ban aria-hidden className="h-4 w-4" />Suspend company</button>
-          : <button className="btn-primary" disabled={busy} onClick={() => run(() => api(`/api/console/tenants/${id}/status`, { body: { status: 'active' } }), 'Company reactivated.').then(refresh)}>Reactivate</button>
+          ? <button className="btn-danger" disabled={busy} onClick={() => run(() => api(`${base}/status`, { body: { status: 'suspended' } }), 'Sign-in suspended. Everyone was signed out.').then(refresh)}><Ban aria-hidden className="h-4 w-4" />Suspend sign-in</button>
+          : <button className="btn-primary" disabled={busy} onClick={() => run(() => api(`${base}/status`, { body: { status: 'active' } }), 'Sign-in turned back on.').then(refresh)}>Reactivate</button>
       }><div className="mt-3"><StatusBadge status={data.status === 'active' ? 'Active' : 'suspended'} /></div></PageHeader>
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-        <Card title="Modules" description="Optional modules for this company. Turning one off hides it for every user immediately." actions={<button className="btn-primary btn-sm" disabled={busy} onClick={() => run(() => api(`/api/console/tenants/${id}/modules`, { method: 'PUT', body: { modules: mods } }), 'Modules updated.').then(refresh)}>Save modules</button>}>
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
+        <Card title="Modules" description="Turning a module off hides it for every user immediately." actions={<button className="btn-primary btn-sm" disabled={busy} onClick={() => run(() => api(`${base}/modules`, { method: 'PUT', body: { modules: mods } }), 'Modules updated.').then(refresh)}>Save modules</button>}>
           <ul className="space-y-2">{data.catalogue.map((m: any) => (
             <li key={m.key}><label className={`flex cursor-pointer items-center justify-between rounded-lg border px-4 py-3 ${mods.includes(m.key) ? 'border-primary bg-primary-tint' : 'border-line'}`}>
               <span className="flex items-center gap-3"><Puzzle aria-hidden className="h-4 w-4 text-primary" />{m.name}</span>
@@ -146,23 +113,23 @@ function TenantDetail() {
             </label></li>
           ))}</ul>
         </Card>
+        <div className="min-w-0">
+          <UserTable title="Company admins" rows={data.admins.map((a: any) => ({ id: a.id, name: a.name, email: a.email, role: 'Company Admin', status: a.status,
+              sub: a.job_title, created_at: a.created_at, last_active: a.last_login, avatar: a.avatar, is_head: a.is_head, photoUrl: `${base}/admins/${a.id}/photo` }))}
+            onAccess={async (r, on) => { const ok = await run(() => api(`${base}/admins/${r.id}/status`, { body: { status: on ? 'active' : 'suspended' } }), on ? `${r.name} can sign in again.` : `${r.name} is suspended and signed out.`); if (ok) refresh() }}
+            menu={(r) => [
+              { label: 'Email set-password link', icon: Mail, onClick: () => run(() => api(`${base}/admins/${r.id}/send-link`, { method: 'POST' }), `Password link emailed to ${r.email}.`) },
+              { label: 'Set temporary password', icon: KeyRound, onClick: () => { setPwFor(r); setPw('') } },
+            ]}
+            actions={<button className="btn-primary btn-sm" onClick={() => setAddOpen(true)}><Plus aria-hidden className="h-4 w-4" />Add admin</button>}
+            emptyText="The company has no admins yet." />
+          <p className="mt-2 text-xs text-ink-3">The console only manages the company’s admins. Employee records stay in the company app.</p>
+        </div>
       </div>
-      <div className="mt-6">
-        <UserTable title="Company admins" rows={data.admins.map((a: any) => ({ id: a.id, name: a.name, email: a.email, role: 'Company Admin', status: a.status,
-            sub: a.job_title, created_at: a.created_at, last_active: a.last_login, avatar: a.avatar, is_head: a.is_head, photoUrl: `/api/console/tenants/${id}/admins/${a.id}/photo` }))}
-          onAccess={async (r, on) => { const ok = await run(() => api(`/api/console/tenants/${id}/admins/${r.id}/status`, { body: { status: on ? 'active' : 'suspended' } }), on ? `${r.name} can sign in again.` : `${r.name} is suspended and signed out.`); if (ok) refresh() }}
-          menu={(r) => [
-            { label: 'Email set-password link', icon: Mail, onClick: () => run(() => api(`/api/console/tenants/${id}/admins/${r.id}/send-link`, { method: 'POST' }), `Password link emailed to ${r.email}.`) },
-            { label: 'Set temporary password', icon: KeyRound, onClick: () => { setPwFor(r); setPw('') } },
-          ]}
-          actions={<button className="btn-primary btn-sm" onClick={() => setAddOpen(true)}><Plus aria-hidden className="h-4 w-4" />Add admin</button>}
-          emptyText="This company has no admins yet." />
-        <p className="mt-2 text-xs text-ink-3">Platform staff only manage a company’s admins. Employee records stay inside the company.</p>
-      </div>
-      <Modal open={!!pwFor} onClose={() => setPwFor(null)} title={`Temporary password for ${pwFor?.name ?? ''}`} footer={<><button className="btn-secondary" onClick={() => setPwFor(null)}>Cancel</button><button className="btn-primary" disabled={busy || !pwRules.every((r) => r.test(pw))} onClick={async () => { const ok = await run(() => api(`/api/console/tenants/${id}/admins/${pwFor.id}/set-password`, { body: { password: pw } }), 'Temporary password set. They must change it at next sign-in.'); if (ok) setPwFor(null) }}>Set password</button></>}>
+      <Modal open={!!pwFor} onClose={() => setPwFor(null)} title={`Temporary password for ${pwFor?.name ?? ''}`} footer={<><button className="btn-secondary" onClick={() => setPwFor(null)}>Cancel</button><button className="btn-primary" disabled={busy || !pwRules.every((r) => r.test(pw))} onClick={async () => { const ok = await run(() => api(`${base}/admins/${pwFor.id}/set-password`, { body: { password: pw } }), 'Temporary password set. They must change it at next sign-in.'); if (ok) setPwFor(null) }}>Set password</button></>}>
         <div className="space-y-4"><Field label="Temporary password" required>{(fid) => <input id={fid} className="input" autoComplete="off" value={pw} onChange={(e) => setPw(e.target.value)} />}</Field><PasswordRules pw={pw} /></div>
       </Modal>
-      <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add Company Admin" footer={<><button className="btn-secondary" onClick={() => setAddOpen(false)}>Cancel</button><button className="btn-primary" disabled={busy} onClick={async () => { const ok = await run(() => api(`/api/console/tenants/${id}/admins`, { body: na }), 'Admin added and emailed a set-password link.'); if (ok) { setAddOpen(false); setNa({ name: '', email: '' }); refresh() } }}>Add and email link</button></>}>
+      <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add Company Admin" footer={<><button className="btn-secondary" onClick={() => setAddOpen(false)}>Cancel</button><button className="btn-primary" disabled={busy} onClick={async () => { const ok = await run(() => api(`${base}/admins`, { body: na }), 'Admin added and emailed a set-password link.'); if (ok) { setAddOpen(false); setNa({ name: '', email: '' }); refresh() } }}>Add and email link</button></>}>
         <div className="grid grid-cols-1 gap-4"><Field label="Name" required>{(fid) => <input id={fid} className="input" value={na.name} onChange={(e) => setNa({ ...na, name: e.target.value })} />}</Field><Field label="Email" required hint={`Must end in @${data.email_domain}`}>{(fid) => <input id={fid} type="email" className="input" value={na.email} onChange={(e) => setNa({ ...na, email: e.target.value })} />}</Field></div>
       </Modal>
     </>
@@ -178,10 +145,12 @@ function Staff() {
   const [f, setF] = useState({ name: '', email: '' })
   return (
     <>
-      <PageHeader title="Platform staff" description="People who can sign in to this operator console." actions={<button className="btn-primary" onClick={() => setOpen(true)}><Plus aria-hidden className="h-4 w-4" />Invite staff</button>} />
-      <DataTable loading={isLoading} rows={data?.items} columns={[{ key: 'name', header: 'Name', className: 'font-medium' }, { key: 'email', header: 'Email' }, { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status} /> }, { key: 'last_login', header: 'Last sign-in', render: (r) => (r.last_login ? relative(r.last_login) : 'Never') }]} />
-      <Card title="Your password" className="mt-6 max-w-xl"><ChangePasswordForm base="/api/console/auth" onDone={() => snack({ tone: 'success', message: 'Password changed.' })} /></Card>
-      <Modal open={open} onClose={() => setOpen(false)} title="Invite platform staff" footer={<><button className="btn-secondary" onClick={() => setOpen(false)}>Cancel</button><button className="btn-primary" disabled={busy} onClick={async () => { const ok = await run(() => api('/api/console/staff', { body: f }), 'Invitation emailed.'); if (ok) { setOpen(false); qc.invalidateQueries() } }}>Send invitation</button></>}>
+      <PageHeader title="Console staff" description="People who can sign in to this operator console." actions={<button className="btn-primary" onClick={() => setOpen(true)}><Plus aria-hidden className="h-4 w-4" />Invite staff</button>} />
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      <div className="min-w-0"><DataTable loading={isLoading} rows={data?.items} columns={[{ key: 'name', header: 'Name', className: 'font-medium' }, { key: 'email', header: 'Email' }, { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status} /> }, { key: 'last_login', header: 'Last sign-in', render: (r) => (r.last_login ? relative(r.last_login) : 'Never') }]} /></div>
+      <Card title="Your password"><ChangePasswordForm base="/api/console/auth" onDone={() => snack({ tone: 'success', message: 'Password changed.' })} /></Card>
+      </div>
+      <Modal open={open} onClose={() => setOpen(false)} title="Invite console staff" footer={<><button className="btn-secondary" onClick={() => setOpen(false)}>Cancel</button><button className="btn-primary" disabled={busy} onClick={async () => { const ok = await run(() => api('/api/console/staff', { body: f }), 'Invitation emailed.'); if (ok) { setOpen(false); qc.invalidateQueries() } }}>Send invitation</button></>}>
         <div className="grid gap-4"><Field label="Name" required>{(id) => <input id={id} className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />}</Field><Field label="Email" required>{(id) => <input id={id} type="email" className="input" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />}</Field></div>
       </Modal>
     </>
@@ -192,9 +161,9 @@ function Audit() {
   const { data, isLoading } = useApi<any>('/api/console/audit')
   return (
     <>
-      <PageHeader title="Audit log" description="Append-only log across the platform. Entries cannot be edited or deleted." />
-      <DataTable loading={isLoading} rows={data?.items} searchKeys={['action', 'actor', 'tenant', 'target']} exportName="platform-audit" columns={[
-        { key: 'time', header: 'Time', render: (r) => dateTime(r.time) }, { key: 'tenant', header: 'Company', render: (r) => r.tenant ?? 'Platform' }, { key: 'actor', header: 'Actor', render: (r) => r.actor ?? r.actor_type },
+      <PageHeader title="Audit log" description="Append-only log of console and company admin actions. Entries cannot be edited or deleted." />
+      <DataTable loading={isLoading} rows={data?.items} searchKeys={['action', 'actor', 'target']} exportName="platform-audit" columns={[
+        { key: 'time', header: 'Time', render: (r) => dateTime(r.time) }, { key: 'actor', header: 'Actor', render: (r) => r.actor ?? r.actor_type },
         { key: 'action', header: 'Action', render: (r) => <code className="rounded bg-muted px-1.5 py-0.5 text-xs">{r.action}</code> }, { key: 'target', header: 'Target' },
       ]} />
     </>
@@ -211,9 +180,9 @@ function Shell() {
   if (isLoading) return <LogoLoader />
   if (error || !me) return <Navigate to="/login" replace />
   const items = [
-    { to: '/overview', label: 'Platform monitoring', icon: Activity },
-    { to: '/tenants', label: 'Companies', icon: Building2 },
-    { to: '/staff', label: 'Platform staff', icon: UserCog },
+    { to: '/overview', label: 'System overview', icon: Activity },
+    { to: '/company', label: 'Company', icon: Building2 },
+    { to: '/staff', label: 'Console staff', icon: UserCog },
     { to: '/audit', label: 'Audit log', icon: History },
   ]
   return (
@@ -226,7 +195,7 @@ function Shell() {
             <span className="min-w-0"><span className="block truncate text-[13px] font-semibold">{me.name}</span><span className="block truncate text-xs text-ink-3">{me.email}</span></span>
           </div>
         </div>
-        <p className="px-6 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wider text-ink-3">Platform</p>
+        <p className="px-6 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wider text-ink-3">Console</p>
         <ul className="flex-1 space-y-0.5 px-3">
           {items.map((i) => (
             <li key={i.to}><NavLink to={i.to} className={({ isActive }) => `flex min-h-[44px] items-center gap-3 rounded-full px-4 py-2.5 text-sm ${isActive ? 'bg-primary-tint text-ink-strong' : 'text-ink-body hover:bg-muted'}`}><i.icon aria-hidden className="h-[18px] w-[18px]" strokeWidth={1.75} />{i.label}</NavLink></li>
@@ -235,7 +204,7 @@ function Shell() {
         </ul>
         <div className="mx-3 mb-3 rounded-xl bg-feature p-4 text-white">
           <p className="text-sm font-semibold">Operator console</p>
-          <p className="mt-1 text-[11px] leading-snug text-white/75">Platform Super Admin · this PC only</p>
+          <p className="mt-1 text-[11px] leading-snug text-white/75">Super Admin · this PC only</p>
           <button className="mt-3 flex h-8 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-white/15 text-[13px] font-medium hover:bg-white/25" onClick={async () => { await api('/api/console/auth/logout', { method: 'POST' }); qc.clear(); nav('/login') }}><LogOut aria-hidden className="h-4 w-4" />Sign out</button>
         </div>
       </nav>
@@ -243,8 +212,7 @@ function Shell() {
         <div className="mb-3 flex items-center justify-between"><Logo /><ConsoleThemeToggle /></div>
         <Routes>
           <Route path="/overview" element={<Overview />} />
-          <Route path="/tenants" element={<Tenants />} />
-          <Route path="/tenants/:id" element={<TenantDetail />} />
+          <Route path="/company" element={<Company />} />
           <Route path="/staff" element={<Staff />} />
           <Route path="/audit" element={<Audit />} />
           <Route path="*" element={<Navigate to="/overview" replace />} />

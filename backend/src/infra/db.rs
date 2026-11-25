@@ -127,6 +127,16 @@ pub async fn connect(path: &std::path::Path) -> anyhow::Result<SqlitePool> {
     }
     let ocols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('meal_orders')").fetch_all(&pool).await?;
     if !ocols.iter().any(|c| c == "dish_id") { sqlx::query("ALTER TABLE meal_orders ADD COLUMN dish_id TEXT").execute(&pool).await?; }
+    // Petty cash: the approver the requester chose (before Finance), and floats issued to a department.
+    let qcols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('requests')").fetch_all(&pool).await?;
+    for (col, ty) in [("approver_id", "TEXT"), ("approver_decided_at", "TEXT"), ("department_id", "TEXT"), ("batch_ref", "TEXT")] {
+        if !qcols.iter().any(|c| c == col) { sqlx::query(&format!("ALTER TABLE requests ADD COLUMN {col} {ty}")).execute(&pool).await?; }
+    }
+    // Locations removed from the map (soft removal: history and inspections are kept).
+    let lcols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('locations')").fetch_all(&pool).await?;
+    for (col, ty) in [("removed_at", "TEXT"), ("removed_by", "TEXT"), ("removed_reason", "TEXT")] {
+        if !lcols.iter().any(|c| c == col) { sqlx::query(&format!("ALTER TABLE locations ADD COLUMN {col} {ty}")).execute(&pool).await?; }
+    }
     // The CoreOps app's own reading of a receipt photo (JSON), merged with the server's OCR.
     let rcols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('receipts')").fetch_all(&pool).await?;
     if !rcols.iter().any(|c| c == "device_reading") {

@@ -408,17 +408,26 @@ async fn catalog(State(_st): State<AppState>, u: AuthUser) -> AppResult<Json<Val
 
 async fn list_groups(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require_any(&[("adm.groups", "view"), ("adm.users", "view")])?;
-    let rows: Vec<(String, String, String, i64, Option<i64>, i64, i64, Option<String>)> = sqlx::query_as(
+    let rows: Vec<(String, String, String, i64, Option<i64>, i64, i64, Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT g.id, g.name, g.description, g.is_guest, g.guest_days,
            (SELECT COUNT(*) FROM group_members WHERE group_id = g.id),
            (SELECT COUNT(DISTINCT feature) FROM group_permissions WHERE group_id = g.id),
-           (SELECT GROUP_CONCAT(portal, ',') FROM group_portals WHERE group_id = g.id)
+           (SELECT GROUP_CONCAT(portal, ',') FROM group_portals WHERE group_id = g.id),
+           g.created_at
          FROM groups g WHERE g.tenant_id = ? ORDER BY g.name",
     ).bind(&u.tenant_id).fetch_all(&st.db).await?;
-    Ok(Json(json!({ "items": rows.into_iter().map(|(i, n, d, g, gd, m, f, p)| json!({
-        "id": i, "name": n, "description": d, "is_guest": g == 1, "guest_days": gd, "members": m, "features": f,
-        "portals": p.map(|s| s.split(',').map(String::from).collect::<Vec<_>>()).unwrap_or_default()
-    })).collect::<Vec<_>>() })))
+    // A few members per group, for the avatar stack in the list.
+    let preview: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT gm.group_id, u.id, u.name, u.avatar FROM group_members gm JOIN users u ON u.id = gm.user_id WHERE gm.tenant_id = ? ORDER BY u.name",
+    ).bind(&u.tenant_id).fetch_all(&st.db).await?;
+    Ok(Json(json!({ "items": rows.into_iter().map(|(i, n, d, g, gd, m, f, p, c)| {
+        let people: Vec<Value> = preview.iter().filter(|x| x.0 == i).take(4).map(|x| json!({"id": x.1, "name": x.2, "avatar": x.3})).collect();
+        json!({
+            "id": i, "name": n, "description": d, "is_guest": g == 1, "guest_days": gd, "members": m, "features": f,
+            "portals": p.map(|s| s.split(',').map(String::from).collect::<Vec<_>>()).unwrap_or_default(),
+            "created_at": c, "preview": people,
+        })
+    }).collect::<Vec<_>>() })))
 }
 
 async fn get_group(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {

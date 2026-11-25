@@ -245,7 +245,8 @@ export function EnrollPhone() {
           <p className="mt-3 text-[12px] text-ink-3">For testing on a phone without accounts: <code className="rounded bg-muted px-1">adb shell dpm set-device-owner co.coreops.app/.mdm.AdminReceiver</code>, then open the app and enter the server address and code.</p>
         </Card>
       </div>
-      <Card title="Enrollment codes" className="mt-4">
+      <div className="mt-4 grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
+      <Card title="Enrollment codes" className="min-w-0">
         <DataTable rows={data.codes} emptyTitle="No codes yet" columns={[
           { key: 'label', header: 'Label', render: (r) => r.label ?? '—' }, { key: 'created_at', header: 'Created', render: (r) => `${date(r.created_at)} · ${r.created_by_name ?? ''}` },
           { key: 'expires_at', header: 'Expires', render: (r) => date(r.expires_at) }, { key: 'uses', header: 'Phones enrolled', align: 'right' },
@@ -254,18 +255,19 @@ export function EnrollPhone() {
         ]} />
       </Card>
       {set && (
-        <Card title="Phone settings" className="mt-4 max-w-3xl">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <Card title="Phone settings" className="min-w-0">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label="Check-in every (minutes)" required hint="15 is Android's minimum.">{(id) => <input id={id} type="number" min={15} max={240} className="input" value={set.checkin_minutes} onChange={(e) => setSet({ ...set, checkin_minutes: e.target.value })} />}</Field>
             <Field label="Lost mode: location every (seconds)" required>{(id) => <input id={id} type="number" min={30} max={900} className="input" value={set.lost_interval_seconds} onChange={(e) => setSet({ ...set, lost_interval_seconds: e.target.value })} />}</Field>
             <Field label="Keep location history (days)" required>{(id) => <input id={id} type="number" min={1} max={365} className="input" value={set.retention_days} onChange={(e) => setSet({ ...set, retention_days: e.target.value })} />}</Field>
             <Field label="Lost-phone lock-screen message" required className="sm:col-span-2" hint="{company} is replaced by your company name.">{(id) => <input id={id} maxLength={200} className="input" value={set.lost_message} onChange={(e) => setSet({ ...set, lost_message: e.target.value })} />}</Field>
             <Field label="IT support phone">{(id) => <input id={id} className="input" value={set.support_phone ?? ''} onChange={(e) => setSet({ ...set, support_phone: e.target.value })} />}</Field>
-            <label className="flex items-center gap-2 text-[13px] sm:col-span-3"><input type="checkbox" checked={set.block_factory_reset} onChange={(e) => setSet({ ...set, block_factory_reset: e.target.checked })} />Block “Factory reset” in the phone's Settings (IT can still wipe remotely)</label>
+            <label className="flex items-center gap-2 text-[13px] sm:col-span-2"><input type="checkbox" checked={set.block_factory_reset} onChange={(e) => setSet({ ...set, block_factory_reset: e.target.checked })} />Block “Factory reset” in the phone's Settings (IT can still wipe remotely)</label>
           </div>
           <div className="mt-4 flex justify-end"><button className="btn-primary" disabled={busy} onClick={saveSettings}>Save settings</button></div>
         </Card>
       )}
+      </div>
       <Modal open={!!made} onClose={() => setMade(null)} title="Scan this on the phone" wide>
         {made && <div className="flex flex-col items-center gap-3 text-center">
           <div className="rounded-2xl bg-white p-3" dangerouslySetInnerHTML={{ __html: made.qr_svg }} />

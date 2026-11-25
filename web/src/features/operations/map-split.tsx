@@ -187,7 +187,7 @@ export function MapSplit({ panel, map, panelWidth = 340 }: { panel: ReactNode; m
     <div className="co-locmap overflow-hidden rounded-[28px] border border-line bg-surface shadow-lift md:h-full">
       <div className={`co-split grid h-[calc(100dvh-150px)] min-h-[420px] grid-cols-1 grid-rows-[minmax(0,1fr)] md:h-full md:[grid-template-columns:var(--panel)_minmax(0,1fr)] ${open ? '' : 'is-closed'}`} style={{ ['--panel' as any]: open ? `${panelWidth}px` : '0px' }}>
         <aside className="co-split-panel relative z-10 flex min-h-0 flex-col overflow-hidden border-b border-line bg-surface md:border-b-0 md:border-r" aria-hidden={!open || undefined} {...({ inert: !open ? '' : undefined } as any)}>
-          <div className="flex min-h-0 flex-1 flex-col md:w-[var(--panel-w)]" style={{ ['--panel-w' as any]: `${panelWidth}px` }}>{panel}</div>
+          <div className="co-panel-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain md:w-[var(--panel-w)]" style={{ ['--panel-w' as any]: `${panelWidth}px` }}>{panel}</div>
         </aside>
         <div className="relative isolate min-h-[420px] overflow-hidden">
           {map}
@@ -201,7 +201,7 @@ export function MapSplit({ panel, map, panelWidth = 340 }: { panel: ReactNode; m
 export function PanelHeader({ title, back, action }: { title: string; back?: string | (() => void); action?: ReactNode }) {
   const nav = useNavigate()
   return (
-    <div className="flex items-center gap-3 px-4 pt-4">
+    <div className="sticky top-0 z-10 flex items-center gap-3 bg-surface px-4 pb-3 pt-4">
       <button className="co-icon-btn" aria-label="Back" title="Back" onClick={() => (typeof back === 'string' ? nav(back) : back ? back() : nav(-1))}><ArrowLeft aria-hidden className="h-4 w-4" /></button>
       <div className="flex min-w-0 flex-1 items-center justify-center gap-2">
         <CoreOpsMark className="h-7 w-7" round={9} />

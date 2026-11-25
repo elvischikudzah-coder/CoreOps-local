@@ -1,15 +1,17 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { CalendarDays, CheckCircle2, Clock, FilePlus2, FileText, FileUp, ImageIcon, Laptop, Plus, Receipt, Receipt as ReceiptIcon, ScanLine, ScanText, ShieldCheck, Upload, Utensils, Wallet, XCircle } from 'lucide-react'
+import { CalendarDays, CheckCircle2, ChevronRight, Clock, FilePlus2, FileText, FileUp, ImageIcon, Laptop, Plus, Printer, Receipt, Receipt as ReceiptIcon, ScanLine, ScanText, Search, ShieldCheck, Upload, Users, Utensils, Wallet, XCircle } from 'lucide-react'
 import { api } from '@/shared/lib/api'
-import { ChartCard, ChartGrid } from '@/shared/components/charts'
-import { Card, Column, DataTable, DetailList, Field, Notice, PageHeader, Spinner, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate, useSnack } from '@/shared/components/ui'
+import { ChartCard, ChartGrid, Progress } from '@/shared/components/charts'
+import { Card, Column, DataTable, DetailList, Drawer, EmptyState, Field, Notice, PageHeader, Skeleton, Spinner, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate, useSnack } from '@/shared/components/ui'
+import { UserAvatar } from '@/shared/components/avatar'
 import { ChangePasswordForm } from '@/shared/components/auth-pages'
 import { date, dateTime, money, num, relative, roleLabel, todayISO } from '@/shared/lib/format'
 import { useCan, useMe } from '@/app/session'
 import { ExpenseDrawer, ReceiptPreview, RequestDrawer } from '@/features/common/shared'
 import { DateInput, Select } from '@/shared/components/pickers'
+import { ForYouCard } from '@/shared/components/for-you'
 
 const usd = (v: number) => money(v)
 
@@ -45,17 +47,15 @@ export function Home() {
       {can('emp.expenses') && (
         <StatGrid>
           <StatCard label="Pending claims" value={num(c.pending)} icon={Clock} onClick={() => nav('/e/expenses/pending')} rows={[['Open requests', num(c.open_requests)]]} />
-          <StatCard label="Approved this month" to="/e/expenses/approved" value={usd(c.approved_month)} icon={CheckCircle2} featured trend={months} rows={[['Last month', usd(months[months.length - 2] ?? 0)], ['Monthly average', usd(avg)]]} />
+          <StatCard label="Approved this month" to="/e/expenses/approved" value={usd(c.approved_month)} icon={CheckCircle2} period="month" trend={months} rows={[['Last month', usd(months[months.length - 2] ?? 0)], ['Monthly average', usd(avg)]]} />
           <StatCard label="Awaiting reimbursement" to="/e/expenses/approved" value={usd(c.awaiting)} icon={Wallet} />
           {can('emp.requests') && <StatCard label="Open requests" value={num(c.open_requests)} icon={Plus} onClick={() => nav('/e/requests/mine')} />}
         </StatGrid>
       )}
-      {can('emp.expenses') && (
-        <ChartGrid>
-          <ChartCard title="My spend" description="Track your claims over time" panelLabel="Spend by month" data={data?.by_month} loading={isLoading} format={usd} />
-          <ChartCard title="Where it goes" description="Your spend by category" panelLabel="Spend by category" data={data?.by_category} kind="hbar" loading={isLoading} format={usd} />
-        </ChartGrid>
-      )}
+      <div className="mb-6 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
+        {can('emp.expenses') && <ChartCard title="My spend" description="Track your claims over time" panelLabel="Spend by month" data={data?.by_month} loading={isLoading} format={usd} />}
+        <ForYouCard />
+      </div>
       <h2 className="mb-3 font-sans text-lg font-medium text-ink-strong">Recent activities</h2>
       <DataTable
         loading={isLoading}
@@ -106,10 +106,6 @@ export function ExpensesOverview() {
         <StatCard label="Approved" of={(r) => ['Approved', 'Auto-approved', 'Paid'].includes(r.status)} value={num(card('Approved').count)} hint={usd(card('Approved').amount)} icon={CheckCircle2} tone="success" onClick={() => nav('/e/expenses/approved')} />
         <StatCard label="Rejected" of={(r) => r.status === 'Rejected'} value={num(card('Rejected').count)} hint={usd(card('Rejected').amount)} icon={XCircle} tone="error" onClick={() => nav('/e/expenses/rejected')} />
       </StatGrid>
-      <ChartGrid>
-        <ChartCard title="Spend by month" data={data?.by_month} loading={isLoading} format={usd} />
-        <ChartCard title="Spend by category" data={data?.by_category} kind="hbar" loading={isLoading} format={usd} />
-      </ChartGrid>
       <div className="mb-3 flex items-center justify-between"><h2 className="text-lg font-semibold">Latest expenses</h2><Link to="/e/expenses/all" className="link text-[13px]">View all expenses</Link></div>
       <DataTable loading={l2} rows={(list?.items ?? []).slice(0, 10)} columns={expenseCols} onRowClick={(r) => setOpen(r.id)} emptyTitle="No expenses yet" />
       <ExpenseDrawer id={open} onClose={() => setOpen(null)} />
@@ -392,10 +388,6 @@ export function ReceiptsOverview() {
         <StatCard label="Linked to expenses" to="/e/receipts/all" of={(r) => r.status === 'Linked'} value={num(count('Linked'))} icon={CheckCircle2} tone="success" />
         <StatCard label="Flagged" to="/e/receipts/all" of={(r) => r.status === 'Flagged'} value={num(count('Flagged'))} icon={XCircle} tone="error" hint="Possible duplicates" />
       </StatGrid>
-      <ChartGrid>
-        <ChartCard title="Uploads over time" data={byMonth} loading={isLoading} />
-        <ChartCard title="Status breakdown" data={byStatus} kind="hbar" loading={isLoading} />
-      </ChartGrid>
       <DataTable loading={isLoading} rows={items.slice(0, 10)} columns={receiptCols} emptyTitle="No receipts yet" />
     </>
   )
@@ -529,6 +521,7 @@ function requestCols(kind: string): Column<any>[] {
     { key: 'title', header: kind === 'general' ? 'Title' : 'Purpose' },
     { key: 'amount', header: 'Amount', align: 'right' as const, render: (r: any) => r.amount !== null ? money(r.amount, r.currency) : '—' },
     { key: 'needed_by', header: 'Needed by', render: (r: any) => date(r.needed_by) },
+    ...(kind === 'petty_cash' ? [{ key: 'approver', header: 'Approver', render: (r: any) => r.approver ?? (r.batch_ref ? 'Issued by Finance' : 'Finance') }] : []),
     { key: 'status', header: 'Status', render: (r: any) => <StatusBadge status={r.status} /> },
     { key: 'latest', header: 'Latest action' },
     { key: 'updated_at', header: 'Last updated', render: (r: any) => relative(r.updated_at) },
@@ -554,15 +547,11 @@ export function RequestsOverview({ kind }: { kind: 'general' | 'petty_cash' }) {
         actions={can(k.feature, 'create') && <Link to={`${k.base}/new`} className="btn-primary"><Plus aria-hidden className="h-4 w-4" />New {k.single}</Link>} />
       <StatGrid source={items}>
         <StatCard label="Total requests" to={kind === 'petty_cash' ? '/e/petty-cash/mine' : '/e/requests/mine'} of={() => true} value={num(items.length)} icon={FilePlus2} />
-        <StatCard label="Awaiting action" to={kind === 'petty_cash' ? '/e/petty-cash/mine' : '/e/requests/mine'} of={(r) => r.status === 'Pending approval'} value={num(cnt((r) => r.status === 'Pending approval'))} icon={Clock} tone="warning" />
+        <StatCard label="Awaiting action" to={kind === 'petty_cash' ? '/e/petty-cash/mine' : '/e/requests/mine'} of={(r) => ['Awaiting approver', 'Pending approval'].includes(r.status)} value={num(cnt((r) => ['Awaiting approver', 'Pending approval'].includes(r.status)))} icon={Clock} tone="warning" />
         <StatCard label="Approved" to={kind === 'petty_cash' ? '/e/petty-cash/mine' : '/e/requests/mine'} of={(r) => ['Approved', 'Fulfilled'].includes(r.status)} value={num(cnt((r) => ['Approved', 'Fulfilled'].includes(r.status)))} icon={CheckCircle2} tone="success" />
         <StatCard label={kind === 'petty_cash' ? 'Issued to you' : 'Approved value'} to={kind === 'petty_cash' ? '/e/petty-cash/mine' : '/e/requests/mine'} of={(r) => ['Approved', 'Fulfilled'].includes(r.status)} measure={(r) => r.amount ?? 0} money value={usd(sum((r) => ['Approved', 'Fulfilled'].includes(r.status)))} icon={Wallet} />
       </StatGrid>
-      <ChartGrid>
-        <ChartCard title="Requests over time" data={data?.by_month} kind="line" loading={isLoading} />
-        {kind === 'general' ? <ChartCard title="Requests by type" data={byType} kind="hbar" loading={isLoading} />
-          : <ChartCard title="Requests by status" data={['Pending approval', 'Approved', 'Fulfilled', 'Rejected'].map((s) => ({ name: s, value: cnt((r) => r.status === s) }))} kind="hbar" loading={isLoading} />}
-      </ChartGrid>
+      {kind === 'petty_cash' && <WaitingForMe />}
       <DataTable loading={isLoading} rows={items.slice(0, 10)} columns={requestCols(kind)} onRowClick={(r) => setOpen(r.id)} emptyTitle={`No ${k.single}s yet`} />
       <RequestDrawer id={open} onClose={() => setOpen(null)} />
     </>
@@ -594,8 +583,11 @@ export function NewRequest({ kind }: { kind: 'general' | 'petty_cash' }) {
   const nav = useNavigate()
   const qc = useQueryClient()
   const snack = useSnack()
-  const [f, setF] = useState({ req_type: '', title: '', description: '', needed_by: '', amount: '', currency: 'USD' })
+  const [f, setF] = useState({ req_type: '', title: '', description: '', needed_by: '', amount: '', currency: 'USD', approver_id: '' })
   const [errors, setErrors] = useState<Record<string, string>>({})
+  const { data: appr } = useApi<any>(kind === 'petty_cash' ? '/api/requests/approvers' : null)
+  useEffect(() => { if (appr?.suggested) setF((x) => (x.approver_id ? x : { ...x, approver_id: appr.suggested })) }, [appr?.suggested])
+  const approverName = appr?.items?.find((a: any) => a.id === f.approver_id)?.name
   const [busy, setBusy] = useState(false)
   const set = (key: string, v: string) => setF((x) => ({ ...x, [key]: v }))
   const save = async (submit: boolean) => {
@@ -603,6 +595,7 @@ export function NewRequest({ kind }: { kind: 'general' | 'petty_cash' }) {
     if (kind === 'general' && !f.req_type) e.req_type = 'Choose a request type.'
     if (!f.title.trim()) e.title = kind === 'general' ? 'Enter a title.' : 'Describe what the cash is for.'
     if (kind === 'petty_cash' && !(parseFloat(f.amount) > 0)) e.amount = 'Enter the amount you need.'
+    if (kind === 'petty_cash' && submit && !f.approver_id) e.approver_id = 'Choose who approves this request.'
     setErrors(e)
     if (Object.keys(e).length) return
     setBusy(true)
@@ -619,7 +612,7 @@ export function NewRequest({ kind }: { kind: 'general' | 'petty_cash' }) {
   }
   return (
     <>
-      <PageHeader title={`New ${k.single}`} description={kind === 'general' ? 'Your request goes to Finance for approval. You can follow each step under My requests.' : 'Finance approves and issues the float. Keep the receipts for everything you spend.'} />
+      <PageHeader title={`New ${k.single}`} description={kind === 'general' ? 'Your request goes to Finance for approval. You can follow each step under My requests.' : 'Your chosen approver checks it first, then Finance gives the final approval and issues the float. Keep the receipts for everything you spend.'} />
       <form className="max-w-3xl" onSubmit={(e) => { e.preventDefault(); save(true) }} noValidate>
         <Card title="Request details">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -629,8 +622,20 @@ export function NewRequest({ kind }: { kind: 'general' | 'petty_cash' }) {
             <Field label="Currency" required>{(id) => <Select id={id} className="input" value={f.currency} onChange={(e) => set('currency', e.target.value)}>{opts?.currencies.map((c: string) => <option key={c}>{c}</option>)}</Select>}</Field>
             <Field label="Needed by">{(id) => <DateInput id={id} min={todayISO()} className="input" value={f.needed_by} onChange={(e) => set('needed_by', e.target.value)} />}</Field>
             <Field label="Business justification" className="sm:col-span-2">{(id) => <textarea id={id} className="input h-24 py-2" value={f.description} onChange={(e) => set('description', e.target.value)} />}</Field>
+            {kind === 'petty_cash' && (
+              <Field label="Approver" required error={errors.approver_id} className="sm:col-span-2" hint={appr?.suggested && f.approver_id === appr.suggested ? 'Your head of department is suggested. You can choose someone else.' : 'The person who checks this request before Finance.'}>
+                {(id) => <Select id={id} className="input" value={f.approver_id} onValue={(v) => set('approver_id', v)} placeholder="Choose an approver…" invalid={!!errors.approver_id}
+                  options={(appr?.items ?? []).map((a: any) => ({ value: a.id, label: `${a.name}${a.job_title ? ` · ${a.job_title}` : ''}${a.department ? ` · ${a.department}` : ''}`, group: a.is_head ? 'Heads of department' : 'Everyone' }))} />}
+              </Field>
+            )}
           </div>
-          <div className="mt-5"><Notice>Approver: <b>Finance</b> (set by company policy).</Notice></div>
+          <div className="mt-5">{kind === 'petty_cash'
+            ? <ol className="flex flex-wrap items-center gap-2 text-[13px]">
+                <li className="rounded-full border border-line px-3 py-1.5">1. You submit</li><ChevronRight aria-hidden className="h-4 w-4 text-ink-3" />
+                <li className="rounded-full border border-line px-3 py-1.5">2. {approverName ?? 'Your approver'} approves</li><ChevronRight aria-hidden className="h-4 w-4 text-ink-3" />
+                <li className="rounded-full border border-line px-3 py-1.5">3. Finance gives final approval and issues the cash</li>
+              </ol>
+            : <Notice>Approver: <b>Finance</b> (set by company policy).</Notice>}</div>
           <div className="mt-6 flex flex-wrap justify-end gap-2 border-t border-line pt-4">
             <button type="button" className="btn-ghost" onClick={() => nav(-1)}>Cancel</button>
             <button type="button" className="btn-secondary" disabled={busy} onClick={() => save(false)}>Save draft</button>
@@ -649,46 +654,131 @@ function useMonth() {
   return { month, setMonth, input: <DateInput type="month" aria-label="Month" className="input w-auto" value={month} max={todayISO().slice(0, 7)} onChange={(e) => e.target.value && setMonth(e.target.value)} /> }
 }
 
+const longDay = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+const timeOf = (t?: string | null) => (t ? new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : null)
+
+/** One meal as a row: date tile, dish and how it was recorded. Opens the receipt. */
+function MealRow({ m, onOpen }: { m: any; onOpen: () => void }) {
+  const d = new Date(`${m.meal_date}T00:00:00`)
+  return (
+    <li>
+      <button type="button" onClick={onOpen} className="flex w-full items-center gap-4 px-5 py-3 text-left transition hover:bg-muted/60 focus-visible:bg-muted/60">
+        <span className="flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-xl border border-line bg-bg leading-none">
+          <span className="text-[10px] font-medium uppercase text-ink-3">{d.toLocaleDateString('en-GB', { weekday: 'short' })}</span>
+          <span className="mt-0.5 text-[17px] font-semibold text-ink-strong">{d.getDate()}</span>
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[14px] font-medium text-ink-strong">{m.meal_type}{m.dish ? ` · ${m.dish}` : ''}</span>
+          <span className="block truncate text-[12px] text-ink-3">
+            {m.order_id ? (m.ordered_for_me ? `Ordered for you by ${m.ordered_by_name}` : `You ordered at ${timeOf(m.ordered_at)}`) : `Marked by ${m.marked_by_name ?? 'the kitchen'}`}
+            {m.served_at ? ` · served ${timeOf(m.served_at)}` : ''}
+          </span>
+        </span>
+        <StatusBadge status={m.served_at ? 'Completed' : m.order_id ? 'Approved' : 'Completed'} />
+        <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-ink-3" />
+      </button>
+    </li>
+  )
+}
+
+/** The receipt of one meal: who, what, and each step (ordered → marked → served). Printable. */
+function MealReceipt({ m, person, onClose }: { m: any | null; person: any; onClose: () => void }) {
+  if (!m) return null
+  const ref = `MEAL-${m.meal_date.replace(/-/g, '')}`
+  const steps: [string, string | null, string | null][] = [
+    ['Ordered', m.ordered_at ? dateTime(m.ordered_at) : null, m.order_id ? (m.ordered_for_me ? m.ordered_by_name : 'You') : null],
+    ['Marked as having lunch', dateTime(m.marked_at), m.marked_by_name ?? 'Kitchen'],
+    ['Served', m.served_at ? dateTime(m.served_at) : null, m.served_by_name],
+  ]
+  return (
+    <Drawer open onClose={onClose} title="Meal receipt" subtitle={`${ref} · ${longDay(m.meal_date)}`}
+      footer={<><button className="btn-secondary" onClick={() => window.print()}><Printer aria-hidden className="h-4 w-4" />Print</button><button className="btn-primary" onClick={onClose}>Done</button></>}>
+      <div className="co-print rounded-2xl border border-line bg-bg p-5">
+        <div className="flex items-start justify-between gap-3 border-b border-dashed border-line pb-4">
+          <div>
+            <p className="text-[12px] text-ink-3">{person?.company ?? 'Canteen'}</p>
+            <p className="text-[17px] font-semibold text-ink-strong">Canteen meal</p>
+          </div>
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-surface text-ink-strong"><Utensils aria-hidden className="h-5 w-5" /></span>
+        </div>
+        <div className="border-b border-dashed border-line py-4">
+          <DetailList items={[
+            ['Name', person?.name], ['Employee number', person?.employee_number ?? '—'],
+            ['Department', m.department ?? person?.department ?? '—'], ['Date', longDay(m.meal_date)],
+          ]} />
+        </div>
+        <div className="border-b border-dashed border-line py-4 text-[13px]">
+          <div className="flex items-start justify-between gap-3">
+            <span>
+              <span className="block font-medium text-ink-strong">{m.meal_type}{m.starts_at ? <span className="font-normal text-ink-3"> · {m.starts_at}–{m.ends_at}</span> : null}</span>
+              <span className="block text-ink-2">{m.dish ? m.dish : 'Dish of the day'}</span>
+              {m.dish_description && <span className="block text-[12px] text-ink-3">{m.dish_description}</span>}
+              {m.note && <span className="mt-1 block text-[12px] text-ink-3">Note: {m.note}</span>}
+            </span>
+            <span className="font-semibold text-ink-strong">1 ×</span>
+          </div>
+        </div>
+        <ol className="space-y-3 pt-4 text-[13px]">
+          {steps.map(([label, when, who]) => (
+            <li key={label} className="flex items-start gap-3">
+              <span aria-hidden className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${when ? 'bg-ink-strong' : 'border border-ink-4'}`} />
+              <span className="flex-1"><span className={`block ${when ? 'font-medium text-ink-strong' : 'text-ink-3'}`}>{label}</span>
+                <span className="block text-[12px] text-ink-3">{when ? `${when}${who ? ` · ${who}` : ''}` : label === 'Ordered' ? 'Marked directly by the kitchen' : 'Not recorded'}</span></span>
+            </li>
+          ))}
+        </ol>
+      </div>
+      <p className="mt-3 text-[12px] text-ink-3">If something here is wrong, contact the kitchen.</p>
+    </Drawer>
+  )
+}
+
 export function MealsOverview() {
   const { month, input } = useMonth()
   const { data, isLoading } = useApi<any>(`/api/meals/mine?month=${month}`)
+  const [open, setOpen] = useState<any>(null)
   const days: string[] = data?.days ?? []
+  const items: any[] = data?.items ?? []
   const week = days.filter((d) => (Date.now() - new Date(d).getTime()) / 86400000 < 7).length
   return (
     <>
-      <PageHeader title="Meals" description="Canteen meals recorded for you by the kitchen." actions={input} />
+      <PageHeader title="Meals" description="Canteen meals recorded for you by the kitchen. Open a meal to see its receipt." actions={input} />
       <StatGrid source={days} dateOf={(d) => d}>
         <StatCard label="Meals this month" to="/e/meals/summary" of={() => true} value={num(days.length)} icon={Utensils} />
         <StatCard label="Meals in the last 7 days" to="/e/meals/summary" of={() => true} value={num(week)} icon={CalendarDays} />
         <StatCard label="Last meal" to="/e/meals/summary" value={days.length ? date(days[days.length - 1]) : '—'} icon={Clock} />
       </StatGrid>
-      <ChartGrid>
-        <ChartCard title="Meals per month" data={(data?.by_month ?? []).slice().reverse()} loading={isLoading} />
-        <MealCalendar month={month} days={days} />
-      </ChartGrid>
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
+        <MealCalendar month={month} days={days} onOpen={(d) => setOpen(items.find((m) => m.meal_date === d) ?? null)} />
+        <Card title="Meals this month" pad={false} actions={<Link to="/e/meals/summary" className="link text-[13px]">Summary</Link>}>
+          {isLoading ? <div className="p-5"><Skeleton className="h-40" /></div> : !items.length ? <EmptyState title="No meals recorded this month" /> : (
+            <ul className="max-h-[440px] divide-y divide-line overflow-y-auto">{items.map((m) => <MealRow key={m.meal_date} m={m} onOpen={() => setOpen(m)} />)}</ul>
+          )}
+        </Card>
+      </div>
+      <MealReceipt m={open} person={data?.person} onClose={() => setOpen(null)} />
     </>
   )
 }
 
-function MealCalendar({ month, days }: { month: string; days: string[] }) {
+function MealCalendar({ month, days, onOpen }: { month: string; days: string[]; onOpen?: (d: string) => void }) {
   const [y, m] = month.split('-').map(Number)
   const first = new Date(y, m - 1, 1)
   const count = new Date(y, m, 0).getDate()
   const offset = (first.getDay() + 6) % 7
   const set = new Set(days)
   return (
-    <Card title="Calendar" description="Days marked by the kitchen">
+    <Card title="Calendar" description="Days marked by the kitchen. Select a day to see its receipt.">
       <div className="grid grid-cols-7 gap-1 text-center text-xs">
         {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => <div key={d} className="py-1 font-medium text-ink-2">{d}</div>)}
         {Array.from({ length: offset }).map((_, i) => <div key={'o' + i} />)}
         {Array.from({ length: count }).map((_, i) => {
           const d = `${month}-${String(i + 1).padStart(2, '0')}`
           const ate = set.has(d)
-          return (
-            <div key={d} className={`flex h-10 flex-col items-center justify-center rounded-md border ${ate ? 'border-primary-pale bg-primary-tint font-semibold text-ink-strong' : 'border-transparent text-ink-2'}`}>
-              {i + 1}{ate && <span className="sr-only"> — meal recorded</span>}{ate && <Utensils aria-hidden className="h-3 w-3" />}
-            </div>
-          )
+          const cls = `flex h-10 flex-col items-center justify-center rounded-md border ${ate ? 'border-primary-pale bg-primary-tint font-semibold text-ink-strong' : 'border-transparent text-ink-2'}`
+          return ate && onOpen
+            ? <button key={d} type="button" onClick={() => onOpen(d)} aria-label={`${longDay(d)}: meal recorded. Open receipt`} className={`${cls} cursor-pointer transition hover:border-ink-3`}>{i + 1}<Utensils aria-hidden className="h-3 w-3" /></button>
+            : <div key={d} className={cls}>{i + 1}{ate && <span className="sr-only"> — meal recorded</span>}{ate && <Utensils aria-hidden className="h-3 w-3" />}</div>
         })}
       </div>
     </Card>
@@ -698,12 +788,67 @@ function MealCalendar({ month, days }: { month: string; days: string[] }) {
 export function MealsSummary() {
   const { month, input } = useMonth()
   const { data, isLoading } = useApi<any>(`/api/meals/mine?month=${month}`)
-  const days: string[] = data?.days ?? []
+  const [open, setOpen] = useState<any>(null)
+  const [q, setQ] = useState('')
+  const items: any[] = data?.items ?? []
+  const served = items.filter((m) => m.served_at).length
+  const byOthers = items.filter((m) => m.ordered_for_me).length
+  // Working days so far this month (Mon–Fri up to today, or the whole month if it's in the past).
+  const [y, mo] = month.split('-').map(Number)
+  const last = month === todayISO().slice(0, 7) ? new Date().getDate() : new Date(y, mo, 0).getDate()
+  const workdays = Array.from({ length: last }, (_, i) => new Date(y, mo - 1, i + 1).getDay()).filter((d) => d > 0 && d < 6).length
+  // Weeks of the month (Monday start) with the count in each.
+  const weeks = new Map<string, number>()
+  items.forEach((m) => {
+    const d = new Date(`${m.meal_date}T00:00:00`)
+    const mon = new Date(d); mon.setDate(d.getDate() - ((d.getDay() + 6) % 7))
+    const k = mon.toISOString().slice(0, 10)
+    weeks.set(k, (weeks.get(k) ?? 0) + 1)
+  })
+  const dishes = Object.entries(items.reduce((a: Record<string, number>, m) => { if (m.dish) a[m.dish] = (a[m.dish] ?? 0) + 1; return a }, {})).sort((a, b) => b[1] - a[1]).slice(0, 5)
+  const shown = items.filter((m) => !q || `${longDay(m.meal_date)} ${m.dish ?? ''} ${m.meal_type}`.toLowerCase().includes(q.toLowerCase()))
+  const monthName = new Date(y, mo - 1, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })
   return (
     <>
-      <PageHeader title="Monthly meal summary" description="View only. Contact the kitchen if an entry is wrong." actions={input} />
-      <StatGrid><StatCard label="Total meals" to="/e/meals" value={num(days.length)} icon={Utensils} /></StatGrid>
-      <DataTable loading={isLoading} rows={days.map((d) => ({ id: d, date: d }))} columns={[{ key: 'date', header: 'Date', render: (r) => new Date(r.date).toLocaleDateString('en-GB', { weekday: 'long', day: '2-digit', month: 'long' }) }]} emptyTitle="No meals recorded this month" />
+      <PageHeader title="Monthly meal summary" description="Every meal recorded for you this month. Open one to see its receipt. Contact the kitchen if an entry is wrong."
+        actions={<>{input}<button className="btn-secondary" onClick={() => window.print()}><Printer aria-hidden className="h-4 w-4" />Print</button></>} />
+      <StatGrid>
+        <StatCard label={`Meals in ${monthName}`} value={num(items.length)} icon={Utensils} />
+        <StatCard label="Working days with lunch" value={workdays ? `${Math.min(100, Math.round((items.length / workdays) * 100))}%` : '—'} hint={`${items.length} of ${workdays} working days`} icon={CalendarDays} />
+        <StatCard label="Served by the kitchen" value={num(served)} icon={CheckCircle2} tone="success" />
+        <StatCard label="Ordered for you by others" value={num(byOthers)} icon={Users} />
+      </StatGrid>
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <Card title="Meals" description={`${items.length} in ${monthName}`} pad={false}
+          actions={<label className="relative w-44 sm:w-56"><Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-3" />
+            <input className="input h-9 pl-9" placeholder="Search meals" aria-label="Search meals" value={q} onChange={(e) => setQ(e.target.value)} /></label>}>
+          {isLoading ? <div className="p-5"><Skeleton className="h-48" /></div> : !shown.length ? <EmptyState title={items.length ? 'No meals match' : 'No meals recorded this month'} /> : (
+            <ul className="divide-y divide-line">{shown.map((m) => <MealRow key={m.meal_date} m={m} onOpen={() => setOpen(m)} />)}</ul>
+          )}
+        </Card>
+        <div className="grid gap-6">
+          <Card title="Week by week">
+            {!weeks.size ? <p className="text-[13px] text-ink-3">Nothing yet.</p> : (
+              <ul className="space-y-3">
+                {[...weeks.entries()].sort().map(([k, n]) => (
+                  <li key={k} className="text-[13px]">
+                    <div className="mb-1 flex justify-between"><span className="text-ink-body">Week of {new Date(`${k}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span><span className="font-semibold text-ink-strong">{n} of 5</span></div>
+                    <Progress value={(n / 5) * 100} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+          <Card title="Dishes you had">
+            {!dishes.length ? <p className="text-[13px] text-ink-3">No dishes were chosen this month.</p> : (
+              <ul className="divide-y divide-line text-[13px]">
+                {dishes.map(([name, n]) => <li key={name} className="flex items-center justify-between py-2.5"><span className="text-ink-body">{name}</span><span className="font-semibold text-ink-strong">{n}×</span></li>)}
+              </ul>
+            )}
+          </Card>
+        </div>
+      </div>
+      <MealReceipt m={open} person={data?.person} onClose={() => setOpen(null)} />
     </>
   )
 }
@@ -741,6 +886,55 @@ export function Profile() {
           <ChangePasswordForm base="/api/auth" onDone={() => snack({ tone: 'success', message: 'Password changed.' })} />
         </Card>
       </div>
+    </>
+  )
+}
+
+// ------------------------------------------------------------------ petty cash: requests I approve
+
+/** On the petty-cash overview: requests people asked me to approve. */
+function WaitingForMe() {
+  const { data } = useApi<any>('/api/requests/to-approve')
+  const waiting = (data?.items ?? []).filter((r: any) => r.status === 'Awaiting approver')
+  if (!waiting.length) return null
+  return (
+    <div className="mb-6 flex flex-wrap items-center gap-3 rounded-2xl border border-line bg-surface px-5 py-4">
+      <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-muted text-ink-strong"><Clock aria-hidden className="h-5 w-5" /></span>
+      <span className="flex-1"><span className="block font-medium text-ink-strong">{waiting.length} petty-cash request{waiting.length === 1 ? '' : 's'} waiting for your approval</span>
+        <span className="block text-[13px] text-ink-3">After you approve, Finance gives the final approval.</span></span>
+      <Link to="/e/petty-cash/approvals" className="btn-primary btn-sm">Review</Link>
+    </div>
+  )
+}
+
+export function PettyApprovals() {
+  const { data, isLoading } = useApi<any>('/api/requests/to-approve')
+  const [params, setParams] = useSearchParams()
+  const [tab, setTab] = useState('waiting')
+  const open = params.get('open')
+  const items: any[] = data?.items ?? []
+  const waiting = items.filter((r) => r.status === 'Awaiting approver')
+  const shown = tab === 'waiting' ? waiting : items.filter((r) => r.status !== 'Awaiting approver')
+  return (
+    <>
+      <PageHeader title="Petty cash approvals" description="Requests where you were chosen as the approver. After you approve, Finance gives the final approval and issues the cash." />
+      <StatGrid>
+        <StatCard label="Waiting for you" value={num(waiting.length)} icon={Clock} tone="warning" />
+        <StatCard label="Waiting amount" value={usd(waiting.reduce((a, r) => a + (r.amount ?? 0), 0))} icon={Wallet} />
+        <StatCard label="You approved" value={num(items.filter((r) => r.approver_decided_at && r.status !== 'Rejected').length)} icon={CheckCircle2} tone="success" />
+        <StatCard label="You rejected" value={num(items.filter((r) => r.status === 'Rejected' && r.approver_decided_at).length)} icon={XCircle} tone="error" />
+      </StatGrid>
+      <div className="mb-4"><Tabs label="Which requests" value={tab} onChange={setTab} tabs={[{ value: 'waiting', label: 'Waiting for you', count: waiting.length }, { value: 'done', label: 'Decided' }]} /></div>
+      <DataTable loading={isLoading} rows={shown} onRowClick={(r) => setParams({ open: r.id })} searchKeys={['reference', 'employee', 'title']}
+        emptyTitle={tab === 'waiting' ? 'Nothing waiting for your approval' : 'No decisions yet'} columns={[
+          { key: 'reference', header: 'Reference', className: 'font-medium' },
+          { key: 'employee', header: 'Requested by', render: (r: any) => <span className="inline-flex items-center gap-2"><UserAvatar id={r.user_id} name={r.employee} avatar={r.avatar} size={26} />{r.employee}</span> },
+          { key: 'department', header: 'Department' }, { key: 'title', header: 'Purpose' },
+          { key: 'amount', header: 'Amount', align: 'right', render: (r: any) => money(r.amount, r.currency) },
+          { key: 'needed_by', header: 'Needed by', render: (r: any) => date(r.needed_by) },
+          { key: 'status', header: 'Status', render: (r: any) => <StatusBadge status={r.status} /> },
+        ]} />
+      <RequestDrawer id={open} onClose={() => setParams({})} />
     </>
   )
 }

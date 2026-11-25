@@ -9,6 +9,7 @@ import { date, money, num, relative } from '@/shared/lib/format'
 import { useCan } from '@/app/session'
 import { vehicleCols } from '@/features/common/shared'
 import { DateInput, Select } from '@/shared/components/pickers'
+import { ForYouCard } from '@/shared/components/for-you'
 
 const usd = (v: number) => money(v)
 const JOB_TYPES = ['Service', 'Repair', 'Inspection', 'Accident']
@@ -97,10 +98,10 @@ export function JobsOverview() {
         <StatCard label="Waiting for parts" to="/g/jobs/in-progress" of={(j) => j.status === 'Waiting for parts'} value={num(n('Waiting for parts'))} icon={Clock} tone="warning" />
         <StatCard label="Completed this month" of={(j) => j.status === 'Completed'} value={num(items.filter((j: any) => j.completed_at?.startsWith(month)).length)} icon={CheckCircle2} tone="success" onClick={() => nav('/g/jobs/completed')} />
       </StatGrid>
-      <ChartGrid>
+      <div className="mb-6 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
+        <ForYouCard />
         <ChartCard title="Jobs over time" data={data?.over_time} loading={isLoading} />
-        <ChartCard title="Jobs by status" data={data?.by_status} kind="hbar" loading={isLoading} />
-      </ChartGrid>
+      </div>
       <DataTable loading={isLoading} rows={items.filter((j: any) => j.status !== 'Completed')} columns={jobCols} onRowClick={setSel} emptyTitle="No active jobs" />
       <NewJob open={open} onClose={() => setOpen(false)} />
       <JobDrawer job={sel} onClose={() => setSel(null)} />

@@ -60,6 +60,8 @@ export function Card({ title, description, actions, children, className = '', pa
 
 type StatSource = { rows: any[]; dateOf: (r: any) => string | null | undefined }
 const StatSourceCtx = createContext<StatSource | null>(null)
+/** Inside a StatGrid, cards share row tracks (subgrid) so their parts line up across a row. */
+const InStatGrid = createContext(false)
 const defaultDateOf = (r: any) => r.created_at ?? r.opened_at ?? r.submitted_at ?? r.expense_date ?? r.updated_at ?? r.purchase_date ?? null
 const WEEK = 7 * 86_400_000
 
@@ -112,10 +114,12 @@ export function StatGrid({ children, title, actions, source, dateOf }: { childre
   const ctx = useMemo(() => (source ? { rows: source, dateOf: dateOf ?? defaultDateOf } : null), [source, dateOf])
   return (
     <StatSourceCtx.Provider value={ctx}>
+    <InStatGrid.Provider value={true}>
     <section className="co-rise mb-5 rounded-card bg-surface p-2.5">
       {(title || actions) && <header className="flex items-center justify-between px-3 pb-3 pt-2"><h2 className="font-sans text-base font-medium text-ink-strong">{title}</h2>{actions}</header>}
       <div className="co-stagger grid grid-cols-2 gap-2.5 lg:grid-cols-4">{children}</div>
     </section>
+    </InStatGrid.Provider>
     </StatSourceCtx.Provider>
   )
 }
@@ -148,9 +152,11 @@ export function CountUp({ value }: { value: ReactNode }) {
 /** Stat card in the Finity "Total balance" style: title (+ ring or icon), large figure with
  *  dimmed decimals and a change chip, a divider, two sub-figures side by side, and a segmented
  *  bar. Cards that are a share of the page's list show a ring chart. `to` opens the related page. */
-export function StatCard({ label, value, hint, icon: Icon, onClick, active, tone, delta, featured, trend: trendIn, compare: compareIn, rows: rowsIn, of, measure, money, to, ring: ringIn }: {
+export function StatCard({ label, value, hint, icon: Icon, onClick, active, tone, delta, featured: _featured, period: periodIn, trend: trendIn, compare: compareIn, rows: rowsIn, of, measure, money, to, ring: ringIn }: {
   label: string; value: ReactNode; hint?: ReactNode; icon?: any; onClick?: () => void; active?: boolean; tone?: 'warning' | 'error' | 'success'
-  delta?: { value: string; up: boolean; good?: boolean }; featured?: boolean; trend?: number[]; compare?: number[]; rows?: [string, ReactNode][]
+  delta?: { value: string; up: boolean; good?: boolean }; featured?: boolean
+  /** What one point of `trend` is (for the bar's caption). Cards fed by the page's list are weekly; daily history is daily. */
+  period?: 'day' | 'week' | 'month' | 'year'; trend?: number[]; compare?: number[]; rows?: [string, ReactNode][]
   /** Which rows of the StatGrid source this card counts (weekly figures, ring share). */
   of?: (r: any) => boolean
   /** Sum this per row instead of counting rows. */
@@ -161,6 +167,9 @@ export function StatCard({ label, value, hint, icon: Icon, onClick, active, tone
   /** Show this percentage as a ring chart (0–100). */
   ring?: number | null
 }) {
+  // Every card uses the same colours (no dark "featured" card).
+  const featured = false
+  const sub = useContext(InStatGrid)
   const src = useContext(StatSourceCtx)
   const fromList = !trendIn && src && of ? weekly(src.rows, src.dateOf, of, measure ?? (() => 1)) : null
   const daily = useDailyHistory(label, value, !trendIn && !fromList)
@@ -179,6 +188,8 @@ export function StatCard({ label, value, hint, icon: Icon, onClick, active, tone
   const autoDelta = !delta && trend && compare && sumArr(compare) > 0 ? ((sumArr(trend) - sumArr(compare)) / sumArr(compare)) * 100 : null
   // Segmented bar (cards without a ring): this week against the busiest week.
   const seg = ring == null && trend && trend.length > 1 && Math.max(...trend) > 0 ? (trend[trend.length - 1] / Math.max(...trend)) * 100 : null
+  const period = periodIn ?? (trendIn ? 'week' : fromList ? 'week' : 'day')
+  const segLabel = { day: 'Today vs busiest day', week: 'This week vs busiest week', month: 'This month vs busiest month', year: 'This year vs busiest year' }[period]
   const navTo = useNavigateSafe()
   const go = onClick ?? (to ? () => navTo(to) : undefined)
   const Tag = go ? 'button' : 'div'
@@ -190,7 +201,7 @@ export function StatCard({ label, value, hint, icon: Icon, onClick, active, tone
       onClick={go}
       aria-pressed={onClick ? !!active : undefined}
       title={to && !onClick ? 'Open' : undefined}
-      className={`co-lift group flex min-h-[160px] flex-col rounded-[20px] p-4 text-left ${featured ? 'bg-feature text-white' : 'bg-bg'} ${go ? (featured ? 'cursor-pointer hover:bg-feature/90' : 'cursor-pointer hover:bg-primary-tint') : ''} ${active ? 'ring-2 ring-primary' : ''}`}
+      className={`co-lift group rounded-[20px] p-4 text-left ${sub ? 'row-span-4 grid grid-rows-subgrid gap-y-0' : 'flex min-h-[160px] flex-col'} ${featured ? 'bg-feature text-white' : 'bg-bg'} ${go ? (featured ? 'cursor-pointer hover:bg-feature/90' : 'cursor-pointer hover:bg-primary-tint') : ''} ${active ? 'ring-2 ring-primary' : ''}`}
     >
       <div className="flex items-start justify-between gap-2">
         <span className={`text-[14px] font-medium ${text('text-white', 'text-ink-strong')}`}>{label}</span>
@@ -203,7 +214,8 @@ export function StatCard({ label, value, hint, icon: Icon, onClick, active, tone
         {delta ? <span className={`rounded-md px-1.5 py-0.5 text-[11px] ${featured ? 'bg-white/15 text-white' : good ? 'bg-success-bg text-success-ink' : 'bg-error-bg text-error-ink'}`}>{delta.value} {delta.up ? '↗' : '↘'}</span>
           : autoDelta != null && Math.abs(autoDelta) >= 0.5 ? <span className={`rounded-md px-1.5 py-0.5 text-[11px] ${featured ? 'bg-white/15 text-white' : autoDelta >= 0 ? 'bg-success-bg text-success-ink' : 'bg-error-bg text-error-ink'}`} title="Last 8 weeks against the 8 before">{pctChange(autoDelta)}{autoDelta >= 0 ? '↗' : '↘'}</span> : null}
       </div>
-      <span className="flex-1" />
+      {!sub && <span className="flex-1" />}
+      <div className="flex min-w-0 flex-col justify-end">
       {rows && rows.length > 0 && (
         <>
           <div className={`my-3 h-px ${featured ? 'bg-white/20' : 'bg-line'}`} />
@@ -217,16 +229,19 @@ export function StatCard({ label, value, hint, icon: Icon, onClick, active, tone
           </dl>
         </>
       )}
+      </div>
+      <div className="min-w-0">
       {seg != null && (
         <div className="mt-3">
           <Segmented value={seg} featured={featured} />
-          <p className={`mt-1.5 flex justify-between text-[10px] ${text('text-white/70', 'text-ink-3')}`}><span>This week vs busiest week</span><span>{Math.round(seg)}%</span></p>
+          <p className={`mt-1.5 flex justify-between text-[10px] ${text('text-white/70', 'text-ink-3')}`}><span>{segLabel}</span><span>{Math.round(seg)}%</span></p>
         </div>
       )}
       {hint && <p className={`mt-2 text-[11px] ${text('text-white/70', 'text-ink-3')}`}>{hint}</p>}
       {to && !onClick && !rows?.length && seg == null && (
         <p className={`mt-3 flex items-center gap-1 border-t pt-3 text-[11px] ${featured ? 'border-white/20 text-white/80' : 'border-line text-ink-2 group-hover:text-ink-strong'}`}>Open {label.toLowerCase()}<ChevronRight aria-hidden className="h-3 w-3" /></p>
       )}
+      </div>
     </Tag>
   )
 }
@@ -466,19 +481,23 @@ export function Modal({ open, onClose, title, children, footer, wide }: { open: 
   )
 }
 
-export function Drawer({ open, onClose, title, subtitle, children, footer }: { open: boolean; onClose: () => void; title: string; subtitle?: ReactNode; children: ReactNode; footer?: ReactNode }) {
+/** Side panel. `aside` (e.g. a receipt) shows in its own panel on the left of the drawer on large screens. */
+export function Drawer({ open, onClose, title, subtitle, children, footer, aside }: { open: boolean; onClose: () => void; title: string; subtitle?: ReactNode; children: ReactNode; footer?: ReactNode; aside?: ReactNode }) {
   useEscape(open, onClose)
   const ref = useFocusTrap(open)
   if (!open) return null
   return createPortal(
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/30" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} className="flex h-full w-full max-w-xl flex-col bg-white shadow-xl">
+      <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} className="flex h-full shadow-xl">
+      {aside && <div className="hidden h-full w-[min(560px,42vw)] flex-col border-r border-line bg-bg lg:flex">{aside}</div>}
+      <div className="flex h-full w-screen max-w-xl flex-col bg-white">
         <div className="flex items-start justify-between gap-3 border-b border-line px-6 py-4">
           <div className="min-w-0"><h2 className="truncate text-lg font-semibold">{title}</h2>{subtitle && <div className="mt-1">{subtitle}</div>}</div>
           <button data-close className="btn-ghost btn-sm" aria-label="Close" onClick={onClose}><X aria-hidden className="h-4 w-4" /></button>
         </div>
         <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>
         {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line px-6 py-4">{footer}</div>}
+      </div>
       </div>
     </div>,
     document.body,

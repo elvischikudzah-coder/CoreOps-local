@@ -1,3 +1,4 @@
 {
-    "python.terminal.useEnvFile": true
+    "python.terminal.useEnvFile": true,
+    "cmake.sourceDirectory": "C:/Users/Elvys/Documents/CoreOps-local/desktop/windows"
 }

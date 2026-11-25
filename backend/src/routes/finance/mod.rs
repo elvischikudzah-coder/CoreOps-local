@@ -17,6 +17,7 @@ use crate::{
     auth::AuthUser,
     db::{all, one},
     error::{AppError, AppResult, bad},
+    notify::{self, Note},
     routes::employee::{EXPENSE_COLS, EXPENSE_FROM, add_event, schedule_payment, status_filter},
     state::AppState,
     util::*,
@@ -39,7 +40,10 @@ async fn dashboard(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Va
     let auto_manual = all(sqlx::query("SELECT processing AS name, COUNT(*) AS value FROM expenses WHERE tenant_id = ? AND status NOT IN ('Draft','Cancelled') GROUP BY 1").bind(t), &st.db).await?;
     let ex_types = all(sqlx::query("SELECT exception_reason AS name, COUNT(*) AS value FROM expenses WHERE tenant_id = ? AND exception_reason IS NOT NULL GROUP BY 1 ORDER BY 2 DESC").bind(t), &st.db).await?;
     let top = all(sqlx::query(&format!("SELECT {EXPENSE_COLS} {EXPENSE_FROM} WHERE e.tenant_id = ? AND e.status = 'Pending approval' ORDER BY e.exception_reason IS NULL, e.created_at LIMIT 8")).bind(t), &st.db).await?;
-    let payments = all(sqlx::query("SELECT payee, amount/100.0 AS amount, currency, status, paid_at, created_at FROM payments WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 8").bind(t), &st.db).await?;
+    let payments = all(sqlx::query("SELECT p.id, p.source_type, p.source_id, p.payee, p.amount/100.0 AS amount, p.currency, p.status, p.reference, p.paid_at, p.created_at,
+           CAST(julianday('now') - julianday(p.created_at) AS INTEGER) AS age_days,
+           COALESCE((SELECT reference FROM expenses WHERE id = p.source_id), (SELECT reference FROM requests WHERE id = p.source_id), (SELECT job_number FROM garage_jobs WHERE id = p.source_id)) AS source_ref
+         FROM payments p WHERE p.tenant_id = ? ORDER BY p.created_at DESC LIMIT 8").bind(t), &st.db).await?;
     Ok(Json(json!({"cards": cards, "awaiting_payment": awaiting, "over_time": over_time, "by_department": by_dept, "auto_manual": auto_manual, "exception_types": ex_types, "top_exceptions": top, "recent_payments": payments})))
 }
 
@@ -114,6 +118,10 @@ async fn decide_request(State(st): State<AppState>, u: AuthUser, Path(id): Path<
         schedule_payment(&st, &u.tenant_id, "petty_cash", &id).await?;
         add_event(&st, &u.tenant_id, "request", &id, "Float issue scheduled", "CoreOps", None).await?;
     }
+    notify::send(&st, &u.tenant_id, &[owner.clone()], &Note {
+        kind: "request.status", title: format!("{reference} {} by Finance", status.to_lowercase()),
+        body: note.clone().unwrap_or_default(), link: Some(if kind == "petty_cash" { "/e/petty-cash/mine".into() } else { "/e/requests/mine".into() }), dedupe: None,
+    }).await;
     u.audit(&st, &format!("request.{}", b.decision), Some(&reference), note.as_deref()).await;
     Ok(Json(json!({"ok": true})))
 }
@@ -180,8 +188,9 @@ async fn department(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
 async fn receipts(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("fin.receipts", "view")?;
     let items = all(sqlx::query(
-        "SELECT r.id, r.original_name, r.mime, r.status, r.created_at, u.name AS employee, e.reference AS expense, e.merchant, e.amount/100.0 AS amount, e.currency
-         FROM receipts r JOIN users u ON u.id = r.user_id LEFT JOIN expenses e ON e.receipt_id = r.id WHERE r.tenant_id = ? ORDER BY r.created_at DESC LIMIT 500"
+        "SELECT r.id, r.original_name, r.mime, r.size, r.status, r.created_at, u.name AS employee, u.employee_number, d.name AS department,
+                e.id AS expense_id, e.reference AS expense, e.merchant, e.amount/100.0 AS amount, e.currency, e.status AS expense_status, e.expense_date, e.category
+         FROM receipts r JOIN users u ON u.id = r.user_id LEFT JOIN departments d ON d.id = u.department_id LEFT JOIN expenses e ON e.receipt_id = r.id WHERE r.tenant_id = ? ORDER BY r.created_at DESC LIMIT 500"
     ).bind(&u.tenant_id), &st.db).await?;
     let by_status = all(sqlx::query("SELECT status AS name, COUNT(*) AS value FROM receipts WHERE tenant_id = ? GROUP BY 1").bind(&u.tenant_id), &st.db).await?;
     Ok(Json(json!({"items": items, "by_status": by_status})))
@@ -194,7 +203,7 @@ async fn payments(State(st): State<AppState>, u: AuthUser, Query(q): Query<PayQ>
     u.require("fin.payments", "view")?;
     let status = match q.status.as_deref() { Some("paid") => "Paid", Some("pending") => "Scheduled", _ => "%" };
     let items = all(sqlx::query(
-        "SELECT p.id, p.source_type, p.payee, p.amount/100.0 AS amount, p.currency, p.status, p.reference, p.paid_at, p.created_at,
+        "SELECT p.id, p.source_type, p.source_id, p.payee, p.amount/100.0 AS amount, p.currency, p.status, p.reference, p.paid_at, p.created_at,
            CAST(julianday('now') - julianday(p.created_at) AS INTEGER) AS age_days,
            COALESCE((SELECT reference FROM expenses WHERE id = p.source_id), (SELECT reference FROM requests WHERE id = p.source_id), (SELECT job_number FROM garage_jobs WHERE id = p.source_id)) AS source_ref
          FROM payments p WHERE p.tenant_id = ? AND p.status LIKE ? ORDER BY p.created_at DESC"
@@ -236,11 +245,102 @@ async fn mark_paid(State(st): State<AppState>, u: AuthUser, Path(id): Path<Strin
 async fn petty_cash(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("fin.petty_cash", "view")?;
     let items = all(sqlx::query(
-        "SELECT r.id, r.reference, r.title, r.amount/100.0 AS amount, r.currency, r.needed_by, r.status, r.created_at, u.name AS employee
-         FROM requests r JOIN users u ON u.id = r.user_id WHERE r.tenant_id = ? AND r.kind = 'petty_cash' AND r.status != 'Draft' ORDER BY r.created_at DESC"
+        "SELECT r.id, r.reference, r.title, r.amount/100.0 AS amount, r.currency, r.needed_by, r.status, r.created_at, u.name AS employee,
+                ap.name AS approver, r.batch_ref, d.name AS department
+         FROM requests r JOIN users u ON u.id = r.user_id LEFT JOIN users ap ON ap.id = r.approver_id LEFT JOIN departments d ON d.id = r.department_id
+         WHERE r.tenant_id = ? AND r.kind = 'petty_cash' AND r.status != 'Draft' ORDER BY r.created_at DESC"
     ).bind(&u.tenant_id), &st.db).await?;
     let by_emp = all(sqlx::query("SELECT u.name AS name, SUM(r.amount)/100.0 AS value FROM requests r JOIN users u ON u.id = r.user_id WHERE r.tenant_id = ? AND r.kind='petty_cash' AND r.status IN ('Approved','Fulfilled') GROUP BY 1 ORDER BY 2 DESC LIMIT 10").bind(&u.tenant_id), &st.db).await?;
     Ok(Json(json!({"items": items, "by_custodian": by_emp})))
+}
+
+
+// ------------------------------------------------------------------ petty cash issued to a department
+
+/// Departments and their people, for issuing a float.
+async fn petty_departments(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
+    u.require("fin.petty_cash", "approve")?;
+    let deps: Vec<(String, String, Option<String>)> = sqlx::query_as("SELECT id, name, head_user_id FROM departments WHERE tenant_id = ? ORDER BY name")
+        .bind(&u.tenant_id).fetch_all(&st.db).await?;
+    let mut out = Vec::new();
+    for (id, name, head) in deps {
+        let people = all(sqlx::query("SELECT id, name, job_title, avatar FROM users WHERE tenant_id = ? AND department_id = ? AND status = 'active' AND guest_expires_at IS NULL ORDER BY name")
+            .bind(&u.tenant_id).bind(&id), &st.db).await?;
+        out.push(json!({"id": id, "name": name, "head_user_id": head, "people": people}));
+    }
+    Ok(Json(json!({"items": out})))
+}
+
+#[derive(Deserialize)]
+struct Allocation { user_id: String, amount: f64 }
+
+#[derive(Deserialize)]
+struct IssueBody {
+    department_id: String,
+    purpose: Option<String>,
+    currency: Option<String>,
+    amount: f64,
+    /// "department": one float held by a custodian for the whole department; "split": per person.
+    mode: String,
+    custodian_id: Option<String>,
+    allocations: Option<Vec<Allocation>>,
+}
+
+/// Finance issues petty cash to a department: either the whole amount to a custodian, or split
+/// between people (amounts must add up to the total). Each float is approved and queued for payment.
+async fn issue_to_department(State(st): State<AppState>, u: AuthUser, Json(b): Json<IssueBody>) -> AppResult<Json<Value>> {
+    u.require("fin.petty_cash", "approve")?;
+    let t = u.tenant_id.clone();
+    let dept: Option<String> = sqlx::query_scalar("SELECT name FROM departments WHERE id = ? AND tenant_id = ?").bind(&b.department_id).bind(&t).fetch_optional(&st.db).await?;
+    let Some(dept) = dept else { return Err(bad("Choose a department.")) };
+    let purpose = req_str(&b.purpose, "Purpose")?;
+    let currency = b.currency.clone().unwrap_or_else(|| "USD".into());
+    if !["USD", "ZWG", "ZAR"].contains(&currency.as_str()) { return Err(bad("Choose a currency.")); }
+    let total = (b.amount * 100.0).round() as i64;
+    if total <= 0 { return Err(bad("Enter the amount to give.")); }
+    let members: Vec<String> = sqlx::query_scalar("SELECT id FROM users WHERE tenant_id = ? AND department_id = ? AND status = 'active' AND guest_expires_at IS NULL")
+        .bind(&t).bind(&b.department_id).fetch_all(&st.db).await?;
+    let plan: Vec<(String, i64)> = match b.mode.as_str() {
+        "department" => {
+            let c = b.custodian_id.clone().filter(|s| !s.is_empty()).ok_or_else(|| bad("Choose who holds the department's float."))?;
+            if !members.contains(&c) { return Err(bad("The custodian must be in the department.")); }
+            vec![(c, total)]
+        }
+        "split" => {
+            let al: Vec<(String, i64)> = b.allocations.unwrap_or_default().into_iter().map(|a| (a.user_id, (a.amount * 100.0).round() as i64)).filter(|a| a.1 > 0).collect();
+            if al.is_empty() { return Err(bad("Give an amount to at least one person.")); }
+            if al.iter().any(|a| !members.contains(&a.0)) { return Err(bad("Everyone must be in the department.")); }
+            let mut seen = std::collections::HashSet::new();
+            if !al.iter().all(|a| seen.insert(a.0.clone())) { return Err(bad("Each person can appear once.")); }
+            let sum: i64 = al.iter().map(|a| a.1).sum();
+            if sum != total { return Err(bad(format!("The amounts add up to {:.2}, not {:.2}.", sum as f64 / 100.0, total as f64 / 100.0))); }
+            al
+        }
+        _ => return Err(bad("Choose how to give the money.")),
+    };
+    let batch = format!("DF-{}", &new_id()[..6].to_uppercase());
+    let mut refs = Vec::new();
+    for (uid, cents) in &plan {
+        let id = new_id();
+        let reference = crate::routes::employee::next_request_ref(&st, &t).await?;
+        let title = if b.mode == "department" { format!("{purpose} ({dept} float)") } else { purpose.clone() };
+        sqlx::query("INSERT INTO requests (id, tenant_id, user_id, reference, kind, req_type, title, description, amount, currency, status, created_at, updated_at, department_id, batch_ref)
+                     VALUES (?,?,?,?, 'petty_cash', ?, ?, ?, ?, ?, 'Approved', ?, ?, ?, ?)")
+            .bind(&id).bind(&t).bind(uid).bind(&reference).bind(if b.mode == "department" { "Department float" } else { "Department float (split)" })
+            .bind(&title).bind(format!("Issued by Finance to {dept}. Batch {batch}.")).bind(cents).bind(&currency).bind(now()).bind(now()).bind(&b.department_id).bind(&batch)
+            .execute(&st.db).await?;
+        add_event(&st, &t, "request", &id, &format!("Issued by Finance to {dept}"), &u.name, None).await?;
+        schedule_payment(&st, &t, "petty_cash", &id).await?;
+        add_event(&st, &t, "request", &id, "Float issue scheduled", "CoreOps", None).await?;
+        notify::send(&st, &t, &[uid.clone()], &Note {
+            kind: "petty_cash.issued", title: format!("Petty cash: {currency} {:.2} for {purpose}", *cents as f64 / 100.0),
+            body: if b.mode == "department" { format!("You hold {dept}'s float.") } else { format!("Your share of {dept}'s petty cash.") },
+            link: Some("/e/petty-cash/mine".into()), dedupe: None,
+        }).await;
+        refs.push(reference);
+    }
+    u.audit(&st, "petty_cash.issued_department", Some(&batch), Some(&format!("{dept} · {} · {}", b.mode, refs.join(",")))).await;
+    Ok(Json(json!({"batch": batch, "references": refs})))
 }
 
 async fn garage_invoices(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
@@ -325,6 +425,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/finance/payments", get(payments))
         .route("/api/finance/payments/{id}/pay", post(mark_paid))
         .route("/api/finance/petty-cash", get(petty_cash))
+        .route("/api/finance/petty-cash/departments", get(petty_departments))
+        .route("/api/finance/petty-cash/issue", post(issue_to_department))
         .route("/api/finance/garage-invoices", get(garage_invoices))
         .route("/api/finance/garage-invoices/{id}/decision", post(decide_invoice))
         .route("/api/finance/stats", get(stats))

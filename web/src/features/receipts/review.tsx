@@ -94,7 +94,7 @@ export function ReviewPeople() {
       {error && <Notice tone="error">{error.message}</Notice>}
       <div className="mb-5 grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
         <StatGrid>
-          <StatCard label="Waiting for review" value={num(all.pending)} featured hint={`${num(people.filter((p) => p.pending > 0).length)} people`} />
+          <StatCard label="Waiting for review" value={num(all.pending)} hint={`${num(people.filter((p) => p.pending > 0).length)} people`} />
           <StatCard label="Approved" value={num(all.approved)} hint={all.receipts ? `${Math.round((all.approved / all.receipts) * 100)}% of all receipts` : undefined} />
           <StatCard label="Rejected" value={num(all.rejected)} />
           <StatCard label="Assigned to you" value={num(mine)} hint={`${num(live)} review${live === 1 ? '' : 's'} in progress now`} />
@@ -289,7 +289,7 @@ export function ReviewPerson({ id, from = 'review' }: { id: string; from?: 'revi
 
       <div className="mb-5 grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <StatGrid source={receipts} dateOf={(r) => r.created_at}>
-          <StatCard label="Waiting for review" active={filter === 'waiting'} onClick={() => setFilter('waiting')} value={num(counts.waiting)} featured of={(r) => WAITING.has(r.status)} />
+          <StatCard label="Waiting for review" active={filter === 'waiting'} onClick={() => setFilter('waiting')} value={num(counts.waiting)} of={(r) => WAITING.has(r.status)} />
           <StatCard label="Approved" active={filter === 'approved'} onClick={() => setFilter('approved')} value={num(counts.approved)} of={(r) => r.status === 'Approved'} hint={approvedValue[0] ? `${amount(approvedValue[0][1], approvedValue[0][0] || null)} approved` : undefined} />
           <StatCard label="Rejected" active={filter === 'rejected'} onClick={() => setFilter('rejected')} value={num(counts.rejected)} of={(r) => r.status === 'Rejected'} />
           <StatCard label="Receipts" active={filter === 'all'} onClick={() => setFilter('all')} value={num(counts.all)} of={() => true} hint={files.length ? `${files.length} file${files.length === 1 ? '' : 's'} not read yet` : undefined} />

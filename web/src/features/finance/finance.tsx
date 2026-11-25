@@ -1,16 +1,17 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, ArrowLeft, Banknote, ChevronRight, CheckCircle2, Clock, Download, FileCheck, Gauge, Percent, Receipt, Wallet, XCircle } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Banknote, Building2, Users, ExternalLink, FileText, ChevronRight, CheckCircle2, Clock, Download, FileCheck, Gauge, Percent, Receipt, Wallet, XCircle } from 'lucide-react'
 import { api, qs } from '@/shared/lib/api'
 import { ChartCard, ChartGrid } from '@/shared/components/charts'
-import { Badge, Card, Column, DataTable, Field, Modal, PageHeader, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate } from '@/shared/components/ui'
+import { Badge, Card, Column, DataTable, DetailList, Drawer, Field, Modal, Notice, PageHeader, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate } from '@/shared/components/ui'
 import { date, dateTime, money, num, relative, todayISO } from '@/shared/lib/format'
 import { useCan, useMe } from '@/app/session'
-import { ExpenseDrawer, RequestDrawer } from '@/features/common/shared'
+import { ExpenseDrawer, ReceiptPanel, ReceiptPreview, RequestDrawer } from '@/features/common/shared'
 import { ReviewPerson } from '@/features/receipts/review'
 import { UserAvatar } from '@/shared/components/avatar'
-import { DateInput } from '@/shared/components/pickers'
+import { DateInput, Select } from '@/shared/components/pickers'
+import { ForYouCard } from '@/shared/components/for-you'
 
 const usd = (v: number) => money(v)
 
@@ -40,6 +41,7 @@ export function Dashboard() {
   const { data, isLoading } = useApi<any>('/api/finance/dashboard')
   const nav = useNavigate()
   const [open, setOpen] = useState<string | null>(null)
+  const [pay, setPay] = useState<any>(null)
   const c = data?.cards ?? {}
   const months: number[] = (data?.over_time ?? []).map((m: any) => Number(m.value) || 0)
   const avg = months.length ? months.reduce((a, b) => a + b, 0) / months.length : 0
@@ -48,16 +50,17 @@ export function Dashboard() {
       <PageHeader hero title={`Welcome back, ${me.user.name.split(' ')[0]}`} description="Exceptions first: only what needs a person reaches you. Everything within policy is processed automatically." />
       <StatGrid>
         <StatCard label="Open exceptions" value={num(c.open_exceptions)} hint={`${num(c.pending)} awaiting approval in total`} icon={AlertTriangle} tone="warning" onClick={() => nav('/f/exceptions/review')} />
-        <StatCard label="Spend this month" to="/f/expenses" value={usd(c.spend_month)} icon={Receipt} featured trend={months} rows={[['Monthly average', usd(avg)], ['Highest month', usd(months.length ? Math.max(...months) : 0)]]} />
+        <StatCard label="Spend this month" to="/f/expenses" value={usd(c.spend_month)} icon={Receipt} period="month" trend={months} rows={[['Monthly average', usd(avg)], ['Highest month', usd(months.length ? Math.max(...months) : 0)]]} />
         <StatCard label="Awaiting payment" value={usd(data?.awaiting_payment)} icon={Banknote} onClick={() => nav('/f/payments/pending')} />
         <StatCard label="Auto-processed rate" to="/f/stats" value={`${num(c.auto_rate)}%`} icon={Gauge} tone="success" />
       </StatGrid>
-      <ChartGrid>
+      <div className="mb-6 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2 xl:grid-cols-3">
+        <ForYouCard />
         <ChartCard title="Total spend" description="Track company spend over time" panelLabel="Spend by month" data={data?.over_time} kind="line" loading={isLoading} format={usd} />
         <ChartCard title="Spend by department" data={data?.by_department} kind="hbar" loading={isLoading} format={usd} />
-        <ChartCard title="Auto vs manual processing" description="Number of expenses" data={data?.auto_manual} kind="hbar" loading={isLoading} />
-        <ChartCard title="Exceptions by type" data={data?.exception_types} kind="hbar" loading={isLoading} />
-      </ChartGrid>
+      </div>
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
+      <section className="min-w-0">
       <h2 className="mb-3 font-sans text-lg font-medium text-ink-strong">Needs your action</h2>
       <DataTable loading={isLoading} rows={data?.top_exceptions} onRowClick={(r) => setOpen(r.id)} emptyTitle="Nothing needs your action" emptyText="All submitted expenses are within policy." columns={[
         { key: 'reference', header: 'Reference', className: 'font-medium' }, { key: 'employee', header: 'Employee' }, { key: 'merchant', header: 'Merchant' },
@@ -65,13 +68,17 @@ export function Dashboard() {
         { key: 'exception_reason', header: 'Reason', render: (r) => r.exception_reason ? <Badge tone="warning" icon={AlertTriangle}>{r.exception_reason}</Badge> : 'Above auto-approve amount' },
         { key: 'created_at', header: 'Age', render: (r) => relative(r.created_at) },
       ]} />
-      <div className="mt-6" />
+      </section>
+      <section className="min-w-0">
       <h2 className="mb-3 font-sans text-lg font-medium text-ink-strong">Recent payments</h2>
-      <DataTable loading={isLoading} rows={data?.recent_payments} rowKey="created_at" columns={[
+      <DataTable loading={isLoading} rows={data?.recent_payments} onRowClick={(r) => setPay(r)} columns={[
         { key: 'payee', header: 'Payee' }, { key: 'amount', header: 'Amount', align: 'right', render: (r) => money(r.amount, r.currency) },
         { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status} /> }, { key: 'paid_at', header: 'Paid', render: (r) => date(r.paid_at) },
       ]} />
+      </section>
+      </div>
       <ExpenseDrawer id={open} onClose={() => setOpen(null)} financeMode />
+      <PaymentDrawer p={pay} onClose={() => setPay(null)} />
     </>
   )
 }
@@ -91,8 +98,11 @@ export function ExceptionsOverview() {
         <StatCard label="Policy limits" to="/f/exceptions/review" of={(r) => r.exception_reason?.startsWith('Over')} value={num(n((r) => r.exception_reason?.startsWith('Over')))} icon={XCircle} tone="error" />
         <StatCard label="Resolved this week" value={num(data?.resolved_week)} icon={CheckCircle2} tone="success" onClick={() => nav('/f/exceptions/resolved')} />
       </StatGrid>
-      <ChartGrid>
-        <ChartCard title="Open items by type" data={data?.by_type} kind="hbar" loading={isLoading} />
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
+        <section className="min-w-0">
+          <h2 className="mb-3 font-sans text-lg font-medium text-ink-strong">Open exceptions</h2>
+          <DataTable loading={isLoading} rows={items.slice(0, 10)} columns={queueCols} onRowClick={(r) => setOpen(r.id)} emptyTitle="No open exceptions" />
+        </section>
         <Card title="Requests waiting for approval" description="Purchase, travel and other employee requests">
           {(data?.requests ?? []).length === 0 ? <p className="text-ink-2">No requests waiting.</p> : (
             <ul className="divide-y divide-line">
@@ -102,8 +112,7 @@ export function ExceptionsOverview() {
             </ul>
           )}
         </Card>
-      </ChartGrid>
-      <DataTable loading={isLoading} rows={items.slice(0, 10)} columns={queueCols} onRowClick={(r) => setOpen(r.id)} emptyTitle="No open exceptions" />
+      </div>
       <ExpenseDrawer id={open} onClose={() => setOpen(null)} financeMode />
     </>
   )
@@ -164,10 +173,6 @@ export function ExpensesOverview() {
         <StatCard label="Approved, not paid" to="/f/payments/pending" value={num(c(['Approved', 'Auto-approved']).count)} icon={CheckCircle2} tone="success" />
         <StatCard label="Paid" to="/f/payments/paid" value={num(c(['Paid']).count)} hint={usd(c(['Paid']).amount)} icon={Banknote} />
       </StatGrid>
-      <ChartGrid>
-        <ChartCard title="Spend by month" data={data?.by_month} loading={isLoading} format={usd} />
-        <ChartCard title="Spend by category" data={data?.by_category} kind="hbar" loading={isLoading} format={usd} />
-      </ChartGrid>
       <DataTable loading={isLoading} rows={(data?.items ?? []).slice(0, 10)} columns={finExpenseCols} onRowClick={(r) => setOpen(r.id)} />
       <ExpenseDrawer id={open} onClose={() => setOpen(null)} financeMode />
     </>
@@ -194,16 +199,15 @@ export function ByDepartment() {
   return (
     <>
       <PageHeader title="Spend by department" description="Open a department to see its people and their receipts." />
-      <ChartGrid>
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
         <ChartCard title="Total by department" data={(data?.items ?? []).map((r: any) => ({ name: r.department, value: r.total }))} kind="hbar" loading={isLoading} format={usd} />
-        <ChartCard title="Claims by department" description="Number of claims" data={(data?.items ?? []).map((r: any) => ({ name: r.department, value: r.claims }))} kind="hbar" loading={isLoading} to="/f/expenses/all" />
-      </ChartGrid>
-      <DataTable loading={isLoading} rows={data?.items} rowKey="department_id" exportName="spend-by-department" onRowClick={(r) => nav(`/f/expenses/by-department/${r.department_id}`)} columns={[
+        <div className="min-w-0"><DataTable loading={isLoading} rows={data?.items} rowKey="department_id" exportName="spend-by-department" onRowClick={(r) => nav(`/f/expenses/by-department/${r.department_id}`)} columns={[
         { key: 'department', header: 'Department', className: 'font-medium', render: (r) => <span className="inline-flex items-center gap-1.5">{r.department}<ChevronRight aria-hidden className="h-3.5 w-3.5 text-ink-3" /></span> },
         { key: 'employees', header: 'Employees', align: 'right' }, { key: 'claims', header: 'Claims', align: 'right' },
         { key: 'total', header: 'Total', align: 'right', render: (r) => usd(r.total) }, { key: 'avg_per_employee', header: 'Avg per employee', align: 'right', render: (r) => usd(r.avg_per_employee) },
         { key: 'top_category', header: 'Top category' },
-      ]} />
+      ]} /></div>
+      </div>
     </>
   )
 }
@@ -232,10 +236,6 @@ export function ByEmployee() {
   return (
     <>
       <PageHeader title="Spend by employee" description="Every employee. Open one to see their receipts month by month and review them." />
-      <ChartGrid>
-        <ChartCard title="Top spenders" data={rows.filter((r) => r.total > 0).slice(0, 10).map((r: any) => ({ name: r.employee, value: r.total }))} kind="hbar" loading={isLoading} format={usd} />
-        <ChartCard title="Spend by department" data={Object.entries(rows.reduce((m: Record<string, number>, r: any) => { m[r.department] = (m[r.department] ?? 0) + (r.total || 0); return m }, {})).map(([name, value]) => ({ name, value }))} kind="hbar" loading={isLoading} format={usd} to="/f/expenses/by-department" />
-      </ChartGrid>
       <DataTable loading={isLoading} rows={rows} searchKeys={['employee', 'department', 'email']} exportName="spend-by-employee" onRowClick={(r) => nav(`/f/expenses/by-employee/${r.id}`)} columns={peopleCols(true)} />
     </>
   )
@@ -255,7 +255,7 @@ export function DepartmentPeople({ id }: { id: string }) {
       <PageHeader title={data?.department?.name ?? 'Department'} description="People in this department. Open someone to see their receipts month by month." />
       {error && <Card><p className="text-sm text-error">{error.message}</p></Card>}
       <StatGrid>
-        <StatCard label="People" value={num(rows.length)} featured hint={`${num(rows.filter((r) => r.claims > 0).length)} with claims`} />
+        <StatCard label="People" value={num(rows.length)} hint={`${num(rows.filter((r) => r.claims > 0).length)} with claims`} />
         <StatCard label="Claimed" to="/f/expenses/all" value={usd(sum('total'))} hint={`${num(sum('claims'))} claims`} />
         <StatCard label="Receipts" to="/f/ocr/review" value={num(sum('receipts'))} hint={sum('unread_files') ? `${num(sum('unread_files'))} files not read yet` : undefined} />
         <StatCard label="Waiting for review" to="/f/ocr/review" value={num(sum('waiting'))} tone={sum('waiting') ? 'warning' : undefined} />
@@ -273,21 +273,53 @@ export function EmployeeReceipts({ id }: { id: string }) {
 
 export function Receipts() {
   const { data, isLoading, error, refetch } = useApi<any>('/api/finance/receipts')
+  const [open, setOpen] = useState<any>(null)
+  const [expense, setExpense] = useState<string | null>(null)
   return (
     <>
-      <PageHeader title="All receipts" description="Receipts from all users. Open a file to view the original evidence." />
-      <ChartGrid>
-        <ChartCard title="Receipts uploaded" description="By month" data={perMonth(data?.items, (r) => r.created_at)} kind="line" loading={isLoading} />
-        <ChartCard title="Receipts by status" data={data?.by_status} kind="hbar" loading={isLoading} to="/f/ocr/review" />
-      </ChartGrid>
-      <DataTable loading={isLoading} error={error} onRetry={refetch} rows={data?.items} searchKeys={['employee', 'merchant', 'original_name', 'expense']} exportName="receipts" columns={[
-        { key: 'original_name', header: 'File', render: (r) => <a className="link" href={`/api/receipts/${r.id}/file`} target="_blank" rel="noreferrer">{r.original_name}</a> },
+      <PageHeader title="All receipts" description="Receipts from all users. Open one to see the original evidence beside its details." />
+      <DataTable loading={isLoading} error={error} onRetry={refetch} rows={data?.items} onRowClick={(r) => setOpen(r)} searchKeys={['employee', 'merchant', 'original_name', 'expense']} exportName="receipts" columns={[
+        { key: 'original_name', header: 'File', className: 'font-medium', render: (r) => <span className="inline-flex items-center gap-2"><FileText aria-hidden className="h-4 w-4 shrink-0 text-ink-3" /><span className="max-w-[220px] truncate">{r.original_name}</span></span> },
         { key: 'employee', header: 'Employee' }, { key: 'merchant', header: 'Merchant' },
         { key: 'amount', header: 'Total', align: 'right', render: (r) => r.amount !== null ? money(r.amount, r.currency) : '—' },
         { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status} /> }, { key: 'expense', header: 'Linked expense' },
         { key: 'created_at', header: 'Uploaded', render: (r) => dateTime(r.created_at) },
       ]} />
+      <ReceiptDrawer r={expense ? null : open} onClose={() => setOpen(null)} onExpense={setExpense} />
+      <ExpenseDrawer id={expense} onClose={() => setExpense(null)} financeMode />
     </>
+  )
+}
+
+/** One receipt: the image on the left panel, its details on the right (same layout as an expense). */
+function ReceiptDrawer({ r, onClose, onExpense }: { r: any | null; onClose: () => void; onExpense: (id: string) => void }) {
+  if (!r) return null
+  const kb = r.size ? (r.size >= 1048576 ? `${(r.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(r.size / 1024))} KB`) : '—'
+  return (
+    <Drawer open onClose={onClose} title={r.original_name} subtitle={<div className="flex flex-wrap items-center gap-2"><StatusBadge status={r.status} />{r.expense && <Badge>{r.expense}</Badge>}</div>}
+      aside={<ReceiptPanel receipt={r} />}
+      footer={<>
+        <a href={`/api/receipts/${r.id}/file`} target="_blank" rel="noreferrer" className="btn-secondary"><ExternalLink aria-hidden className="h-4 w-4" />Open original</a>
+        {r.expense_id ? <button className="btn-primary" onClick={() => onExpense(r.expense_id)}><Receipt aria-hidden className="h-4 w-4" />Open expense {r.expense}</button> : <button className="btn-primary" onClick={onClose}>Done</button>}
+      </>}>
+      <div className="space-y-6">
+        <div className="rounded-lg bg-muted px-4 py-3">
+          <p className="text-xs font-medium text-ink-2">Total</p>
+          <p className="tabular text-2xl font-semibold">{r.amount !== null && r.amount !== undefined ? money(r.amount, r.currency) : '—'}</p>
+          {!r.expense && <p className="text-xs text-ink-2">Not linked to an expense yet.</p>}
+        </div>
+        {r.status === 'Flagged' && <Notice tone="warning"><b>Flagged:</b> check this receipt against the expense before approving.</Notice>}
+        <DetailList items={[
+          ['Employee', r.employee], ['Employee number', r.employee_number ?? '—'], ['Department', r.department ?? '—'], ['Uploaded', dateTime(r.created_at)],
+          ['Merchant', r.merchant ?? '—'], ['Category', r.category ?? '—'], ['Expense date', r.expense_date ? date(r.expense_date) : '—'], ['Expense status', r.expense_status ? <StatusBadge status={r.expense_status} /> : '—'],
+          ['File', r.original_name], ['Type and size', `${r.mime === 'application/pdf' ? 'PDF' : (r.mime ?? '').replace('image/', '').toUpperCase()} · ${kb}`],
+        ]} />
+        <section className="lg:hidden">
+          <h3 className="mb-2 font-semibold">Receipt</h3>
+          <ReceiptPreview id={r.id} mime={r.mime} />
+        </section>
+      </div>
+    </Drawer>
   )
 }
 
@@ -297,6 +329,7 @@ export function Payments({ status }: { status: 'all' | 'pending' | 'paid' }) {
   const qc = useQueryClient()
   const { busy, run } = useMutate()
   const [paying, setPaying] = useState<any>(null)
+  const [view, setView] = useState<any>(null)
   const [ref, setRef] = useState('')
   const c = data?.cards ?? {}
   const pay = async () => {
@@ -314,12 +347,9 @@ export function Payments({ status }: { status: 'all' | 'pending' | 'paid' }) {
             <StatCard label="Failed" to="/f/payments" of={(r) => r.status === 'Failed'} value={num(c.failed)} icon={XCircle} tone="error" />
             <StatCard label="Payment queue" to="/f/payments/pending" of={(r) => r.status === 'Scheduled'} value={num(c.scheduled_count)} icon={Wallet} />
           </StatGrid>
-          <ChartGrid>
-            <ChartCard title="Paid vs pending over time" data={data?.over_time} series={[{ key: 'paid', label: 'Paid' }, { key: 'pending', label: 'Pending' }]} loading={isLoading} format={usd} />
-          </ChartGrid>
         </>
       )}
-      <DataTable loading={isLoading} error={error} onRetry={refetch} rows={data?.items} searchKeys={['payee', 'source_ref', 'reference']} exportName={`payments-${status}`} columns={[
+      <DataTable loading={isLoading} error={error} onRetry={refetch} rows={data?.items} onRowClick={(r) => setView(r)} searchKeys={['payee', 'source_ref', 'reference']} exportName={`payments-${status}`} columns={[
         { key: 'source_ref', header: 'For', className: 'font-medium' }, { key: 'source_type', header: 'Type', render: (r) => ({ expense: 'Expense', petty_cash: 'Petty cash', garage_invoice: 'Garage invoice' } as any)[r.source_type] },
         { key: 'payee', header: 'Payee' }, { key: 'amount', header: 'Amount', align: 'right', render: (r) => money(r.amount, r.currency) },
         { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status} /> },
@@ -327,6 +357,7 @@ export function Payments({ status }: { status: 'all' | 'pending' | 'paid' }) {
         { key: 'paid_at', header: 'Paid', render: (r) => date(r.paid_at) },
         { key: 'act', header: '', sortable: false, render: (r) => r.status === 'Scheduled' && can('fin.payments', 'manage') ? <button className="btn-secondary btn-sm" onClick={(e) => { e.stopPropagation(); setPaying(r) }}>Mark paid</button> : null },
       ]} />
+      <PaymentDrawer p={view} onClose={() => setView(null)} />
       <Modal open={!!paying} onClose={() => setPaying(null)} title="Record payment" footer={<><button className="btn-secondary" onClick={() => setPaying(null)}>Cancel</button><button className="btn-primary" disabled={busy} onClick={pay}>Mark as paid</button></>}>
         {paying && <div className="space-y-4"><p>Pay <b>{paying.payee}</b> <span className="tabular">{money(paying.amount, paying.currency)}</span> for {paying.source_ref}.</p>
           <Field label="Bank or transfer reference" hint="Leave empty to generate one.">{(id) => <input id={id} className="input" value={ref} onChange={(e) => setRef(e.target.value)} />}</Field></div>}
@@ -337,31 +368,125 @@ export function Payments({ status }: { status: 'all' | 'pending' | 'paid' }) {
 
 export function PettyCash() {
   const { data, isLoading } = useApi<any>('/api/finance/petty-cash')
-  const [open, setOpen] = useState<string | null>(null)
+  const can = useCan()
+  const [params, setParams] = useSearchParams()
+  const open = params.get('open')
   const [tab, setTab] = useState('Pending approval')
+  const [issuing, setIssuing] = useState(false)
   const items = data?.items ?? []
   const sum = (s: string[]) => items.filter((r: any) => s.includes(r.status)).reduce((a: number, r: any) => a + r.amount, 0)
+  const tabs = ['Pending approval', 'Awaiting approver', 'Approved', 'Fulfilled', 'Rejected', 'All']
   return (
     <>
-      <PageHeader title="Petty cash" description="Approve requests to issue a float. Issued floats appear in Payments." />
+      <PageHeader title="Petty cash" description="Requests come here after the requester's approver signs off; your approval is final and issues the float. You can also give petty cash to a department."
+        actions={can('fin.petty_cash', 'approve') && <button className="btn-primary" onClick={() => setIssuing(true)}><Users aria-hidden className="h-4 w-4" />Give to a department</button>} />
       <StatGrid source={items}>
-        <StatCard label="Open requests" of={(r) => r.status === 'Pending approval'} value={num(items.filter((r: any) => r.status === 'Pending approval').length)} icon={Clock} tone="warning" />
+        <StatCard label="Waiting for final approval" of={(r) => r.status === 'Pending approval'} value={num(items.filter((r: any) => r.status === 'Pending approval').length)} icon={Clock} tone="warning" />
+        <StatCard label="With approvers" of={(r) => r.status === 'Awaiting approver'} value={num(items.filter((r: any) => r.status === 'Awaiting approver').length)} icon={Users} />
         <StatCard label="Approved, not issued" of={(r) => r.status === 'Approved'} measure={(r) => r.amount} money value={usd(sum(['Approved']))} icon={CheckCircle2} />
         <StatCard label="Issued" to="/f/payments/paid" of={(r) => r.status === 'Fulfilled'} measure={(r) => r.amount} money value={usd(sum(['Fulfilled']))} icon={Wallet} tone="success" />
-        <StatCard label="Rejected" of={(r) => r.status === 'Rejected'} value={num(items.filter((r: any) => r.status === 'Rejected').length)} icon={XCircle} tone="error" />
       </StatGrid>
-      <ChartGrid>
-        <ChartCard title="Issued by custodian" data={data?.by_custodian} kind="hbar" loading={isLoading} format={usd} />
-        <ChartCard title="Requests by status" data={countBy(items, (r) => r.status)} kind="hbar" loading={isLoading} />
-      </ChartGrid>
-      <Tabs label="Status" value={tab} onChange={setTab} tabs={['Pending approval', 'Approved', 'Fulfilled', 'Rejected', 'All'].map((t) => ({ value: t, label: t === 'Fulfilled' ? 'Issued' : t }))} />
-      <DataTable loading={isLoading} rows={tab === 'All' ? items : items.filter((r: any) => r.status === tab)} onRowClick={(r) => setOpen(r.id)} searchKeys={['reference', 'employee', 'title']} exportName="petty-cash" columns={[
+      <Tabs label="Status" value={tab} onChange={setTab} tabs={tabs.map((t) => ({ value: t, label: t === 'Fulfilled' ? 'Issued' : t === 'Pending approval' ? 'Final approval' : t === 'Awaiting approver' ? 'With approver' : t, count: t === 'All' ? undefined : items.filter((r: any) => r.status === t).length }))} />
+      <DataTable loading={isLoading} rows={tab === 'All' ? items : items.filter((r: any) => r.status === tab)} onRowClick={(r) => setParams({ open: r.id })} searchKeys={['reference', 'employee', 'title', 'approver', 'department']} exportName="petty-cash" columns={[
         { key: 'reference', header: 'Reference', className: 'font-medium' }, { key: 'employee', header: 'Employee' }, { key: 'title', header: 'Purpose' },
+        { key: 'approver', header: 'Approved by', render: (r) => r.batch_ref ? <span className="text-ink-3">Issued by Finance</span> : r.approver ?? '—' },
         { key: 'amount', header: 'Amount', align: 'right', render: (r) => money(r.amount, r.currency) }, { key: 'needed_by', header: 'Needed by', render: (r) => date(r.needed_by) },
         { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status} /> },
       ]} />
-      <RequestDrawer id={open} onClose={() => setOpen(null)} financeMode />
+      <RequestDrawer id={open} onClose={() => setParams({})} financeMode />
+      {issuing && <IssueToDepartment onClose={() => setIssuing(false)} />}
     </>
+  )
+}
+
+const cents = (v: string | number) => Math.round((typeof v === 'number' ? v : parseFloat(v || '0') || 0) * 100)
+
+/** Give petty cash to a department: one float held by a custodian, or split between people
+ *  (evenly with one click, or by hand). The amounts must add up to the total. */
+function IssueToDepartment({ onClose }: { onClose: () => void }) {
+  const { data } = useApi<any>('/api/finance/petty-cash/departments')
+  const qc = useQueryClient()
+  const { busy, run } = useMutate()
+  const [dep, setDep] = useState('')
+  const [purpose, setPurpose] = useState('')
+  const [currency, setCurrency] = useState('USD')
+  const [total, setTotal] = useState('')
+  const [mode, setMode] = useState<'department' | 'split'>('split')
+  const [custodian, setCustodian] = useState('')
+  const [alloc, setAlloc] = useState<Record<string, string>>({})
+  const [included, setIncluded] = useState<string[]>([])
+  const d = data?.items?.find((x: any) => x.id === dep)
+  const people: any[] = d?.people ?? []
+  const pickDep = (id: string) => {
+    const x = data?.items?.find((y: any) => y.id === id)
+    setDep(id); setAlloc({}); setIncluded((x?.people ?? []).map((p: any) => p.id))
+    setCustodian(x?.head_user_id && x.people.some((p: any) => p.id === x.head_user_id) ? x.head_user_id : x?.people?.[0]?.id ?? '')
+  }
+  const totalC = cents(total)
+  const allocatedC = included.reduce((a, id) => a + cents(alloc[id] ?? ''), 0)
+  const left = totalC - allocatedC
+  const splitEvenly = () => {
+    if (!included.length || totalC <= 0) return
+    const base = Math.floor(totalC / included.length), extra = totalC - base * included.length
+    setAlloc(Object.fromEntries(included.map((id, i) => [id, ((base + (i < extra ? 1 : 0)) / 100).toFixed(2)])))
+  }
+  const ok = dep && purpose.trim() && totalC > 0 && (mode === 'department' ? !!custodian : included.length > 0 && left === 0 && included.every((id) => cents(alloc[id] ?? '') > 0))
+  const fmt = (c: number) => money(c / 100, currency)
+  const submit = async () => {
+    const body = { department_id: dep, purpose, currency, amount: totalC / 100, mode, custodian_id: custodian,
+      allocations: included.map((id) => ({ user_id: id, amount: cents(alloc[id] ?? '') / 100 })) }
+    const r = await run(() => api<any>('/api/finance/petty-cash/issue', { body }), mode === 'department' ? `${fmt(totalC)} issued to ${d?.name}. It is queued in Payments.` : `${fmt(totalC)} split between ${included.length} people in ${d?.name}. Queued in Payments.`)
+    if (r) { qc.invalidateQueries(); onClose() }
+  }
+  const choice = (on: boolean) => `flex flex-1 cursor-pointer items-start gap-3 rounded-xl border p-4 text-left transition ${on ? 'border-ink-strong bg-muted' : 'border-line hover:border-ink-3'}`
+  return (
+    <Modal open onClose={onClose} title="Give petty cash to a department" wide
+      footer={<><span className="mr-auto text-[13px] text-ink-3">{mode === 'split' && totalC > 0 ? (left === 0 ? 'Fully allocated' : left > 0 ? `${fmt(left)} left to allocate` : `${fmt(-left)} over the total`) : ''}</span>
+        <button className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy || !ok} onClick={submit}>Issue petty cash</button></>}>
+      <div className="space-y-5">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Field label="Department" required>{(id) => <Select id={id} className="input" value={dep} onValue={pickDep} placeholder="Choose a department…" options={(data?.items ?? []).map((x: any) => ({ value: x.id, label: `${x.name} · ${x.people.length} ${x.people.length === 1 ? 'person' : 'people'}` }))} />}</Field>
+          <Field label="Purpose" required>{(id) => <input id={id} className="input" value={purpose} onChange={(e) => setPurpose(e.target.value)} placeholder="e.g. Field visits, November" />}</Field>
+          <Field label="Total amount" required>{(id) => <input id={id} inputMode="decimal" className="input tabular" value={total} onChange={(e) => setTotal(e.target.value.replace(/[^\d.]/g, ''))} placeholder="600.00" />}</Field>
+          <Field label="Currency" required>{(id) => <Select id={id} className="input" value={currency} onValue={setCurrency} options={['USD', 'ZWG', 'ZAR']} searchable={false} />}</Field>
+        </div>
+        <fieldset>
+          <legend className="label mb-2">Give it to</legend>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <button type="button" aria-pressed={mode === 'department'} className={choice(mode === 'department')} onClick={() => setMode('department')}>
+              <Building2 aria-hidden className="mt-0.5 h-5 w-5 shrink-0" /><span><span className="block font-medium text-ink-strong">The whole department</span><span className="block text-[12px] text-ink-3">One float, held by a custodian for everyone.</span></span>
+            </button>
+            <button type="button" aria-pressed={mode === 'split'} className={choice(mode === 'split')} onClick={() => setMode('split')}>
+              <Users aria-hidden className="mt-0.5 h-5 w-5 shrink-0" /><span><span className="block font-medium text-ink-strong">Split between people</span><span className="block text-[12px] text-ink-3">Each person gets their own amount.</span></span>
+            </button>
+          </div>
+        </fieldset>
+        {!dep ? <p className="text-[13px] text-ink-3">Choose a department to see its people.</p> : !people.length ? <Notice tone="warning">{d?.name} has no active people.</Notice> : mode === 'department' ? (
+          <Field label="Custodian (holds the float)" required hint="The head of department is suggested.">{(id) => <Select id={id} className="input" value={custodian} onValue={setCustodian} options={people.map((p) => ({ value: p.id, label: `${p.name}${p.id === d.head_user_id ? ' · Head of department' : ''}${p.job_title ? ` · ${p.job_title}` : ''}` }))} />}</Field>
+        ) : (
+          <div className="rounded-2xl border border-line">
+            <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
+              <span className="flex-1 text-[13px] text-ink-body">{included.length} of {people.length} people · {fmt(allocatedC)} of {fmt(totalC)}</span>
+              <button type="button" className="btn-secondary btn-sm" disabled={!included.length || totalC <= 0} onClick={splitEvenly}><Percent aria-hidden className="h-4 w-4" />Split evenly</button>
+              <button type="button" className="btn-ghost btn-sm" onClick={() => setAlloc({})}>Clear</button>
+            </div>
+            <ul className="max-h-72 divide-y divide-line overflow-y-auto">
+              {people.map((p) => {
+                const on = included.includes(p.id)
+                return (
+                  <li key={p.id} className="flex items-center gap-3 px-4 py-2.5">
+                    <input type="checkbox" className="h-4 w-4 accent-primary" aria-label={`Include ${p.name}`} checked={on} onChange={() => { setIncluded(on ? included.filter((x) => x !== p.id) : [...included, p.id]); if (on) setAlloc(({ [p.id]: _, ...rest }) => rest) }} />
+                    <UserAvatar id={p.id} name={p.name} avatar={p.avatar} size={28} />
+                    <span className="min-w-0 flex-1"><span className={`block truncate text-[13px] font-medium ${on ? 'text-ink-strong' : 'text-ink-3'}`}>{p.name}</span><span className="block truncate text-[11px] text-ink-3">{p.job_title ?? ''}</span></span>
+                    <input inputMode="decimal" aria-label={`Amount for ${p.name}`} disabled={!on} className="input h-9 w-28 text-right tabular" placeholder="0.00" value={alloc[p.id] ?? ''} onChange={(e) => setAlloc({ ...alloc, [p.id]: e.target.value.replace(/[^\d.]/g, '') })} />
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        )}
+      </div>
+    </Modal>
   )
 }
 
@@ -386,10 +511,6 @@ export function GarageInvoices() {
         <StatCard label="Paid" to="/f/payments/paid" of={(r) => r.invoice_status === 'Paid'} measure={(r) => r.total} money value={usd(sum('Paid'))} icon={Banknote} tone="success" />
         <StatCard label="Total value" of={() => true} measure={(r) => r.total} money value={usd(items.reduce((a: number, r: any) => a + r.total, 0))} icon={FileCheck} />
       </StatGrid>
-      <ChartGrid>
-        <ChartCard title="Cost by vehicle" data={data?.by_vehicle} kind="hbar" loading={isLoading} format={usd} />
-        <ChartCard title="Invoices by status" data={countBy(items, (r) => r.invoice_status)} kind="hbar" loading={isLoading} to="/f/payments" />
-      </ChartGrid>
       <Tabs label="Status" value={tab} onChange={setTab} tabs={['Submitted', 'Approved', 'Paid', 'Disputed'].map((t) => ({ value: t, label: t === 'Submitted' ? 'Pending' : t, count: items.filter((r: any) => r.invoice_status === t).length }))} />
       <DataTable loading={isLoading} rows={items.filter((r: any) => r.invoice_status === tab)} exportName="garage-invoices" columns={[
         { key: 'job_number', header: 'Job', className: 'font-medium' }, { key: 'registration', header: 'Vehicle' }, { key: 'job_type', header: 'Type' },
@@ -449,6 +570,71 @@ export function Stats() {
         { key: 'category', header: 'Category', className: 'font-medium' }, { key: 'count', header: 'Claims', align: 'right' },
         { key: 'total', header: 'Total', align: 'right', render: (r) => usd(r.total) }, { key: 'share', header: 'Share', align: 'right', render: (r) => `${r.share}%` },
       ]} />
+    </>
+  )
+}
+
+// ------------------------------------------------------------------ one payment (opened from any payments list)
+
+const PAY_TYPE: Record<string, string> = { expense: 'Expense claim', petty_cash: 'Petty cash', garage_invoice: 'Garage invoice' }
+
+/** A payment's details: amount, payee, what it pays for, its history; record it as paid; open the item it pays. */
+export function PaymentDrawer({ p, onClose }: { p: any | null; onClose: () => void }) {
+  const can = useCan()
+  const nav = useNavigate()
+  const qc = useQueryClient()
+  const { busy, run } = useMutate()
+  const [ref, setRef] = useState('')
+  const [source, setSource] = useState<'expense' | 'request' | null>(null)
+  if (!p) return null
+  const canPay = p.status === 'Scheduled' && can('fin.payments', 'manage')
+  const pay = async () => {
+    const ok = await run(() => api(`/api/finance/payments/${p.id}/pay`, { body: { reference: ref } }), 'Payment recorded as paid.')
+    if (ok) { setRef(''); qc.invalidateQueries(); onClose() }
+  }
+  const openSource = () => {
+    if (p.source_type === 'expense') setSource('expense')
+    else if (p.source_type === 'petty_cash') setSource('request')
+    else nav('/f/garage-invoices')
+  }
+  return (
+    <>
+      <Drawer open={!source} onClose={onClose} title={`Payment to ${p.payee}`} subtitle={<span className="inline-flex items-center gap-2">{PAY_TYPE[p.source_type] ?? 'Payment'}{p.source_ref ? ` · ${p.source_ref}` : ''}</span>}
+        footer={<>
+          {p.source_id && <button className="btn-secondary" onClick={openSource}><ExternalLink aria-hidden className="h-4 w-4" />Open {PAY_TYPE[p.source_type]?.toLowerCase() ?? 'item'}</button>}
+          {canPay ? <button className="btn-primary" disabled={busy} onClick={pay}><Banknote aria-hidden className="h-4 w-4" />Mark as paid</button> : <button className="btn-primary" onClick={onClose}>Done</button>}
+        </>}>
+        <div className="rounded-2xl border border-line bg-bg p-5">
+          <p className="text-[12px] text-ink-3">Amount</p>
+          <p className="font-display text-[30px] font-semibold leading-tight tracking-tight text-ink-strong">{money(p.amount, p.currency)}</p>
+          <div className="mt-2"><StatusBadge status={p.status} /></div>
+        </div>
+        <div className="mt-5">
+          <DetailList items={[
+            ['Payee', p.payee], ['Type', PAY_TYPE[p.source_type] ?? p.source_type], ['Pays for', p.source_ref ?? '—'],
+            ['Payment reference', p.reference ?? (p.status === 'Paid' ? '—' : 'Added when paid')],
+            ['Queued', dateTime(p.created_at)], ['Paid', p.paid_at ? dateTime(p.paid_at) : 'Not yet'],
+          ]} />
+        </div>
+        <ol className="mt-6 space-y-3 border-t border-line pt-5 text-[13px]">
+          {[
+            ['Approved and queued for payment', p.created_at],
+            [p.status === 'Failed' ? 'Payment failed' : 'Paid', p.paid_at],
+          ].map(([label, when]) => (
+            <li key={label} className="flex items-start gap-3">
+              <span aria-hidden className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${when ? 'bg-ink-strong' : 'border border-ink-4'}`} />
+              <span><span className={`block ${when ? 'font-medium text-ink-strong' : 'text-ink-3'}`}>{label}</span><span className="block text-[12px] text-ink-3">{when ? `${dateTime(when)}${label === 'Paid' && p.reference ? ` · ${p.reference}` : ''}` : `Waiting · ${p.age_days ?? 0} days in the queue`}</span></span>
+            </li>
+          ))}
+        </ol>
+        {canPay && (
+          <div className="mt-6 border-t border-line pt-5">
+            <Field label="Bank or payment reference" hint="Leave empty to use an automatic reference.">{(id) => <input id={id} className="input" value={ref} onChange={(e) => setRef(e.target.value)} placeholder="e.g. FT2611250012" />}</Field>
+          </div>
+        )}
+      </Drawer>
+      <ExpenseDrawer id={source === 'expense' ? p.source_id : null} onClose={() => setSource(null)} financeMode />
+      <RequestDrawer id={source === 'request' ? p.source_id : null} onClose={() => setSource(null)} financeMode />
     </>
   )
 }

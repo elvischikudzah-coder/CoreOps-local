@@ -81,7 +81,7 @@ struct RangeQ { from: Option<String>, to: Option<String>, days: Option<i64> }
 
 async fn list_dishes(State(st): State<AppState>, u: AuthUser, Query(q): Query<RangeQ>) -> AppResult<Json<Value>> {
     need(kitchen_view(&u) || u.perms.can("emp.meals", "view"))?;
-    let from = q.from.as_deref().map(date).transpose()?.unwrap_or_else(|| Utc::now().date_naive());
+    let from = match q.from.as_deref() { Some(d) => date(d)?, None => super::orders::company_today(&st.db, &u.tenant_id).await? };
     let to = q.to.as_deref().map(date).transpose()?.unwrap_or(from);
     if to < from || (to - from).num_days() > 62 { return Err(bad("Choose up to two months.")); }
     let items = all(sqlx::query(
@@ -149,7 +149,7 @@ async fn people(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value
 async fn requests_per_day(State(st): State<AppState>, u: AuthUser, Query(q): Query<RangeQ>) -> AppResult<Json<Value>> {
     need(kitchen_view(&u))?;
     let n = q.days.unwrap_or(7).clamp(3, 31);
-    let today = Utc::now().date_naive();
+    let today = super::orders::company_today(&st.db, &u.tenant_id).await?;
     let from = today - Duration::days(n - 1);
     let rows: Vec<(String, i64, i64)> = sqlx::query_as(
         "SELECT order_date, COUNT(*), SUM(for_user_id IS NULL) FROM meal_orders WHERE tenant_id = ? AND status != 'Cancelled' AND order_date BETWEEN ? AND ? GROUP BY 1"
@@ -193,7 +193,7 @@ async fn sheets_of(db: &SqlitePool, tenant: &str) -> AppResult<Vec<Sheet>> {
         .bind(tenant).fetch_all(db).await?;
     if rows.is_empty() {
         // First use: this calendar month, Monday to Friday.
-        let t = Utc::now().date_naive();
+        let t = super::orders::company_today(db, tenant).await?;
         let start = t.with_day(1).unwrap();
         let end = (start + chrono::Months::new(1)).pred_opt().unwrap();
         sqlx::query("INSERT INTO kitchen_sheets (id, tenant_id, start_date, end_date, weekdays, created_at) VALUES (?,?,?,?, '[1,2,3,4,5]', ?)")
@@ -247,7 +247,7 @@ pub async fn grid(db: &SqlitePool, tenant: &str, s: &Sheet) -> AppResult<(Vec<Na
 
 async fn list_sheets(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     need(kitchen_view(&u))?;
-    let today = Utc::now().date_naive();
+    let today = super::orders::company_today(&st.db, &u.tenant_id).await?;
     let sheets = sheets_of(&st.db, &u.tenant_id).await?;
     let items: Vec<Value> = sheets.iter().map(|s| json!({
         "id": s.id, "title": s.title(), "start": s.start.to_string(), "end": s.end.to_string(), "weekdays": s.weekdays,

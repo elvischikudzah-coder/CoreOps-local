@@ -38,6 +38,12 @@ fn offset_hours(tz: &str) -> i32 {
     }
 }
 
+/// Today in the company's time zone (orders, dishes, sheets and counts all use this date).
+pub async fn company_today(db: &sqlx::SqlitePool, tenant: &str) -> AppResult<NaiveDate> {
+    let tz: String = sqlx::query_scalar("SELECT timezone FROM tenants WHERE id = ?").bind(tenant).fetch_one(db).await?;
+    Ok(Utc::now().with_timezone(&FixedOffset::east_opt(offset_hours(&tz) * 3600).unwrap()).date_naive())
+}
+
 struct Policy { today: NaiveDate, now_hhmm: String, cutoff: String, eligible: Vec<String> }
 
 async fn policy(st: &AppState, tenant: &str) -> AppResult<Policy> {

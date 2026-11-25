@@ -1,3 +1,4 @@
+//! Operator console API for the one company this installation runs (no company list, no adding companies).
 //! Platform Super Admin API. Served ONLY on the operator console listener
 //! (127.0.0.1:8090 by default). The company app listener has none of these routes.
 
@@ -13,27 +14,25 @@ use crate::{
     auth::{self, PlatformUser, Realm},
     error::{AppError, AppResult, bad},
     perms::MODULES,
-    seed,
     state::AppState,
     util::*,
 };
 
-async fn overview(State(st): State<AppState>, p: PlatformUser) -> AppResult<Json<Value>> {
-    let _ = p;
-    let (tenants, active, suspended): (i64, i64, i64) = sqlx::query_as(
-        "SELECT COUNT(*), IFNULL(SUM(status='active'),0), IFNULL(SUM(status='suspended'),0) FROM tenants",
-    ).fetch_one(&st.db).await?;
-    let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users").fetch_one(&st.db).await?;
-    let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE expires_at > ?").bind(now()).fetch_one(&st.db).await?;
-    let month = &today()[..7];
-    let new_month: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tenants WHERE substr(created_at,1,7) = ?").bind(month).fetch_one(&st.db).await?;
-    let by_plan: Vec<(String, i64)> = sqlx::query_as("SELECT plan, COUNT(*) FROM tenants GROUP BY 1").fetch_all(&st.db).await?;
-    let adoption: Vec<(String, i64)> = sqlx::query_as("SELECT module, COUNT(*) FROM tenant_modules GROUP BY 1").fetch_all(&st.db).await?;
+/// The one company this installation runs (the first one created).
+pub async fn company_id(st: &AppState) -> AppResult<String> {
+    sqlx::query_scalar("SELECT id FROM tenants ORDER BY rowid LIMIT 1").fetch_optional(&st.db).await?.ok_or(AppError::NotFound)
+}
+
+async fn overview(State(st): State<AppState>, _p: PlatformUser) -> AppResult<Json<Value>> {
+    let tid = company_id(&st).await?;
+    let (name, status): (String, String) = sqlx::query_as("SELECT name, status FROM tenants WHERE id = ?").bind(&tid).fetch_one(&st.db).await?;
+    let (users, active): (i64, i64) = sqlx::query_as("SELECT COUNT(*), IFNULL(SUM(status='active'),0) FROM users WHERE tenant_id = ?").bind(&tid).fetch_one(&st.db).await?;
+    let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE tenant_id = ? AND expires_at > ?").bind(&tid).bind(now()).fetch_one(&st.db).await?;
+    let modules: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tenant_modules WHERE tenant_id = ?").bind(&tid).fetch_one(&st.db).await?;
     let emails: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM outbox_emails").fetch_one(&st.db).await?;
     Ok(Json(json!({
-        "cards": {"tenants": tenants, "active": active, "suspended": suspended, "users": users, "sessions": sessions, "new_this_month": new_month, "emails": emails},
-        "by_plan": by_plan.into_iter().map(|(n, v)| json!({"name": n, "value": v})).collect::<Vec<_>>(),
-        "adoption": MODULES.iter().map(|(k, n)| json!({"name": n, "value": adoption.iter().find(|(m, _)| m == k).map(|x| x.1).unwrap_or(0)})).collect::<Vec<_>>(),
+        "company": {"name": name, "status": status},
+        "cards": {"users": users, "active_users": active, "sessions": sessions, "modules": modules, "modules_total": MODULES.len(), "emails": emails},
         "health": [
             {"service": "API", "status": "Operational"},
             {"service": "Database (SQLite)", "status": "Operational"},
@@ -42,70 +41,13 @@ async fn overview(State(st): State<AppState>, p: PlatformUser) -> AppResult<Json
                 Some(t) => format!("{} on this PC{}", t.version, if t.pdftoppm.is_some() { " · PDF on" } else { " · images only (install Poppler for PDF)" }),
                 None => "Not available — install Tesseract".to_string(),
             }},
-            {"service": "Maps", "status": "OpenStreetMap data (OpenFreeMap) · routes OSRM · street view Mapillary when a company sets it"},
+            {"service": "Maps", "status": "OpenStreetMap data (OpenFreeMap) · routes OSRM · street view Mapillary when set"},
         ],
     })))
 }
 
-async fn list_tenants(State(st): State<AppState>, _p: PlatformUser) -> AppResult<Json<Value>> {
-    let rows: Vec<(String, String, String, String, String, String, i64, Option<String>, String)> = sqlx::query_as(
-        "SELECT t.id, t.name, t.email_domain, t.plan, t.status, t.currency,
-           (SELECT COUNT(*) FROM users WHERE tenant_id = t.id),
-           (SELECT GROUP_CONCAT(module, ',') FROM tenant_modules WHERE tenant_id = t.id),
-           t.created_at
-         FROM tenants t ORDER BY t.name",
-    ).fetch_all(&st.db).await?;
-    Ok(Json(json!({"items": rows.into_iter().map(|(i, n, d, pl, s, c, u, m, cr)| json!({
-        "id": i, "name": n, "email_domain": d, "plan": pl, "status": s, "currency": c, "users": u,
-        "modules": m.map(|x| x.split(',').map(String::from).collect::<Vec<_>>()).unwrap_or_default(), "created_at": cr
-    })).collect::<Vec<_>>(), "catalogue": MODULES.iter().map(|(k, n)| json!({"key": k, "name": n})).collect::<Vec<_>>()})))
-}
-
-#[derive(Deserialize)]
-struct NewTenant {
-    name: Option<String>,
-    email_domain: Option<String>,
-    plan: Option<String>,
-    currency: Option<String>,
-    modules: Option<Vec<String>>,
-    admin_name: Option<String>,
-    admin_email: Option<String>,
-}
-
-async fn create_tenant(State(st): State<AppState>, p: PlatformUser, Json(b): Json<NewTenant>) -> AppResult<Json<Value>> {
-    let name = req_str(&b.name, "Company name")?;
-    let domain = req_str(&b.email_domain, "Company email domain")?.trim_start_matches('@').to_lowercase();
-    if email_domain(&format!("x@{domain}")).is_none() {
-        return Err(bad("Enter a domain like company.co.zw"));
-    }
-    let admin_email = normalize_email(&req_str(&b.admin_email, "Company Admin email")?);
-    if email_domain(&admin_email).as_deref() != Some(domain.as_str()) {
-        return Err(bad(format!("The Company Admin must use an @{domain} email.")));
-    }
-    let admin_name = req_str(&b.admin_name, "Company Admin name")?;
-    let mods = b.modules.unwrap_or_default();
-    if mods.iter().any(|m| !MODULES.iter().any(|(k, _)| k == m)) {
-        return Err(bad("Unknown module."));
-    }
-    let tid = new_id();
-    sqlx::query("INSERT INTO tenants (id, name, email_domain, plan, currency, created_at) VALUES (?,?,?,?,?,?)")
-        .bind(&tid).bind(&name).bind(&domain).bind(b.plan.unwrap_or_else(|| "standard".into()))
-        .bind(b.currency.unwrap_or_else(|| "USD".into())).bind(now())
-        .execute(&st.db).await?;
-    for m in &mods {
-        sqlx::query("INSERT INTO tenant_modules (tenant_id, module, enabled_at) VALUES (?,?,?)").bind(&tid).bind(m).bind(now()).execute(&st.db).await?;
-    }
-    seed::default_groups(&st.db, &tid).await?;
-    let uid = new_id();
-    sqlx::query("INSERT INTO users (id, tenant_id, email, name, role, status, created_at) VALUES (?,?,?,?, 'company_admin', 'invited', ?)")
-        .bind(&uid).bind(&tid).bind(&admin_email).bind(&admin_name).bind(now())
-        .execute(&st.db).await?;
-    auth::issue_password_link(&st, Realm::User, &uid, &admin_email, &admin_name, &name, true).await?;
-    p.audit(&st, Some(&tid), "tenant.created", Some(&name), Some(&format!("admin={admin_email}"))).await;
-    Ok(Json(json!({"id": tid})))
-}
-
-async fn get_tenant(State(st): State<AppState>, _p: PlatformUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
+async fn get_tenant(State(st): State<AppState>, _p: PlatformUser) -> AppResult<Json<Value>> {
+    let id = company_id(&st).await?;
     let t: Option<(String, String, String, String, String, String, String)> = sqlx::query_as(
         "SELECT id, name, email_domain, plan, status, currency, created_at FROM tenants WHERE id = ?",
     ).bind(&id).fetch_optional(&st.db).await?;
@@ -130,7 +72,8 @@ async fn get_tenant(State(st): State<AppState>, _p: PlatformUser, Path(id): Path
 #[derive(Deserialize)]
 struct ModulesBody { modules: Vec<String> }
 
-async fn put_modules(State(st): State<AppState>, p: PlatformUser, Path(id): Path<String>, Json(b): Json<ModulesBody>) -> AppResult<Json<Value>> {
+async fn put_modules(State(st): State<AppState>, p: PlatformUser, Json(b): Json<ModulesBody>) -> AppResult<Json<Value>> {
+    let id = company_id(&st).await?;
     if b.modules.iter().any(|m| !MODULES.iter().any(|(k, _)| k == m)) {
         return Err(bad("Unknown module."));
     }
@@ -151,7 +94,8 @@ async fn put_modules(State(st): State<AppState>, p: PlatformUser, Path(id): Path
 #[derive(Deserialize)]
 struct StatusBody { status: String }
 
-async fn tenant_status(State(st): State<AppState>, p: PlatformUser, Path(id): Path<String>, Json(b): Json<StatusBody>) -> AppResult<Json<Value>> {
+async fn tenant_status(State(st): State<AppState>, p: PlatformUser, Json(b): Json<StatusBody>) -> AppResult<Json<Value>> {
+    let id = company_id(&st).await?;
     if !["active", "suspended"].contains(&b.status.as_str()) { return Err(bad("Unknown status.")); }
     let r = sqlx::query("UPDATE tenants SET status = ? WHERE id = ?").bind(&b.status).bind(&id).execute(&st.db).await?;
     if r.rows_affected() == 0 { return Err(AppError::NotFound); }
@@ -171,7 +115,8 @@ async fn ensure_company_admin(st: &AppState, tid: &str, uid: &str) -> AppResult<
 #[derive(Deserialize)]
 struct NewAdmin { name: Option<String>, email: Option<String> }
 
-async fn add_admin(State(st): State<AppState>, p: PlatformUser, Path(id): Path<String>, Json(b): Json<NewAdmin>) -> AppResult<Json<Value>> {
+async fn add_admin(State(st): State<AppState>, p: PlatformUser, Json(b): Json<NewAdmin>) -> AppResult<Json<Value>> {
+    let id = company_id(&st).await?;
     let (tname, domain): (String, String) = sqlx::query_as("SELECT name, email_domain FROM tenants WHERE id = ?")
         .bind(&id).fetch_optional(&st.db).await?.ok_or(AppError::NotFound)?;
     let email = normalize_email(&req_str(&b.email, "Email")?);
@@ -187,7 +132,8 @@ async fn add_admin(State(st): State<AppState>, p: PlatformUser, Path(id): Path<S
     Ok(Json(json!({"id": uid})))
 }
 
-async fn admin_send_link(State(st): State<AppState>, p: PlatformUser, Path((tid, uid)): Path<(String, String)>) -> AppResult<Json<Value>> {
+async fn admin_send_link(State(st): State<AppState>, p: PlatformUser, Path(uid): Path<String>) -> AppResult<Json<Value>> {
+    let tid = company_id(&st).await?;
     ensure_company_admin(&st, &tid, &uid).await?;
     auth::admin_send_user_link(&st, &uid).await?;
     p.audit(&st, Some(&tid), "tenant.admin_password_link_sent", Some(&uid), None).await;
@@ -201,7 +147,8 @@ struct PwBody { password: String }
 struct AdminStatus { status: String }
 
 /// Access switch for a company admin (suspended admins are signed out at once).
-async fn admin_status(State(st): State<AppState>, p: PlatformUser, Path((tid, uid)): Path<(String, String)>, Json(b): Json<AdminStatus>) -> AppResult<Json<Value>> {
+async fn admin_status(State(st): State<AppState>, p: PlatformUser, Path(uid): Path<String>, Json(b): Json<AdminStatus>) -> AppResult<Json<Value>> {
+    let tid = company_id(&st).await?;
     ensure_company_admin(&st, &tid, &uid).await?;
     let new = match b.status.as_str() {
         "suspended" => {
@@ -223,14 +170,16 @@ async fn admin_status(State(st): State<AppState>, p: PlatformUser, Path((tid, ui
 }
 
 /// A company admin's uploaded photo, for the console's admin list.
-async fn admin_photo(State(st): State<AppState>, _p: PlatformUser, Path((tid, uid)): Path<(String, String)>) -> AppResult<axum::response::Response> {
+async fn admin_photo(State(st): State<AppState>, _p: PlatformUser, Path(uid): Path<String>) -> AppResult<axum::response::Response> {
+    let tid = company_id(&st).await?;
     ensure_company_admin(&st, &tid, &uid).await?;
     let bytes = tokio::fs::read(st.cfg.data_dir.join(format!("avatars/{tid}/{uid}.png"))).await.map_err(|_| AppError::NotFound)?;
     Ok(axum::response::Response::builder().header(axum::http::header::CONTENT_TYPE, "image/png").header(axum::http::header::CACHE_CONTROL, "private, max-age=86400")
         .body(axum::body::Body::from(bytes)).unwrap())
 }
 
-async fn admin_set_password(State(st): State<AppState>, p: PlatformUser, Path((tid, uid)): Path<(String, String)>, Json(b): Json<PwBody>) -> AppResult<Json<Value>> {
+async fn admin_set_password(State(st): State<AppState>, p: PlatformUser, Path(uid): Path<String>, Json(b): Json<PwBody>) -> AppResult<Json<Value>> {
+    let tid = company_id(&st).await?;
     ensure_company_admin(&st, &tid, &uid).await?;
     auth::admin_set_user_password(&st, &uid, &b.password).await?;
     p.audit(&st, Some(&tid), "tenant.admin_temporary_password_set", Some(&uid), None).await;
@@ -240,8 +189,8 @@ async fn admin_set_password(State(st): State<AppState>, p: PlatformUser, Path((t
 async fn platform_audit(State(st): State<AppState>, _p: PlatformUser) -> AppResult<Json<Value>> {
     let rows: Vec<(i64, String, Option<String>, String, Option<String>, String, Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT a.id, a.created_at, t.name, a.actor_type, a.actor_email, a.action, a.target, a.detail
-         FROM audit_log a LEFT JOIN tenants t ON t.id = a.tenant_id ORDER BY a.id DESC LIMIT 300",
-    ).fetch_all(&st.db).await?;
+         FROM audit_log a LEFT JOIN tenants t ON t.id = a.tenant_id WHERE a.tenant_id IS NULL OR a.tenant_id = ? ORDER BY a.id DESC LIMIT 300",
+    ).bind(company_id(&st).await?).fetch_all(&st.db).await?;
     Ok(Json(json!({"items": rows.into_iter().map(|(i, tm, tn, at, ae, a, tg, d)| json!({
         "id": i, "time": tm, "tenant": tn, "actor_type": at, "actor": ae, "action": a, "target": tg, "detail": d
     })).collect::<Vec<_>>()})))
@@ -268,15 +217,14 @@ async fn invite_staff(State(st): State<AppState>, p: PlatformUser, Json(b): Json
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/console/overview", get(overview))
-        .route("/api/console/tenants", get(list_tenants).post(create_tenant))
-        .route("/api/console/tenants/{id}", get(get_tenant))
-        .route("/api/console/tenants/{id}/modules", put(put_modules))
-        .route("/api/console/tenants/{id}/status", post(tenant_status))
-        .route("/api/console/tenants/{id}/admins", post(add_admin))
-        .route("/api/console/tenants/{tid}/admins/{uid}/send-link", post(admin_send_link))
-        .route("/api/console/tenants/{tid}/admins/{uid}/set-password", post(admin_set_password))
-        .route("/api/console/tenants/{tid}/admins/{uid}/status", post(admin_status))
-        .route("/api/console/tenants/{tid}/admins/{uid}/photo", get(admin_photo))
+        .route("/api/console/company", get(get_tenant))
+        .route("/api/console/company/modules", put(put_modules))
+        .route("/api/console/company/status", post(tenant_status))
+        .route("/api/console/company/admins", post(add_admin))
+        .route("/api/console/company/admins/{uid}/send-link", post(admin_send_link))
+        .route("/api/console/company/admins/{uid}/set-password", post(admin_set_password))
+        .route("/api/console/company/admins/{uid}/status", post(admin_status))
+        .route("/api/console/company/admins/{uid}/photo", get(admin_photo))
         .route("/api/console/audit", get(platform_audit))
         .route("/api/console/staff", get(staff).post(invite_staff))
 }

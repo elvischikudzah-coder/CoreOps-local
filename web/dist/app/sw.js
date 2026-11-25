@@ -13,6 +13,11 @@ self.addEventListener('fetch', (e) => {
   const req = e.request
   if (req.method !== 'GET') return
   const url = new URL(req.url)
+  // This server's own offline map: saved copy first (fonts kept once fetched).
+  if (url.origin === self.location.origin && (url.pathname.startsWith('/map/tiles/') || url.pathname.startsWith('/map/fonts/'))) {
+    e.respondWith(cacheFirst(req, url.pathname.startsWith('/map/fonts/')))
+    return
+  }
   if (url.hostname !== 'tiles.openfreemap.org') return
   if (url.pathname === '/planet') e.respondWith(networkFirst(req))
   else e.respondWith(cacheFirst(req, url.pathname.startsWith('/fonts/')))

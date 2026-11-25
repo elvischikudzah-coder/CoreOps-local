@@ -2,6 +2,7 @@ import { LogoLoader } from '@/shared/components/logo'
 import '@/shared/lib/theme'
 import '@/shared/styles/styles.css'
 import { useEffect, useRef } from 'react'
+import { loadLocalMap } from '@/shared/lib/localmap'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -93,11 +94,12 @@ function App() {
   )
 }
 
-createRoot(document.getElementById('root')!).render(
+// Use this server's offline map if it has one (decided before any map is drawn).
+loadLocalMap().finally(() => createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={qc}>
     <SnackbarProvider>
       <TooltipLayer />
       <BrowserRouter><App /></BrowserRouter>
     </SnackbarProvider>
   </QueryClientProvider>,
-)
+))

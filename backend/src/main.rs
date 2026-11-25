@@ -79,6 +79,7 @@ pub fn app_router(st: AppState) -> Router {
         .merge(routes::employee::routes())
         .merge(routes::finance::routes())
         .merge(routes::operations::routes())
+        .merge(routes::operations::maptiles::routes())
         .merge(routes::receipts::ocr::routes())
         .merge(routes::account::stats::routes())
         .merge(routes::receipts::review::routes())
@@ -156,6 +157,14 @@ async fn main() -> anyhow::Result<()> {
         seed::demo(&st).await?;
     }
     seed::bootstrap(&st, &env("SUPERADMIN_EMAIL", "superadmin@coreops.local")).await?;
+    // One company per installation: any other company left in an older database is switched off
+    // (suspended, not deleted — its users can no longer sign in).
+    let off = sqlx::query("UPDATE tenants SET status = 'suspended' WHERE status = 'active' AND id <> (SELECT id FROM tenants ORDER BY rowid LIMIT 1)")
+        .execute(&st.db).await?.rows_affected();
+    if off > 0 {
+        sqlx::query("DELETE FROM sessions WHERE tenant_id <> (SELECT id FROM tenants ORDER BY rowid LIMIT 1)").execute(&st.db).await?;
+        tracing::warn!("{off} other company record(s) suspended: this installation runs one company only.");
+    }
     // Pick up OCR documents that were queued or mid-processing when CoreOps last stopped.
     routes::receipts::ocr::resume(&st).await;
     routes::receipts::ocr::backfill_claim_receipts(&st).await;

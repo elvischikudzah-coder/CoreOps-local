@@ -54,7 +54,7 @@ export function RequestsPerDayCard({ className = '' }: { className?: string }) {
   const max = Math.max(1, ...days.map((d) => d.requests))
   const today = days[days.length - 1]
   return (
-    <div className={`co-statcard col-span-2 rounded-2xl bg-muted/60 p-4 ${className}`}>
+    <div className={`co-statcard col-span-2 row-span-4 rounded-2xl bg-muted/60 p-4 ${className}`}>
       <div className="flex items-start justify-between">
         <div>
           <p className="text-[14px] font-medium text-ink-strong">Lunch requests per day</p>

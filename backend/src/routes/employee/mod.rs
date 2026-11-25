@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use crate::{
     auth::AuthUser,
     db::{all, one},
+    notify::{self, Note},
     error::{AppError, AppResult, bad},
     state::AppState,
     util::*,
@@ -47,6 +48,11 @@ async fn next_ref(st: &AppState, tenant: &str, table: &str, prefix: &str) -> App
     let n: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table} WHERE tenant_id = ?"))
         .bind(tenant).fetch_one(&st.db).await?;
     Ok(format!("{prefix}-{:05}", n + 1001))
+}
+
+/// Next petty-cash reference (PC-01234).
+pub async fn next_request_ref(st: &AppState, tenant: &str) -> AppResult<String> {
+    next_ref(st, tenant, "requests", "PC").await
 }
 
 // ------------------------------------------------------------------ home
@@ -390,9 +396,10 @@ async fn my_requests(State(st): State<AppState>, u: AuthUser, Query(q): Query<Re
     let kind = q.kind.unwrap_or_else(|| "general".into());
     u.require(kind_feature(&kind), "view")?;
     let items = all(sqlx::query(
-        "SELECT id, reference, req_type, title, description, needed_by, amount/100.0 AS amount, currency, status, created_at, updated_at,
+        "SELECT r.id, r.reference, r.req_type, r.title, r.description, r.needed_by, r.amount/100.0 AS amount, r.currency, r.status, r.created_at, r.updated_at,
+           ap.name AS approver, r.batch_ref,
            (SELECT event FROM entity_events WHERE entity_type='request' AND entity_id = r.id ORDER BY id DESC LIMIT 1) AS latest
-         FROM requests r WHERE tenant_id = ? AND user_id = ? AND kind = ? ORDER BY created_at DESC"
+         FROM requests r LEFT JOIN users ap ON ap.id = r.approver_id WHERE r.tenant_id = ? AND r.user_id = ? AND r.kind = ? ORDER BY r.created_at DESC"
     ).bind(&u.tenant_id).bind(&u.id).bind(&kind), &st.db).await?;
     let mut by_month = all(sqlx::query("SELECT substr(created_at,1,7) AS name, COUNT(*) AS value FROM requests WHERE tenant_id = ? AND user_id = ? AND kind = ? GROUP BY 1 ORDER BY 1 DESC LIMIT 6")
         .bind(&u.tenant_id).bind(&u.id).bind(&kind), &st.db).await?;
@@ -410,6 +417,8 @@ struct RequestBody {
     amount: Option<f64>,
     currency: Option<String>,
     submit: Option<bool>,
+    /// Petty cash: the person who approves before Finance.
+    approver_id: Option<String>,
 }
 
 async fn create_request(State(st): State<AppState>, u: AuthUser, Json(b): Json<RequestBody>) -> AppResult<Json<Value>> {
@@ -423,15 +432,40 @@ async fn create_request(State(st): State<AppState>, u: AuthUser, Json(b): Json<R
     let currency = b.currency.clone().unwrap_or_else(|| "USD".into());
     if !CURRENCIES.contains(&currency.as_str()) { return Err(bad("Choose a currency.")); }
     let submit = b.submit.unwrap_or(true);
-    let status = if submit { "Pending approval" } else { "Draft" };
+    // Petty cash goes to an approver the requester chooses first, then to Finance.
+    let approver: Option<(String, String)> = match b.approver_id.as_deref().filter(|s| !s.is_empty()) {
+        Some(aid) if kind == "petty_cash" => {
+            if aid == u.id { return Err(bad("Choose someone else to approve your request.")); }
+            let a: Option<(String, String)> = sqlx::query_as("SELECT id, name FROM users WHERE id = ? AND tenant_id = ? AND status = 'active' AND guest_expires_at IS NULL")
+                .bind(aid).bind(&u.tenant_id).fetch_optional(&st.db).await?;
+            Some(a.ok_or_else(|| bad("Choose an approver from the list."))?)
+        }
+        _ => None,
+    };
+    if kind == "petty_cash" && submit && approver.is_none() { return Err(bad("Choose who approves this request.")); }
+    let status = if !submit { "Draft" } else if approver.is_some() { "Awaiting approver" } else { "Pending approval" };
     let id = new_id();
     let reference = next_ref(&st, &u.tenant_id, "requests", if kind == "petty_cash" { "PC" } else { "REQ" }).await?;
-    sqlx::query("INSERT INTO requests (id, tenant_id, user_id, reference, kind, req_type, title, description, needed_by, amount, currency, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+    sqlx::query("INSERT INTO requests (id, tenant_id, user_id, reference, kind, req_type, title, description, needed_by, amount, currency, status, created_at, updated_at, approver_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
         .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(&reference).bind(&kind).bind(&req_type).bind(&title)
         .bind(b.description.unwrap_or_default()).bind(b.needed_by.filter(|s| !s.is_empty())).bind(amount).bind(&currency).bind(status).bind(now()).bind(now())
+        .bind(approver.as_ref().map(|a| a.0.clone()))
         .execute(&st.db).await?;
     add_event(&st, &u.tenant_id, "request", &id, if submit { "Submitted" } else { "Draft saved" }, &u.name, None).await?;
-    if submit { add_event(&st, &u.tenant_id, "request", &id, "Waiting for Finance approval", "CoreOps", None).await?; }
+    if submit {
+        match &approver {
+            Some((aid, aname)) => {
+                add_event(&st, &u.tenant_id, "request", &id, &format!("Waiting for {aname} to approve"), "CoreOps", None).await?;
+                notify::send(&st, &u.tenant_id, &[aid.clone()], &Note {
+                    kind: "petty_cash.approve",
+                    title: format!("{} asks you to approve petty cash", u.name),
+                    body: format!("{reference} · {} {:.2} · {title}", currency, amount.unwrap_or(0) as f64 / 100.0),
+                    link: Some(format!("/e/petty-cash/approvals?open={id}")), dedupe: None,
+                }).await;
+            }
+            None => add_event(&st, &u.tenant_id, "request", &id, "Waiting for Finance approval", "CoreOps", None).await?,
+        }
+    }
     u.audit(&st, "request.created", Some(&reference), Some(&kind)).await;
     Ok(Json(json!({"id": id, "reference": reference})))
 }
@@ -439,9 +473,11 @@ async fn create_request(State(st): State<AppState>, u: AuthUser, Json(b): Json<R
 async fn get_request(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     let finance = u.perms.can("fin.petty_cash", "view") || u.perms.can("fin.exceptions", "view");
     let r = one(sqlx::query(
-        "SELECT r.id, r.reference, r.kind, r.req_type, r.title, r.description, r.needed_by, r.amount/100.0 AS amount, r.currency, r.status, r.created_at, r.updated_at, u.name AS employee, r.user_id
-         FROM requests r JOIN users u ON u.id = r.user_id WHERE r.id = ? AND r.tenant_id = ? AND (r.user_id = ? OR ?)"
-    ).bind(&id).bind(&u.tenant_id).bind(&u.id).bind(finance), &st.db).await?.ok_or(AppError::NotFound)?;
+        "SELECT r.id, r.reference, r.kind, r.req_type, r.title, r.description, r.needed_by, r.amount/100.0 AS amount, r.currency, r.status, r.created_at, r.updated_at, u.name AS employee, r.user_id,
+                r.approver_id, ap.name AS approver, r.approver_decided_at, d.name AS department, r.batch_ref
+         FROM requests r JOIN users u ON u.id = r.user_id LEFT JOIN users ap ON ap.id = r.approver_id LEFT JOIN departments d ON d.id = r.department_id
+         WHERE r.id = ? AND r.tenant_id = ? AND (r.user_id = ? OR r.approver_id = ? OR ?)"
+    ).bind(&id).bind(&u.tenant_id).bind(&u.id).bind(&u.id).bind(finance), &st.db).await?.ok_or(AppError::NotFound)?;
     let kind = r["kind"].as_str().unwrap_or("general");
     if r["user_id"].as_str() == Some(&u.id) && !finance { u.require(kind_feature(kind), "view")?; }
     let events = all(sqlx::query("SELECT event, actor_name, comment, created_at FROM entity_events WHERE tenant_id = ? AND entity_type = 'request' AND entity_id = ? ORDER BY id")
@@ -450,10 +486,74 @@ async fn get_request(State(st): State<AppState>, u: AuthUser, Path(id): Path<Str
 }
 
 async fn cancel_request(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
-    let r = sqlx::query("UPDATE requests SET status = 'Cancelled', updated_at = ? WHERE id = ? AND tenant_id = ? AND user_id = ? AND status IN ('Draft','Pending approval')")
+    let r = sqlx::query("UPDATE requests SET status = 'Cancelled', updated_at = ? WHERE id = ? AND tenant_id = ? AND user_id = ? AND status IN ('Draft','Awaiting approver','Pending approval')")
         .bind(now()).bind(&id).bind(&u.tenant_id).bind(&u.id).execute(&st.db).await?;
     if r.rows_affected() == 0 { return Err(bad("Only drafts and pending requests can be cancelled.")); }
     add_event(&st, &u.tenant_id, "request", &id, "Cancelled", &u.name, None).await?;
+    Ok(Json(json!({"ok": true})))
+}
+
+
+// ------------------------------------------------------------------ petty cash approvers
+
+/// People who can approve a petty-cash request (anyone active in the company except the requester
+/// and guests). The requester's department head is suggested.
+async fn approvers(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
+    u.require("emp.petty_cash", "create")?;
+    let items = all(sqlx::query(
+        "SELECT u.id, u.name, u.job_title, d.name AS department, EXISTS (SELECT 1 FROM departments hd WHERE hd.head_user_id = u.id) AS is_head
+         FROM users u LEFT JOIN departments d ON d.id = u.department_id
+         WHERE u.tenant_id = ? AND u.status = 'active' AND u.guest_expires_at IS NULL AND u.id <> ? ORDER BY is_head DESC, u.name"
+    ).bind(&u.tenant_id).bind(&u.id), &st.db).await?;
+    let suggested: Option<String> = sqlx::query_scalar(
+        "SELECT d.head_user_id FROM users me JOIN departments d ON d.id = me.department_id WHERE me.id = ? AND d.head_user_id IS NOT NULL AND d.head_user_id <> me.id"
+    ).bind(&u.id).fetch_optional(&st.db).await?.flatten();
+    Ok(Json(json!({"items": items, "suggested": suggested})))
+}
+
+/// Petty-cash requests waiting for me (as the chosen approver), and those I decided recently.
+async fn to_approve(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
+    let items = all(sqlx::query(
+        "SELECT r.id, r.reference, r.title, r.description, r.amount/100.0 AS amount, r.currency, r.needed_by, r.status, r.created_at, r.approver_decided_at,
+                u.name AS employee, u.avatar, u.id AS user_id, d.name AS department
+         FROM requests r JOIN users u ON u.id = r.user_id LEFT JOIN departments d ON d.id = u.department_id
+         WHERE r.tenant_id = ? AND r.approver_id = ? AND r.kind = 'petty_cash' AND r.status <> 'Draft' ORDER BY (r.status = 'Awaiting approver') DESC, r.created_at DESC LIMIT 200"
+    ).bind(&u.tenant_id).bind(&u.id), &st.db).await?;
+    Ok(Json(json!({"items": items})))
+}
+
+#[derive(Deserialize)]
+struct ApproverDecision { decision: String, note: Option<String> }
+
+/// The chosen approver approves (it moves on to Finance) or rejects (with a reason).
+async fn approver_decision(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<ApproverDecision>) -> AppResult<Json<Value>> {
+    let row: Option<(String, String, String)> = sqlx::query_as(
+        "SELECT user_id, reference, title FROM requests WHERE id = ? AND tenant_id = ? AND approver_id = ? AND status = 'Awaiting approver'"
+    ).bind(&id).bind(&u.tenant_id).bind(&u.id).fetch_optional(&st.db).await?;
+    let Some((owner, reference, title)) = row else { return Err(AppError::NotFound) };
+    let note = b.note.filter(|s| !s.trim().is_empty());
+    let (status, event) = match b.decision.as_str() {
+        "approve" => ("Pending approval", format!("Approved by {}", u.name)),
+        "reject" => { if note.is_none() { return Err(bad("A reason is required to reject.")); } ("Rejected", format!("Rejected by {}", u.name)) }
+        _ => return Err(bad("Unknown decision.")),
+    };
+    sqlx::query("UPDATE requests SET status = ?, approver_decided_at = ?, updated_at = ? WHERE id = ?").bind(status).bind(now()).bind(now()).bind(&id).execute(&st.db).await?;
+    add_event(&st, &u.tenant_id, "request", &id, &event, &u.name, note.as_deref()).await?;
+    if status == "Pending approval" {
+        add_event(&st, &u.tenant_id, "request", &id, "Waiting for Finance approval", "CoreOps", None).await?;
+        let finance = notify::people_with(&st.db, &u.tenant_id, "fin.petty_cash", "approve").await;
+        notify::send(&st, &u.tenant_id, &finance, &Note {
+            kind: "petty_cash.finance", title: format!("Petty cash {reference} needs final approval"),
+            body: format!("{title} · approved by {}", u.name), link: Some(format!("/f/petty-cash?open={id}")), dedupe: None,
+        }).await;
+    }
+    notify::send(&st, &u.tenant_id, &[owner], &Note {
+        kind: "petty_cash.status",
+        title: if status == "Rejected" { format!("{} rejected {reference}", u.name) } else { format!("{} approved {reference}", u.name) },
+        body: if status == "Rejected" { note.clone().unwrap_or_default() } else { "It has gone to Finance for final approval.".into() },
+        link: Some("/e/petty-cash/mine".into()), dedupe: None,
+    }).await;
+    u.audit(&st, &format!("request.approver_{}", b.decision), Some(&reference), note.as_deref()).await;
     Ok(Json(json!({"ok": true})))
 }
 
@@ -469,7 +569,28 @@ async fn my_meals(State(st): State<AppState>, u: AuthUser, Query(q): Query<Month
         .bind(&u.tenant_id).bind(&u.id).bind(&month).fetch_all(&st.db).await?;
     let by_month = all(sqlx::query("SELECT substr(meal_date,1,7) AS name, COUNT(*) AS value FROM meal_entries WHERE tenant_id = ? AND user_id = ? GROUP BY 1 ORDER BY 1 DESC LIMIT 6")
         .bind(&u.tenant_id).bind(&u.id), &st.db).await?;
-    Ok(Json(json!({"month": month, "days": days, "by_month": by_month})))
+    // One "meal receipt" per day: the marking, plus the order behind it (dish, who ordered, when served).
+    let items = all(sqlx::query(
+        "SELECT e.meal_date, e.created_at AS marked_at, mk.name AS marked_by_name,
+                o.id AS order_id, o.created_at AS ordered_at, o.status, o.note, o.served_at,
+                ob.name AS ordered_by_name, (o.ordered_by <> e.user_id) AS ordered_for_me,
+                sv.name AS served_by_name, d.name AS dish, d.description AS dish_description,
+                COALESCE(mt.name, 'Lunch') AS meal_type, mt.starts_at, mt.ends_at, dep.name AS department
+         FROM meal_entries e
+         LEFT JOIN users mk ON mk.id = e.marked_by
+         LEFT JOIN meal_orders o ON o.id = (SELECT o2.id FROM meal_orders o2 WHERE o2.tenant_id = e.tenant_id AND o2.for_user_id = e.user_id
+                                            AND o2.order_date = e.meal_date AND o2.status <> 'Cancelled' ORDER BY o2.created_at DESC LIMIT 1)
+         LEFT JOIN users ob ON ob.id = o.ordered_by
+         LEFT JOIN users sv ON sv.id = o.served_by
+         LEFT JOIN kitchen_dishes d ON d.id = o.dish_id
+         LEFT JOIN kitchen_meal_types mt ON mt.id = o.meal_type_id
+         LEFT JOIN departments dep ON dep.id = o.department_id
+         WHERE e.tenant_id = ? AND e.user_id = ? AND substr(e.meal_date,1,7) = ? ORDER BY e.meal_date DESC")
+        .bind(&u.tenant_id).bind(&u.id).bind(&month), &st.db).await?;
+    let person = one(sqlx::query("SELECT u.name, u.employee_number, d.name AS department, t.name AS company FROM users u
+            LEFT JOIN departments d ON d.id = u.department_id JOIN tenants t ON t.id = u.tenant_id WHERE u.id = ? AND u.tenant_id = ?")
+        .bind(&u.id).bind(&u.tenant_id), &st.db).await?;
+    Ok(Json(json!({"month": month, "days": days, "by_month": by_month, "items": items, "person": person})))
 }
 
 async fn my_assets(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
@@ -511,6 +632,9 @@ pub fn routes() -> Router<AppState> {
         .route("/api/requests", get(my_requests).post(create_request))
         .route("/api/requests/{id}", get(get_request))
         .route("/api/requests/{id}/cancel", post(cancel_request))
+        .route("/api/requests/approvers", get(approvers))
+        .route("/api/requests/to-approve", get(to_approve))
+        .route("/api/requests/{id}/approver-decision", post(approver_decision))
         .route("/api/meals/mine", get(my_meals))
         .route("/api/my-assets", get(my_assets))
 }

@@ -46,6 +46,7 @@ const ROUTES: R[] = [
   ['/e/petty-cash', () => L(E, 'RequestsOverview'), { kind: 'petty_cash' }],
   ['/e/petty-cash/new', () => L(E, 'NewRequest'), { kind: 'petty_cash' }],
   ['/e/petty-cash/mine', () => L(E, 'RequestList'), { kind: 'petty_cash' }],
+  ['/e/petty-cash/approvals', () => L(E, 'PettyApprovals')],
   ['/e/meals', () => L(E, 'MealsOverview')],
   ['/e/meals/summary', () => L(E, 'MealsSummary')],
   ['/e/my-assets', () => L(DV, 'MyAssetsWithLost')],
