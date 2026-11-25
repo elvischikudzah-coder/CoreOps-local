@@ -7,13 +7,14 @@ import 'package:flutter_svg/flutter_svg.dart';
 const _c = 'M21 9a15 15 0 1 0 10.6 25.6l-4-4A9.4 9.4 0 1 1 27.6 17.4l4-4A14.9 14.9 0 0 0 21 9z';
 const _o = 'M32 15.5l8.5 8.5L32 32.5 23.5 24zM32 20.6L28.6 24l3.4 3.4 3.4-3.4z';
 /// Black and white: a light tile with a dark mark on dark screens, and the reverse on light ones.
+// The app's navy, with a soft lighter edge, like the design's buttons.
 String markSvg({bool withO = true, bool dark = true}) {
-  final tile = dark ? '#F2F2F6' : '#111114', ink = dark ? '#0A0A0C' : '#FFFFFF';
+  const tile = '#3B5583', ink = '#FFFFFF';
   return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="14" fill="$tile"/>'
       '<path fill="$ink" fill-rule="evenodd" d="$_c"/>${withO ? '<path fill="$ink" fill-rule="evenodd" d="$_o"/>' : ''}</svg>';
 }
 
-String _oOnly(bool dark) => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path fill="${dark ? '#0A0A0C' : '#FFFFFF'}" fill-rule="evenodd" d="$_o"/></svg>';
+String _oOnly(bool dark) => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path fill="#FFFFFF" fill-rule="evenodd" d="$_o"/></svg>';
 
 class CoreOpsMark extends StatelessWidget {
   final double size;
@@ -53,14 +54,14 @@ class _LogoLoaderState extends State<LogoLoader> with SingleTickerProviderStateM
           height: s * 1.6,
           child: AnimatedBuilder(
             animation: a,
-            builder: (_, __) {
+            builder: (_, _) {
               final t = reduce ? 0.0 : a.value;
               final turn = Curves.easeInOut.transform((t / .6).clamp(0, 1)) * math.pi;
               return Stack(alignment: Alignment.center, children: [
                 Opacity(
                   opacity: (1 - t) * .5,
                   child: Container(width: s * (1 + t * .6), height: s * (1 + t * .6),
-                      decoration: BoxDecoration(color: dark ? Colors.white : Colors.black, borderRadius: BorderRadius.circular(s * .3))),
+                      decoration: BoxDecoration(color: const Color(0xFF3B5583), borderRadius: BorderRadius.circular(s * .3))),
                 ),
                 SvgPicture.string(markSvg(withO: false, dark: dark), width: s, height: s),
                 // The O turns around its own centre (32,24 in the 48-unit drawing).
@@ -73,7 +74,7 @@ class _LogoLoaderState extends State<LogoLoader> with SingleTickerProviderStateM
             },
           ),
         ),
-        if (widget.label != null) ...[const SizedBox(height: 8), Text(widget.label!, style: const TextStyle(fontSize: 13, color: Color(0xFF9A9AA6)))],
+        if (widget.label != null) ...[const SizedBox(height: 8), Text(widget.label!, style: const TextStyle(fontSize: 13, color: Color(0xFF5E6A7C)))],
       ]),
     );
   }
