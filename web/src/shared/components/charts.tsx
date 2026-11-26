@@ -10,7 +10,7 @@ import { monthLabel } from '@/shared/lib/format'
 // with the total in the middle. No bar charts.
 // Black and white UI: a chart with one series is drawn in ink; colours are used only when a chart
 // compares several series or categories.
-export const MONO = 'rgb(var(--c-ink-strong))'
+export const MONO = 'rgb(var(--c-primary))'
 export const SERIES = ['rgb(var(--c-chart-1))', 'rgb(var(--c-chart-2))', 'rgb(var(--c-chart-3))', 'rgb(var(--c-chart-4))']
 const AREA = ['rgb(var(--c-chart-1))', 'rgb(var(--c-chart-2))', 'rgb(var(--c-chart-3))', 'rgb(var(--c-chart-4))']
 const DONUT = ['rgb(var(--c-chart-1))', 'rgb(var(--c-chart-2))', 'rgb(var(--c-chart-3))', 'rgb(var(--c-chart-4))', 'rgb(var(--c-chart-5))', 'rgb(var(--c-ink-4))']

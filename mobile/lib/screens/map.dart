@@ -87,12 +87,13 @@ class _MapTabState extends State<MapTab> {
 
   static (String, Color) band(num? s) {
     if (s == null) return ('No inspection', const Color(0xFF9A9AA6));
-    if (s >= 80) return ('Compliant', const Color(0xFF4ADE80));
-    if (s >= 50) return ('At risk', const Color(0xFFF6C177));
-    return ('Non-compliant', const Color(0xFFF87171));
+    if (s >= 80) return ('Compliant', const Color(0xFF2E9E6A));
+    if (s >= 50) return ('At risk', const Color(0xFFC98A1B));
+    return ('Non-compliant', const Color(0xFFE5484D));
   }
 
-  /// Round white markers with the score underneath (same look as the web).
+  /// Pins coloured by compliance (green / amber / red; grey = not inspected yet) with a white
+  /// edge; the score shows under a pin only when there is one.
   Future<void> _drawMarkers() async {
     final c = ctl;
     if (c == null || !styled) return;
@@ -102,10 +103,14 @@ class _MapTabState extends State<MapTab> {
     for (final l in locs) {
       final pos = LatLng((l['lat'] as num).toDouble(), (l['lng'] as num).toDouble());
       final selected = sel?['id'] == l['id'];
-      await c.addCircle(CircleOptions(geometry: pos, circleRadius: selected ? 15 : 12, circleColor: '#ffffff', circleStrokeColor: selected ? _route : '#111114',
-          circleStrokeWidth: selected ? 3 : 1, circleOpacity: 1), {'id': l['id']});
-      await c.addSymbol(SymbolOptions(geometry: pos, textField: '${l['score'] ?? '—'}', textSize: 11, textOffset: const Offset(0, 1.9), fontNames: ['Noto Sans Bold'],
-          textColor: dark ? '#ffffff' : '#111114', textHaloColor: dark ? '#141418' : '#ffffff', textHaloWidth: 2));
+      final col = band(l['score'] as num?).$2;
+      final hex = '#${(col.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
+      await c.addCircle(CircleOptions(geometry: pos, circleRadius: selected ? 13 : 9, circleColor: l['score'] == null ? '#8D98A9' : hex, circleStrokeColor: selected ? '#3B5583' : '#ffffff',
+          circleStrokeWidth: selected ? 4 : 2.5, circleOpacity: 1), {'id': l['id']});
+      if (l['score'] != null) {
+        await c.addSymbol(SymbolOptions(geometry: pos, textField: '${l['score']}%', textSize: 11, textOffset: const Offset(0, 1.7), fontNames: ['Noto Sans Bold'],
+            textColor: dark ? '#ffffff' : '#162033', textHaloColor: dark ? '#141418' : '#ffffff', textHaloWidth: 2));
+      }
     }
   }
 

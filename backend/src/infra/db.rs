@@ -137,6 +137,11 @@ pub async fn connect(path: &std::path::Path) -> anyhow::Result<SqlitePool> {
     for (col, ty) in [("removed_at", "TEXT"), ("removed_by", "TEXT"), ("removed_reason", "TEXT")] {
         if !lcols.iter().any(|c| c == col) { sqlx::query(&format!("ALTER TABLE locations ADD COLUMN {col} {ty}")).execute(&pool).await?; }
     }
+    // Receipt categories: guessed by the reader (editable), and each company's own extra categories.
+    let ocols2: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('ocr_receipts')").fetch_all(&pool).await?;
+    if !ocols2.iter().any(|c| c == "category") { sqlx::query("ALTER TABLE ocr_receipts ADD COLUMN category TEXT").execute(&pool).await?; }
+    sqlx::query("CREATE TABLE IF NOT EXISTS expense_categories (tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE, name TEXT NOT NULL, created_by TEXT, created_at TEXT NOT NULL, PRIMARY KEY (tenant_id, name))")
+        .execute(&pool).await?;
     // The CoreOps app's own reading of a receipt photo (JSON), merged with the server's OCR.
     let rcols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('receipts')").fetch_all(&pool).await?;
     if !rcols.iter().any(|c| c == "device_reading") {
@@ -182,6 +187,20 @@ pub async fn connect(path: &std::path::Path) -> anyhow::Result<SqlitePool> {
             crate::seed::demo_kitchen(&pool, &t).await?;
         }
         sqlx::query("INSERT INTO app_upgrades (name, applied_at) VALUES ('demo.kitchen', datetime('now'))").execute(&pool).await?;
+    }
+    // Everyone who can upload receipts can also bulk-upload and check them (the receipt scanner).
+    // Once only, so an admin can still take it away from a group later.
+    let done: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM app_upgrades WHERE name = 'emp.ocr.for.receipts'").fetch_one(&pool).await?;
+    if done == 0 {
+        for action in ["view", "create"] {
+            sqlx::query("INSERT INTO group_permissions (group_id, tenant_id, feature, action)
+                         SELECT DISTINCT gp.group_id, gp.tenant_id, 'emp.ocr', ? FROM group_permissions gp
+                         WHERE gp.feature = 'emp.receipts' AND gp.action = 'create'
+                           AND NOT EXISTS (SELECT 1 FROM group_permissions x WHERE x.group_id = gp.group_id AND x.feature = 'emp.ocr' AND x.action = ?)")
+                .bind(action).bind(action).execute(&pool).await?;
+        }
+        sqlx::query("UPDATE tenants SET perm_version = perm_version + 1").execute(&pool).await.ok();
+        sqlx::query("INSERT INTO app_upgrades (name, applied_at) VALUES ('emp.ocr.for.receipts', datetime('now'))").execute(&pool).await?;
     }
     Ok(pool)
 }

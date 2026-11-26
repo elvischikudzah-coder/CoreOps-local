@@ -114,11 +114,40 @@ async fn signin(State(st): State<AppState>, Json(b): Json<SigninBody>) -> AppRes
     Ok(Json(json!({"token": format!("app_{token}"), "user": {"id": user, "name": name, "email": email, "role": role}, "company": company})))
 }
 
+#[derive(Deserialize)]
+struct LoginBody { email: Option<String>, password: Option<String>, device_name: Option<String> }
+
+/// The app: sign in with company email and password (same rules as the web: company domain,
+/// lockout after failed attempts, inactive accounts). Returns an app session token.
+async fn login(State(st): State<AppState>, Json(b): Json<LoginBody>) -> AppResult<Json<Value>> {
+    let (user, tenant, email) = crate::auth::verify_login(&st, crate::auth::Realm::User, &req_str(&b.email, "Email")?, b.password.as_deref().unwrap_or("")).await?;
+    let tenant = tenant.ok_or_else(|| bad("This account can't sign in. Ask your Company Admin."))?;
+    let (name, role, company, must_change): (String, String, String, bool) = sqlx::query_as(
+        "SELECT u.name, u.role, t.name, COALESCE(u.must_change_password, 0) FROM users u JOIN tenants t ON t.id = u.tenant_id WHERE u.id = ?")
+        .bind(&user).fetch_one(&st.db).await?;
+    let token = random_token();
+    let device = b.device_name.as_deref().map(|d| d.chars().take(80).collect::<String>()).unwrap_or_else(|| "phone".into());
+    sqlx::query("INSERT INTO sessions (token_hash, user_id, tenant_id, expires_at, created_at, user_agent, last_seen_at) VALUES (?,?,?,?,?,?,?)")
+        .bind(sha256_hex(token.as_bytes())).bind(&user).bind(&tenant).bind(in_future(Duration::days(MOBILE_SESSION_DAYS))).bind(now())
+        .bind(format!("CoreOps app · {device}")).bind(now()).execute(&st.db).await?;
+    sqlx::query("UPDATE users SET last_login = ? WHERE id = ?").bind(now()).bind(&user).execute(&st.db).await?;
+    crate::audit::log(&st.db, Some(&tenant), "user", Some(&user), Some(&email), "mobile.signed_in", Some(&device), Some("password")).await;
+    Ok(Json(json!({"token": format!("app_{token}"), "user": {"id": user, "name": name, "email": email, "role": role}, "company": company, "must_change_password": must_change})))
+}
+
+/// The app signs out: its session ends on the server too.
+async fn logout(State(st): State<AppState>, u: crate::auth::AuthUser) -> AppResult<Json<Value>> {
+    sqlx::query("DELETE FROM sessions WHERE token_hash = ? AND user_id = ?").bind(&u.session).bind(&u.id).execute(&st.db).await?;
+    Ok(Json(json!({"ok": true})))
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/me/app-code", post(my_code))
         .route("/api/admin/users/{id}/app-code", post(user_code))
         .route("/api/mobile/signin", post(signin))
+        .route("/api/mobile/login", post(login))
+        .route("/api/mobile/logout", post(logout))
 }
 
 #[cfg(test)]

@@ -251,6 +251,7 @@ struct Decision {
     change_given: Option<f64>,
     payment_method: Option<String>,
     receipt_number: Option<String>,
+    category: Option<String>,
     #[serde(default)]
     edited: bool,
 }
@@ -291,10 +292,10 @@ async fn decide(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>,
         }
         if status == "Approved" && b.total.is_none() { return Err(bad("Enter the total before approving.")); }
         sqlx::query("UPDATE ocr_receipts SET shop_name=?, receipt_date=?, receipt_time=?, currency=?, total=?, amount_tendered=?, change_given=?, change_calculated=0,
-                     payment_method=?, receipt_number=? WHERE id=?")
+                     payment_method=?, receipt_number=?, category=? WHERE id=?")
             .bind(clean(&b.shop_name)).bind(date).bind(time).bind(clean(&b.currency).map(|c| c.to_uppercase()))
             .bind(b.total.map(to_cents)).bind(b.amount_tendered.map(to_cents)).bind(b.change_given.map(to_cents))
-            .bind(clean(&b.payment_method)).bind(clean(&b.receipt_number)).bind(&id)
+            .bind(clean(&b.payment_method)).bind(clean(&b.receipt_number)).bind(clean(&b.category)).bind(&id)
             .execute(&mut *tx).await?;
     } else if status == "Approved" {
         let total: Option<i64> = sqlx::query_scalar("SELECT total FROM ocr_receipts WHERE id = ?").bind(&id).fetch_one(&mut *tx).await?;

@@ -5,6 +5,7 @@
 //   DateInput  — drop-in for <input type="date"> or type="month" (min / max respected)
 //   TimeInput  — drop-in for <input type="time">: type it, or pick from a searchable list
 // Menus are portalled to <body> so panels, tables and dialogs never clip them.
+import { parseDmy } from '@/shared/lib/format'
 import React, { ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Search } from 'lucide-react'
@@ -322,4 +323,22 @@ export function TimeInput(props: TimeProps) {
         </div>, document.body)}
     </>
   )
+}
+
+/** Date typed and shown as dd/mm/yyyy; the value stays ISO (yyyy-mm-dd). Invalid text is kept
+ *  while typing and marked; onValue gets the ISO date (or '' when cleared). */
+export function DmyInput({ value, onValue, id, className = 'input', disabled }: { value?: string | null; onValue: (iso: string) => void; id?: string; className?: string; disabled?: boolean }) {
+  const toText = (iso?: string | null) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso ?? ''); return m ? `${m[3]}/${m[2]}/${m[1]}` : '' }
+  const [text, setText] = useState(toText(value))
+  const [bad, setBad] = useState(false)
+  useEffect(() => { setText(toText(value)); setBad(false) }, [value])
+  const commit = (t: string) => {
+    if (!t.trim()) { setBad(false); onValue(''); return }
+    const iso = parseDmy(t)
+    setBad(!iso)
+    if (iso) onValue(iso)
+  }
+  return <input id={id} className={`${className} tabular ${bad ? 'border-error/60' : ''}`} inputMode="numeric" placeholder="dd/mm/yyyy" disabled={disabled} value={text}
+    aria-invalid={bad || undefined} title={bad ? 'Use dd/mm/yyyy' : undefined}
+    onChange={(e) => { setText(e.target.value); if (parseDmy(e.target.value)) commit(e.target.value) }} onBlur={(e) => commit(e.target.value)} />
 }

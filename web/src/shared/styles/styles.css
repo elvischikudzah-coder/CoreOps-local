@@ -8,53 +8,57 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Design: the "Finity" dashboard — dark first (black rounded frame, charcoal cards, violet
-   accent with cyan and pink), with a light mode on the same layout. Colours are RGB channel
-   variables used by every Tailwind colour (tailwind.config.cjs); <html data-theme> picks the set. */
+/* Design: "glass" (same as the CoreOps mobile and desktop apps): a soft grey-to-slate-blue
+   backdrop, frosted white cards with bright hairline edges, navy buttons and accents, airy type.
+   Colours are RGB channel variables used by every Tailwind colour (tailwind.config.cjs);
+   <html data-theme> picks the set. Dark mode is the same design at night (deep navy glass). */
 :root, :root[data-theme='light'] {
   color-scheme: light;
-  --c-page: 228 229 236;        --c-frame: 245 245 250;     --c-bg: 239 239 246;       --c-surface: 255 255 255;   --c-muted: 241 240 247;
-  --c-ink-strong: 14 14 20;     --c-ink: 24 24 32;          --c-ink-body: 70 70 86;    --c-ink-2: 108 108 124;     --c-ink-3: 146 146 162;  --c-ink-4: 188 188 202;
-  --c-line: 230 230 239;
-  /* Black and white UI: "primary" is ink. Colour is kept for status (success/warning/error) and for charts that compare several things. */
-  --c-primary: 14 14 20;        --c-primary-deep: 0 0 0;    --c-primary-navy: 24 24 32; --c-primary-medium: 60 60 72; --c-primary-light: 120 120 134;
-  --c-primary-pale: 218 218 226; --c-primary-tint: 234 234 240; --c-on-primary: 255 255 255; --c-feature: 14 14 20;
-  /* Charts: a monochrome ramp (darkest first) to match the black-and-white UI. */
-  --c-chart-1: 10 10 14;        --c-chart-2: 72 72 82;      --c-chart-3: 120 120 132;  --c-chart-4: 160 160 172;  --c-chart-5: 190 190 202;
-  --c-secondary: 90 90 104;     --c-secondary-tint: 236 236 242; --c-secondary-ink: 40 40 50;
-  --c-coral: 110 110 124;       --c-coral-tint: 236 236 242;
-  --c-violet: 120 120 134;      --c-violet-tint: 234 234 240;
-  --c-cyan: 90 90 104;          --c-cyan-tint: 236 236 242;
-  --c-night: 20 20 26;          --c-night-2: 30 30 38;      --c-night-line: 44 44 56;  --c-night-ink: 238 238 244; --c-night-dim: 150 150 168;
-  --c-success: 34 160 96;       --c-success-bg: 228 246 236; --c-success-ink: 22 120 70;
-  --c-warning: 214 150 30;      --c-warning-bg: 252 244 224; --c-warning-ink: 140 96 14;
-  --c-error: 222 84 84;         --c-error-bg: 253 236 236;  --c-error-ink: 176 52 52;
-  --shadow-lift: 0 12px 32px -14px rgba(0, 0, 0, .16);
-  --shadow-pop: 0 16px 40px -12px rgba(0, 0, 0, .22);
-  --shadow-float: 0 24px 48px -16px rgba(0, 0, 0, .35);
-  --chart-grid: 0 0 0 / .08;
+  --backdrop: linear-gradient(180deg, #F2F4F7 0%, #E7EBF1 42%, #C9D2DF 78%, #93A3BB 100%);
+  --glass: 244 247 252;         --glass-a: .72;   --glass-edge: rgba(59, 85, 131, .16);   --glass-hi: rgba(255, 255, 255, .9);
+  --c-page: 231 235 241;        --c-frame: 244 246 249;     --c-bg: 236 240 245;       --c-surface: 255 255 255;   --c-muted: 238 242 247;
+  --c-ink-strong: 22 32 51;     --c-ink: 30 40 56;          --c-ink-body: 61 71 87;    --c-ink-2: 94 106 124;      --c-ink-3: 141 152 169;  --c-ink-4: 180 189 202;
+  --c-line: 222 228 237;
+  /* Navy is the accent (buttons, links, the logo, the selected item). Colour also marks status. */
+  --c-primary: 59 85 131;       --c-primary-deep: 43 65 103; --c-primary-navy: 43 65 103; --c-primary-medium: 82 108 154; --c-primary-light: 111 134 174;
+  --c-primary-pale: 200 212 230; --c-primary-tint: 221 228 239; --c-on-primary: 255 255 255; --c-feature: 59 85 131;
+  /* Charts: a navy ramp (darkest first). */
+  --c-chart-1: 43 65 103;       --c-chart-2: 82 108 154;    --c-chart-3: 126 148 186;  --c-chart-4: 168 185 211;  --c-chart-5: 204 215 232;
+  --c-secondary: 110 127 156;   --c-secondary-tint: 226 232 241; --c-secondary-ink: 43 65 103;
+  --c-coral: 110 127 156;       --c-coral-tint: 226 232 241;
+  --c-violet: 111 134 174;      --c-violet-tint: 221 228 239;
+  --c-cyan: 110 127 156;        --c-cyan-tint: 226 232 241;
+  --c-night: 22 32 51;          --c-night-2: 32 44 66;      --c-night-line: 48 62 88;  --c-night-ink: 238 242 248; --c-night-dim: 150 164 188;
+  --c-success: 46 158 106;      --c-success-bg: 223 244 233; --c-success-ink: 26 120 78;
+  --c-warning: 201 138 27;      --c-warning-bg: 251 242 222; --c-warning-ink: 140 96 14;
+  --c-error: 229 72 77;         --c-error-bg: 253 234 235;  --c-error-ink: 176 44 50;
+  --shadow-lift: 0 14px 34px -16px rgba(30, 45, 70, .22);
+  --shadow-pop: 0 18px 44px -14px rgba(30, 45, 70, .28);
+  --shadow-float: 0 24px 54px -18px rgba(30, 45, 70, .38);
+  --chart-grid: 30 45 70 / .08;
 }
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --c-page: 30 31 36;           --c-frame: 10 10 12;        --c-bg: 28 28 34;          --c-surface: 20 20 24;      --c-muted: 30 30 37;
-  --c-ink-strong: 255 255 255;  --c-ink: 242 242 246;       --c-ink-body: 201 201 211; --c-ink-2: 154 154 166;     --c-ink-3: 117 117 130;  --c-ink-4: 86 86 98;
-  --c-line: 38 38 46;
-  --c-primary: 242 242 246;     --c-primary-deep: 255 255 255; --c-primary-navy: 44 44 52; --c-primary-medium: 210 210 218; --c-primary-light: 150 150 162;
-  --c-primary-pale: 58 58 68;   --c-primary-tint: 40 40 48;  --c-on-primary: 10 10 12;  --c-feature: 52 52 62;
-  /* Charts (dark): the same ramp, lightest first. */
-  --c-chart-1: 255 255 255;     --c-chart-2: 205 205 214;   --c-chart-3: 160 160 172;  --c-chart-4: 124 124 136;  --c-chart-5: 96 96 108;
-  --c-secondary: 170 170 182;   --c-secondary-tint: 40 40 48; --c-secondary-ink: 220 220 228;
-  --c-coral: 150 150 162;       --c-coral-tint: 40 40 48;
-  --c-violet: 150 150 162;      --c-violet-tint: 40 40 48;
-  --c-cyan: 170 170 182;        --c-cyan-tint: 40 40 48;
-  --c-night: 20 20 24;          --c-night-2: 30 30 38;      --c-night-line: 44 44 56;  --c-night-ink: 238 238 244; --c-night-dim: 150 150 168;
-  --c-success: 74 222 128;      --c-success-bg: 21 41 30;   --c-success-ink: 74 222 128;
-  --c-warning: 246 193 119;     --c-warning-bg: 43 36 20;   --c-warning-ink: 246 193 119;
-  --c-error: 248 113 113;       --c-error-bg: 46 26 28;     --c-error-ink: 248 113 113;
-  --shadow-lift: 0 12px 32px -14px rgba(0, 0, 0, .7);
-  --shadow-pop: 0 16px 40px -12px rgba(0, 0, 0, .75);
-  --shadow-float: 0 24px 48px -16px rgba(0, 0, 0, .8);
-  --chart-grid: 255 255 255 / .08;
+  --backdrop: linear-gradient(180deg, #121826 0%, #172033 45%, #1D2A42 80%, #24365A 100%);
+  --glass: 30 40 60;            --glass-a: .66;   --glass-edge: rgba(150, 174, 218, .18); --glass-hi: rgba(255, 255, 255, .06);
+  --c-page: 18 24 38;           --c-frame: 22 30 46;        --c-bg: 26 35 54;          --c-surface: 30 40 60;      --c-muted: 36 47 70;
+  --c-ink-strong: 255 255 255;  --c-ink: 236 240 247;       --c-ink-body: 199 207 221; --c-ink-2: 152 164 186;     --c-ink-3: 118 130 152;  --c-ink-4: 86 98 120;
+  --c-line: 46 58 82;
+  --c-primary: 122 150 201;     --c-primary-deep: 150 174 218; --c-primary-navy: 43 65 103; --c-primary-medium: 160 182 222; --c-primary-light: 110 132 172;
+  --c-primary-pale: 52 66 96;   --c-primary-tint: 40 53 80;  --c-on-primary: 255 255 255; --c-feature: 59 85 131;
+  --c-chart-1: 190 206 234;     --c-chart-2: 150 172 212;   --c-chart-3: 116 140 186;  --c-chart-4: 86 108 152;   --c-chart-5: 62 80 118;
+  --c-secondary: 152 170 200;   --c-secondary-tint: 40 53 80; --c-secondary-ink: 210 220 238;
+  --c-coral: 152 170 200;       --c-coral-tint: 40 53 80;
+  --c-violet: 152 170 200;      --c-violet-tint: 40 53 80;
+  --c-cyan: 152 170 200;        --c-cyan-tint: 40 53 80;
+  --c-night: 18 24 38;          --c-night-2: 28 38 58;      --c-night-line: 46 58 82;  --c-night-ink: 238 242 248; --c-night-dim: 150 164 188;
+  --c-success: 74 222 128;      --c-success-bg: 21 46 38;   --c-success-ink: 74 222 128;
+  --c-warning: 246 193 119;     --c-warning-bg: 52 42 24;   --c-warning-ink: 246 193 119;
+  --c-error: 248 113 113;       --c-error-bg: 56 28 34;     --c-error-ink: 248 113 113;
+  --shadow-lift: 0 14px 34px -16px rgba(0, 0, 0, .55);
+  --shadow-pop: 0 18px 44px -14px rgba(0, 0, 0, .6);
+  --shadow-float: 0 24px 54px -18px rgba(0, 0, 0, .7);
+  --chart-grid: 255 255 255 / .07;
 }
 
 @layer base {
@@ -180,8 +184,9 @@
 .co-live-amber { animation: co-live-amber 1.6s ease-out infinite; }
 @media (prefers-reduced-motion: reduce) { .co-slide-next, .co-slide-prev, .co-live, .co-live-amber { animation: none; } }
 
-/* Theme switch: colours ease over instead of flashing. */
-.co-theme-anim, .co-theme-anim * { transition: background-color .25s ease, border-color .25s ease, color .2s ease !important; }
+/* Theme switch: a soft cross-fade of the whole page (View Transitions), or colours easing over. */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .5s; animation-timing-function: cubic-bezier(.4, 0, .2, 1); mix-blend-mode: normal; }
+.co-theme-anim, .co-theme-anim * { transition: background-color .45s ease, border-color .45s ease, color .35s ease, fill .35s ease, box-shadow .45s ease !important; }
 /* Leaflet controls on dark. */
 :root[data-theme='dark'] .leaflet-bar a, :root[data-theme='dark'] .leaflet-control-attribution { background: rgb(var(--c-surface)); color: rgb(var(--c-ink-body)); border-color: rgb(var(--c-line)); }
 
@@ -344,3 +349,62 @@ select.input option { background-color: rgb(var(--c-surface)); color: rgb(var(--
 @keyframes co-flyout-in { from { transform: translateX(40px); opacity: .4; } to { transform: none; opacity: 1; } }
 .co-flyout { animation: co-flyout-in .22s cubic-bezier(.2,.7,.2,1); }
 @media (prefers-reduced-motion: reduce) { .co-flyout { animation: none; } }
+
+/* ------------------------------------------------------------------ glass
+   The backdrop sits behind everything; the app frame, cards and panels are frosted glass on it. */
+html { background: var(--backdrop) fixed; min-height: 100%; }
+body, .bg-page { background-color: transparent !important; }
+/* The app frame (sidebar + content): a large pane of light glass. */
+.bg-frame { background-color: rgb(var(--glass) / .32) !important; backdrop-filter: blur(26px) saturate(1.15); -webkit-backdrop-filter: blur(26px) saturate(1.15); border-color: var(--glass-edge) !important; }
+/* Cards and white panels: frosted, with a bright edge and a soft shadow. */
+.card, .bg-surface { background-color: rgb(var(--glass) / var(--glass-a)) !important; border: 1px solid var(--glass-edge); box-shadow: inset 0 1px 0 var(--glass-hi), 0 10px 30px -18px rgba(30, 45, 70, .3); }
+/* Stat cards and inner panels: a slightly deeper navy tint with the same edge. */
+.bg-bg { border: 1px solid var(--glass-edge); }
+:root:not([data-theme='dark']) .bg-bg { background-color: rgb(232 238 248 / .7) !important; }
+
+/* Hover: cards and stat cards lift a little and their edge turns navy. */
+.card, .bg-bg, .co-lift { transition: transform .22s ease, box-shadow .22s ease, border-color .22s ease, background-color .22s ease; }
+.card:hover { border-color: rgb(var(--c-primary) / .32); box-shadow: inset 0 1px 0 var(--glass-hi), 0 18px 38px -18px rgba(30, 45, 70, .38); }
+.co-lift:hover, button.bg-bg:hover, a.bg-bg:hover { transform: translateY(-3px); border-color: rgb(var(--c-primary) / .35); box-shadow: 0 16px 32px -16px rgba(30, 45, 70, .35); }
+/* Charts: the plot brightens and the shape under the pointer stands out. */
+.recharts-wrapper { transition: filter .2s ease; }
+.card:hover .recharts-wrapper { filter: saturate(1.15) brightness(1.03); }
+.recharts-pie-sector path, .recharts-sector { transition: opacity .2s ease, transform .2s ease; transform-origin: center; }
+.recharts-pie:hover .recharts-sector { opacity: .55; }
+.recharts-pie .recharts-sector:hover { opacity: 1; transform: scale(1.03); }
+.recharts-area-area { transition: opacity .2s ease; }
+.recharts-wrapper:hover .recharts-area-area { opacity: .85; }
+.card { backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border-radius: 24px; }
+.bg-bg { background-color: rgb(var(--glass) / .42) !important; }
+.bg-muted { background-color: rgb(var(--glass) / .55) !important; }
+/* Things that float over content stay readable: dialogs, drawers, menus, popovers, the top bar's menus. */
+[role='dialog'] .bg-white, [role='dialog'].bg-white, [role='dialog'] > .bg-surface, [data-co-popover], [role='menu'], [role='listbox'], .shadow-pop.bg-surface {
+  background-color: rgb(var(--glass) / .94) !important; backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
+}
+:root[data-theme='dark'] [role='dialog'] .bg-white { background-color: rgb(var(--glass) / .96) !important; }
+/* Table headers and stat cards: lighter glass inside cards. */
+thead { background-color: rgb(var(--glass) / .35); }
+
+/* Buttons: pills, navy for the main action, white glass for the rest. */
+.btn { border-radius: 9999px !important; transition: transform .16s ease, box-shadow .2s ease, background-color .2s ease, border-color .2s ease, color .2s ease !important; }
+.btn:not(:disabled):hover { transform: translateY(-1px); }
+.btn:not(:disabled):active { transform: translateY(0) scale(.98); }
+.btn-primary { box-shadow: 0 8px 20px -10px rgb(var(--c-primary) / .8); }
+.btn-primary:not(:disabled):hover { background-color: rgb(var(--c-primary-deep)) !important; box-shadow: 0 12px 26px -10px rgb(var(--c-primary) / .9); }
+.btn-ghost:not(:disabled):hover { background-color: rgb(var(--c-primary) / .08) !important; color: rgb(var(--c-primary)); }
+.co-icon-btn { transition: transform .16s ease, background-color .2s ease, border-color .2s ease; }
+.co-icon-btn:hover { transform: translateY(-1px); border-color: rgb(var(--c-primary) / .35); background-color: rgb(var(--glass) / .95); }
+.btn-secondary { background-color: rgb(var(--glass) / .7) !important; border: 1px solid var(--glass-edge); color: rgb(var(--c-ink-strong)); }
+.btn-secondary:not(:disabled):hover { background-color: rgb(var(--glass) / .95) !important; border-color: rgb(var(--c-primary) / .35); color: rgb(var(--c-primary)); box-shadow: 0 8px 18px -12px rgba(30, 45, 70, .45); }
+/* Inputs: white glass with a bright edge; navy focus. */
+.input { background-color: rgb(var(--glass) / .72) !important; border-color: var(--glass-edge) !important; border-radius: 14px; }
+.input:focus { border-color: rgb(var(--c-primary)) !important; box-shadow: 0 0 0 3px rgb(var(--c-primary) / .15); }
+/* Round icon buttons (bell, theme, back) as frosted circles. */
+.co-icon-btn { background-color: rgb(var(--glass) / .7); border: 1px solid var(--glass-edge); border-radius: 9999px; }
+/* Headings: lighter and airier, like the apps. */
+h1 { font-weight: 400 !important; letter-spacing: -0.02em; }
+.font-display.text-\[26px\], .figure { font-weight: 500; }
+/* Selected / active items and links in navy. */
+.link { color: rgb(var(--c-primary)); text-decoration-color: rgb(var(--c-primary) / .35); }
+.link:hover { text-decoration-color: rgb(var(--c-primary)); }
+::selection { background: rgb(var(--c-primary) / .25); }

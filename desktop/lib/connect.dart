@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
+import 'glass.dart';
 import 'logo.dart';
 import 'settings.dart';
 import 'theme.dart';
@@ -44,16 +45,18 @@ class _ConnectScreenState extends State<ConnectScreen> {
   Widget build(BuildContext context) {
     final c = C.of(context);
     return Scaffold(
+      backgroundColor: Colors.transparent,
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 440),
-          child: Card(
+          child: Glass(
+            radius: 28,
             child: Padding(
-              padding: const EdgeInsets.all(32),
+              padding: const EdgeInsets.all(14),
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 const Center(child: CoreOpsMark(size: 56)),
                 const SizedBox(height: 20),
-                Text('Connect to CoreOps', textAlign: TextAlign.center, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600, color: c.inkStrong)),
+                Text('Connect to CoreOps', textAlign: TextAlign.center, style: TextStyle(fontSize: 30, fontWeight: FontWeight.w300, color: c.inkStrong, letterSpacing: -.4)),
                 const SizedBox(height: 6),
                 Text('Enter your company’s CoreOps address. You sign in on the next screen.', textAlign: TextAlign.center, style: TextStyle(color: c.ink2)),
                 const SizedBox(height: 24),

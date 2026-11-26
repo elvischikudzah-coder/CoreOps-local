@@ -1,11 +1,50 @@
+# Dependencies
 node_modules/
+
+# Build output (regenerated: start.bat / build scripts build these)
+/build/
+web/dist/
 backend/target/
+desktop/build/
+mobile/build/
+mobile/android/build/
+mobile/android/app/build/
+mobile/dist/
+*.apk
+*.aab
+*.ipa
+*.dmg
+
+# Local data and secrets (database, uploaded receipts, offline map, settings)
 backend/data/
+backend/data
 backend/.env
 backend/.env.example
-backend/data
 *.db
 *.db-wal
 *.db-shm
+*.mbtiles
+*.osm.pbf
 
+# Local tools and downloads
 tools/offline-map-work/
+
+# Logs, caches and OS / editor files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+*.iml
+.vscode/*
+!.vscode/extensions.json
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# OCR worker (Python env, downloaded models)
+.venv/
+__pycache__/
+*.pyc
+ocr-worker/models/

@@ -284,7 +284,7 @@ export function ReportIssue() {
               {photos.length < 6 && (
                 <label className="flex h-24 w-24 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-line text-[12px] text-ink-3 hover:border-primary hover:text-primary">
                   <Camera aria-hidden className="h-5 w-5" />Add photo
-                  <input type="file" accept="image/jpeg,image/png" capture="environment" multiple className="sr-only" onChange={(e) => { setPhotos([...photos, ...Array.from(e.target.files ?? [])].slice(0, 6)); e.target.value = '' }} />
+                  <input type="file" accept="image/jpeg,image/png" multiple className="sr-only" onChange={(e) => { setPhotos([...photos, ...Array.from(e.target.files ?? [])].slice(0, 6)); e.target.value = '' }} />
                 </label>
               )}
             </div>

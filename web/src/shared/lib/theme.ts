@@ -1,4 +1,4 @@
-// Light / dark theme. Dark is the default (the Finity reference); "system" follows the device.
+// Light / dark theme. Light (the glass design) is the default; "system" follows the device.
 // The choice is remembered on this browser (and on the account via Settings → Appearance).
 // Importing this module applies the saved theme and appearance before the first render.
 import { useSyncExternalStore } from 'react'
@@ -11,7 +11,7 @@ const sysDark = () => typeof window !== 'undefined' && !!window.matchMedia?.('(p
 
 export function getMode(): ThemeMode {
   try { const t = localStorage.getItem(KEY); if (t === 'light' || t === 'dark' || t === 'system') return t } catch { /* private mode */ }
-  return 'dark'
+  return 'light'
 }
 
 /** The theme in effect (system resolved). */
@@ -25,18 +25,23 @@ function apply(t: Theme) {
   root.dataset.theme = t
   let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
   if (!meta) { meta = document.createElement('meta'); meta.name = 'theme-color'; document.head.appendChild(meta) }
-  meta.content = t === 'dark' ? '#1E1F24' : '#E4E5EC'
+  meta.content = t === 'dark' ? '#121826' : '#F2F4F7'
   applyAppearance()
 }
 
 export function setTheme(t: ThemeMode) {
   const root = document.documentElement
-  const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-  if (!reduce) root.classList.add('co-theme-anim')
+  const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || root.classList.contains('co-reduce-motion')
   try { localStorage.setItem(KEY, t) } catch { /* private mode */ }
-  apply(getTheme())
-  listeners.forEach((l) => l())
-  if (!reduce) window.setTimeout(() => root.classList.remove('co-theme-anim'), 320)
+  const swap = () => { apply(getTheme()); listeners.forEach((l) => l()) }
+  if (reduce) { swap(); return }
+  // Smooth change: the whole page (backdrop gradient, glass, text) cross-fades to the new theme.
+  const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown }
+  if (doc.startViewTransition) { doc.startViewTransition(swap); return }
+  // Older browsers: colours ease over instead of flashing.
+  root.classList.add('co-theme-anim')
+  swap()
+  window.setTimeout(() => root.classList.remove('co-theme-anim'), 520)
 }
 
 /** Current theme (re-renders on change) and a setter. */

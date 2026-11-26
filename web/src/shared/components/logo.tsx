@@ -10,9 +10,9 @@ export function CoreOpsMark({ className = 'h-9 w-9', round = 14 }: { className?:
   const id = `co-mark-${useId().replace(/:/g, '')}`
   return (
     <svg aria-hidden viewBox="0 0 48 48" className={className}>
-      <rect width="48" height="48" rx={round} fill="rgb(var(--c-ink-strong))" data-id={id} />
-      <path fill="rgb(var(--c-frame))" fillRule="evenodd" d={MARK_C} />
-      <path fill="rgb(var(--c-frame))" fillRule="evenodd" d={MARK_O} />
+      <rect width="48" height="48" rx={round} fill="rgb(var(--c-primary))" data-id={id} />
+      <path fill="rgb(var(--c-on-primary))" fillRule="evenodd" d={MARK_C} />
+      <path fill="rgb(var(--c-on-primary))" fillRule="evenodd" d={MARK_O} />
     </svg>
   )
 }
@@ -24,9 +24,9 @@ export function LogoLoader({ label = 'Loading CoreOps' }: { label?: string }) {
       <div className="co-logo-loader relative">
         <span aria-hidden className="co-logo-pulse absolute inset-0 rounded-[22px]" />
         <svg aria-hidden viewBox="0 0 48 48" className="relative h-16 w-16">
-          <rect width="48" height="48" rx="14" fill="rgb(var(--c-ink-strong))" />
-          <path fill="rgb(var(--c-frame))" fillRule="evenodd" d={MARK_C} />
-          <g className="co-logo-o"><path fill="rgb(var(--c-frame))" fillRule="evenodd" d={MARK_O} /></g>
+          <rect width="48" height="48" rx="14" fill="rgb(var(--c-primary))" />
+          <path fill="rgb(var(--c-on-primary))" fillRule="evenodd" d={MARK_C} />
+          <g className="co-logo-o"><path fill="rgb(var(--c-on-primary))" fillRule="evenodd" d={MARK_O} /></g>
         </svg>
       </div>
       <span className="text-[13px] font-medium tracking-wide text-ink-3">CoreOps</span>

@@ -234,6 +234,8 @@ pub struct Receipt {
     /// VAT / tax amount, if printed on its own line.
     pub tax: Option<f64>,
     pub items: Vec<(String, Option<f64>)>,
+    /// Expense category guessed from the shop and the items (the person can change it).
+    pub category: Option<String>,
     pub confidence: String,
     pub notes: Vec<String>,
     pub raw: String,
@@ -250,9 +252,15 @@ fn re(p: &str) -> Regex { Regex::new(p).unwrap() }
 macro_rules! rx { ($name:ident, $p:expr) => { fn $name() -> &'static Regex { static R: OnceLock<Regex> = OnceLock::new(); R.get_or_init(|| re($p)) } } }
 rx!(money_re, r"(?:^|[^\d.,])(\d{1,3}(?:,\d{3})+\.\d{2}|\d+[.,]\d{2})(?:[^\d]|$)");
 rx!(date_dmy, r"\b(\d{1,2})\s*[/\-.]\s*(\d{1,2})\s*[/\-.]\s*(\d{4}|\d{2})\b");
-rx!(date_ymd, r"\b(20\d{2})[/\-.](\d{1,2})[/\-.](\d{1,2})\b");
-rx!(date_dmony, r"(?i)\b(\d{1,2})[\s\-./]*(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*[\s\-./,]*(\d{4}|\d{2})\b");
-rx!(date_mondy, r"(?i)\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\.?\s+(\d{1,2}),?\s+(\d{4})\b");
+rx!(date_ymd, r"\b(20\d{2})\s*[/\-.]\s*(\d{1,2})\s*[/\-.]\s*(\d{1,2})\b");
+// 6 Mar 2026 · 06-MAR-26 · 6th March, 2026 · 06MAR2026 · 6 Mar '26
+rx!(date_dmony, r"(?i)\b(\d{1,2})(?:ST|ND|RD|TH)?[\s\-./]*(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\.?[\s\-./,']*(\d{4}|\d{2})\b");
+// March 6, 2026 · Mar-06-2026 · Mar 6th 2026 · MAR 06 26
+rx!(date_mondy, r"(?i)\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\.?[\s\-./]*(\d{1,2})(?:ST|ND|RD|TH)?[\s\-./,']+(\d{4}|\d{2})\b");
+// 2026 Mar 06 · 2026-MAR-06
+rx!(date_ymond, r"(?i)\b(20\d{2})[\s\-./]*(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\.?[\s\-./]*(\d{1,2})\b");
+// Run-together digits next to a DATE label: 06032026 · 060326 · 20260306
+rx!(date_compact, r"\b(\d{6}|\d{8})\b");
 rx!(time_re, r"(?i)\b([01]?\d|2[0-3])\s*:\s*([0-5]\d)(?:\s*:\s*[0-5]\d)?\s*(AM|PM)?");
 rx!(time_ampm, r"(?i)\b(1[0-2]|0?\d)[.:]([0-5]\d)\s*(AM|PM)\b");
 rx!(number_re, r"(?i)\b(?:RECEIPT|RCPT|INVOICE|INV|TRANSACTION|TRANS|TXN|BILL|SLIP|DOC(?:UMENT)?|REF)\s*(?:NO\.?|NUMBER|NUM|#)?\s*[:#.]?\s*([A-Z0-9][A-Z0-9\-/]{2,})");
@@ -261,6 +269,9 @@ rx!(word_change, r"\b(CHANGE|CHG)\b");
 rx!(subtotal_re, r"\bSUB[\s\-]?TOTAL\b");
 rx!(punct_run, r"(\d)\s*[.,;:]{2,}\s*(\d)");
 rx!(percent_re, r"\d+(?:[.,]\d+)?\s*%");
+rx!(dash_decimal, r"(\d)[-–](\d{2})\b");
+rx!(date_label, r"(?i)\b[DB0O][AÂ]TE\b|\bDATE");
+rx!(word_total, r"\bTOTAL\b");
 
 const MONTHS: [&str; 12] = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 
@@ -271,7 +282,63 @@ const MERCHANTS: &[&str] = &[
     "Chicken Inn", "Pizza Inn", "Bakers Inn", "Creamy Inn", "Chicken Slice", "Nando's", "KFC", "Steers", "Debonairs", "Simbisa", "Edgars", "Jet",
     "Truworths", "Clicks", "Greenwood Pharmacy", "Econet", "NetOne", "Telecel", "Liquor Hub", "Halsted Builders Express", "Electrosales",
     "Pelhams", "Barbours", "Meikles", "Rainbow Towers", "Vaya",
+    "Sai Mart", "Food World", "Jaggers", "Metro Peech", "TM Supermarket", "Spar Express", "Lobels", "Dairibord", "Arenel", "Zimpost",
+    "ZESA", "ZINARA", "Air Zimbabwe", "Fastjet", "Airlink", "Bata", "Petrotrade", "Glow Petroleum", "Fuel Express", "Total Service Station",
+    "Innscor", "Gondwana", "Pick n Pay Express", "Liquid Home", "TelOne", "Afrosoft", "Hardware City", "Builders Warehouse", "Spar Encore",
 ];
+
+/// Edit distance (OCR slips: "0K Z1MBABWE", "B0N MARCHE", "Chicken lnn").
+fn levenshtein(a: &[u8], b: &[u8]) -> usize {
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut cur = vec![i + 1; b.len() + 1];
+        for (j, cb) in b.iter().enumerate() {
+            cur[j + 1] = (prev[j] + usize::from(ca != cb)).min(prev[j + 1] + 1).min(cur[j] + 1);
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+/// Does `hay` (letters only) contain `needle` (letters only), allowing a few OCR mistakes?
+fn fuzzy_contains(hay: &str, needle: &str) -> bool {
+    if needle.len() < 6 || hay.len() + 1 < needle.len() { return false; }
+    let allowed = if needle.len() >= 12 { 2 } else { 1 };
+    let (h, n) = (hay.as_bytes(), needle.as_bytes());
+    for w in [n.len(), n.len().saturating_sub(1), n.len() + 1] {
+        if w == 0 || w > h.len() { continue; }
+        for start in 0..=h.len() - w {
+            if levenshtein(&h[start..start + w], n) <= allowed { return true; }
+        }
+    }
+    false
+}
+
+/// A known merchant in these lines: exact first, then allowing OCR slips.
+fn known_merchant(lines: &[&str]) -> Option<String> {
+    let ls: Vec<String> = lines.iter().map(|l| letters(l)).collect();
+    // Longest names first, so "Pick n Pay Express" wins over "Pick n Pay".
+    let mut ms: Vec<&&str> = MERCHANTS.iter().collect();
+    ms.sort_by_key(|m| std::cmp::Reverse(letters(m).len()));
+    for m in &ms { let ml = letters(m); if ml.len() >= 3 && ls.iter().any(|l| l.contains(&ml)) { return Some(m.to_string()); } }
+    None
+}
+
+/// Known merchant allowing OCR slips — only at the start of a line (a heading, not an address line).
+fn known_merchant_fuzzy(lines: &[&str]) -> Option<String> {
+    let mut ms: Vec<&&str> = MERCHANTS.iter().collect();
+    ms.sort_by_key(|m| std::cmp::Reverse(letters(m).len()));
+    for l in lines {
+        let lt = letters(l);
+        for m in &ms {
+            let ml = letters(m);
+            // The name must open the line ("B0N MARCHE BORROWDALE"), not sit inside an address.
+            let head: String = lt.chars().take(ml.chars().count() + 1).collect();
+            if fuzzy_contains(&head, &ml) { return Some(m.to_string()); }
+        }
+    }
+    None
+}
 
 fn letters(s: &str) -> String { s.chars().filter(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_uppercase()).collect() }
 
@@ -288,7 +355,9 @@ fn fix_digits(s: &str) -> String {
 
 pub fn amounts(s: &str) -> Vec<f64> {
     // "13;.:60" / "5..20" → "13.60" / "5.20"
-    let s = punct_run().replace_all(&fix_digits(s), "$1.$2").to_string();
+    let mut s = punct_run().replace_all(&fix_digits(s), "$1.$2").to_string();
+    // "USD 49-69" → 49.69: a faint decimal point read as a dash (not in dates like 02-02-2026).
+    if find_date(&s).is_none() { s = dash_decimal().replace_all(&s, "$1.$2").to_string(); }
     // The regex consumes the separator on each side, so scan with an offset to allow adjacent amounts.
     let mut out = vec![];
     let mut start = 0;
@@ -317,6 +386,10 @@ pub fn find_date(s: &str) -> Option<String> {
     if let Some(c) = date_ymd().captures(&s) {
         if let Some(d) = valid_date(year4(&c[1]), c[2].parse().ok()?, c[3].parse().ok()?) { return Some(d); }
     }
+    if let Some(c) = date_ymond().captures(&s) {
+        let m = MONTHS.iter().position(|x| c[2].to_uppercase().starts_with(x))? as u32 + 1;
+        if let Some(d) = valid_date(year4(&c[1]), m, c[3].parse().ok()?) { return Some(d); }
+    }
     if let Some(c) = date_dmony().captures(&s) {
         let m = MONTHS.iter().position(|x| c[2].to_uppercase().starts_with(x))? as u32 + 1;
         if let Some(d) = valid_date(year4(&c[3]), m, c[1].parse().ok()?) { return Some(d); }
@@ -343,7 +416,7 @@ pub fn find_time(s: &str) -> Option<String> {
 }
 
 fn is_noise_header(u: &str) -> bool {
-    const BAD: &[&str] = &["TEL", "PHONE", "CELL", "FAX", "VAT", "TIN", "BP NO", "BPN", "ADDRESS", "STREET", " ST ", "AVENUE", " AVE", "ROAD", " RD", "WWW", "@", ".COM",
+    const BAD: &[&str] = &["TEL", "PHONE", "CELL", "FAX", "VAT", "TIN", "BP NO", "BPN", "THANK", "WELCOME", "CUSTOMER COPY", "MERCHANT COPY", "DUPLICATE", "ORIGINAL", "STAND", "SHOP NO", "BRANCH", "REG NO", "ADDRESS", "STREET", " ST ", "AVENUE", " AVE", "ROAD", " RD", "WWW", "@", ".COM",
         "RECEIPT", "INVOICE", "TAX", "DATE", "TIME", "WELCOME", "CASHIER", "TILL", "OPERATOR", "P.O", "PO BOX", "P O BOX", "COPY", "REPRINT", "HARARE", "BULAWAYO", "ZIMBABWE",
         // invoice-style labels
         "BILL TO", "BILLTO", "SHIP TO", "SHIPTO", "SOLD TO", "DELIVER TO", "CUSTOMER", "LOGO", " DUE", "QTY", "DESCRIPTION", "UNIT PRICE", "AMOUNT", "TERMS", "PAYMENT"];
@@ -363,10 +436,30 @@ fn tidy_name(s: &str) -> String {
 const COMPANY_WORDS: &[&str] = &["INC", "LTD", "LIMITED", "PVT", "PL", "LLC", "PLC", "CO", "COMPANY", "CORP", "ENTERPRISES", "STORES", "STORE", "SUPERMARKET",
     "PHARMACY", "HOTEL", "LODGE", "RESTAURANT", "MOTORS", "HARDWARE", "TRADING", "HOLDINGS", "SERVICES", "GARAGE", "WHOLESALERS", "BUTCHERY", "BAKERY", "INVESTMENTS"];
 
-fn find_shop(lines: &[&str]) -> Option<String> {
-    for l in lines.iter().take(8) {
-        let lt = letters(l);
-        if let Some(m) = MERCHANTS.iter().find(|m| { let ml = letters(m); ml.len() >= 4 && lt.contains(&ml) }) { return Some(m.to_string()); }
+fn find_shop(lines: &[&str], block: &[Line]) -> Option<String> {
+    // 1. A known merchant near the top (logos and headers), allowing OCR slips.
+    if let Some(m) = known_merchant(&lines[..lines.len().min(12)]) { return Some(m); }
+    // 2. "Welcome to Spar Avondale" / "Thank you for shopping at OK".
+    for l in lines {
+        let u = l.to_uppercase();
+        for k in ["WELCOME TO ", "THANK YOU FOR SHOPPING AT ", "THANKS FOR SHOPPING AT ", "THANK YOU FOR VISITING "] {
+            if let Some(i) = u.find(k) {
+                let v = l[i + k.len()..].trim();
+                if v.chars().filter(|c| c.is_alphabetic()).count() >= 2 { return Some(known_merchant(&[v]).unwrap_or_else(|| tidy_name(v))); }
+            }
+        }
+    }
+    // 3. The shop's name is usually printed largest at the top.
+    let heights: Vec<i32> = block.iter().take(10).map(|l| l.y1 - l.y0).collect();
+    if heights.len() >= 3 {
+        let mut sorted = heights.clone();
+        sorted.sort();
+        let median = sorted[sorted.len() / 2].max(1);
+        if let Some((i, _)) = heights.iter().enumerate().take(6).filter(|(_, h)| **h * 100 >= median * 135).max_by_key(|(_, h)| **h) {
+            let l = block[i].text.trim();
+            let alpha = l.chars().filter(|c| c.is_alphabetic()).count();
+            if alpha >= 3 && !is_noise_header(&l.to_uppercase()) && amounts(l).is_empty() && find_date(l).is_none() { return Some(tidy_name(l)); }
+        }
     }
     // A labelled name: "Shop: Spar Avondale", "Merchant: N Richards". A bare "Shop:" is a blank form field.
     for l in lines.iter().take(10) {
@@ -389,6 +482,9 @@ fn find_shop(lines: &[&str]) -> Option<String> {
     if let Some(l) = head.iter().copied().filter(plausible).find(|l| l.split(|c: char| !c.is_alphanumeric()).any(|w| COMPANY_WORDS.contains(&w.to_uppercase().as_str()))) {
         return Some(tidy_name(l));
     }
+    // 4. A known merchant with OCR slips near the top, then a footer mention ("Spar thanks you").
+    if let Some(m) = known_merchant_fuzzy(&lines[..lines.len().min(6)]) { return Some(m); }
+    if let Some(m) = known_merchant(lines) { return Some(m); }
     head.iter().take(6).find(|l| {
         let u = l.to_uppercase();
         let alpha = l.chars().filter(|c| c.is_alphabetic()).count();
@@ -398,6 +494,25 @@ fn find_shop(lines: &[&str]) -> Option<String> {
 }
 
 fn find_currency(text: &str) -> Option<String> {
+    let u = text.to_uppercase();
+    // Common misreads of "ZiG".
+    if ["Z1G", "ZIC", "2IG", "Z!G", "ZLG"].iter().any(|k| u.contains(k)) && !u.contains("USD") { return Some("ZWG".into()); }
+    let has_code = |k: &str| u.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == k);
+    for (code, out) in [("USD", "USD"), ("ZWG", "ZWG"), ("ZIG", "ZWG"), ("ZAR", "ZAR"), ("ZWL", "ZWL"), ("RTGS", "ZWL"), ("EUR", "EUR"), ("GBP", "GBP")] {
+        if has_code(code) { return Some(out.into()); }
+    }
+    // A symbol counts only when an amount follows it ("€R2026…" is a misread "C").
+    let sym = |c: char| u.match_indices(c).any(|(i, _)| u[i + c.len_utf8()..].trim_start().chars().next().is_some_and(|d| d.is_ascii_digit()));
+    if u.contains("US$") || sym('$') { return Some("USD".into()); }
+    if sym('€') { return Some("EUR".into()); }
+    if sym('£') { return Some("GBP".into()); }
+    if u.contains("RAND") { return Some("ZAR".into()); }
+    let _ = (&u,);
+    None
+}
+
+#[allow(dead_code)]
+fn find_currency_old(text: &str) -> Option<String> {
     let u = text.to_uppercase();
     if u.contains("ZWG") || u.contains("ZIG") { return Some("ZWG".into()); }
     if u.contains("ZWL") || u.contains("RTGS") { return Some("ZWL".into()); }
@@ -435,6 +550,48 @@ fn item_description(l: &str) -> String {
     desc.trim_matches(|c: char| !c.is_alphanumeric()).trim().to_string()
 }
 
+/// Run-together digits (only trusted next to a DATE label): ddmmyyyy, yyyymmdd or ddmmyy.
+fn compact_date(s: &str) -> Option<String> {
+    let s = fix_digits(s);
+    for c in date_compact().captures_iter(&s) {
+        let d = &c[1];
+        let n = |a: usize, b: usize| d[a..b].parse::<u32>().ok();
+        let found = if d.len() == 8 {
+            valid_date(d[4..8].parse().ok()?, n(2, 4)?, n(0, 2)?).or_else(|| valid_date(d[0..4].parse().ok()?, n(4, 6)?, n(6, 8)?))
+        } else {
+            valid_date(2000 + n(4, 6)? as i32, n(2, 4)?, n(0, 2)?)
+        };
+        if found.is_some() { return found; }
+    }
+    None
+}
+
+/// A labelled date whose slashes were misread as 7 or 1: keep the digits, then drop up to two
+/// 7s / 1s until ddmmyyyy makes a real date this year or last.
+fn misread_date(s: &str) -> Option<String> {
+    // Only the first run of the date: stop at a space once digits have started ("097/0272026 1253").
+    let start = s.find(|c: char| c.is_ascii_digit()).unwrap_or(s.len());
+    let run = s[start..].split(char::is_whitespace).next().unwrap_or("");
+    let digits: Vec<char> = run.chars().filter(|c| c.is_ascii_digit()).take(12).collect();
+    if !(9..=10).contains(&digits.len()) { return None; }
+    let this_year = chrono::Utc::now().format("%Y").to_string().parse::<i32>().unwrap_or(2100);
+    let ok = |c: &[char]| -> Option<String> {
+        let t: String = c.iter().collect();
+        let y: i32 = t[4..8].parse().ok()?;
+        if (this_year - 1..=this_year).contains(&y) { compact_date(&t) } else { None }
+    };
+    let cand: Vec<usize> = (0..digits.len()).filter(|i| matches!(digits[*i], '7' | '1')).collect();
+    for &i in &cand {
+        let mut d = digits.clone(); d.remove(i);
+        if d.len() == 8 { if let Some(x) = ok(&d) { return Some(x); } }
+        for &j in cand.iter().filter(|j| **j > i) {
+            let mut e = digits.clone(); e.remove(j); e.remove(i);
+            if e.len() == 8 { if let Some(x) = ok(&e) { return Some(x); } }
+        }
+    }
+    None
+}
+
 /// The receipt's own date: a date labelled DATE (not a due / expiry date), else the first
 /// date that isn't on a due-date line, else any date.
 fn find_receipt_date(lines: &[&str]) -> Option<String> {
@@ -444,11 +601,50 @@ fn find_receipt_date(lines: &[&str]) -> Option<String> {
         for (i, c) in cols.iter().enumerate() {
             let u = c.to_uppercase();
             if u.contains("DATE") && !other(&u) {
-                if let Some(d) = find_date(c).or_else(|| cols.get(i + 1).and_then(|n| find_date(n))) { return Some(d); }
+                if let Some(d) = find_date(c).or_else(|| cols.get(i + 1).and_then(|n| find_date(n))).or_else(|| compact_date(c)).or_else(|| cols.get(i + 1).and_then(|n| compact_date(n))) { return Some(d); }
             }
         }
     }
-    lines.iter().filter(|l| !other(&l.to_uppercase())).find_map(|l| find_date(l)).or_else(|| lines.iter().find_map(|l| find_date(l)))
+    if let Some(d) = lines.iter().filter(|l| !other(&l.to_uppercase())).find_map(|l| find_date(l)).or_else(|| lines.iter().find_map(|l| find_date(l))) { return Some(d); }
+    // Last try: a DATE line whose slashes were misread ("Date: 14705/2026", "Bate 097/0272026").
+    for l in lines {
+        if let Some(m) = date_label().find(l) {
+            // only the part before a TIME label
+            let rest = &l[m.end()..];
+            let rest = rest.to_uppercase().find("TIME").map(|i| &rest[..i]).unwrap_or(rest);
+            if let Some(d) = misread_date(rest) { return Some(d); }
+        }
+    }
+    None
+}
+
+/// Expense category from the shop name and what was bought. The shop counts most; then words
+/// on the receipt. None when nothing is clear (the person picks one).
+pub fn guess_category(shop: Option<&str>, text: &str) -> Option<&'static str> {
+    const RULES: &[(&str, &[&str])] = &[
+        ("Fuel", &["ZUVA", "TOTALENERGIES", "PUMA ENERGY", "ENGEN", "REDAN", "SAKUNDA", "TREK PETROLEUM", "PETROTRADE", "GLOW PETROLEUM", "FUEL EXPRESS", "SERVICE STATION",
+            "FILLING STATION", "PETROL", "DIESEL", "UNLEADED", "BLEND", "FUEL", "LITRES", "LTRS", "PUMP NO"]),
+        ("Travel", &["AIR ZIMBABWE", "FASTJET", "AIRLINK", "AIRLINE", "FLIGHT", "AIRPORT", "BOARDING", "PASSENGER"]),
+        ("Accommodation", &["HOTEL", "LODGE", "GUEST HOUSE", "GUESTHOUSE", "B&B", "BED AND BREAKFAST", "ACCOMMODATION", "ROOM NO", "ROOM CHARGE", "NIGHTS", "CHECK-IN", "CHECK IN", "RAINBOW TOWERS", "MEIKLES"]),
+        ("Meals", &["INNSCOR", "FAST FOOD", "FAST FOODS", "BAKERY", "BAKERS", "CHICKEN INN", "PIZZA INN", "BAKERS INN", "CREAMY INN", "CHICKEN SLICE", "NANDO", "KFC", "STEERS", "DEBONAIRS", "SIMBISA", "RESTAURANT", "CAFE", "COFFEE",
+            "TAKEAWAY", "TAKE AWAY", "MEAL", "BURGER", "PIZZA", "LUNCH", "DINNER", "BREAKFAST", "GRILL", "BISTRO", "FOOD COURT", "SADZA"]),
+        ("Communication", &["ECONET", "NETONE", "TELECEL", "TELONE", "LIQUID HOME", "AIRTIME", "DATA BUNDLE", "BUNDLE", "INTERNET", "WIFI", "SIM CARD"]),
+        ("Transport", &["VAYA", "TAXI", "CAB", "UBER", "BUS FARE", "ZUPCO", "KOMBI", "TOLL", "ZINARA", "PARKING", "FARE", "TRANSPORT", "COURIER"]),
+        ("Repairs", &["HARDWARE", "HALSTED", "BUILDERS", "SPARES", "SPARE PARTS", "TYRE", "TYRES", "MECHANIC", "GARAGE", "REPAIR", "PANEL BEAT", "BATTERY", "WELDING", "PLUMB", "ELECTRICAL"]),
+        ("Office supplies", &["STATIONERY", "STATIONERS", "PRINTING", "PRINTER", "TONER", "CARTRIDGE", "A4 PAPER", "BOND PAPER", "ENVELOPE", "FILE", "PEN", "OFFICE", "ELECTROSALES"]),
+    ];
+    let has = |hay: &str, k: &str| {
+        // whole words (so "PEN" doesn't match "PENDING", "CAB" not "CABBAGE")
+        let h = format!(" {} ", hay.chars().map(|c| if c.is_alphanumeric() || c == '&' || c == '-' { c } else { ' ' }).collect::<String>());
+        h.contains(&format!(" {k} "))
+    };
+    if let Some(sh) = shop {
+        let u = sh.to_uppercase();
+        if let Some((c, _)) = RULES.iter().find(|(_, ks)| ks.iter().any(|k| has(&u, k))) { return Some(c); }
+    }
+    let u = text.to_uppercase();
+    // The category with the most different keywords on the receipt (at least one).
+    RULES.iter().map(|(c, ks)| (c, ks.iter().filter(|k| has(&u, k)).count())).filter(|(_, n)| *n > 0).max_by_key(|(_, n)| *n).map(|(c, _)| *c)
 }
 
 pub fn extract(block: &[Line], page: usize) -> Receipt {
@@ -457,7 +653,7 @@ pub fn extract(block: &[Line], page: usize) -> Receipt {
     let text = lines.join("\n");
     let mut r = Receipt { page, raw: text.clone(), ..Default::default() };
 
-    r.shop = find_shop(&lines);
+    r.shop = find_shop(&lines, block);
     r.date = find_receipt_date(&lines);
     r.time = lines.iter().find_map(|l| find_time(l));
     r.currency = find_currency(&text);
@@ -471,7 +667,7 @@ pub fn extract(block: &[Line], page: usize) -> Receipt {
     let mut total_line: Option<usize> = None;
     for (i, u) in upper.iter().enumerate() {
         if subtotal_re().is_match(u) || NOT_TOTAL.iter().any(|k| u.contains(k)) { continue; }
-        if let Some(rank) = TOTAL_KEYS.iter().position(|k| u.contains(k)) {
+        if let Some(rank) = TOTAL_KEYS.iter().position(|k| u.contains(k)).filter(|_| word_total().is_match(u) || !u.contains("TOTAL")) {
             if value_at(&lines, i).is_some() && best.map(|(br, _)| rank < br).unwrap_or(true) { best = Some((rank, i)); }
         }
     }
@@ -491,6 +687,19 @@ pub fn extract(block: &[Line], page: usize) -> Receipt {
             || ["ECOCASH", "SWIPE", "CARD", "ONEMONEY", "INNBUCKS", "ZIPIT"].iter().any(|k| u.contains(k))) && Some(i) != total_line {
             r.tendered = value_at(&lines, i);
         }
+    }
+    // Cross-check with SUBTOTAL + VAT: a garbled TOTAL line ("IVIAL 19.49" for 15.49) or none at all.
+    let subtotal = upper.iter().position(|u| subtotal_re().is_match(u)).and_then(|i| value_at(&lines, i));
+    if let (Some(st), Some(tx)) = (subtotal, r.tax) {
+        let expected = ((st + tx) * 100.0).round() / 100.0;
+        let total_ok = r.total.map(|t| (t - expected).abs() <= 0.02).unwrap_or(false);
+        if !total_ok && (!r.total_found || r.total.map(|t| (t - expected).abs() < 10.0 && t != st).unwrap_or(true)) {
+            if r.total.is_some() { r.notes.push(format!("The total read didn't match subtotal + VAT; {:.2} was used — check it.", expected)); }
+            else { r.notes.push("Total worked out from subtotal + VAT — check it.".into()); }
+            r.total = Some(expected);
+        }
+    } else if r.total.is_none() {
+        if let Some(st) = subtotal { r.total = Some(st); r.notes.push("TOTAL line not readable; the subtotal was used — check it.".into()); }
     }
     if r.total.is_none() {
         // No total keyword: take the largest amount, but say so.
@@ -515,6 +724,8 @@ pub fn extract(block: &[Line], page: usize) -> Receipt {
         let desc = item_description(l);
         if desc.chars().filter(|c| c.is_alphabetic()).count() >= 3 { r.items.push((desc, Some(*v))); }
     }
+
+    r.category = guess_category(r.shop.as_deref(), &text).map(String::from);
 
     // Confidence from Tesseract's word scores and how many key fields were found.
     let conf = if block.is_empty() { 0.0 } else { block.iter().map(|l| l.conf).sum::<f32>() / block.len() as f32 };
@@ -685,6 +896,72 @@ Total:  $31,24";
         assert_eq!(amounts("Cooking oil 2L  5..20"), vec![5.2]);
         assert_eq!(find_date("Date 31/12/25"), Some("2025-12-31".into()));
         assert_eq!(find_date("03-04-2026"), Some("2026-04-03".into()));
+    }
+
+    #[test]
+    fn reads_dates_in_every_common_format() {
+        let y = chrono::Utc::now().format("%Y").to_string();
+        let yy = &y[2..];
+        for (input, want) in [
+            (format!("06/03/{y}"), format!("{y}-03-06")), (format!("6-3-{yy}"), format!("{y}-03-06")), (format!("06.03.{y}"), format!("{y}-03-06")),
+            (format!("{y}-03-06"), format!("{y}-03-06")), (format!("{y}/3/6"), format!("{y}-03-06")), (format!("6 Mar {y}"), format!("{y}-03-06")),
+            (format!("06-MAR-{yy}"), format!("{y}-03-06")), (format!("6th March, {y}"), format!("{y}-03-06")), (format!("March 6, {y}"), format!("{y}-03-06")),
+            (format!("Mar-06-{y}"), format!("{y}-03-06")), (format!("06MAR{y}"), format!("{y}-03-06")), (format!("{y} Mar 06"), format!("{y}-03-06")),
+            (format!("Tue 06/03/{y} 14:22"), format!("{y}-03-06")), (format!("0 6/O3/{y}"), format!("{y}-03-06")),
+            // day first, unless impossible: 03/25 must be month/day
+            (format!("03/25/{y}"), format!("{y}-03-25")),
+        ] {
+            assert_eq!(find_date(&input).as_deref(), Some(want.as_str()), "{input}");
+        }
+        assert_eq!(compact_date(&format!("0603{y}")).as_deref(), Some(format!("{y}-03-06").as_str()));
+        assert_eq!(find_receipt_date(&[format!("DATE: 0603{y}").as_str()]).as_deref(), Some(format!("{y}-03-06").as_str()));
+    }
+
+    #[test]
+    fn finds_shop_names_despite_ocr_slips() {
+        assert_eq!(known_merchant_fuzzy(&["0K ZIMBABWE LTD"]).as_deref(), Some("OK Zimbabwe"));
+        assert_eq!(known_merchant_fuzzy(&["B0N MARCHE BORROWDALE"]).as_deref(), Some("Bon Marche"));
+        assert_eq!(known_merchant_fuzzy(&["Chicken lnn Avondale"]).as_deref(), Some("Chicken Inn"));
+        assert_eq!(known_merchant(&["PICK N PAY EXPRESS"]).as_deref(), Some("Pick n Pay Express"));
+        let block = lines("TAX INVOICE\nWELCOME TO MBARE HARDWARE\nTel 0242 123\nNails  5.00\nTOTAL  5.00", 0, 0);
+        let t: Vec<&str> = block.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(find_shop(&t, &block).as_deref(), Some("Mbare Hardware"));
+    }
+
+    #[test]
+    fn reads_misread_dates_and_dashed_totals() {
+        let y = chrono::Utc::now().format("%Y").to_string();
+        assert_eq!(find_receipt_date(&[format!("Date: 14705/{y}  Time: 09:39:00").as_str()]).as_deref(), Some(format!("{y}-05-14").as_str()));
+        assert_eq!(find_receipt_date(&[format!("—Bate—097/027{y}—— 1253 00").as_str()]).as_deref(), Some(format!("{y}-02-09").as_str()));
+        assert_eq!(amounts("TOTAL  USD 49-69"), vec![49.69]);
+        assert!(amounts("Date 02-02-2026").iter().all(|a| *a != 2.02));
+        assert_eq!(find_currency("€R2026002440\nTOTAL USD 25.00").as_deref(), Some("USD"));
+        assert_eq!(find_currency("€R2026002440\nTOTAL ZiG 57.17").as_deref(), Some("ZWG"));
+        assert_eq!(find_currency("Mutare, Zimbabwe\nTOTAL 14.04"), None);
+    }
+
+    #[test]
+    fn total_is_checked_against_subtotal_and_vat() {
+        let block = lines("TOTALENERGIES\nSUBTOTAL  13.47\nVAT (15%)  2.02\nIVIAL  VUOV 19.49\nPayment: VISA", 0, 0);
+        let r = extract(&block, 1);
+        assert_eq!(r.total, Some(15.49));
+    }
+
+    #[test]
+    fn address_lines_are_not_taken_for_a_merchant() {
+        assert_eq!(known_merchant_fuzzy(&["Mutare, Zimbabwe"]), None);
+    }
+
+    #[test]
+    fn guesses_the_expense_category() {
+        assert_eq!(guess_category(Some("Zuva Petroleum"), ""), Some("Fuel"));
+        assert_eq!(guess_category(Some("Chicken Inn"), ""), Some("Meals"));
+        assert_eq!(guess_category(Some("Corner Shop"), "Diesel 20 Litres 30.00\nTOTAL 30.00"), Some("Fuel"));
+        assert_eq!(guess_category(Some("Econet Shop"), ""), Some("Communication"));
+        assert_eq!(guess_category(None, "Room charge 2 nights\nTOTAL 120.00"), Some("Accommodation"));
+        assert_eq!(guess_category(None, "Bread 1.20\nMilk 0.90\nTOTAL 2.10"), None);
+        // whole words only
+        assert_eq!(guess_category(None, "PENDING CABBAGE 1.00"), None);
     }
 
     #[test]

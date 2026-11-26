@@ -1,8 +1,8 @@
-// First run: three short screens (illustration on top, title, text, dots, purple button).
-import 'dart:math' as math;
-
+// First run: three short screens in the design's style (progress line with "1/3", large light
+// title, a frosted preview of the feature, Skip / Next).
 import 'package:flutter/material.dart';
 
+import '../glass.dart';
 import '../logo.dart';
 import '../theme.dart';
 
@@ -14,29 +14,47 @@ class Onboarding extends StatefulWidget {
 }
 
 class _Slide {
-  final String title, text, button;
-  final List<String> tags;
-  final IconData icon;
-  const _Slide(this.title, this.text, this.button, this.tags, this.icon);
+  final String title, text, tag, tagline;
+  final Widget Function(BuildContext) preview;
+  const _Slide(this.title, this.text, this.tag, this.tagline, this.preview);
 }
 
-const _slides = [
-  _Slide('Welcome to CoreOps', 'Expenses, receipts, meals, vehicles and your company network — in your pocket, with the same access you have on the web.',
-      'Get started', ['Receipts', 'Meals', 'Fleet', 'Map'], Icons.auto_awesome),
-  _Slide('Snap a receipt, we do the rest', 'Line the receipt up in the frame. Blurry photos are refused, the receipt is read on your phone, and it syncs to CoreOps — even if you were offline.',
-      'Next', ['Aligned', 'Sharp', 'Offline'], Icons.document_scanner_outlined),
-  _Slide('Lunch, ordered', 'Order food for today or the week ahead — for yourself, a colleague in your department or a guest.', 'Next', ['Me', 'Colleague', 'Guest'], Icons.restaurant_outlined),
-  _Slide('Find your way', 'All company locations on a map, nearest first, with directions and arrival time.', 'Continue', ['Nearest', 'Directions', 'ETA'], Icons.near_me_outlined),
+final _slides = [
+  _Slide('Work Made\nSimple', 'Expenses, receipts, requests, meals and locations — one app, with the same access you have on the web.', 'All in one',
+      'Your work, your control', (ctx) => Column(children: [
+        Glass(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6), child: GlassRow(leading: const Initials('Tariro Ncube'), title: 'Tariro Ncube', subtitle: 'Sales · E002', trailing: const Pill('You'))),
+        const SizedBox(height: 10),
+        Glass(child: Row(children: [
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Approved this month', style: TextStyle(fontSize: 12, color: C.of(ctx).ink2)), const SizedBox(height: 6), const Amount(250, size: 30),
+          ])),
+          const Pill('Instant'),
+        ])),
+      ])),
+  _Slide('Snap a\nReceipt', 'Photograph receipts — they’re read on your phone and upload by themselves, even after you’ve been offline.', 'Receipts',
+      'Snap, check, done', (ctx) => Glass(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6), child: Column(children: [
+        GlassRow(leading: const IconBubble(Icons.receipt_long_outlined), title: 'OK Zimbabwe', subtitle: 'Today, 1:42 PM', trailing: Text(money(18.75), style: const TextStyle(fontWeight: FontWeight.w500))),
+        GlassRow(leading: const IconBubble(Icons.local_gas_station_outlined), title: 'Zuva Petroleum', subtitle: 'Yesterday, 5:05 PM', trailing: Text(money(40), style: const TextStyle(fontWeight: FontWeight.w500))),
+      ]))),
+  _Slide('Approvals in\nYour Pocket', 'Request petty cash, approve your team’s requests and get notified the moment something changes.', 'Requests',
+      'Ask, approve, move on', (ctx) => Glass(padding: const EdgeInsets.all(14), child: Column(children: [
+        for (final (i, s) in ['You submit', 'Your manager approves', 'Finance pays'].indexed)
+          Padding(padding: const EdgeInsets.symmetric(vertical: 5), child: Row(children: [
+            Container(width: 26, height: 26, alignment: Alignment.center, decoration: BoxDecoration(shape: BoxShape.circle, color: C.of(ctx).primary),
+                child: Text('${i + 1}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600))),
+            const SizedBox(width: 10),
+            Expanded(child: Text(s, style: TextStyle(color: C.of(ctx).inkBody))),
+            if (i < 2) Icon(Icons.check_circle, size: 18, color: C.of(ctx).success),
+          ])),
+      ]))),
 ];
 
-class _OnboardingState extends State<Onboarding> with SingleTickerProviderStateMixin {
+class _OnboardingState extends State<Onboarding> {
   final pc = PageController();
   int page = 0;
-  late final AnimationController wave = AnimationController(vsync: this, duration: const Duration(seconds: 6))..repeat();
 
   @override
   void dispose() {
-    wave.dispose();
     pc.dispose();
     super.dispose();
   }
@@ -44,109 +62,56 @@ class _OnboardingState extends State<Onboarding> with SingleTickerProviderStateM
   @override
   Widget build(BuildContext context) {
     final c = C.of(context);
+    final last = page == _slides.length - 1;
     return Scaffold(
-      backgroundColor: c.frame,
+      backgroundColor: Colors.transparent,
       body: SafeArea(
         child: Column(children: [
-          Align(alignment: Alignment.centerRight, child: TextButton(onPressed: widget.onDone, child: const Text('Skip'))),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
+            child: Row(children: [
+              Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(2), child: LinearProgressIndicator(
+                value: (page + 1) / _slides.length, minHeight: 2.5, backgroundColor: const Color(0x99FFFFFF), color: c.primary))),
+              const SizedBox(width: 14),
+              Text('${page + 1}/${_slides.length}', style: TextStyle(color: c.inkBody, fontSize: 13)),
+            ]),
+          ),
           Expanded(
             child: PageView.builder(
               controller: pc,
               itemCount: _slides.length,
               onPageChanged: (i) => setState(() => page = i),
-              itemBuilder: (_, i) {
+              itemBuilder: (ctx, i) {
                 final s = _slides[i];
-                return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 28),
-                  child: Column(children: [
-                    const SizedBox(height: 8),
-                    Text(s.title, textAlign: TextAlign.center, style: TextStyle(fontSize: 26, height: 1.2, fontWeight: FontWeight.w700, color: c.inkStrong)),
-                    const SizedBox(height: 12),
-                    Text(s.text, textAlign: TextAlign.center, style: TextStyle(fontSize: 15, height: 1.45, color: c.ink2)),
-                    Expanded(child: _Art(slide: s, i: i, wave: wave)),
-                  ]),
-                );
+                return ListView(padding: const EdgeInsets.fromLTRB(28, 40, 28, 16), children: [
+                  if (i == 0) const Center(child: CoreOpsMark(size: 54)),
+                  if (i == 0) const SizedBox(height: 22),
+                  Text(s.title, textAlign: TextAlign.center, style: TextStyle(fontSize: 38, height: 1.12, fontWeight: FontWeight.w300, color: c.inkStrong, letterSpacing: -.6)),
+                  const SizedBox(height: 14),
+                  Text(s.text, textAlign: TextAlign.center, style: TextStyle(fontSize: 13.5, height: 1.5, color: c.ink2)),
+                  const SizedBox(height: 30),
+                  Center(child: Pill(s.tag)),
+                  const SizedBox(height: 10),
+                  Text(s.tagline, textAlign: TextAlign.center, style: TextStyle(fontSize: 17, color: c.inkStrong)),
+                  const SizedBox(height: 18),
+                  s.preview(ctx),
+                ]);
               },
             ),
           ),
-          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            for (var i = 0; i < _slides.length; i++)
-              AnimatedContainer(duration: const Duration(milliseconds: 250), margin: const EdgeInsets.all(3), width: i == page ? 18 : 6, height: 6,
-                  decoration: BoxDecoration(color: i == page ? c.primary : c.line, borderRadius: BorderRadius.circular(3))),
-          ]),
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
-            child: SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                onPressed: () => page == _slides.length - 1 ? widget.onDone() : pc.nextPage(duration: const Duration(milliseconds: 350), curve: Curves.easeOutCubic),
-                child: Text(_slides[page].button),
-              ),
-            ),
+            padding: const EdgeInsets.fromLTRB(24, 6, 24, 22),
+            child: Row(children: [
+              Expanded(child: OutlinedButton(onPressed: widget.onDone, child: const Text('Skip'))),
+              const SizedBox(width: 14),
+              Expanded(child: FilledButton(
+                onPressed: () => last ? widget.onDone() : pc.nextPage(duration: const Duration(milliseconds: 320), curve: Curves.easeOutCubic),
+                child: Text(last ? 'Get started' : 'Next'),
+              )),
+            ]),
           ),
         ]),
       ),
     );
   }
-}
-
-/// The illustration: glowing waves through the CoreOps mark, with floating labels.
-class _Art extends StatelessWidget {
-  final _Slide slide;
-  final int i;
-  final AnimationController wave;
-  const _Art({required this.slide, required this.i, required this.wave});
-
-  @override
-  Widget build(BuildContext context) {
-    final c = C.of(context);
-    return LayoutBuilder(builder: (_, box) {
-      final w = box.maxWidth, h = box.maxHeight;
-      final spots = [const Offset(.12, .28), const Offset(.72, .2), const Offset(.08, .74), const Offset(.74, .76)];
-      return Stack(alignment: Alignment.center, children: [
-        AnimatedBuilder(animation: wave, builder: (_, __) => CustomPaint(size: Size(w, h), painter: _Waves(wave.value, c.primary, c.ink3))),
-        Container(
-          width: 96, height: 96,
-          decoration: BoxDecoration(shape: BoxShape.circle, color: c.surface, boxShadow: [BoxShadow(color: c.primary.withValues(alpha: .45), blurRadius: 40, spreadRadius: 4)]),
-          child: Center(child: i == 0 ? const CoreOpsMark(size: 56) : Icon(slide.icon, size: 40, color: c.primary)),
-        ),
-        for (var k = 0; k < slide.tags.length && k < spots.length; k++)
-          Positioned(
-            left: spots[k].dx * w, top: spots[k].dy * h,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(color: c.surface, borderRadius: BorderRadius.circular(10), border: Border.all(color: c.line)),
-              child: Text(slide.tags[k], style: TextStyle(fontSize: 12, color: c.ink2)),
-            ),
-          ),
-      ]);
-    });
-  }
-}
-
-class _Waves extends CustomPainter {
-  final double t;
-  final Color a, b;
-  _Waves(this.t, this.a, this.b);
-  @override
-  void paint(Canvas canvas, Size s) {
-    final mid = s.height / 2;
-    for (var k = 0; k < 7; k++) {
-      final p = Path();
-      final amp = 18.0 + k * 6;
-      final phase = t * 2 * math.pi + k * .6;
-      for (double x = 0; x <= s.width; x += 4) {
-        final env = math.sin(math.pi * x / s.width); // tall in the middle, flat at the edges
-        final y = mid + math.sin(x / s.width * 4 * math.pi + phase) * amp * env;
-        x == 0 ? p.moveTo(x, y) : p.lineTo(x, y);
-      }
-      canvas.drawPath(p, Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.6
-        ..shader = LinearGradient(colors: [a.withValues(alpha: .1), (k.isEven ? a : b).withValues(alpha: .7), a.withValues(alpha: .1)]).createShader(Offset.zero & s));
-    }
-  }
-
-  @override
-  bool shouldRepaint(_Waves o) => o.t != t;
 }

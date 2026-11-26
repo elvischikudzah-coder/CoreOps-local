@@ -172,7 +172,7 @@ async fn documents(State(st): State<AppState>, u: AuthUser, Query(q): Query<Scop
 pub const RECEIPT_COLS: &str = "r.id, r.document_id, r.seq, r.page, r.shop_name, r.receipt_date, r.receipt_time, r.currency,
     r.total/100.0 AS total, r.amount_tendered/100.0 AS amount_tendered, r.change_given/100.0 AS change_given, r.change_calculated,
     r.payment_method, r.receipt_number, r.confidence, r.notes, r.items, r.raw_text, r.status, r.updated_at,
-    r.crop_key IS NOT NULL AS has_crop, r.region, r.reviewed_at, r.review_note";
+    r.crop_key IS NOT NULL AS has_crop, r.region, r.reviewed_at, r.review_note, r.category";
 
 async fn document(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     require_any_ocr(&u)?;
@@ -262,6 +262,7 @@ struct EditReceipt {
     change_given: Option<f64>,
     payment_method: Option<String>,
     receipt_number: Option<String>,
+    category: Option<String>,
     confirm: Option<bool>,
 }
 
@@ -284,10 +285,10 @@ async fn edit_receipt(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
     }
     let status = if b.confirm.unwrap_or(false) { "Confirmed" } else { "Extracted" };
     sqlx::query("UPDATE ocr_receipts SET shop_name=?, receipt_date=?, receipt_time=?, currency=?, total=?, amount_tendered=?, change_given=?, change_calculated=0,
-                 payment_method=?, receipt_number=?, status=?, updated_at=? WHERE id=?")
+                 payment_method=?, receipt_number=?, category=?, status=?, updated_at=? WHERE id=?")
         .bind(clean(&b.shop_name)).bind(date).bind(time).bind(clean(&b.currency).map(|c| c.to_uppercase()))
         .bind(b.total.map(to_cents)).bind(b.amount_tendered.map(to_cents)).bind(b.change_given.map(to_cents))
-        .bind(clean(&b.payment_method)).bind(clean(&b.receipt_number)).bind(status).bind(now()).bind(&id)
+        .bind(clean(&b.payment_method)).bind(clean(&b.receipt_number)).bind(clean(&b.category)).bind(status).bind(now()).bind(&id)
         .execute(&st.db).await?;
     u.audit(&st, "ocr.receipt_edited", Some(&id), Some(status)).await;
     Ok(Json(json!({"ok": true})))
@@ -459,15 +460,15 @@ async fn process(st: &AppState, id: &str) -> Result<(), String> {
     sqlx::query("DELETE FROM ocr_receipts WHERE document_id = ?").bind(id).execute(&mut *tx).await.map_err(|e| e.to_string())?;
     for (i, r) in list.iter().enumerate() {
         sqlx::query("INSERT INTO ocr_receipts (id, document_id, tenant_id, user_id, seq, page, shop_name, receipt_date, receipt_time, currency, total, amount_tendered,
-                     change_given, change_calculated, payment_method, receipt_number, confidence, notes, items, raw_text, crop_key, region, status, created_at, updated_at)
-                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'Extracted',?,?)")
+                     change_given, change_calculated, payment_method, receipt_number, confidence, notes, items, raw_text, crop_key, region, category, status, created_at, updated_at)
+                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'Extracted',?,?)")
             .bind(new_id()).bind(id).bind(&tenant).bind(&user).bind((i + 1) as i64).bind(r.page as i64)
             .bind(&r.shop).bind(&r.date).bind(&r.time).bind(&r.currency)
             .bind(r.total.map(to_cents)).bind(r.tendered.map(to_cents)).bind(r.change.map(to_cents)).bind(r.change_calculated as i64)
             .bind(&r.payment).bind(&r.number).bind(&r.confidence).bind(r.notes.join(" "))
             .bind(Value::Array(r.items.iter().map(|(d, a)| json!({"description": d, "amount": a})).collect()).to_string())
             .bind(&r.raw).bind(crop_keys.get(i).cloned().flatten()).bind(r.region_frac.map(|f| json!(f).to_string()))
-            .bind(now()).bind(now())
+            .bind(&r.category).bind(now()).bind(now())
             .execute(&mut *tx).await.map_err(|e| e.to_string())?;
     }
     sqlx::query("UPDATE ocr_documents SET pages = ?, receipt_count = ?, model = ? WHERE id = ?")
@@ -693,5 +694,38 @@ mod enhance_files {
     fn enhance_file() {
         let (Ok(i), Ok(o)) = (std::env::var("OCR_ENHANCE_IN"), std::env::var("OCR_ENHANCE_OUT")) else { return };
         let w: f32 = std::env::var("OCR_ENHANCE_WINDOW").ok().and_then(|v| v.parse().ok()).unwrap_or(60.0); super::enhance_with(&image::open(i).unwrap().to_luma8(), w).save(o).unwrap();
+    }
+}
+
+/// Developer check: reads every image in OCR_DIR and prints what was found.
+///   OCR_DIR=path cargo test read_folder -- --ignored --nocapture
+#[cfg(test)]
+mod folder_check {
+    #[tokio::test]
+    #[ignore]
+    async fn read_folder() {
+        let dir = std::env::var("OCR_DIR").expect("set OCR_DIR");
+        let tools = super::detect_tools().expect("Tesseract");
+        let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path())
+            .filter(|p| p.extension().map(|x| x == "png" || x == "jpg" || x == "jpeg").unwrap_or(false)).collect();
+        files.sort();
+        let only = std::env::var("OCR_ONLY").ok();
+        for f in files {
+            if let Some(o) = &only { if !o.split(',').any(|x| f.to_string_lossy().contains(x)) { continue; } }
+            let name = f.file_name().unwrap().to_string_lossy().to_string();
+            let work = std::env::temp_dir().join(format!("co-ocr-check-{name}"));
+            let _ = std::fs::remove_dir_all(&work);
+            std::fs::create_dir_all(&work).unwrap();
+            let mime = if name.ends_with(".png") { "image/png" } else { "image/jpeg" };
+            match super::read_document(&tools, &f, mime, &work).await {
+                Ok((_, rs)) => for r in rs {
+                    if only.is_some() { println!("---- {name}
+{}", r.raw); }
+                    println!("RESULT\t{name}\t{}\t{}\t{}\t{}\t{}\t{}", r.shop.unwrap_or_default(), r.date.unwrap_or_default(), r.total.map(|t| format!("{t:.2}")).unwrap_or_default(),
+                        r.currency.unwrap_or_default(), r.category.unwrap_or_default(), r.confidence);
+                },
+                Err(e) => println!("RESULT\t{name}\tERROR {e}"),
+            }
+        }
     }
 }

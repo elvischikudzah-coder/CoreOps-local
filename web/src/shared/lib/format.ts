@@ -8,6 +8,24 @@ export function num(v: number | null | undefined) {
   return Number(v).toLocaleString('en-US')
 }
 
+/** Receipt dates as dd/mm/yyyy ("2026-03-06" → "06/03/2026"). */
+export function dmy(v?: string | null) {
+  if (!v) return '—'
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v)
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : v
+}
+
+/** "06/03/2026", "6-3-26", "06.03.2026", "06032026" → "2026-03-06" (day first). Null if not a date. */
+export function parseDmy(v: string): string | null {
+  const t = v.trim()
+  let m = /^(\d{1,2})[/.\-\s](\d{1,2})[/.\-\s](\d{2}|\d{4})$/.exec(t) ?? /^(\d{2})(\d{2})(\d{4})$/.exec(t)
+  if (!m) return null
+  const d = +m[1], mo = +m[2], y = m[3].length === 2 ? 2000 + +m[3] : +m[3]
+  const dt = new Date(Date.UTC(y, mo - 1, d))
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null
+  return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+}
+
 export function date(v?: string | null) {
   if (!v) return '—'
   const d = new Date(v.length === 10 ? v + 'T00:00:00' : v)

@@ -350,7 +350,8 @@ async fn module_access_adds_and_removes_single_modules() {
 async fn ocr_requires_module_and_api_key() {
     let (app, _, _) = setup().await;
     let (mut chipo, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
-    assert_eq!(chipo.req("GET", "/api/ocr/documents", None).await.0, StatusCode::FORBIDDEN);
+    // Anyone with Receipts can bulk-upload and check their own receipts.
+    assert_eq!(chipo.req("GET", "/api/ocr/documents", None).await.0, StatusCode::OK);
     let (mut tariro, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
     let (s, st) = tariro.req("GET", "/api/ocr/status", None).await;
     assert_eq!(s, StatusCode::OK);
@@ -804,4 +805,46 @@ async fn provincial_managers_remove_only_their_own_locations() {
     // An employee without location rights can't remove anything.
     let (mut t, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
     assert_eq!(t.req("POST", "/api/compliance/locations/remove", Some(json!({"ids": [other]}))).await.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn mobile_app_signs_in_with_password_and_signs_out() {
+    let (app, _, _) = setup().await;
+    // Wrong password: refused, same message as the web.
+    let (s, _) = phone_req(&app, "POST", "/api/mobile/login", None, json!({"email": "tariro@demo.co.zw", "password": "nope"})).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, r) = phone_req(&app, "POST", "/api/mobile/login", None, json!({"email": "tariro@demo.co.zw", "password": PW, "device_name": "test phone"})).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let token = r["token"].as_str().unwrap().to_string();
+    assert!(token.starts_with("app_"));
+    // The token works as a bearer session for the whole API.
+    let (s, me) = phone_req(&app, "GET", "/api/me", Some(&token), Value::Null).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(me["user"]["email"], "tariro@demo.co.zw");
+    // Signing out ends that session on the server.
+    assert_eq!(phone_req(&app, "POST", "/api/mobile/logout", Some(&token), json!({})).await.0, StatusCode::OK);
+    assert_eq!(phone_req(&app, "GET", "/api/me", Some(&token), Value::Null).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn people_add_categories_for_the_company_and_claim_with_them() {
+    let (app, _, _) = setup().await;
+    let (mut t, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
+    let (s, r) = t.req("POST", "/api/categories", Some(json!({"name": "  training  courses "}))).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["name"], "Training courses");
+    // Same name again (any case): the existing one is used.
+    let (_, r2) = t.req("POST", "/api/categories", Some(json!({"name": "TRAINING COURSES"}))).await;
+    assert_eq!(r2["added"], false);
+    // Everyone in the company sees it; "Other" stays last.
+    let (mut c, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
+    let (_, o) = c.req("GET", "/api/options", None).await;
+    let cats: Vec<String> = o["categories"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+    assert!(cats.contains(&"Training courses".to_string()));
+    assert_eq!(cats.last().unwrap(), "Other");
+    // A claim can use it; an unknown category is still refused.
+    let ok = json!({"merchant": "Skills Ltd", "expense_date": "2026-01-10", "category": "Training courses", "amount": 20, "currency": "USD", "submit": false});
+    assert_eq!(c.req("POST", "/api/expenses", Some(ok)).await.0, StatusCode::OK);
+    let bad = json!({"merchant": "X", "expense_date": "2026-01-10", "category": "Made up", "amount": 20, "currency": "USD", "submit": false});
+    assert_eq!(c.req("POST", "/api/expenses", Some(bad)).await.0, StatusCode::BAD_REQUEST);
 }

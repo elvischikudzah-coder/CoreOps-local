@@ -1,16 +1,17 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { CalendarDays, CheckCircle2, ChevronRight, Clock, FilePlus2, FileText, FileUp, ImageIcon, Laptop, Plus, Printer, Receipt, Receipt as ReceiptIcon, ScanLine, ScanText, Search, ShieldCheck, Upload, Users, Utensils, Wallet, XCircle } from 'lucide-react'
+import { AlertTriangle, CalendarDays, CheckCircle2, ChevronRight, Clock, FilePlus2, ExternalLink, FileText, FileUp, ImageIcon, Laptop, Plus, Printer, Receipt, Receipt as ReceiptIcon, ScanLine, ScanText, Search, ShieldCheck, Upload, Users, Utensils, Wallet, XCircle } from 'lucide-react'
 import { api } from '@/shared/lib/api'
 import { ChartCard, ChartGrid, Progress } from '@/shared/components/charts'
-import { Card, Column, DataTable, DetailList, Drawer, EmptyState, Field, Notice, PageHeader, Skeleton, Spinner, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate, useSnack } from '@/shared/components/ui'
+import { Badge, Card, Column, DataTable, DetailList, Drawer, EmptyState, Field, Notice, PageHeader, Skeleton, Spinner, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate, useSnack } from '@/shared/components/ui'
 import { UserAvatar } from '@/shared/components/avatar'
 import { ChangePasswordForm } from '@/shared/components/auth-pages'
 import { date, dateTime, money, num, relative, roleLabel, todayISO } from '@/shared/lib/format'
 import { useCan, useMe } from '@/app/session'
-import { ExpenseDrawer, ReceiptPreview, RequestDrawer } from '@/features/common/shared'
+import { ExpenseDrawer, ReceiptPanel, ReceiptPreview, RequestDrawer } from '@/features/common/shared'
 import { DateInput, Select } from '@/shared/components/pickers'
+import { CategoryPicker } from '@/shared/components/category'
 import { ForYouCard } from '@/shared/components/for-you'
 
 const usd = (v: number) => money(v)
@@ -171,7 +172,7 @@ export function NewExpense() {
       amount: r.total != null && (force || !x.amount) ? Number(r.total).toFixed(2) : x.amount,
       currency: r.currency && opts?.currencies?.includes(r.currency) ? r.currency : x.currency,
       tax: r.tax != null && (force || !x.tax) ? Number(r.tax).toFixed(2) : x.tax,
-      category: force || !x.category ? guessCategory(r.shop_name, opts?.categories) ?? x.category : x.category,
+      category: force || !x.category ? r.category ?? guessCategory(r.shop_name, opts?.categories) ?? x.category : x.category,
     }))
     setApplied(i)
   }
@@ -257,7 +258,7 @@ export function NewExpense() {
               <Upload aria-hidden className="h-6 w-6 text-primary" />
               <span className="font-medium">{uploading ? 'Uploading…' : 'Drop a receipt or choose a file'}</span>
               <span className="text-xs text-ink-2">On a phone this opens the camera</span>
-              <input type="file" accept="image/jpeg,image/png,application/pdf" capture="environment" className="sr-only" disabled={!can('emp.receipts', 'create') || uploading} onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
+              <input type="file" accept="image/jpeg,image/png,application/pdf" className="sr-only" disabled={!can('emp.receipts', 'create') || uploading} onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
             </label>
           )}
         </Card>
@@ -266,10 +267,8 @@ export function NewExpense() {
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field label="Merchant" required error={errors.merchant} className="sm:col-span-2">{(id) => <input id={id} className="input" value={f.merchant} onChange={(e) => set('merchant', e.target.value)} aria-invalid={!!errors.merchant} />}</Field>
               <Field label="Date on receipt" required error={errors.expense_date}>{(id) => <DateInput id={id} max={todayISO()} className="input" value={f.expense_date} onChange={(e) => set('expense_date', e.target.value)} />}</Field>
-              <Field label="Category" required error={errors.category}>{(id) => (
-                <Select id={id} className="input" value={f.category} onChange={(e) => set('category', e.target.value)} aria-invalid={!!errors.category}>
-                  <option value="">Choose…</option>{opts?.categories.map((c: string) => <option key={c}>{c}</option>)}
-                </Select>)}</Field>
+              <Field label="Category" required error={errors.category} hint="Picked from the receipt when possible. Add your own if none fits.">{(id) => (
+                <CategoryPicker id={id} value={f.category} onChange={(c) => set('category', c)} invalid={!!errors.category} />)}</Field>
               <Field label="Amount" required error={errors.amount}>{(id) => <input id={id} inputMode="decimal" className="input tabular" value={f.amount} onChange={(e) => set('amount', e.target.value.replace(/[^\d.]/g, ''))} aria-invalid={!!errors.amount} placeholder="0.00" />}</Field>
               <Field label="Currency" required hint="As printed on the receipt.">{(id) => (
                 <Select id={id} className="input" value={f.currency} onChange={(e) => set('currency', e.target.value)}>{opts?.currencies.map((c: string) => <option key={c}>{c}</option>)}</Select>)}</Field>
@@ -365,12 +364,45 @@ const receiptCols: Column<any>[] = [
   { key: 'created_at', header: 'Uploaded', render: (r) => dateTime(r.created_at) },
   { key: 'merchant', header: 'Merchant' },
   { key: 'amount', header: 'Total', align: 'right', render: (r) => r.amount !== null ? money(r.amount, r.currency) : '—' },
-  { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status} /> },
+  { key: 'status', header: 'Status', render: (r) => <MyReceiptStatus status={r.status} /> },
   { key: 'expense', header: 'Linked expense', render: (r) => r.expense ?? <span className="text-ink-2">Not linked</span> },
 ]
 
+/** Receipt status as the employee sees it: a possible duplicate is a warning, not a flag. */
+function MyReceiptStatus({ status }: { status: string }) {
+  if (status === 'Flagged') return <span title="This file looks like one you uploaded before. You can still use it — Finance will check."><Badge tone="warning" icon={AlertTriangle}>Possible duplicate</Badge></span>
+  if (status === 'Needs your review') return <Badge tone="blue">Check details</Badge>
+  return <StatusBadge status={status} />
+}
+
+/** One of my receipts: the image on the left panel, details and any warning on the right. */
+function MyReceiptDrawer({ r, onClose }: { r: any | null; onClose: () => void }) {
+  const nav = useNavigate()
+  if (!r) return null
+  const kb = r.size ? (r.size >= 1048576 ? `${(r.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(r.size / 1024))} KB`) : '—'
+  return (
+    <Drawer open onClose={onClose} title={r.original_name} subtitle={<MyReceiptStatus status={r.status} />} aside={<ReceiptPanel receipt={r} />}
+      footer={<>
+        <a href={`/api/receipts/${r.id}/file`} target="_blank" rel="noreferrer" className="btn-secondary"><ExternalLink aria-hidden className="h-4 w-4" />Open original</a>
+        {!r.expense ? <button className="btn-primary" onClick={() => nav(`/e/expenses/new?receipt=${r.id}&name=${encodeURIComponent(r.original_name)}&mime=${encodeURIComponent(r.mime)}`)}><FilePlus2 aria-hidden className="h-4 w-4" />Claim it as an expense</button>
+          : <button className="btn-primary" onClick={onClose}>Done</button>}
+      </>}>
+      <div className="space-y-5">
+        {r.status === 'Flagged' && <Notice tone="warning"><b>Possible duplicate.</b> This file looks like a receipt you uploaded before. If it’s a different purchase you can still claim it — Finance checks duplicates.</Notice>}
+        {r.status === 'Needs your review' && <Notice>Check the shop, date and amount when you claim it — they were read automatically.</Notice>}
+        <DetailList items={[
+          ['File', r.original_name], ['Uploaded', dateTime(r.created_at)], ['Merchant', r.merchant ?? '—'],
+          ['Total', r.amount != null ? money(r.amount, r.currency) : '—'], ['Linked expense', r.expense ?? 'Not linked'], ['Size', kb],
+        ]} />
+        <section className="lg:hidden"><h3 className="mb-2 font-semibold">Receipt</h3><ReceiptPreview id={r.id} mime={r.mime} /></section>
+      </div>
+    </Drawer>
+  )
+}
+
 export function ReceiptsOverview() {
   const { data, isLoading } = useApi<any>('/api/receipts')
+  const [open, setOpen] = useState<any>(null)
   const items = data?.items ?? []
   const count = (s: string) => items.filter((r: any) => r.status === s).length
   const byMonth = useMemo(() => {
@@ -386,9 +418,10 @@ export function ReceiptsOverview() {
         <StatCard label="Uploaded" to="/e/receipts/all" of={() => true} value={num(items.length)} icon={ScanLine} />
         <StatCard label="Needs your review" to="/e/receipts/all" of={(r) => r.status === 'Needs your review'} value={num(count('Needs your review'))} icon={Clock} tone="warning" />
         <StatCard label="Linked to expenses" to="/e/receipts/all" of={(r) => r.status === 'Linked'} value={num(count('Linked'))} icon={CheckCircle2} tone="success" />
-        <StatCard label="Flagged" to="/e/receipts/all" of={(r) => r.status === 'Flagged'} value={num(count('Flagged'))} icon={XCircle} tone="error" hint="Possible duplicates" />
+        <StatCard label="Possible duplicates" to="/e/receipts/all" of={(r) => r.status === 'Flagged'} value={num(count('Flagged'))} icon={AlertTriangle} tone="warning" hint="Uploaded before — Finance checks these" />
       </StatGrid>
-      <DataTable loading={isLoading} rows={items.slice(0, 10)} columns={receiptCols} emptyTitle="No receipts yet" />
+      <DataTable loading={isLoading} rows={items.slice(0, 10)} columns={receiptCols} onRowClick={(r) => setOpen(r)} emptyTitle="No receipts yet" />
+      <MyReceiptDrawer r={open} onClose={() => setOpen(null)} />
     </>
   )
 }
@@ -396,6 +429,7 @@ export function ReceiptsOverview() {
 export function UploadReceipt() {
   const [items, setItems] = useState<{ id: string; name: string; status: string; mime: string; possible_duplicate?: boolean }[]>([])
   const [busy, setBusy] = useState(false)
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
   const [drag, setDrag] = useState(false)
   const [sel, setSel] = useState<string | null>(null)
   const [reading, setReading] = useState(false)
@@ -416,22 +450,41 @@ export function UploadReceipt() {
   const upload = async (files: FileList | File[]) => {
     const list = Array.from(files)
     if (!list.length) return
-    const fd = new FormData()
-    list.forEach((f) => fd.append('file', f))
-    setBusy(true)
-    try {
-      const r = await api<any>('/api/receipts', { form: fd })
-      const added = r.items.map((it: any, i: number) => ({ ...it, mime: list[i]?.type || 'image/jpeg' }))
-      setItems((x) => [...added, ...x])
-      qc.invalidateQueries()
-      snack({ tone: 'success', message: `${added.length} receipt${added.length > 1 ? 's' : ''} uploaded.` })
-      if (added.some((a: any) => a.possible_duplicate)) snack({ tone: 'warning', message: 'One of these looks like a receipt that was already uploaded. Finance will be able to see this.' })
-      pick(added[0].id)
-    } catch (e) {
-      snack({ tone: 'error', message: (e as Error).message })
-    } finally {
-      setBusy(false)
+    // Small batches (≤5 files, ≤35 MB), so hundreds of phone photos go up without hitting the
+    // request size limit; a failed batch is retried file by file so one bad file doesn't stop the rest.
+    const batches: File[][] = []
+    let cur: File[] = [], size = 0
+    for (const f of list) {
+      if (cur.length && (cur.length >= 5 || size + f.size > 35 * 1024 * 1024)) { batches.push(cur); cur = []; size = 0 }
+      cur.push(f); size += f.size
     }
+    if (cur.length) batches.push(cur)
+    const send = async (b: File[]) => {
+      const fd = new FormData()
+      b.forEach((f) => fd.append('file', f))
+      const r = await api<any>('/api/receipts', { form: fd })
+      return r.items.map((it: any, i: number) => ({ ...it, mime: b[i]?.type || 'image/jpeg' }))
+    }
+    setBusy(true); setProgress({ done: 0, total: list.length })
+    const added: any[] = [], failed: string[] = []
+    let done = 0
+    for (const b of batches) {
+      try { added.push(...await send(b)) }
+      catch {
+        for (const f of b) {
+          try { added.push(...await send([f])) } catch (e) { failed.push(`${f.name}: ${(e as Error).message}`) }
+        }
+      }
+      done += b.length
+      setProgress({ done, total: list.length })
+    }
+    setItems((x) => [...added, ...x])
+    qc.invalidateQueries()
+    setBusy(false); setProgress(null)
+    if (added.length) snack({ tone: 'success', message: `${added.length} receipt${added.length > 1 ? 's' : ''} uploaded.` })
+    if (failed.length) snack({ tone: 'error', message: `${failed.length} file${failed.length > 1 ? 's' : ''} could not be uploaded — ${failed[0]}` })
+    if (added.some((a: any) => a.possible_duplicate)) snack({ tone: 'warning', message: 'One of these looks like a receipt that was already uploaded. Finance will be able to see this.' })
+    if (added[0]) pick(added[0].id)
   }
   const toExpense = (r?: any) => {
     if (!current) return
@@ -448,9 +501,11 @@ export function UploadReceipt() {
           <label className={`flex h-56 cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed text-center transition-colors ${drag ? 'border-primary bg-primary-tint' : 'border-line hover:border-primary hover:bg-primary-tint'} ${busy ? 'opacity-60' : ''}`}
             onDragOver={(e) => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={(e) => { e.preventDefault(); setDrag(false); upload(e.dataTransfer.files) }}>
             <span className="flex h-12 w-12 items-center justify-center rounded-full bg-primary-tint text-primary-medium"><Upload aria-hidden className="h-5 w-5" /></span>
-            <span className="font-medium text-ink-strong">{busy ? 'Uploading…' : 'Drop receipts or choose files'}</span>
-            <span className="text-xs text-ink-2">Several at once is fine · on a phone this opens the camera</span>
-            <input type="file" multiple accept="image/jpeg,image/png,application/pdf" capture="environment" className="sr-only" disabled={!can('emp.receipts', 'create') || busy} onChange={(e) => { if (e.target.files) upload(e.target.files); e.target.value = '' }} />
+            <span className="font-medium text-ink-strong">{busy ? (progress ? `Uploading ${progress.done} of ${progress.total}…` : 'Uploading…') : 'Drop receipts or choose files'}</span>
+            {progress ? (
+              <span className="h-1.5 w-48 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-primary transition-all" style={{ width: `${(progress.done / progress.total) * 100}%` }} /></span>
+            ) : <span className="text-xs text-ink-2">As many as you like · photos, gallery or files</span>}
+            <input type="file" multiple accept="image/jpeg,image/png,image/webp,application/pdf" className="sr-only" disabled={!can('emp.receipts', 'create') || busy} onChange={(e) => { if (e.target.files) upload(e.target.files); e.target.value = '' }} />
           </label>
           {items.length > 0 && (
             <ul className="mt-4 space-y-2">
@@ -499,10 +554,12 @@ export function UploadReceipt() {
 
 export function ReceiptList() {
   const { data, isLoading, error, refetch } = useApi<any>('/api/receipts')
+  const [open, setOpen] = useState<any>(null)
   return (
     <>
-      <PageHeader title="All receipts" description="Every receipt you have uploaded." />
-      <DataTable loading={isLoading} error={error} onRetry={refetch} rows={data?.items} columns={receiptCols} searchKeys={['original_name', 'merchant', 'expense']} exportName="receipts" />
+      <PageHeader title="All receipts" description="Every receipt you have uploaded. Open one to see it." />
+      <DataTable loading={isLoading} error={error} onRetry={refetch} rows={data?.items} columns={receiptCols} onRowClick={(r) => setOpen(r)} searchKeys={['original_name', 'merchant', 'expense']} exportName="receipts" />
+      <MyReceiptDrawer r={open} onClose={() => setOpen(null)} />
     </>
   )
 }

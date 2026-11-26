@@ -4,7 +4,9 @@ import 'package:flutter/services.dart';
 
 import '../api.dart';
 import '../receipts.dart';
+import '../glass.dart';
 import '../theme.dart';
+import 'signin.dart';
 
 const _mdm = MethodChannel('coreops/mdm');
 
@@ -33,66 +35,78 @@ class _MoreTabState extends State<MoreTab> {
     final s = Session.i;
     final u = s.me?['user'] as Map? ?? {};
     final d = device;
-    return Scaffold(
-      appBar: AppBar(title: const Text('More')),
-      body: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 32), children: [
-        _box(c, Row(children: [
-          CircleAvatar(radius: 26, backgroundColor: c.primaryTint, child: Text(s.name.isEmpty ? '?' : s.name[0], style: TextStyle(fontSize: 22, color: c.primary, fontWeight: FontWeight.w700))),
-          const SizedBox(width: 14),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(s.name, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.inkStrong)),
+    return AnimatedBuilder(
+      animation: s,
+      builder: (context, _) => GlassPage(
+        title: 'Profile',
+        children: [
+          Glass(child: Column(children: [
+            Initials(s.name, size: 72),
+            const SizedBox(height: 12),
+            Text(s.name, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w500, color: c.inkStrong)),
+            const SizedBox(height: 2),
             Text('${u['email'] ?? ''}', style: TextStyle(color: c.ink2)),
-            Text(s.company ?? '', style: TextStyle(color: c.ink3, fontSize: 12)),
+            const SizedBox(height: 10),
+            Pill(s.company ?? 'CoreOps', icon: Icons.apartment_outlined),
           ])),
-        ])),
-        const SizedBox(height: 16),
-        _title(c, 'This device'),
-        _box(c, Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (d == null) Text('Checking…', style: TextStyle(color: c.ink2))
-          else if (d['deviceOwner'] == true) ...[
-            Row(children: [Icon(Icons.verified_user_outlined, color: c.success), const SizedBox(width: 8),
-              Expanded(child: Text('Company phone, managed by ${d['company'] ?? 'your company'}', style: TextStyle(color: c.inkStrong, fontWeight: FontWeight.w600)))]),
-            const SizedBox(height: 8),
-            Text(d['enrolled'] == true ? 'Enrolled · last check-in ${_ago(d['lastCheckin'] as int)} · checks in every ${d['checkinMinutes']} min' : 'Not enrolled yet. Ask IT for an enrollment code.',
-                style: TextStyle(color: c.ink2, fontSize: 13)),
-            if (d['tracking'] == true) Padding(padding: const EdgeInsets.only(top: 10), child: Container(padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(color: c.error.withValues(alpha: .12), borderRadius: BorderRadius.circular(12)),
-                child: Text('Lost mode is on. This phone was reported lost and IT is locating it. ${d['lostMessage']}', style: TextStyle(color: c.error)))),
-            if (d['lastError'] != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text('${d['lastError']}', style: TextStyle(color: c.warning, fontSize: 12))),
-            const SizedBox(height: 8),
-            Row(children: [
-              TextButton.icon(onPressed: () async { await _mdm.invokeMethod('checkin'); _status(); }, icon: const Icon(Icons.sync, size: 18), label: const Text('Check in now')),
-              if (d['enrolled'] != true) TextButton.icon(onPressed: () => _enroll(context), icon: const Icon(Icons.qr_code, size: 18), label: const Text('Enroll')),
-            ]),
-          ] else
-            Text('Personal or unmanaged phone. CoreOps does not manage this device.', style: TextStyle(color: c.ink2)),
-        ])),
-        const SizedBox(height: 10),
-        _box(c, Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('What CoreOps collects on company phones', style: TextStyle(fontWeight: FontWeight.w600, color: c.inkStrong)),
-          const SizedBox(height: 8),
-          Text('• Always: model, serial number, IMEI, Android and app version, battery, network type, last check-in.\n'
-              '• Location: only if the phone is reported lost and IT starts tracking it — you will see a "Lost mode" notice the whole time.\n'
-              '• Never: your messages, photos, calls, browsing or other apps.\n'
-              '• The map uses your position only while it is open, on the phone.', style: TextStyle(color: c.ink2, height: 1.5, fontSize: 13)),
-        ])),
-        const SizedBox(height: 16),
-        _title(c, 'App'),
-        _box(c, Column(children: [
-          AnimatedBuilder(animation: Receipts.i, builder: (_, __) => ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.cloud_sync_outlined),
-              title: const Text('Receipts waiting to sync'), trailing: Text('${Receipts.i.pending}'), onTap: () => Receipts.i.sync())),
-          ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.dns_outlined), title: const Text('Server'), subtitle: Text(s.server ?? '')),
-          ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.logout, color: c.error), title: Text('Sign out', style: TextStyle(color: c.error)),
-              onTap: () async {
-                final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
-                  title: const Text('Sign out?'),
-                  content: Text(Receipts.i.pending > 0 ? '${Receipts.i.pending} receipt(s) haven\'t synced yet. They stay on this phone and upload after you sign in again.' : 'You can sign in again with a new code.'),
-                  actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Sign out'))],
-                ));
-                if (ok == true) await s.signOut();
-              }),
-        ])),
-      ]),
+          const SectionTitle('Security'),
+          Glass(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4), child: Column(children: [
+            FutureBuilder<bool>(
+              future: canUseBiometrics(),
+              builder: (_, snap) => SwitchListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                secondary: const IconBubble(Icons.fingerprint, size: 40),
+                title: const Text('Unlock with fingerprint or face'),
+                subtitle: Text(snap.data == false ? 'Not set up on this phone' : 'Asked when you open CoreOps', style: TextStyle(color: c.ink2, fontSize: 12)),
+                value: s.biometric && snap.data == true,
+                onChanged: snap.data == true ? (v) => s.setBiometric(v) : null,
+              ),
+            ),
+            GlassRow(leading: const IconBubble(Icons.password, size: 40), title: 'Change password', trailing: Icon(Icons.chevron_right, color: c.ink3),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const _ChangePassword()))),
+          ])),
+          const SectionTitle('This phone'),
+          Glass(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (d == null) Text('Checking…', style: TextStyle(color: c.ink2))
+            else if (d['deviceOwner'] == true) ...[
+              Row(children: [Icon(Icons.verified_user_outlined, color: c.success), const SizedBox(width: 8),
+                Expanded(child: Text('Company phone, managed by ${d['company'] ?? 'your company'}', style: TextStyle(color: c.inkStrong, fontWeight: FontWeight.w500)))]),
+              const SizedBox(height: 8),
+              Text(d['enrolled'] == true ? 'Enrolled · last check-in ${_ago(d['lastCheckin'] as int)} · every ${d['checkinMinutes']} min' : 'Not enrolled yet. Ask IT for an enrollment code.',
+                  style: TextStyle(color: c.ink2, fontSize: 13)),
+              if (d['tracking'] == true) Padding(padding: const EdgeInsets.only(top: 10), child: Pill('Lost mode is on: IT is locating this phone', color: c.error, icon: Icons.location_searching)),
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, children: [
+                TextButton.icon(onPressed: () async { await _mdm.invokeMethod('checkin'); _status(); }, icon: const Icon(Icons.sync, size: 18), label: const Text('Check in now')),
+                if (d['enrolled'] != true) TextButton.icon(onPressed: () => _enroll(context), icon: const Icon(Icons.qr_code, size: 18), label: const Text('Enroll')),
+              ]),
+            ] else
+              Text('Personal phone. CoreOps doesn’t manage it.', style: TextStyle(color: c.ink2)),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero, shape: const Border(), collapsedShape: const Border(),
+              title: Text('What CoreOps collects on company phones', style: TextStyle(fontSize: 13.5, color: c.inkStrong)),
+              children: [Text('• Always: model, serial number, IMEI, Android and app version, battery, network, last check-in.\n'
+                  '• Location: only if the phone is reported lost and IT starts tracking it — you’ll see a "Lost mode" notice the whole time.\n'
+                  '• Never: your messages, photos, calls, browsing or other apps.\n'
+                  '• The map uses your position only while it is open, on the phone.', style: TextStyle(color: c.ink2, height: 1.5, fontSize: 12.5))],
+            ),
+          ])),
+          const SectionTitle('App'),
+          Glass(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4), child: Column(children: [
+            AnimatedBuilder(animation: Receipts.i, builder: (_, _) => GlassRow(leading: const IconBubble(Icons.cloud_sync_outlined, size: 40), title: 'Receipts waiting to sync',
+                trailing: Text('${Receipts.i.pending}', style: TextStyle(color: c.inkStrong)), onTap: () => Receipts.i.sync())),
+            GlassRow(leading: const IconBubble(Icons.dns_outlined, size: 40), title: 'Server', subtitle: s.server ?? ''),
+            GlassRow(leading: IconBubble(Icons.logout, size: 40, color: c.error), title: 'Sign out', onTap: () async {
+              final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+                title: const Text('Sign out?'),
+                content: Text(Receipts.i.pending > 0 ? '${Receipts.i.pending} receipt(s) haven’t synced yet. They stay on this phone and upload after you sign in again.' : 'You can sign in again any time.'),
+                actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Sign out'))],
+              ));
+              if (ok == true) await s.signOut();
+            }),
+          ])),
+        ],
+      ),
     );
   }
 
@@ -124,7 +138,42 @@ class _MoreTabState extends State<MoreTab> {
     return d.inMinutes < 1 ? 'just now' : d.inHours < 1 ? '${d.inMinutes} min ago' : d.inDays < 1 ? '${d.inHours} h ago' : '${d.inDays} d ago';
   }
 
-  Widget _title(C c, String t) => Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 8), child: Text(t, style: TextStyle(color: c.ink2, fontWeight: FontWeight.w600, fontSize: 13)));
-  // Material (not a coloured box) so list rows inside show their tap ripple.
-  Widget _box(C c, Widget child) => Material(color: c.surface, borderRadius: BorderRadius.circular(20), child: Padding(padding: const EdgeInsets.all(16), child: child));
+}
+
+class _ChangePassword extends StatefulWidget {
+  const _ChangePassword();
+  @override
+  State<_ChangePassword> createState() => _ChangePasswordState();
+}
+
+class _ChangePasswordState extends State<_ChangePassword> {
+  final current = TextEditingController(), next = TextEditingController();
+  bool busy = false;
+
+  Future<void> _save() async {
+    if (next.text.length < 10 || !next.text.contains(RegExp(r'[A-Za-z]')) || !next.text.contains(RegExp(r'\d'))) {
+      toast(context, 'Use at least 10 characters with letters and numbers.');
+      return;
+    }
+    setState(() => busy = true);
+    try {
+      await Session.i.changePassword(current.text, next.text);
+      if (mounted) { toast(context, 'Password changed. Your other sign-ins were ended.'); Navigator.pop(context); }
+    } on ApiError catch (e) {
+      if (mounted) toast(context, e.message);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => GlassPage(title: 'Password', padding: const EdgeInsets.fromLTRB(20, 0, 20, 40), children: [
+        Glass(child: Column(children: [
+          TextField(controller: current, obscureText: true, decoration: const InputDecoration(labelText: 'Current password', prefixIcon: Icon(Icons.lock_clock_outlined))),
+          const SizedBox(height: 12),
+          TextField(controller: next, obscureText: true, decoration: const InputDecoration(labelText: 'New password', prefixIcon: Icon(Icons.lock_outline))),
+        ])),
+        const SizedBox(height: 20),
+        FilledButton(onPressed: busy ? null : _save, child: const Text('Change password')),
+      ]);
 }

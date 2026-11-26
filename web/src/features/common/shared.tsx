@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { FileText, ExternalLink } from 'lucide-react'
+import { FileText, ExternalLink, Upload } from 'lucide-react'
 import { api } from '@/shared/lib/api'
-import { Badge, DetailList, Drawer, Field, Notice, Skeleton, StatusBadge, Timeline, useApi, useMutate } from '@/shared/components/ui'
+import { Badge, DetailList, Drawer, Field, Notice, Skeleton, StatusBadge, Timeline, useApi, useMutate, useSnack } from '@/shared/components/ui'
 import { date, dateTime, money, num, todayISO } from '@/shared/lib/format'
 import { Wrench } from 'lucide-react'
 import { useCan, useMe } from '@/app/session'
@@ -18,17 +18,25 @@ export function ReceiptPreview({ id, mime }: { id: string; mime: string }) {
   )
 }
 
-/** The receipt beside an expense: the image fills the panel; PDFs open in a new tab. */
-export function ReceiptPanel({ receipt, loading }: { receipt?: any; loading?: boolean }) {
+/** The receipt beside an expense: the image fills the panel; PDFs open in a new tab.
+ *  With `attachTo` (the owner's expense, not yet approved), the person can attach or replace it:
+ *  drop or choose a photo / PDF, or pick a receipt they uploaded earlier. */
+export function ReceiptPanel({ receipt, loading, attachTo }: { receipt?: any; loading?: boolean; attachTo?: string }) {
   const url = receipt ? `/api/receipts/${receipt.id}/file` : ''
+  const [replacing, setReplacing] = useState(false)
+  const showAttach = !!attachTo && (!receipt || replacing)
   return (
     <>
       <div className="flex items-center justify-between gap-3 border-b border-line px-6 py-4">
         <div className="min-w-0"><h3 className="text-lg font-semibold">Receipt</h3><p className="truncate text-[12px] text-ink-3">{receipt ? receipt.original_name : loading ? 'Loading…' : 'No receipt attached'}</p></div>
-        {receipt && <a href={url} target="_blank" rel="noreferrer" className="btn-secondary btn-sm"><ExternalLink aria-hidden className="h-3.5 w-3.5" />Open original</a>}
+        <div className="flex shrink-0 gap-2">
+          {receipt && attachTo && <button className="btn-ghost btn-sm" onClick={() => setReplacing(!replacing)}>{replacing ? 'Cancel' : 'Replace'}</button>}
+          {receipt && <a href={url} target="_blank" rel="noreferrer" className="btn-secondary btn-sm"><ExternalLink aria-hidden className="h-3.5 w-3.5" />Open original</a>}
+        </div>
       </div>
       <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-6">
         {loading ? <Skeleton className="h-full w-full" />
+          : showAttach ? <AttachReceipt expenseId={attachTo!} onDone={() => setReplacing(false)} />
           : !receipt ? (
             <div className="text-center"><FileText aria-hidden className="mx-auto mb-3 h-10 w-10 text-ink-4" /><p className="font-medium text-ink-strong">No receipt attached</p><p className="mt-1 text-[13px] text-ink-3">The employee didn’t upload evidence for this expense.</p></div>
           ) : receipt.mime === 'application/pdf' ? (
@@ -37,8 +45,68 @@ export function ReceiptPanel({ receipt, loading }: { receipt?: any; loading?: bo
             <a href={url} target="_blank" rel="noreferrer" title="Open original receipt" className="block max-h-full"><img src={url} alt={`Receipt: ${receipt.original_name}`} className="max-h-[calc(100dvh-140px)] w-auto max-w-full rounded-xl border border-line bg-surface object-contain shadow-sm" /></a>
           )}
       </div>
-      {receipt && <p className="border-t border-line px-6 py-3 text-[12px] text-ink-3">Original evidence, kept unchanged. Values were read on this PC and checked by the employee.</p>}
+      {receipt && !showAttach && <p className="border-t border-line px-6 py-3 text-[12px] text-ink-3">Original evidence, kept unchanged. Values were read on this PC and checked by the employee.</p>}
     </>
+  )
+}
+
+/** Drop / choose a photo or PDF (uploaded, then attached), or pick an earlier upload. */
+function AttachReceipt({ expenseId, onDone }: { expenseId: string; onDone: () => void }) {
+  const qc = useQueryClient()
+  const { data } = useApi<any>('/api/receipts')
+  const { busy, run } = useMutate()
+  const snack = useSnack()
+  const [over, setOver] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const unlinked = (data?.items ?? []).filter((r: any) => !r.expense).slice(0, 8)
+  const attach = async (receiptId: string) => {
+    const ok = await run(() => api(`/api/expenses/${expenseId}/receipt`, { body: { receipt_id: receiptId } }), 'Receipt attached.')
+    if (ok) { qc.invalidateQueries(); onDone() }
+  }
+  const upload = async (file?: File | null) => {
+    if (!file) return
+    if (!/^(image\/(jpeg|png)|application\/pdf)$/.test(file.type)) { snack({ tone: 'error', message: 'Use a JPEG, PNG or PDF file.' }); return }
+    if (file.size > 10 * 1024 * 1024) { snack({ tone: 'error', message: 'The file is larger than 10 MB.' }); return }
+    setUploading(true)
+    try {
+      const fd = new FormData()
+      fd.append('file', file)
+      const r = await api<any>('/api/receipts', { form: fd })
+      await attach(r.items[0].id)
+    } catch (e) {
+      snack({ tone: 'error', message: (e as Error).message })
+    } finally {
+      setUploading(false)
+    }
+  }
+  return (
+    <div className="w-full max-w-md">
+      <label
+        onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)}
+        onDrop={(e) => { e.preventDefault(); setOver(false); upload(e.dataTransfer.files?.[0]) }}
+        className={`flex cursor-pointer flex-col items-center rounded-2xl border-2 border-dashed px-6 py-10 text-center transition ${over ? 'border-primary bg-primary-tint' : 'border-line bg-surface hover:border-ink-3'}`}>
+        <input type="file" accept="image/jpeg,image/png,application/pdf" className="sr-only" disabled={uploading || busy} onChange={(e) => upload(e.target.files?.[0])} />
+        <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-primary-tint text-primary"><Upload aria-hidden className="h-5 w-5" /></span>
+        <span className="font-medium text-ink-strong">{uploading ? 'Uploading…' : 'Attach a receipt'}</span>
+        <span className="mt-1 text-[13px] text-ink-3">Drop a photo or PDF here, or click to choose. JPEG, PNG or PDF, up to 10 MB.</span>
+      </label>
+      {unlinked.length > 0 && (
+        <div className="mt-5">
+          <p className="mb-2 text-[12px] font-medium text-ink-2">Or use one you uploaded</p>
+          <ul className="space-y-1.5">
+            {unlinked.map((r: any) => (
+              <li key={r.id}>
+                <button type="button" disabled={busy || uploading} onClick={() => attach(r.id)} className="flex w-full items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2.5 text-left text-[13px] transition hover:border-ink-3 disabled:opacity-50">
+                  <FileText aria-hidden className="h-4 w-4 shrink-0 text-ink-3" />
+                  <span className="min-w-0 flex-1 truncate text-ink-strong">{r.original_name}</span>
+                  <span className="shrink-0 text-[12px] text-ink-3">{date(r.created_at)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -81,7 +149,7 @@ export function ExpenseDrawer({ id, onClose, financeMode }: { id: string | null;
           {e.status === 'Draft' && <button className="btn-primary" disabled={busy} onClick={submit}>Submit</button>}
         </>
       ) : null)}
-      aside={<ReceiptPanel receipt={data?.receipt} loading={isLoading || !e} />}
+      aside={<ReceiptPanel receipt={data?.receipt} loading={isLoading || !e} attachTo={!financeMode && e && e.user_id === me.user.id && ['Draft', 'Pending approval', 'Submitted', 'Rejected'].includes(e.status) ? e.id : undefined} />}
     >
       {isLoading || !e ? <div className="space-y-3"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-40" /></div> : (
         <div className="space-y-6">
@@ -102,7 +170,9 @@ export function ExpenseDrawer({ id, onClose, financeMode }: { id: string | null;
                 <ReceiptPreview id={data.receipt.id} mime={data.receipt.mime} />
                 <p className="text-xs text-ink-2">Original evidence · {data.receipt.original_name}. Values were read from the receipt on this PC (Tesseract OCR) and checked by the employee.</p>
               </div>
-            ) : <p className="text-ink-2">No receipt attached.</p>}
+            ) : !financeMode && e.user_id === me.user.id && ['Draft', 'Pending approval', 'Submitted', 'Rejected'].includes(e.status)
+              ? <AttachReceipt expenseId={e.id} onDone={() => {}} />
+              : <p className="text-ink-2">No receipt attached.</p>}
           </section>
           {canDecide && (
             <Field label={e.exception_reason ? 'Decision note' : 'Note'} required={!!e.exception_reason} hint="Required to reject, and to approve an exception.">

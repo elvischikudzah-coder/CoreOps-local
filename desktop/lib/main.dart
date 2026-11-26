@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'connect.dart';
+import 'glass.dart';
 import 'notify.dart';
 import 'settings.dart';
 import 'shell.dart';
@@ -48,8 +49,8 @@ class _CoreOpsDesktopState extends State<CoreOpsDesktop> {
       title: 'CoreOps',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(Brightness.light),
-      darkTheme: buildTheme(Brightness.dark),
-      themeMode: ThemeMode.system,
+      themeMode: ThemeMode.light, // the glass design (same as the mobile app and the web)
+      builder: (context, child) => Backdrop(child: child ?? const SizedBox()),
       home: server == null
           ? ConnectScreen(onConnected: (s) async { await Settings.setServer(s); _setServer(s); })
           : Shell(

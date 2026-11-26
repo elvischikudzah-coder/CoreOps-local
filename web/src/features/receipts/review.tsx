@@ -13,9 +13,10 @@ import {
 import { api } from '@/shared/lib/api'
 import { UserAvatar } from '@/shared/components/avatar'
 import { Badge, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, StatCard, StatGrid, StatusBadge, useApi, useMutate, useSnack } from '@/shared/components/ui'
-import { date, dateTime, num } from '@/shared/lib/format'
+import { date, dateTime, dmy, num } from '@/shared/lib/format'
 import { Gauge, Progress } from '@/shared/components/charts'
-import { Select } from '@/shared/components/pickers'
+import { DmyInput, Select } from '@/shared/components/pickers'
+import { CategoryPicker } from '@/shared/components/category'
 
 const amount = (v: number | null | undefined, cur?: string | null) => (v === null || v === undefined ? '—' : `${cur ? cur + ' ' : ''}${Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`)
 const CONF_TONE: Record<string, 'success' | 'warning' | 'error'> = { high: 'success', medium: 'warning', low: 'error' }
@@ -374,7 +375,7 @@ export function ReviewPerson({ id, from = 'review' }: { id: string; from?: 'revi
                       </span>
                       <span className="block p-3">
                         <span className="block truncate text-[13px] font-medium text-ink-strong">{r.shop_name ?? r.claim_merchant ?? 'Shop not found'}</span>
-                        <span className="mt-0.5 flex items-center justify-between gap-2 text-xs text-ink-2"><span>{r.receipt_date ? date(r.receipt_date) : 'No date'}</span><span className="tabular font-medium text-ink">{amount(r.total, r.currency)}</span></span>
+                        <span className="mt-0.5 flex items-center justify-between gap-2 text-xs text-ink-2"><span>{r.receipt_date ? dmy(r.receipt_date) : 'No date'}</span><span className="tabular font-medium text-ink">{amount(r.total, r.currency)}</span></span>
                         <span className="mt-2 block"><StatusBadge status={r.status === 'Extracted' ? 'Waiting' : r.status} /></span>
                       </span>
                     </button>
@@ -390,7 +391,7 @@ export function ReviewPerson({ id, from = 'review' }: { id: string; from?: 'revi
                     return (
                       <tr key={r.id} onClick={() => openAt(r)} className="cursor-pointer text-ink-body hover:bg-bg/60">
                         <td className="border-b border-line px-3 py-2.5 font-medium text-ink">{r.shop_name ?? r.claim_merchant ?? <span className="text-ink-3">Not found</span>}</td>
-                        <td className="border-b border-line px-3 py-2.5">{date(r.receipt_date)}</td>
+                        <td className="border-b border-line px-3 py-2.5">{dmy(r.receipt_date)}</td>
                         <td className="tabular border-b border-line px-3 py-2.5 text-right">{amount(r.total, r.currency)}</td>
                         <td className={`tabular border-b border-line px-3 py-2.5 text-right ${off ? 'font-medium text-error' : ''}`} title={off ? 'Claimed amount differs from the receipt' : undefined}>{r.claim_ref ? amount(r.claim_amount, r.claim_currency) : '—'}</td>
                         <td className="border-b border-line px-3 py-2.5">{r.confidence ? <Badge tone={CONF_TONE[r.confidence]}>{r.confidence}</Badge> : '—'}</td>
@@ -420,9 +421,12 @@ const FIELDS: [string, string, 'text' | 'date' | 'time' | 'money'][] = [
   ['total', 'Total', 'money'], ['amount_tendered', 'Tendered', 'money'], ['change_given', 'Change given', 'money'], ['payment_method', 'Payment', 'text'], ['receipt_number', 'Receipt no.', 'text'],
 ]
 
-function ReviewViewer({ items: initial, start, person, canReview, lockMsg, onDecided, onClose }: {
+export function ReviewViewer({ items: initial, start, person, canReview: canReviewIn, lockMsg, onDecided, onClose, mode = 'finance' }: {
   items: any[]; start: number; person: any; canReview: boolean; lockMsg?: string | null; onDecided: () => void; onClose: () => void
+  /** finance: approve / reject. self: the uploader checks, corrects and confirms their own receipts. */
+  mode?: 'finance' | 'self'
 }) {
+  const self = mode === 'self'
   const [items, setItems] = useState(initial)
   const [i, setI] = useState(Math.max(0, start))
   const [dir, setDir] = useState<'next' | 'prev'>('next')
@@ -437,6 +441,9 @@ function ReviewViewer({ items: initial, start, person, canReview, lockMsg, onDec
   const snack = useSnack()
   const strip = useRef<HTMLDivElement>(null)
   const r = items[i]
+  // Self-check: anything Finance hasn't approved or rejected can still be corrected.
+  const canReview = self ? !!r && !['Approved', 'Rejected'].includes(r.status) : canReviewIn
+  const isWaiting = (x: any) => (self ? x.status === 'Extracted' : WAITING.has(x.status))
 
   useEffect(() => { if (r) { setV({ ...r }); setEdited(false); setRejecting(false); setNote(r.review_note ?? ''); setSentFailed(false); setRaw(false) } }, [r?.id])
   useEffect(() => { strip.current?.querySelector<HTMLElement>('[aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' }) }, [i])
@@ -445,17 +452,42 @@ function ReviewViewer({ items: initial, start, person, canReview, lockMsg, onDec
   const go = useCallback((n: number) => { if (n < 0 || n >= items.length) return; setDir(n > i ? 'next' : 'prev'); setI(n); setDone(false) }, [i, items.length])
   // After a decision: the next receipt still waiting (after this one, then from the start).
   const nextWaiting = (list: any[], from: number) => {
-    for (let k = 1; k <= list.length; k++) { const j = (from + k) % list.length; if (WAITING.has(list[j].status)) return j }
+    for (let k = 1; k <= list.length; k++) { const j = (from + k) % list.length; if (isWaiting(list[j])) return j }
     return -1
   }
 
+  // Self-check: save corrections (keeps it "to check") or confirm (and move to the next one).
+  const selfSave = async (confirm: boolean) => {
+    if (!r || busy) return
+    setBusy(true)
+    try {
+      const body: any = { confirm }
+      for (const [k] of FIELDS) body[k] = v[k] === '' ? null : v[k]
+      body.category = v.category || null
+      await api(`/api/ocr/receipts/${r.id}`, { method: 'PUT', body })
+      const updated = { ...r, ...body, status: confirm ? 'Confirmed' : 'Extracted' }
+      const list = items.map((x) => (x.id === r.id ? updated : x))
+      setItems(list)
+      setV({ ...updated }); setEdited(false)
+      onDecided()
+      if (!confirm) { snack({ tone: 'success', message: 'Saved. It stays in your list to check.' }); return }
+      snack({ tone: 'success', message: 'Confirmed.' })
+      const n = nextWaiting(list, i)
+      if (n === -1) setDone(true)
+      else { setDir('next'); setI(n) }
+    } catch (e: any) {
+      snack({ tone: 'error', message: e.message })
+    } finally { setBusy(false) }
+  }
+
   const decide = async (action: 'approve' | 'reject' | 'reopen' | 'save') => {
+    if (self) { if (action === 'save') selfSave(false); else if (action === 'approve') selfSave(true); return }
     if (!r || busy) return
     if (action === 'reject' && !note.trim()) { setRejecting(true); return }
     setBusy(true)
     try {
       const body: any = { action, note: action === 'reject' ? note : null, edited }
-      if (edited) for (const [k] of FIELDS) body[k] = v[k] === '' ? null : v[k]
+      if (edited) { for (const [k] of FIELDS) body[k] = v[k] === '' ? null : v[k]; body.category = v.category || null }
       const res = await api<any>(`/api/ocr/review/receipts/${r.id}`, { body })
       const list = items.map((x) => (x.id === r.id ? { ...x, ...res.receipt } : x))
       setItems(list)
@@ -479,8 +511,9 @@ function ReviewViewer({ items: initial, start, person, canReview, lockMsg, onDec
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return
       if (e.key === 'ArrowRight') go(i + 1)
       else if (e.key === 'ArrowLeft') go(i - 1)
-      else if ((e.key === 'a' || e.key === 'A') && canReview && WAITING.has(r?.status)) { e.preventDefault(); decide('approve') }
-      else if ((e.key === 'r' || e.key === 'R') && canReview && WAITING.has(r?.status)) { e.preventDefault(); setRejecting(true) }
+      else if (self && (e.key === 'c' || e.key === 'C' || e.key === 'Enter') && canReview) { e.preventDefault(); selfSave(true) }
+      else if (!self && (e.key === 'a' || e.key === 'A') && canReview && WAITING.has(r?.status)) { e.preventDefault(); decide('approve') }
+      else if (!self && (e.key === 'r' || e.key === 'R') && canReview && WAITING.has(r?.status)) { e.preventDefault(); setRejecting(true) }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -490,10 +523,10 @@ function ReviewViewer({ items: initial, start, person, canReview, lockMsg, onDec
   const region: number[] | null = (() => { try { const x = JSON.parse(r.region ?? 'null'); return Array.isArray(x) && x.length === 4 ? x : null } catch { return null } })()
   const pageUrl = `/api/ocr/documents/${r.document_id}/pages/${r.page ?? 1}`
   const fileUrl = `/api/ocr/documents/${r.document_id}/file`
-  const waiting = WAITING.has(r.status)
+  const waiting = self ? canReview : WAITING.has(r.status)
   const items_: any[] = (() => { try { return JSON.parse(r.items ?? '[]') ?? [] } catch { return [] } })()
   const set = (k: string, x: any) => { setV({ ...v, [k]: x }); setEdited(true) }
-  const remaining = items.filter((x) => WAITING.has(x.status)).length
+  const remaining = items.filter(isWaiting).length
 
   // Portal: the page wrapper animates with a transform, which would trap a fixed overlay inside it.
   return createPortal(
@@ -502,11 +535,11 @@ function ReviewViewer({ items: initial, start, person, canReview, lockMsg, onDec
       <header className="flex flex-wrap items-center gap-3 border-b border-white/10 px-4 py-3">
         <button onClick={onClose} className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-white/10 hover:bg-white/20" aria-label="Close (Esc)"><X aria-hidden className="h-4 w-4" /></button>
         <div className="min-w-0">
-          <p className="truncate text-sm font-medium">{person.name} · receipt {i + 1} of {items.length}</p>
+          <p className="truncate text-sm font-medium">{self ? 'Your receipts' : person.name} · receipt {i + 1} of {items.length}</p>
           <p className="truncate text-xs text-white/60">{r.document}{r.pages > 1 ? ` · page ${r.page}` : ''} · uploaded {dateTime(r.created_at)}</p>
         </div>
         <span className="flex-1" />
-        <span className="hidden rounded-full bg-white/10 px-3 py-1 text-xs text-white/80 sm:inline">{remaining} waiting</span>
+        <span className="hidden rounded-full bg-white/10 px-3 py-1 text-xs text-white/80 sm:inline">{remaining} {self ? 'to check' : 'waiting'}</span>
         {!canReview && <span className="inline-flex items-center gap-1.5 rounded-full bg-warning/20 px-3 py-1 text-xs text-[#F7D38B]"><Lock aria-hidden className="h-3 w-3" />View only</span>}
         <div className="flex gap-1.5">
           <button onClick={() => go(i - 1)} disabled={i === 0} className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-white/10 hover:bg-white/20 disabled:cursor-default disabled:opacity-30" aria-label="Previous (←)"><ChevronLeft aria-hidden className="h-5 w-5" /></button>
@@ -518,7 +551,7 @@ function ReviewViewer({ items: initial, start, person, canReview, lockMsg, onDec
         <div className="co-rise flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
           <span className="flex h-16 w-16 items-center justify-center rounded-full bg-primary/30"><CheckCircle2 aria-hidden className="h-8 w-8 text-primary-light" /></span>
           <h2 className="font-display text-2xl">All caught up</h2>
-          <p className="max-w-sm text-sm text-white/70">Every receipt from {person.name} in this list has been reviewed.</p>
+          <p className="max-w-sm text-sm text-white/70">{self ? 'Every receipt in this list is checked and confirmed. Finance reviews them next.' : `Every receipt from ${person.name} in this list has been reviewed.`}</p>
           <div className="flex gap-2"><button className="btn-secondary" onClick={() => setDone(false)}>Back to the last receipt</button><button className="btn-primary" onClick={onClose}>Finish</button></div>
         </div>
       ) : (
@@ -559,7 +592,7 @@ function ReviewViewer({ items: initial, start, person, canReview, lockMsg, onDec
               <h3 className="text-sm font-semibold text-ink-strong">Extracted data</h3>
               <div className="flex items-center gap-2">
                 {r.confidence && <Badge tone={CONF_TONE[r.confidence]}>{r.confidence} confidence</Badge>}
-                <StatusBadge status={r.status === 'Extracted' ? 'Waiting' : r.status} />
+                <StatusBadge status={r.status === 'Extracted' ? (self ? 'To check' : 'Waiting') : r.status} />
               </div>
             </div>
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3">
@@ -587,15 +620,21 @@ function ReviewViewer({ items: initial, start, person, canReview, lockMsg, onDec
                   return (
                     <label key={k} className={k === 'shop_name' ? 'col-span-2' : ''}>
                       <span className="mb-1 flex items-center gap-1 text-[11px] text-ink-2">{Icon && <Icon aria-hidden className="h-3 w-3" />}{label}{missing && <span className="text-error">· missing</span>}</span>
-                      <input className={`input h-9 text-[13px] ${k === 'total' ? 'font-semibold' : ''} ${missing ? 'border-error/50' : ''} ${type === 'money' ? 'tabular' : ''} ${k === 'currency' ? 'uppercase' : ''}`}
+                      {type === 'date'
+                        ? <DmyInput className={`input h-9 text-[13px] ${missing ? 'border-error/50' : ''}`} disabled={!canReview || !waiting} value={v[k]} onValue={(iso) => set(k, iso)} />
+                        : <input className={`input h-9 text-[13px] ${k === 'total' ? 'font-semibold' : ''} ${missing ? 'border-error/50' : ''} ${type === 'money' ? 'tabular' : ''} ${k === 'currency' ? 'uppercase' : ''}`}
                         type={type === 'money' ? 'number' : type} step={type === 'money' ? '0.01' : undefined} min={type === 'money' ? '0' : undefined} maxLength={k === 'currency' ? 3 : undefined}
                         disabled={!canReview || !waiting} value={v[k] ?? ''}
-                        onChange={(e) => set(k, type === 'money' ? (e.target.value === '' ? null : Number(e.target.value)) : e.target.value)} />
+                        onChange={(e) => set(k, type === 'money' ? (e.target.value === '' ? null : Number(e.target.value)) : e.target.value)} />}
                     </label>
                   )
                 })}
+                <label className="col-span-2">
+                  <span className="mb-1 flex items-center gap-1 text-[11px] text-ink-2">Category{!r.category && <span className="text-ink-3">· guessed from the shop when possible</span>}</span>
+                  <CategoryPicker className="input h-9 text-[13px]" disabled={!canReview || !waiting} value={v.category} onChange={(c) => set('category', c)} />
+                </label>
               </div>
-              {edited && <p className="flex items-center gap-1.5 text-xs text-primary-deep"><Pencil aria-hidden className="h-3 w-3" />Not saved yet — Save keeps it waiting; Approve saves and approves.</p>}
+              {edited && <p className="flex items-center gap-1.5 text-xs text-primary-deep"><Pencil aria-hidden className="h-3 w-3" />{self ? 'Not saved yet — Save keeps it to check; Confirm saves and moves on.' : 'Not saved yet — Save keeps it waiting; Approve saves and approves.'}</p>}
               {canReview && waiting && !edited && (r.confidence === 'low' || r.total == null) && <p className="flex items-center gap-1.5 text-xs text-ink-2"><Pencil aria-hidden className="h-3 w-3" />Correct any value from the receipt image, then Save or Approve.</p>}
               {items_.length > 0 && (
                 <details className="rounded-xl bg-bg px-3 py-2 text-[13px]">
@@ -616,7 +655,14 @@ function ReviewViewer({ items: initial, start, person, canReview, lockMsg, onDec
               )}
             </div>
             <div className="border-t border-line px-4 py-3">
-              {canReview && waiting ? (
+              {self ? (
+                canReview ? (
+                  <div className="flex flex-wrap gap-2">
+                    {edited && <button className="btn-secondary" disabled={busy} onClick={() => selfSave(false)} title="Save the corrections"><Save aria-hidden className="h-4 w-4" />Save</button>}
+                    <button className="btn-primary min-w-[150px] flex-1" disabled={busy} onClick={() => selfSave(true)} title="Confirm (C or Enter)"><Check aria-hidden className="h-4 w-4" />{r.status === 'Confirmed' ? 'Save & next' : 'Confirm & next'}</button>
+                  </div>
+                ) : <p className="text-center text-xs text-ink-3">Finance has {r.status.toLowerCase()} this receipt, so it can’t be changed.</p>
+              ) : canReview && waiting ? (
                 <div className="flex flex-wrap gap-2">
                   {rejecting
                     ? <><button className="btn-secondary flex-1" onClick={() => setRejecting(false)}>Cancel</button><button className="btn flex-1 bg-error text-white hover:bg-error/90" disabled={busy || !note.trim()} onClick={() => decide('reject')}><XCircle aria-hidden className="h-4 w-4" />Reject &amp; next</button></>
@@ -627,7 +673,7 @@ function ReviewViewer({ items: initial, start, person, canReview, lockMsg, onDec
               ) : canReview ? (
                 <button className="btn-secondary w-full" disabled={busy} onClick={() => decide('reopen')}><RotateCcw aria-hidden className="h-4 w-4" />Move back to waiting</button>
               ) : <p className="text-center text-xs text-ink-3">Viewing only — approving needs the review assigned to you.</p>}
-              <p className="mt-2 hidden text-center text-[11px] text-ink-3 lg:block">Keys: A approve · R reject · ← → move · Esc close</p>
+              <p className="mt-2 hidden text-center text-[11px] text-ink-3 lg:block">{self ? 'Keys: C or Enter confirm · ← → move · Esc close' : 'Keys: A approve · R reject · ← → move · Esc close'}</p>
             </div>
           </section>
         </div>
@@ -639,7 +685,7 @@ function ReviewViewer({ items: initial, start, person, canReview, lockMsg, onDec
           <button key={x.id} role="listitem" aria-current={k === i ? 'true' : undefined} onClick={() => go(k)} title={`${x.shop_name ?? 'Receipt'} · ${amount(x.total, x.currency)}`}
             className={`relative h-16 w-12 shrink-0 cursor-pointer overflow-hidden rounded-lg border-2 bg-white/10 transition ${k === i ? 'border-secondary' : 'border-transparent opacity-60 hover:opacity-100'}`}>
             {x.has_crop ? <img src={`/api/ocr/receipts/${x.id}/crop`} alt="" loading="lazy" className="h-full w-full object-cover object-top" /> : <span className="flex h-full items-center justify-center text-xs">{k + 1}</span>}
-            <span aria-hidden className={`absolute bottom-1 right-1 h-2 w-2 rounded-full ring-2 ring-[#0A0A0C] ${x.status === 'Approved' ? 'bg-success' : x.status === 'Rejected' ? 'bg-error' : 'bg-white/60'}`} />
+            <span aria-hidden className={`absolute bottom-1 right-1 h-2 w-2 rounded-full ring-2 ring-[#0A0A0C] ${x.status === 'Approved' || (self && x.status === 'Confirmed') ? 'bg-success' : x.status === 'Rejected' ? 'bg-error' : 'bg-white/60'}`} />
           </button>
         ))}
       </div>

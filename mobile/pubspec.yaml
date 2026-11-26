@@ -47,6 +47,9 @@ dependencies:
   flutter_svg: ^2.5.0
   image: ^4.13.1
   maplibre_gl: ^0.28.0
+  webview_flutter: ^4.14.1
+  flutter_secure_storage: ^11.2.0
+  local_auth: ^3.0.2
 
 dev_dependencies:
   flutter_test:

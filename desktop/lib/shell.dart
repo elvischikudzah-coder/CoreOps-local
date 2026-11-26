@@ -36,8 +36,18 @@ const _pageScript = r'''
     else if (mod && !e.shiftKey && e.key.toLowerCase() === 'r') k = 'reload';
     else if ((e.altKey && e.key === 'ArrowLeft') || (e.metaKey && e.key === '[')) k = 'back';
     else if ((e.altKey && e.key === 'ArrowRight') || (e.metaKey && e.key === ']')) k = 'forward';
+    else if (e.key === 'F5') k = 'reload';
+    else if (e.altKey && e.key === 'Home') k = 'home';
     if (k && window.flutter_inappwebview) { e.preventDefault(); window.flutter_inappwebview.callHandler('desktopKey', k); }
   }, true);
+  // Mouse side buttons (back / forward), like in a browser.
+  const side = (e) => {
+    if (e.button !== 3 && e.button !== 4) return;
+    e.preventDefault();
+    if (e.type === 'mouseup' && window.flutter_inappwebview) window.flutter_inappwebview.callHandler('desktopKey', e.button === 3 ? 'back' : 'forward');
+  };
+  window.addEventListener('mousedown', side, true);
+  window.addEventListener('mouseup', side, true);
 })();
 ''';
 
@@ -116,6 +126,7 @@ class _ShellState extends State<Shell> {
       case 'reload': web?.reload();
       case 'back': web?.goBack();
       case 'forward': web?.goForward();
+      case 'home': web?.loadUrl(urlRequest: URLRequest(url: WebUri('${widget.server}/')));
     }
   }
 
@@ -254,6 +265,10 @@ class _ShellState extends State<Shell> {
                 javaScriptCanOpenWindowsAutomatically: true,
                 supportMultipleWindows: true,
                 applicationNameForUserAgent: 'CoreOpsDesktop/1.0',
+                // Laptop input: touchpad pinch-zoom, two-finger swipe back/forward, right-click menu.
+                supportZoom: true,
+                disableContextMenu: false,
+                allowsBackForwardNavigationGestures: true,
                 isInspectable: kDebugMode,
                 transparentBackground: true,
               ),
@@ -325,7 +340,7 @@ class _Toolbar extends StatelessWidget {
     final c = C.of(context);
     Widget btn(IconData i, String tip, VoidCallback? f) => IconButton(icon: Icon(i, size: 18), tooltip: tip, onPressed: f, color: c.inkBody, visualDensity: VisualDensity.compact);
     return Container(
-      decoration: BoxDecoration(color: c.frame, border: Border(bottom: BorderSide(color: c.line))),
+      decoration: BoxDecoration(color: Colors.white.withValues(alpha: .55), border: const Border(bottom: BorderSide(color: Color(0xCCFFFFFF)))),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         SizedBox(
           height: 44,
@@ -340,7 +355,7 @@ class _Toolbar extends StatelessWidget {
             Expanded(child: Text(title, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.inkStrong))),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(color: c.muted, borderRadius: BorderRadius.circular(999)),
+              decoration: BoxDecoration(color: Colors.white.withValues(alpha: .75), borderRadius: BorderRadius.circular(999), border: Border.all(color: const Color(0xE6FFFFFF))),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Container(width: 7, height: 7, decoration: BoxDecoration(shape: BoxShape.circle, color: offline ? c.error : c.success)),
                 const SizedBox(width: 6),
@@ -386,7 +401,7 @@ class _Offline extends StatelessWidget {
     final c = C.of(context);
     return Positioned.fill(
       child: ColoredBox(
-        color: c.frame,
+        color: c.page,
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 420),

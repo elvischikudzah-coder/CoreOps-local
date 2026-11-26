@@ -16,6 +16,7 @@ type G = (&'static str, &'static str, &'static [(&'static str, &'static [&'stati
 const ALL_EMP: &[(&str, &[&str])] = &[
     ("emp.expenses", &["view", "create", "submit"]),
     ("emp.receipts", &["view", "create"]),
+    ("emp.ocr", &["view", "create"]),
     ("emp.requests", &["view", "create", "submit"]),
     ("emp.petty_cash", &["view", "create", "submit"]),
     ("emp.meals", &["view", "create"]),

@@ -2,15 +2,17 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import {
-  AlertTriangle, ArrowLeft, Banknote, Calendar, CheckCircle2, ChevronDown, Clock, CloudUpload, Coins, Download, ExternalLink, FileText, Hash, ImageIcon,
+  AlertTriangle, ArrowLeft, Banknote, Calendar, Check, CheckCircle2, ChevronDown, Clock, CloudUpload, Coins, Download, ExternalLink, FileText, Hash, ImageIcon,
   Loader2, Pencil, RefreshCw, Receipt, ScanText, Sparkles, Store, Trash2, Wallet,
 } from 'lucide-react'
 import { api, qs } from '@/shared/lib/api'
 import { Badge, DataTable, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, StatCard, StatGrid, StatusBadge, useApi, useMutate, useSnack } from '@/shared/components/ui'
-import { date, dateTime, num } from '@/shared/lib/format'
+import { date, dateTime, dmy, num } from '@/shared/lib/format'
 import { Gauge, Progress } from '@/shared/components/charts'
-import { useCan } from '@/app/session'
-import { DateInput, TimeInput } from '@/shared/components/pickers'
+import { useCan, useMe } from '@/app/session'
+import { ReviewViewer } from '@/features/receipts/review'
+import { DateInput, DmyInput, TimeInput } from '@/shared/components/pickers'
+import { CategoryPicker } from '@/shared/components/category'
 
 const amount = (v: number | null | undefined, cur?: string | null) => (v === null || v === undefined ? '—' : `${cur ? cur + ' ' : ''}${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`)
 const CONF_TONE: Record<string, 'success' | 'warning' | 'error'> = { high: 'success', medium: 'warning', low: 'error' }
@@ -34,32 +36,60 @@ export function OcrScan() {
   // Reading progress arrives through live updates (the scanner announces start and finish).
   const [drag, setDrag] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const [progress, setProgress] = useState<{ done: number; total: number; failed: string[] } | null>(null)
+  const [reviewing, setReviewing] = useState(false)
   const input = useRef<HTMLInputElement>(null)
 
+  // Bulk upload: any number of files, sent a few at a time (each request stays well under the
+  // server's size limit), with progress. A file that fails doesn't stop the rest.
   const upload = async (files: FileList | File[] | null) => {
     if (!files || !files.length) return
-    const f = new FormData()
-    Array.from(files).forEach((x) => f.append('files', x, x.name))
-    setUploading(true)
-    try {
-      const r = await api<any>('/api/ocr/documents', { form: f })
-      const dup = r.items.filter((i: any) => i.duplicate).length
-      snack({ tone: 'success', message: `${r.items.length - dup} file${r.items.length - dup === 1 ? '' : 's'} sent for reading.${dup ? ` ${dup} already scanned before — showing the earlier result.` : ''}` })
-      qc.invalidateQueries({ queryKey: ['/api/ocr/documents'] })
-    } catch (e) {
-      snack({ tone: 'error', message: (e as Error).message })
-    } finally {
-      setUploading(false)
-      if (input.current) input.current.value = ''
+    const all = Array.from(files)
+    const batches: File[][] = []
+    let cur: File[] = [], size = 0
+    for (const x of all) {
+      if (cur.length && (cur.length >= 5 || size + x.size > 35 * 1024 * 1024)) { batches.push(cur); cur = []; size = 0 }
+      cur.push(x); size += x.size
     }
+    if (cur.length) batches.push(cur)
+    setUploading(true)
+    let sent = 0, dup = 0
+    const failed: string[] = []
+    setProgress({ done: 0, total: all.length, failed })
+    for (const b of batches) {
+      const f = new FormData()
+      b.forEach((x) => f.append('files', x, x.name))
+      try {
+        const r = await api<any>('/api/ocr/documents', { form: f })
+        sent += r.items.length
+        dup += r.items.filter((i: any) => i.duplicate).length
+      } catch (e) {
+        // Retry this batch one file at a time, so one bad file doesn't sink the others.
+        for (const x of b) {
+          const one = new FormData(); one.append('files', x, x.name)
+          try { const r = await api<any>('/api/ocr/documents', { form: one }); sent += r.items.length; dup += r.items.filter((i: any) => i.duplicate).length }
+          catch (err) { failed.push(`${x.name}: ${(err as Error).message}`) }
+        }
+      }
+      setProgress({ done: Math.min(all.length, sent + failed.length), total: all.length, failed: [...failed] })
+      qc.invalidateQueries({ queryKey: ['/api/ocr/documents'] })
+    }
+    setUploading(false)
+    if (input.current) input.current.value = ''
+    const fresh = sent - dup
+    snack({ tone: failed.length ? 'error' : 'success', message: `${fresh} file${fresh === 1 ? '' : 's'} sent for reading.${dup ? ` ${dup} already scanned before.` : ''}${failed.length ? ` ${failed.length} couldn’t be uploaded.` : ''} Review them when reading finishes.` })
   }
+  const toCheck = (recs.data?.items ?? []).filter((r: any) => r.status === 'Extracted').length
 
   const totals = items.reduce((a, d) => ({ files: a.files + 1, receipts: a.receipts + (d.receipt_count ?? 0), confirmed: a.confirmed + (d.confirmed ?? 0) }), { files: 0, receipts: 0, confirmed: 0 })
 
   return (
     <>
       <PageHeader title="Receipt scanner" description="Upload photos or PDFs of till receipts. One PDF can hold many receipts — each one is found and read separately: shop, date, time, total and change."
-        actions={<Link to="/e/ocr/receipts" className="btn-secondary"><Receipt aria-hidden className="h-4 w-4" />Extracted receipts</Link>} />
+        actions={<>
+          <Link to="/e/ocr/receipts" className="btn-secondary"><Receipt aria-hidden className="h-4 w-4" />Extracted receipts</Link>
+          <button className="btn-primary" disabled={!(recs.data?.items ?? []).length} onClick={() => setReviewing(true)}><Check aria-hidden className="h-4 w-4" />Review my receipts{toCheck ? ` (${toCheck})` : ''}</button>
+        </>} />
 
       {st?.configured && !st.pdf && <div className="mb-6"><Notice>PDF scanning is off because Poppler isn’t installed. Photos and images still work.</Notice></div>}
       {st && !st.configured && <div className="mb-6"><Notice tone="warning">The scanner isn’t set up yet: Tesseract OCR was not found on this PC. An administrator needs to install it (see the README) and restart CoreOps.</Notice></div>}
@@ -82,11 +112,20 @@ export function OcrScan() {
             <p className="mx-auto mt-1 max-w-md text-[13px] text-ink-2">JPEG, PNG, WebP, TIFF{st?.pdf === false ? '' : ' or PDF'}, up to {st?.max_mb ?? 20} MB each. A scanned PDF with dozens of receipts is fine — they are separated automatically.</p>
             <button className="btn-primary mt-4" disabled={uploading || (st && !st.configured)} onClick={() => input.current?.click()}><ScanText aria-hidden className="h-4 w-4" />Choose files</button>
             <input ref={input} type="file" accept={ACCEPT} multiple className="sr-only" aria-label="Choose receipt files" onChange={(e) => upload(e.target.files)} />
+            {progress && (
+              <div className="mx-auto mt-5 max-w-md text-left">
+                <div className="mb-1.5 flex justify-between text-[12px] text-ink-2"><span>{uploading ? 'Uploading' : 'Uploaded'} {progress.done} of {progress.total}</span><span>{Math.round((progress.done / Math.max(1, progress.total)) * 100)}%</span></div>
+                <Progress value={(progress.done / Math.max(1, progress.total)) * 100} />
+                {progress.failed.length > 0 && <details className="mt-2 text-[12px] text-error-ink"><summary className="cursor-pointer">{progress.failed.length} couldn’t be uploaded</summary><ul className="mt-1 list-disc pl-5">{progress.failed.map((f) => <li key={f}>{f}</li>)}</ul></details>}
+                {!uploading && toCheck > 0 && <button className="btn-primary mt-4 w-full" onClick={() => setReviewing(true)}><Check aria-hidden className="h-4 w-4" />Review {toCheck} receipt{toCheck === 1 ? '' : 's'} now</button>}
+              </div>
+            )}
             <p className="mt-3 flex items-center justify-center gap-1.5 text-[11px] text-ink-3"><Sparkles aria-hidden className="h-3 w-3" />Read on this PC with {st?.engine ?? 'Tesseract OCR'} — nothing is sent online. Check every result before using it.</p>
           </div>
         </div>
       )}
 
+      {reviewing && <SelfReview onClose={() => { setReviewing(false); qc.invalidateQueries() }} />}
       <h2 className="mb-3 font-semibold">Your scans</h2>
       {docs.isLoading ? <Skeleton className="h-40" /> : !items.length ? <div className="card"><EmptyState title="No scans yet" text="Upload a receipt photo or a PDF to start." /></div> : (
         <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -185,7 +224,7 @@ function ReceiptCard({ r, canEdit, onEdit, onConfirm, busy: b }: { r: any; canEd
           <div className="min-w-0">
             <h3 className="flex items-center gap-1.5 truncate text-base font-semibold"><Store aria-hidden className="h-4 w-4 shrink-0 text-ink-2" />{r.shop_name ?? <span className="text-ink-3">Shop name not found</span>}</h3>
             <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink-2">
-              <span className="inline-flex items-center gap-1"><Calendar aria-hidden className="h-3.5 w-3.5" />{r.receipt_date ? date(r.receipt_date) : '—'}</span>
+              <span className="inline-flex items-center gap-1"><Calendar aria-hidden className="h-3.5 w-3.5" />{r.receipt_date ? dmy(r.receipt_date) : '—'}</span>{r.category && <span className="inline-flex items-center gap-1">· {r.category}</span>}
               <span className="inline-flex items-center gap-1"><Clock aria-hidden className="h-3.5 w-3.5" />{r.receipt_time ?? '—'}</span>
               {r.page && <span>Page {r.page}</span>}
               {r.receipt_number && <span className="inline-flex items-center gap-1"><Hash aria-hidden className="h-3.5 w-3.5" />{r.receipt_number}</span>}
@@ -247,7 +286,8 @@ function EditReceipt({ value, onClose, onSaved }: { value: any; onClose: () => v
     <Modal open onClose={onClose} title={`Correct receipt ${v.seq}`} wide footer={<><button className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-secondary" disabled={b} onClick={() => save(false)}>Save</button><button className="btn-primary" disabled={b} onClick={() => save(true)}>Save and confirm</button></>}>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field label="Shop name" className="sm:col-span-2">{(id) => <input id={id} className="input" value={v.shop_name ?? ''} onChange={(e) => set('shop_name', e.target.value)} />}</Field>
-        <Field label="Date">{(id) => <DateInput id={id} className="input" value={v.receipt_date ?? ''} onChange={(e) => set('receipt_date', e.target.value)} />}</Field>
+        <Field label="Date">{(id) => <DmyInput id={id} value={v.receipt_date} onValue={(iso) => set('receipt_date', iso)} />}</Field>
+        <Field label="Category">{(id) => <CategoryPicker id={id} value={v.category} onChange={(c) => set('category', c)} />}</Field>
         <Field label="Time">{(id) => <TimeInput id={id} className="input" value={v.receipt_time ?? ''} onChange={(e) => set('receipt_time', e.target.value)} />}</Field>
         <Field label="Currency" hint="USD, ZWG, ZAR…">{(id) => <input id={id} className="input uppercase" maxLength={3} value={v.currency ?? ''} onChange={(e) => set('currency', e.target.value)} />}</Field>
         <Field label="Total">{(id) => <input id={id} type="number" step="0.01" min="0" className="input" value={v.total ?? ''} onChange={numIn('total')} />}</Field>
@@ -281,7 +321,7 @@ export function OcrReceipts({ scope = 'mine' }: { scope?: 'mine' | 'all' }) {
       <DataTable loading={isLoading} error={error} onRetry={refetch} rows={rows} onRowClick={(r) => nav(`${prefix}/${r.document_id}`)} searchKeys={['shop_name', 'receipt_number', 'document', 'uploaded_by']} exportName="ocr-receipts"
         emptyTitle="No receipts yet" emptyText="Scanned receipts appear here." columns={[
           { key: 'shop_name', header: 'Shop', className: 'font-medium', render: (r) => r.shop_name ?? <span className="text-ink-3">Unknown</span> },
-          { key: 'receipt_date', header: 'Date', render: (r) => date(r.receipt_date) },
+          { key: 'receipt_date', header: 'Date', render: (r) => dmy(r.receipt_date) }, { key: 'category', header: 'Category', render: (r) => r.category ?? '—' },
           { key: 'receipt_time', header: 'Time', render: (r) => r.receipt_time ?? '—' },
           { key: 'total', header: 'Total', align: 'right', render: (r) => amount(r.total, r.currency) },
           { key: 'change_given', header: 'Change', align: 'right', render: (r) => r.change_given === null ? '—' : <span title={r.change_calculated ? 'Calculated' : 'Printed'}>{amount(r.change_given, r.currency)}{r.change_calculated ? '*' : ''}</span> },
@@ -441,4 +481,23 @@ export function ScannerDashboard({ rows, loading, feature }: { rows: any[]; load
       </div>
     </div>
   )
+}
+
+/** The uploader checks their own receipts one by one in the review viewer (same as Finance's),
+ *  correcting what the scanner read and confirming each. Ones still to check come first. */
+function SelfReview({ onClose }: { onClose: () => void }) {
+  const me = useMe()
+  const qc = useQueryClient()
+  const { data } = useApi<any>('/api/ocr/receipts?scope=mine')
+  const [items, setItems] = useState<any[] | null>(null)
+  useEffect(() => {
+    if (!data || items) return
+    const list = [...data.items]
+    const rank = (r: any) => (r.status === 'Extracted' ? 0 : r.status === 'Confirmed' ? 1 : 2)
+    list.sort((a, b) => rank(a) - rank(b) || String(b.updated_at).localeCompare(String(a.updated_at)))
+    setItems(list)
+  }, [data, items])
+  if (!items) return null
+  if (!items.length) { onClose(); return null }
+  return <ReviewViewer mode="self" items={items} start={0} person={{ name: me.user.name }} canReview onDecided={() => qc.invalidateQueries({ queryKey: ['/api/ocr/receipts'] })} onClose={onClose} />
 }

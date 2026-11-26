@@ -363,6 +363,17 @@ struct LoginRow {
 }
 
 async fn login_impl(st: &AppState, realm: Realm, jar: CookieJar, body: LoginBody) -> AppResult<(CookieJar, Json<Value>)> {
+    let (id, tenant_id, email) = verify_login(st, realm, &body.email, &body.password).await?;
+    let token = create_session(st, realm, &id, tenant_id.as_deref()).await?;
+    audit::log(&st.db, tenant_id.as_deref(), realm.subject(), Some(&id), Some(&email), "auth.login", None, None).await;
+    Ok((jar.add(session_cookie(st, realm, token)), Json(json!({ "ok": true }))))
+}
+
+/// Checks an email + password with every sign-in rule (company domain, lockout after failed
+/// attempts, inactive accounts and companies, expired guests). Used by the web and the mobile app.
+/// Returns (user id, company id, email).
+pub async fn verify_login(st: &AppState, realm: Realm, email_in: &str, password: &str) -> AppResult<(String, Option<String>, String)> {
+    let body = LoginBody { email: email_in.to_string(), password: password.to_string() };
     let email = normalize_email(&body.email);
     if !valid_email(&email) {
         return Err(bad("Enter your company email address."));
@@ -430,9 +441,7 @@ async fn login_impl(st: &AppState, realm: Realm, jar: CookieJar, body: LoginBody
         .bind(&u.id)
         .execute(&st.db)
         .await?;
-    let token = create_session(st, realm, &u.id, u.tenant_id.as_deref()).await?;
-    audit::log(&st.db, u.tenant_id.as_deref(), realm.subject(), Some(&u.id), Some(&u.email), "auth.login", None, None).await;
-    Ok((jar.add(session_cookie(st, realm, token)), Json(json!({ "ok": true }))))
+    Ok((u.id, u.tenant_id, u.email))
 }
 
 async fn request_link_impl(st: &AppState, realm: Realm, body: EmailBody) -> AppResult<Json<Value>> {
@@ -548,7 +557,7 @@ async fn logout_impl(st: &AppState, realm: Realm, jar: CookieJar) -> AppResult<(
     Ok((jar.remove(c), Json(json!({ "ok": true }))))
 }
 
-async fn change_password_impl(st: &AppState, realm: Realm, id: &str, jar: &CookieJar, body: ChangePwBody) -> AppResult<Json<Value>> {
+async fn change_password_impl(st: &AppState, realm: Realm, id: &str, jar: &CookieJar, keep: Option<&str>, body: ChangePwBody) -> AppResult<Json<Value>> {
     let tbl = realm.users_table();
     let hash: Option<String> = sqlx::query_scalar(&format!("SELECT password_hash FROM {tbl} WHERE id = ?"))
         .bind(id)
@@ -570,7 +579,8 @@ async fn change_password_impl(st: &AppState, realm: Realm, id: &str, jar: &Cooki
     .execute(&st.db)
     .await?;
     // Keep this session, end all others.
-    let current = jar.get(realm.cookie()).map(|c| sha256_hex(c.value().as_bytes())).unwrap_or_default();
+    // (The mobile app signs in with a bearer token, not a cookie: keep that session instead.)
+    let current = keep.map(String::from).unwrap_or_else(|| jar.get(realm.cookie()).map(|c| sha256_hex(c.value().as_bytes())).unwrap_or_default());
     sqlx::query(&format!("DELETE FROM {} WHERE user_id = ? AND token_hash != ?", realm.sessions_table()))
         .bind(id)
         .bind(current)
@@ -604,7 +614,7 @@ async fn u_logout(State(st): State<AppState>, jar: CookieJar) -> AppResult<(Cook
     logout_impl(&st, Realm::User, jar).await
 }
 async fn u_change(State(st): State<AppState>, u: AuthUser, jar: CookieJar, Json(b): Json<ChangePwBody>) -> AppResult<Json<Value>> {
-    let r = change_password_impl(&st, Realm::User, &u.id, &jar, b).await?;
+    let r = change_password_impl(&st, Realm::User, &u.id, &jar, Some(&u.session), b).await?;
     u.audit(&st, "auth.password_changed", None, None).await;
     Ok(r)
 }
@@ -637,7 +647,7 @@ async fn p_logout(State(st): State<AppState>, jar: CookieJar) -> AppResult<(Cook
     logout_impl(&st, Realm::Platform, jar).await
 }
 async fn p_change(State(st): State<AppState>, p: PlatformUser, jar: CookieJar, Json(b): Json<ChangePwBody>) -> AppResult<Json<Value>> {
-    change_password_impl(&st, Realm::Platform, &p.id, &jar, b).await
+    change_password_impl(&st, Realm::Platform, &p.id, &jar, None, b).await
 }
 async fn p_me(p: PlatformUser) -> Json<Value> {
     Json(json!({ "id": p.id, "email": p.email, "name": p.name }))

@@ -203,6 +203,32 @@ async fn validate_receipt(st: &AppState, u: &AuthUser, rid: &Option<String>) -> 
     }
 }
 
+#[derive(Deserialize)]
+struct AttachBody { receipt_id: Option<String> }
+
+/// Attach (or replace) the receipt of one of my expenses that isn't approved or paid yet.
+/// A "Missing receipt" check is cleared once evidence is attached.
+async fn attach_receipt(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<AttachBody>) -> AppResult<Json<Value>> {
+    u.require("emp.expenses", "create")?;
+    let receipt = validate_receipt(&st, &u, &b.receipt_id).await?.ok_or_else(|| bad("Choose a receipt to attach."))?;
+    let used: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM expenses WHERE receipt_id = ? AND id <> ?").bind(&receipt).bind(&id).fetch_one(&st.db).await?;
+    if used > 0 { return Err(bad("That receipt is already attached to another expense.")); }
+    let row: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT reference, receipt_id, exception_reason FROM expenses WHERE id = ? AND tenant_id = ? AND user_id = ? AND status IN ('Draft','Pending approval','Submitted','Rejected')")
+        .bind(&id).bind(&u.tenant_id).bind(&u.id).fetch_optional(&st.db).await?;
+    let Some((reference, old, reason)) = row else { return Err(bad("You can attach a receipt only to your own expenses that aren't approved or paid yet.")) };
+    let clear = reason.as_deref() == Some("Missing receipt");
+    sqlx::query(&format!("UPDATE expenses SET receipt_id = ?, updated_at = ?{} WHERE id = ?", if clear { ", exception_reason = NULL" } else { "" }))
+        .bind(&receipt).bind(now()).bind(&id).execute(&st.db).await?;
+    sqlx::query("UPDATE receipts SET status = 'Linked' WHERE id = ?").bind(&receipt).execute(&st.db).await?;
+    if let Some(o) = old.filter(|o| o != &receipt) {
+        sqlx::query("UPDATE receipts SET status = 'Uploaded' WHERE id = ? AND status = 'Linked'").bind(o).execute(&st.db).await?;
+    }
+    add_event(&st, &u.tenant_id, "expense", &id, "Receipt attached", &u.name, None).await?;
+    u.audit(&st, "expense.receipt_attached", Some(&reference), None).await;
+    Ok(Json(json!({"ok": true, "receipt_id": receipt})))
+}
+
 async fn finalize_submission(st: &AppState, u: &AuthUser, id: &str, amount: i64, merchant: &str, date: &str, has_receipt: bool) -> AppResult<String> {
     let p = check_policy(st, u, amount, merchant, date, has_receipt, Some(id)).await?;
     let (status, processing) = if p.auto { ("Auto-approved", "Auto") } else { ("Pending approval", "Manual") };
@@ -241,7 +267,7 @@ async fn create_expense(State(st): State<AppState>, u: AuthUser, Json(b): Json<E
     let date = req_str(&b.expense_date, "Date")?;
     if chrono::NaiveDate::parse_from_str(&date, "%Y-%m-%d").is_err() { return Err(bad("Enter a valid date.")); }
     let category = req_str(&b.category, "Category")?;
-    if !CATEGORIES.contains(&category.as_str()) { return Err(bad("Choose a category.")); }
+    if !CATEGORIES.contains(&category.as_str()) && !custom_categories(&st, &u.tenant_id).await?.contains(&category) { return Err(bad("Choose a category.")); }
     let currency = b.currency.clone().unwrap_or_else(|| "USD".into());
     if !CURRENCIES.contains(&currency.as_str()) { return Err(bad("Choose a currency.")); }
     let amount = to_cents(b.amount.unwrap_or(0.0));
@@ -363,7 +389,7 @@ async fn read_receipt(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
     let receipts: Vec<Value> = list.iter().map(|r| json!({
         "page": r.page, "shop_name": r.shop, "date": r.date, "time": r.time, "currency": r.currency,
         "total": r.total, "tax": r.tax, "amount_tendered": r.tendered, "change_given": r.change, "change_calculated": r.change_calculated,
-        "payment_method": r.payment, "receipt_number": r.number, "confidence": r.confidence, "notes": r.notes.join(" "),
+        "payment_method": r.payment, "receipt_number": r.number, "confidence": r.confidence, "notes": r.notes.join(" "), "category": r.category,
     })).collect();
     u.audit(&st, "receipt.read", Some(&id), Some(&format!("{} receipt(s) found", receipts.len()))).await;
     Ok(Json(json!({"configured": true, "receipts": receipts})))
@@ -610,15 +636,43 @@ async fn profile(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Valu
     Ok(Json(json!({"profile": p, "active_sessions": sessions})))
 }
 
-async fn options(u: AuthUser) -> Json<Value> {
-    let _ = u;
-    Json(json!({"categories": CATEGORIES, "currencies": CURRENCIES, "request_types": ["Purchase", "Travel", "Vehicle service", "Other"]}))
+/// The company's own expense categories (added by people when none of the standard ones fit).
+pub async fn custom_categories(st: &AppState, tenant: &str) -> AppResult<Vec<String>> {
+    Ok(sqlx::query_scalar("SELECT name FROM expense_categories WHERE tenant_id = ? ORDER BY name").bind(tenant).fetch_all(&st.db).await?)
+}
+
+async fn options(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
+    // Standard categories, then the company's own ("Other" stays last).
+    let mut cats: Vec<String> = CATEGORIES.iter().filter(|c| **c != "Other").map(|c| c.to_string()).collect();
+    cats.extend(custom_categories(&st, &u.tenant_id).await?);
+    cats.push("Other".into());
+    Ok(Json(json!({"categories": cats, "currencies": CURRENCIES, "request_types": ["Purchase", "Travel", "Vehicle service", "Other"]})))
+}
+
+#[derive(Deserialize)]
+struct CategoryBody { name: Option<String> }
+
+/// Add a category for the whole company (anyone who can claim expenses or scan receipts).
+async fn add_category(State(st): State<AppState>, u: AuthUser, Json(b): Json<CategoryBody>) -> AppResult<Json<Value>> {
+    u.require_any(&[("emp.expenses", "create"), ("emp.ocr", "create"), ("fin.ocr", "approve")])?;
+    let raw = req_str(&b.name, "Category")?;
+    let name: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.chars().count() > 40 { return Err(bad("Keep the category under 40 characters.")); }
+    // Same name as an existing one (any capitalisation): use that one.
+    let existing = CATEGORIES.iter().map(|c| c.to_string()).chain(custom_categories(&st, &u.tenant_id).await?).find(|c| c.eq_ignore_ascii_case(&name));
+    if let Some(e) = existing { return Ok(Json(json!({"name": e, "added": false}))); }
+    let mut chars = name.chars();
+    let name = chars.next().map(|f| f.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default();
+    sqlx::query("INSERT INTO expense_categories (tenant_id, name, created_by, created_at) VALUES (?,?,?,?)").bind(&u.tenant_id).bind(&name).bind(&u.id).bind(now()).execute(&st.db).await?;
+    u.audit(&st, "category.added", Some(&name), None).await;
+    Ok(Json(json!({"name": name, "added": true})))
 }
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/home", get(home))
         .route("/api/options", get(options))
+        .route("/api/categories", post(add_category))
         .route("/api/profile", get(profile))
         .route("/api/expenses", get(my_expenses).post(create_expense))
         .route("/api/expenses/summary", get(my_expense_summary))
@@ -626,6 +680,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/expenses/{id}", get(get_expense))
         .route("/api/expenses/{id}/submit", post(submit_draft))
         .route("/api/expenses/{id}/withdraw", post(withdraw_expense))
+        .route("/api/expenses/{id}/receipt", post(attach_receipt))
         .route("/api/receipts", get(my_receipts).post(upload_receipt))
         .route("/api/receipts/{id}/file", get(receipt_file))
         .route("/api/receipts/{id}/read", post(read_receipt))
