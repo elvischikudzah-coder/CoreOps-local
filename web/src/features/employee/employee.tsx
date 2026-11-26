@@ -28,8 +28,7 @@ export function Home() {
   const months: number[] = (data?.by_month ?? []).map((m: any) => Number(m.value) || 0)
   const avg = months.length ? months.reduce((a, b) => a + b, 0) / months.length : 0
   const actions = [
-    can('emp.expenses', 'create') && { label: 'New expense', to: '/e/expenses/new', icon: FilePlus2 },
-    can('emp.receipts', 'create') && { label: 'Upload receipt', to: '/e/receipts/upload', icon: ScanLine },
+    can('emp.receipts', 'create') && { label: 'Upload receipts', to: '/e/ocr', icon: ScanLine },
     can('emp.requests', 'create') && { label: 'New request', to: '/e/requests/new', icon: Plus },
     can('emp.petty_cash', 'create') && { label: 'Request petty cash', to: '/e/petty-cash/new', icon: Wallet },
   ].filter(Boolean) as { label: string; to: string; icon: any }[]
@@ -243,7 +242,7 @@ export function NewExpense() {
 
   return (
     <>
-      <PageHeader title="New expense" description="Attach the receipt and enter the details as printed on it." back={can('emp.receipts') ? { to: '/e/receipts/all', label: 'All receipts' } : { to: '/e/expenses/all', label: 'All expenses' }} />
+      <PageHeader title="New expense" description="Attach the receipt and enter the details as printed on it." back={can('emp.receipts') ? { to: '/e/ocr/receipts', label: 'Extracted receipts' } : { to: '/e/expenses/all', label: 'All expenses' }} />
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <Card title="Receipt evidence" description="JPEG, PNG or PDF, up to 10 MB. The original file is kept unchanged.">
           {receipt ? (

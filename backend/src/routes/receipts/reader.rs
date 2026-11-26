@@ -16,16 +16,25 @@ use regex::Regex;
 /// first pass missed). Words are never swapped between passes: passes split words differently
 /// ("2026-03-04" vs "20" + "26-03-04"), and mixing pieces corrupts them.
 pub fn merge_passes(passes: Vec<Vec<Line>>) -> Vec<Line> {
+    // Words from every pass; where passes overlap, the most confident reading wins.
     let mut it = passes.into_iter();
     let mut kept: Vec<Line> = it.next().unwrap_or_default();
     let area = |a: &Line| ((a.x1 - a.x0).max(1) * (a.y1 - a.y0).max(1)) as f32;
+    let hits = |k: &Line, w: &Line| {
+        let ix = (k.x1.min(w.x1) - k.x0.max(w.x0)).max(0) as f32;
+        let iy = (k.y1.min(w.y1) - k.y0.max(w.y0)).max(0) as f32;
+        ix * iy > 0.15 * area(k).min(area(w))
+    };
     for pass in it {
-        let add: Vec<Line> = pass.into_iter().filter(|w| !kept.iter().any(|k| {
-            let ix = (k.x1.min(w.x1) - k.x0.max(w.x0)).max(0) as f32;
-            let iy = (k.y1.min(w.y1) - k.y0.max(w.y0)).max(0) as f32;
-            ix * iy > 0.15 * area(k).min(area(w))
-        })).collect();
-        kept.extend(add);
+        for w in pass {
+            let over: Vec<usize> = kept.iter().enumerate().filter(|(_, k)| hits(k, &w)).map(|(i, _)| i).collect();
+            if over.is_empty() {
+                kept.push(w);
+            } else if over.iter().all(|&i| kept[i].conf + 10.0 < w.conf) {
+                for &i in over.iter().rev() { kept.remove(i); }
+                kept.push(w);
+            }
+        }
     }
     kept
 }
@@ -55,6 +64,10 @@ pub fn parse_tsv(tsv: &str) -> Vec<Line> {
         // Dashed separator lines come back as low-confidence junk ("nano", "eee"); numbers are kept
         // even when Tesseract is unsure about them, because the rules can still parse them.
         if conf < 35.0 && !text.chars().any(|c| c.is_ascii_digit()) { return None; }
+        // A printed rule read as text ("—2.57-—_____—__"): mostly dashes and underscores. Dropped,
+        // so it can't hide the real words on that line from the other copies.
+        let alnum = text.chars().filter(|c| c.is_alphanumeric()).count();
+        if text.chars().count() >= 6 && alnum * 2 < text.chars().count() { return None; }
         let n = |i: usize| c[i].parse::<i32>().unwrap_or(0);
         Some(Line { text: text.to_string(), x0: n(6), y0: n(7), x1: n(6) + n(8), y1: n(7) + n(9), conf })
     }).collect()

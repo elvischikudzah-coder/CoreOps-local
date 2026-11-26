@@ -18,8 +18,10 @@ mobile/dist/
 # Local data and secrets (database, uploaded receipts, offline map, settings)
 backend/data/
 backend/data
-backend/.env
-backend/.env.example
+# Settings with secrets stay on this PC: every .env, never the templates.
+.env
+.env.*
+!.env.example
 *.db
 *.db-wal
 *.db-shm

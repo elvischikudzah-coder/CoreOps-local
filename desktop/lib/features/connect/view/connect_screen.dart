@@ -1,49 +1,41 @@
 // First run (or "Change server"): where is CoreOps? The address is checked before it is saved.
-import 'dart:async';
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
+import 'package:flutter_bloc/flutter_bloc.dart';
 
-import 'glass.dart';
-import 'logo.dart';
-import 'settings.dart';
-import 'theme.dart';
+import 'package:coreops_desktop/core/ui/glass.dart';
+import 'package:coreops_desktop/core/ui/logo.dart';
+import 'package:coreops_desktop/core/ui/theme.dart';
+import 'package:coreops_desktop/features/connect/bloc/connect_cubit.dart';
 
-class ConnectScreen extends StatefulWidget {
+class ConnectScreen extends StatelessWidget {
   final Future<void> Function(String server) onConnected;
   const ConnectScreen({super.key, required this.onConnected});
   @override
-  State<ConnectScreen> createState() => _ConnectScreenState();
+  Widget build(BuildContext context) => BlocProvider(create: (_) => ConnectCubit(onConnected), child: const _ConnectView());
 }
 
-class _ConnectScreenState extends State<ConnectScreen> {
-  final ctl = TextEditingController(text: 'http://localhost:8080');
-  bool busy = false;
-  String? error;
+class _ConnectView extends StatefulWidget {
+  const _ConnectView();
+  @override
+  State<_ConnectView> createState() => _ConnectViewState();
+}
 
-  Future<void> _connect() async {
-    final s = normalizeServer(ctl.text);
-    if (s.isEmpty) { setState(() => error = 'Enter the CoreOps address.'); return; }
-    setState(() { busy = true; error = null; });
-    try {
-      // A CoreOps server answers this without signing in.
-      final r = await http.get(Uri.parse('$s/map/local.json')).timeout(const Duration(seconds: 8));
-      final ok = r.statusCode == 200 && (jsonDecode(r.body) as Map).containsKey('available');
-      if (!ok) throw const FormatException();
-      await widget.onConnected(s);
-    } on TimeoutException {
-      setState(() => error = 'No answer from $s. Check the address and that CoreOps is running.');
-    } catch (_) {
-      setState(() => error = 'That address isn’t a CoreOps server, or it can’t be reached from this computer.');
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
+class _ConnectViewState extends State<_ConnectView> {
+  final ctl = TextEditingController(text: 'http://localhost:8080');
+
+  @override
+  void dispose() {
+    ctl.dispose();
+    super.dispose();
   }
+
+  void _connect() => context.read<ConnectCubit>().connect(ctl.text);
 
   @override
   Widget build(BuildContext context) {
     final c = C.of(context);
+    final st = context.watch<ConnectCubit>().state;
+    final busy = st.busy, error = st.error;
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: Center(
@@ -71,7 +63,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                 ),
                 if (error != null) ...[
                   const SizedBox(height: 10),
-                  Text(error!, style: TextStyle(color: c.error, fontSize: 13)),
+                  Text(error, style: TextStyle(color: c.error, fontSize: 13)),
                 ],
                 const SizedBox(height: 20),
                 FilledButton(onPressed: busy ? null : _connect, child: Text(busy ? 'Checking…' : 'Connect')),

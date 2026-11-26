@@ -33,7 +33,7 @@ pub async fn health(base: &str) -> Option<bool> {
 /// Analyses the image and writes the enhanced copies it needs into `out_dir`.
 pub async fn enhance(base: &str, src: &Path, out_dir: &Path) -> Option<Value> {
     let r = auth(client(180).post(format!("{base}/enhance")))
-        .json(&json!({"src": src.to_string_lossy(), "out_dir": out_dir.to_string_lossy()}))
+        .json(&json!({"src": abs(src), "out_dir": abs(out_dir)}))
         .send().await.ok()?;
     if !r.status().is_success() { tracing::warn!("OCR worker enhance: {}", r.status()); return None; }
     r.json().await.ok()
@@ -43,7 +43,7 @@ pub async fn enhance(base: &str, src: &Path, out_dir: &Path) -> Option<Value> {
 /// `extra` are boxes to read for a second opinion.
 pub async fn handwriting(base: &str, src: &Path, known: &[[i32; 4]], extra: &[[i32; 4]], detect: bool) -> Vec<Hand> {
     let Ok(r) = auth(client(600).post(format!("{base}/handwriting")))
-        .json(&json!({"src": src.to_string_lossy(), "known": known, "extra": extra, "detect": detect}))
+        .json(&json!({"src": abs(src), "known": known, "extra": extra, "detect": detect}))
         .send().await else { return vec![] };
     let Ok(v) = r.json::<Value>().await else { return vec![] };
     v["lines"].as_array().map(|a| a.iter().filter_map(|l| {
@@ -55,4 +55,9 @@ pub async fn handwriting(base: &str, src: &Path, known: &[[i32; 4]], extra: &[[i
             why: l["why"].as_str().unwrap_or("uncovered").to_string(),
         })
     }).collect()).unwrap_or_default()
+}
+
+/// The worker runs in its own folder, so paths are always sent in full (DATA_DIR may be relative).
+fn abs(p: &Path) -> String {
+    std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()).to_string_lossy().to_string()
 }

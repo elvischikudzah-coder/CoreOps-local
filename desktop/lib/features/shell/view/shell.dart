@@ -7,81 +7,40 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
-import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import 'logo.dart';
-import 'notify.dart';
-import 'settings.dart';
-import 'theme.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 
-/// Runs in every CoreOps page before it starts:
-///  • keeps download links alive long enough for the app to save them (the web app frees them at once);
-///  • passes desktop shortcuts (zoom, reload, back/forward) to the app, since key presses inside the
-///    page never reach Flutter.
-const _pageScript = r'''
-(() => {
-  if (window.__coreopsDesktop) return;
-  window.__coreopsDesktop = true;
-  document.documentElement.dataset.desktop = '1';
-  const revoke = URL.revokeObjectURL.bind(URL);
-  URL.revokeObjectURL = (u) => setTimeout(() => revoke(u), 120000);
-  window.addEventListener('keydown', (e) => {
-    const mod = e.ctrlKey || e.metaKey;
-    let k = null;
-    if (mod && (e.key === '=' || e.key === '+')) k = 'zoomIn';
-    else if (mod && e.key === '-') k = 'zoomOut';
-    else if (mod && e.key === '0') k = 'zoomReset';
-    else if (mod && !e.shiftKey && e.key.toLowerCase() === 'r') k = 'reload';
-    else if ((e.altKey && e.key === 'ArrowLeft') || (e.metaKey && e.key === '[')) k = 'back';
-    else if ((e.altKey && e.key === 'ArrowRight') || (e.metaKey && e.key === ']')) k = 'forward';
-    else if (e.key === 'F5') k = 'reload';
-    else if (e.altKey && e.key === 'Home') k = 'home';
-    if (k && window.flutter_inappwebview) { e.preventDefault(); window.flutter_inappwebview.callHandler('desktopKey', k); }
-  }, true);
-  // Mouse side buttons (back / forward), like in a browser.
-  const side = (e) => {
-    if (e.button !== 3 && e.button !== 4) return;
-    e.preventDefault();
-    if (e.type === 'mouseup' && window.flutter_inappwebview) window.flutter_inappwebview.callHandler('desktopKey', e.button === 3 ? 'back' : 'forward');
-  };
-  window.addEventListener('mousedown', side, true);
-  window.addEventListener('mouseup', side, true);
-})();
-''';
+import 'package:coreops_desktop/core/ui/logo.dart';
+import 'package:coreops_desktop/core/ui/theme.dart';
+import 'package:coreops_desktop/core/data/settings.dart';
+import 'package:coreops_desktop/features/notifications/data/notify.dart';
+import 'package:coreops_desktop/features/shell/bloc/shell_cubit.dart';
+import 'package:coreops_desktop/features/shell/data/page_scripts.dart';
 
-/// Reads a URL through the signed-in page (same cookies) and returns it as a data: URL.
-const _fetchAsData = r'''
-const r = await fetch(url, { credentials: 'include' });
-if (!r.ok) throw new Error('HTTP ' + r.status);
-const b = await r.blob();
-const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(b); });
-return { data, disposition: r.headers.get('content-disposition') || '' };
-''';
-
-const _unreadNotifications = r'''
-const r = await fetch('/api/notifications?unread=true', { credentials: 'include' });
-if (!r.ok) return null;
-return await r.json();
-''';
-
-class Shell extends StatefulWidget {
+class Shell extends StatelessWidget {
   final String server;
   final VoidCallback onChangeServer;
   const Shell({super.key, required this.server, required this.onChangeServer});
   @override
-  State<Shell> createState() => _ShellState();
+  Widget build(BuildContext context) => BlocProvider(create: (_) => ShellCubit(server), child: _ShellView(server: server, onChangeServer: onChangeServer));
 }
 
-class _ShellState extends State<Shell> {
+class _ShellView extends StatefulWidget {
+  final String server;
+  final VoidCallback onChangeServer;
+  const _ShellView({required this.server, required this.onChangeServer});
+  @override
+  State<_ShellView> createState() => _ShellState();
+}
+
+/// Holds the web view controller; everything on screen comes from ShellCubit.
+class _ShellState extends State<_ShellView> {
   InAppWebViewController? web;
-  double progress = 0;
-  String title = 'CoreOps';
-  bool canBack = false, canForward = false;
-  bool offline = false;
-  double zoom = Settings.zoom;
-  Timer? _retry, _poll;
+  Timer? _poll;
+  ShellCubit get cubit => context.read<ShellCubit>();
+  double get zoom => cubit.state.zoom;
 
   Uri get _origin => Uri.parse(widget.server);
   bool _sameOrigin(Uri? u) => u != null && u.scheme == _origin.scheme && u.host == _origin.host && u.port == _origin.port;
@@ -97,7 +56,6 @@ class _ShellState extends State<Shell> {
 
   @override
   void dispose() {
-    _retry?.cancel();
     _poll?.cancel();
     super.dispose();
   }
@@ -106,16 +64,14 @@ class _ShellState extends State<Shell> {
 
   Future<void> _refreshNav() async {
     final b = await web?.canGoBack() ?? false, f = await web?.canGoForward() ?? false;
-    if (mounted) setState(() { canBack = b; canForward = f; });
+    if (mounted) cubit.nav(b, f);
   }
 
   Future<void> _applyZoom() async => web?.evaluateJavascript(source: "document.documentElement.style.zoom = '$zoom'");
 
   Future<void> _setZoom(double z) async {
-    zoom = (z.clamp(0.6, 1.8) * 10).round() / 10;
-    await Settings.setZoom(zoom);
+    await cubit.setZoom(z);
     await _applyZoom();
-    if (mounted) setState(() {});
   }
 
   void _key(String k) {
@@ -130,32 +86,12 @@ class _ShellState extends State<Shell> {
     }
   }
 
-  // ---------------------------------------------------------------- offline
-
-  void _wentOffline() {
-    if (!mounted) return;
-    setState(() => offline = true);
-    _retry?.cancel();
-    _retry = Timer.periodic(const Duration(seconds: 8), (_) => _tryReconnect());
-  }
-
-  Future<void> _tryReconnect() async {
-    try {
-      final r = await http.get(Uri.parse('${widget.server}/map/local.json')).timeout(const Duration(seconds: 5));
-      if (r.statusCode == 200) {
-        _retry?.cancel();
-        if (mounted) setState(() => offline = false);
-        await web?.reload();
-      }
-    } catch (_) {/* still offline */}
-  }
-
   // ---------------------------------------------------------------- downloads
 
   Future<void> _download(Uri url, String? suggested) async {
     _toast('Downloading…');
     try {
-      final res = await web?.callAsyncJavaScript(functionBody: _fetchAsData, arguments: {'url': url.toString()});
+      final res = await web?.callAsyncJavaScript(functionBody: fetchAsData, arguments: {'url': url.toString()});
       if (res == null || res.error != null || res.value == null) throw Exception(res?.error ?? 'no data');
       final v = Map<String, dynamic>.from(res.value as Map);
       final data = v['data'] as String;
@@ -182,9 +118,9 @@ class _ShellState extends State<Shell> {
   // ---------------------------------------------------------------- notifications
 
   Future<void> _checkNotifications() async {
-    if (web == null || offline) return;
+    if (web == null || cubit.state.offline) return;
     try {
-      final res = await web!.callAsyncJavaScript(functionBody: _unreadNotifications);
+      final res = await web!.callAsyncJavaScript(functionBody: unreadNotifications);
       final items = (res?.value is Map) ? ((res!.value as Map)['items'] as List? ?? const []) : const [];
       final seen = Settings.seenNotifications;
       var changed = false;
@@ -244,21 +180,24 @@ class _ShellState extends State<Shell> {
   Widget build(BuildContext context) {
     final c = C.of(context);
     final shell = Scaffold(
-      body: Column(children: [
-        _Toolbar(
-          title: title, host: _origin.host + (_origin.hasPort ? ':${_origin.port}' : ''), offline: offline, progress: progress, zoom: zoom,
-          canBack: canBack, canForward: canForward,
+      body: BlocListener<ShellCubit, ShellState>(
+        listenWhen: (a, b) => b.reconnects != a.reconnects,
+        listener: (_, _) => web?.reload(),
+        child: Column(children: [
+        BlocBuilder<ShellCubit, ShellState>(builder: (context, st) => _Toolbar(
+          title: st.title, host: _origin.host + (_origin.hasPort ? ':${_origin.port}' : ''), offline: st.offline, progress: st.progress, zoom: st.zoom,
+          canBack: st.canBack, canForward: st.canForward,
           onBack: () => web?.goBack(), onForward: () => web?.goForward(), onReload: () => web?.reload(),
           onHome: () => web?.loadUrl(urlRequest: URLRequest(url: WebUri('${widget.server}/'))),
           onZoom: (d) => d == 0 ? _setZoom(1.0) : _setZoom(zoom + d),
           onOpenInBrowser: () async { final u = await web?.getUrl(); if (u != null) launchUrl(u, mode: LaunchMode.externalApplication); },
           onChangeServer: widget.onChangeServer,
-        ),
+        )),
         Expanded(
           child: Stack(children: [
             InAppWebView(
               initialUrlRequest: URLRequest(url: WebUri('${widget.server}/')),
-              initialUserScripts: UnmodifiableListView([UserScript(source: _pageScript, injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START)]),
+              initialUserScripts: UnmodifiableListView([UserScript(source: pageScript, injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START)]),
               initialSettings: InAppWebViewSettings(
                 useShouldOverrideUrlLoading: true,
                 useOnDownloadStart: true,
@@ -276,11 +215,11 @@ class _ShellState extends State<Shell> {
                 web = ctl;
                 ctl.addJavaScriptHandler(handlerName: 'desktopKey', callback: (args) { if (args.isNotEmpty) _key(args.first.toString()); return null; });
               },
-              onProgressChanged: (_, p) => setState(() => progress = p / 100),
-              onTitleChanged: (_, t) { if (t != null && t.isNotEmpty) setState(() => title = t); },
-              onLoadStop: (_, _) { _applyZoom(); _refreshNav(); _checkNotifications(); },
+              onProgressChanged: (_, p) => cubit.progress(p / 100),
+              onTitleChanged: (_, t) { if (t != null) cubit.title(t); },
+              onLoadStop: (_, _) { cubit.pageLoaded(); _applyZoom(); _refreshNav(); _checkNotifications(); },
               onUpdateVisitedHistory: (_, _, _) => _refreshNav(),
-              onReceivedError: (_, req, err) { if (req.isForMainFrame ?? true) _wentOffline(); },
+              onReceivedError: (_, req, err) { if (req.isForMainFrame ?? true) cubit.wentOffline(); },
               shouldOverrideUrlLoading: (_, nav) async {
                 final u = nav.request.url;
                 if (u == null || _sameOrigin(u) || u.scheme == 'about' || u.scheme == 'blob' || u.scheme == 'data') return NavigationActionPolicy.ALLOW;
@@ -296,10 +235,16 @@ class _ShellState extends State<Shell> {
                 action: _sameOrigin(req.origin) ? PermissionResponseAction.GRANT : PermissionResponseAction.DENY,
               ),
             ),
-            if (offline) _Offline(server: widget.server, onRetry: _tryReconnect, onChangeServer: widget.onChangeServer),
+            BlocBuilder<ShellCubit, ShellState>(builder: (context, st) {
+              if (st.offline) return _Offline(server: widget.server, onRetry: cubit.tryReconnect, onChangeServer: widget.onChangeServer);
+              // Loading screen (spinning diamond) until the first page is ready.
+              if (!st.loaded) return Positioned.fill(child: ColoredBox(color: c.page, child: const Center(child: LogoLoader(size: 64, label: 'Opening CoreOps'))));
+              return const SizedBox.shrink();
+            }),
           ]),
         ),
       ]),
+      ),
       backgroundColor: c.frame,
     );
     if (!Platform.isMacOS) return shell;

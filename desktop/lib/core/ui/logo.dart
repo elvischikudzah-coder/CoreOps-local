@@ -23,7 +23,7 @@ class CoreOpsMark extends StatelessWidget {
   Widget build(BuildContext context) => SvgPicture.string(markSvg(dark: Theme.of(context).brightness == Brightness.dark), width: size, height: size);
 }
 
-/// Loading: the "O" turns and the tile breathes (like the web loader).
+/// Loading: the diamond on the "C" spins and the tile breathes (same as the web and desktop).
 class LogoLoader extends StatefulWidget {
   final double size;
   final String? label;
@@ -33,7 +33,7 @@ class LogoLoader extends StatefulWidget {
 }
 
 class _LogoLoaderState extends State<LogoLoader> with SingleTickerProviderStateMixin {
-  late final AnimationController a = AnimationController(vsync: this, duration: const Duration(milliseconds: 1600))..repeat();
+  late final AnimationController a = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100))..repeat();
 
   @override
   void dispose() {
@@ -50,32 +50,50 @@ class _LogoLoaderState extends State<LogoLoader> with SingleTickerProviderStateM
       label: widget.label ?? 'Loading',
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         SizedBox(
-          width: s * 1.6,
-          height: s * 1.6,
+          width: s * 1.5,
+          height: s * 1.5,
           child: AnimatedBuilder(
             animation: a,
             builder: (_, _) {
               final t = reduce ? 0.0 : a.value;
-              final turn = Curves.easeInOut.transform((t / .6).clamp(0, 1)) * math.pi;
+              // One full turn per cycle, easing in and out so it reads as a spin, not a wobble.
+              final turn = Curves.easeInOutCubic.transform(t) * math.pi;
+              final pulse = (math.sin(t * math.pi * 2) + 1) / 2;
               return Stack(alignment: Alignment.center, children: [
                 Opacity(
-                  opacity: (1 - t) * .5,
-                  child: Container(width: s * (1 + t * .6), height: s * (1 + t * .6),
-                      decoration: BoxDecoration(color: const Color(0xFF3B5583), borderRadius: BorderRadius.circular(s * .3))),
+                  opacity: .18 * pulse,
+                  child: Container(width: s * (1.08 + pulse * .3), height: s * (1.08 + pulse * .3),
+                      decoration: BoxDecoration(color: const Color(0xFF3B5583), borderRadius: BorderRadius.circular(s * .32))),
                 ),
                 SvgPicture.string(markSvg(withO: false, dark: dark), width: s, height: s),
-                // The O turns around its own centre (32,24 in the 48-unit drawing).
+                // The diamond spins around its own centre (32,24 in the 48-unit drawing).
                 SizedBox(
                   width: s,
                   height: s,
-                  child: Transform.rotate(angle: turn, origin: Offset(s * (32 - 24) / 48, 0), child: SvgPicture.string(_oOnly(dark), width: s, height: s)),
+                  child: Transform.rotate(angle: turn * 2, origin: Offset(s * (32 - 24) / 48, 0), child: SvgPicture.string(_oOnly(dark), width: s, height: s)),
                 ),
               ]);
             },
           ),
         ),
-        if (widget.label != null) ...[const SizedBox(height: 8), Text(widget.label!, style: const TextStyle(fontSize: 13, color: Color(0xFF5E6A7C)))],
+        if (widget.label != null) ...[const SizedBox(height: 10), Text(widget.label!, style: const TextStyle(fontSize: 13, color: Color(0xFF5E6A7C)))],
       ]),
     );
   }
+}
+
+/// A whole screen that is loading: the spinning mark, centred.
+class LoadingView extends StatelessWidget {
+  final String? label;
+  const LoadingView({super.key, this.label});
+  @override
+  Widget build(BuildContext context) => Center(child: LogoLoader(size: 56, label: label));
+}
+
+/// Inline loading (inside a card or a list): a small spinning mark.
+class Loading extends StatelessWidget {
+  final double height;
+  const Loading({super.key, this.height = 120});
+  @override
+  Widget build(BuildContext context) => SizedBox(height: height, child: const Center(child: LogoLoader(size: 32)));
 }

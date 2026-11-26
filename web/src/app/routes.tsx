@@ -4,6 +4,7 @@ import { ComponentType, lazy } from 'react'
 // when the signed-in user's menu contains one of its pages.
 const E = () => import('@/features/employee/employee')
 const F = () => import('@/features/finance/finance')
+const RH = () => import('@/features/receipts/hub')
 const A = () => import('@/features/admin/admin')
 const O = () => import('@/features/operations/operations')
 const G = () => import('@/features/garage/garage')
@@ -38,8 +39,8 @@ const ROUTES: R[] = [
   ['/e/expenses/approved', () => L(E, 'ExpenseList'), { status: 'approved' }],
   ['/e/expenses/rejected', () => L(E, 'ExpenseList'), { status: 'rejected' }],
   ['/e/receipts', () => L(E, 'ReceiptsOverview')],
-  ['/e/receipts/upload', () => L(E, 'UploadReceipt')],
-  ['/e/receipts/all', () => L(E, 'ReceiptList')],
+  ['/e/receipts/upload', () => L(RH, 'ReceiptHub')],
+  ['/e/receipts/all', () => L(RH, 'ExtractedReceipts')],
   ['/e/requests', () => L(E, 'RequestsOverview'), { kind: 'general' }],
   ['/e/requests/new', () => L(E, 'NewRequest'), { kind: 'general' }],
   ['/e/requests/mine', () => L(E, 'RequestList'), { kind: 'general' }],
@@ -56,8 +57,8 @@ const ROUTES: R[] = [
   ['/e/compliance/checklists', () => L(O, 'Checklists')],
   ['/e/compliance/:id', () => L(O, 'LocationDetail')],
   ['/e/compliance/:id/edit', () => L(O, 'LocationCapture')],
-  ['/e/ocr', () => L(OC, 'OcrScan')],
-  ['/e/ocr/receipts', () => L(OC, 'OcrReceipts'), { scope: 'mine' }],
+  ['/e/ocr', () => L(RH, 'ReceiptHub')],
+  ['/e/ocr/receipts', () => L(RH, 'ExtractedReceipts')],
   ['/e/ocr/:id', () => L(OC, 'OcrDocument')],
   ['/f/ocr', () => L(OC, 'OcrReceipts'), { scope: 'all' }],
   ['/f/ocr/review', () => L(RV, 'ReviewPeople')],
@@ -103,7 +104,7 @@ const ROUTES: R[] = [
   ['/f/expenses/by-department/:id', () => L(DD, 'DepartmentDashboard')],
   ['/f/expenses/by-department/:id/people', () => L(F, 'DepartmentPeople')],
   ['/f/expenses/by-employee/:id', () => L(F, 'EmployeeReceipts')],
-  ['/f/receipts', () => L(F, 'Receipts')],
+  ['/f/receipts', () => L(RH, 'FinanceReceiptGallery')],
   ['/f/payments', () => L(F, 'Payments'), { status: 'all' }],
   ['/f/payments/pending', () => L(F, 'Payments'), { status: 'pending' }],
   ['/f/payments/paid', () => L(F, 'Payments'), { status: 'paid' }],

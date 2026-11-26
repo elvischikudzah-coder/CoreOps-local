@@ -1,6 +1,8 @@
 //! Employee portal: expenses, receipts, requests, petty cash, meals, my assets, home.
 //! Employees only ever see their own records.
 
+pub mod hub;
+
 use axum::{
     Json, Router,
     body::Body,
@@ -258,8 +260,8 @@ pub async fn schedule_payment(st: &AppState, tenant: &str, source: &str, id: &st
     Ok(())
 }
 
-const CATEGORIES: &[&str] = &["Travel", "Fuel", "Meals", "Accommodation", "Office supplies", "Transport", "Communication", "Repairs", "Other"];
-const CURRENCIES: &[&str] = &["USD", "ZWG", "ZAR"];
+pub(crate) const CATEGORIES: &[&str] = &["Travel", "Fuel", "Meals", "Accommodation", "Office supplies", "Transport", "Communication", "Repairs", "Other"];
+pub(crate) const CURRENCIES: &[&str] = &["USD", "ZWG", "ZAR"];
 
 async fn create_expense(State(st): State<AppState>, u: AuthUser, Json(b): Json<ExpenseBody>) -> AppResult<Json<Value>> {
     u.require("emp.expenses", "create")?;
@@ -380,15 +382,6 @@ fn sniff(d: &[u8]) -> Option<(&'static str, &'static str)> {
     else { None }
 }
 
-async fn my_receipts(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
-    u.require("emp.receipts", "view")?;
-    let items = all(sqlx::query(
-        "SELECT r.id, r.original_name, r.mime, r.size, r.status, r.created_at, e.reference AS expense, e.merchant, e.amount/100.0 AS amount, e.currency
-         FROM receipts r LEFT JOIN expenses e ON e.receipt_id = r.id WHERE r.tenant_id = ? AND r.user_id = ? ORDER BY r.created_at DESC"
-    ).bind(&u.tenant_id).bind(&u.id), &st.db).await?;
-    Ok(Json(json!({"items": items})))
-}
-
 /// Reads an uploaded receipt with the local OCR (Tesseract) so New expense can fill in the form.
 /// The employee checks and corrects the values before saving; nothing is stored here.
 async fn read_receipt(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
@@ -396,6 +389,25 @@ async fn read_receipt(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
     let row: Option<(String, String)> = sqlx::query_as("SELECT file_key, mime FROM receipts WHERE id = ? AND tenant_id = ? AND user_id = ?")
         .bind(&id).bind(&u.tenant_id).bind(&u.id).fetch_optional(&st.db).await?;
     let Some((key, mime)) = row else { return Err(AppError::NotFound) };
+    // Already read in the background since upload: wait for it (briefly) and use it, instead of
+    // reading the file a second time.
+    for _ in 0..240 {
+        let s: Option<String> = sqlx::query_scalar("SELECT status FROM ocr_documents WHERE source_receipt_id = ?").bind(&id).fetch_optional(&st.db).await?;
+        match s.as_deref() {
+            Some("Queued" | "Processing") => tokio::time::sleep(std::time::Duration::from_millis(500)).await,
+            Some("Done") => {
+                let receipts = all(sqlx::query(
+                    "SELECT o.page, o.shop_name, o.receipt_date AS date, o.receipt_time AS time, o.currency, o.total/100.0 AS total, NULL AS tax,
+                            o.amount_tendered/100.0 AS amount_tendered, o.change_given/100.0 AS change_given, o.change_calculated = 1 AS change_calculated,
+                            o.payment_method, o.receipt_number, o.confidence, o.notes, o.category
+                     FROM ocr_receipts o JOIN ocr_documents d ON d.id = o.document_id WHERE d.source_receipt_id = ? ORDER BY o.seq")
+                    .bind(&id), &st.db).await?;
+                if !receipts.is_empty() { return Ok(Json(json!({"configured": true, "receipts": receipts}))); }
+                break;
+            }
+            _ => break,
+        }
+    }
     let Some(result) = crate::routes::receipts::ocr::read_now(&st, &st.cfg.data_dir.join(&key), &mime, &id).await else {
         return Ok(Json(json!({"configured": false, "receipts": []})));
     };
@@ -704,7 +716,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/expenses/{id}/submit", post(submit_draft))
         .route("/api/expenses/{id}/withdraw", post(withdraw_expense))
         .route("/api/expenses/{id}/receipt", post(attach_receipt))
-        .route("/api/receipts", get(my_receipts).post(upload_receipt))
+        .route("/api/receipts", get(hub::my_receipts).post(upload_receipt))
+        .route("/api/receipts/{id}/review", post(hub::review))
         .route("/api/receipts/{id}/file", get(receipt_file))
         .route("/api/receipts/{id}/read", post(read_receipt))
         .route("/api/requests", get(my_requests).post(create_request))

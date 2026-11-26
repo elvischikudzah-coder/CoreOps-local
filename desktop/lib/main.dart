@@ -8,14 +8,16 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:window_manager/window_manager.dart';
 
-import 'connect.dart';
-import 'glass.dart';
-import 'notify.dart';
-import 'settings.dart';
-import 'shell.dart';
-import 'theme.dart';
+import 'package:coreops_desktop/core/data/settings.dart';
+import 'package:coreops_desktop/core/ui/glass.dart';
+import 'package:coreops_desktop/core/ui/theme.dart';
+import 'package:coreops_desktop/features/connect/view/connect_screen.dart';
+import 'package:coreops_desktop/features/notifications/data/notify.dart';
+import 'package:coreops_desktop/features/server/bloc/server_cubit.dart';
+import 'package:coreops_desktop/features/shell/view/shell.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -32,32 +34,26 @@ Future<void> main() async {
   runApp(const CoreOpsDesktop());
 }
 
-class CoreOpsDesktop extends StatefulWidget {
+class CoreOpsDesktop extends StatelessWidget {
   const CoreOpsDesktop({super.key});
-  @override
-  State<CoreOpsDesktop> createState() => _CoreOpsDesktopState();
-}
-
-class _CoreOpsDesktopState extends State<CoreOpsDesktop> {
-  String? server = Settings.server;
-
-  void _setServer(String? s) => setState(() => server = s);
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'CoreOps',
-      debugShowCheckedModeBanner: false,
-      theme: buildTheme(Brightness.light),
-      themeMode: ThemeMode.light, // the glass design (same as the mobile app and the web)
-      builder: (context, child) => Backdrop(child: child ?? const SizedBox()),
-      home: server == null
-          ? ConnectScreen(onConnected: (s) async { await Settings.setServer(s); _setServer(s); })
-          : Shell(
-              key: ValueKey(server),
-              server: server!,
-              onChangeServer: () async { await Settings.setServer(null); _setServer(null); },
-            ),
+    return BlocProvider(
+      create: (_) => ServerCubit(),
+      child: MaterialApp(
+        title: 'CoreOps',
+        debugShowCheckedModeBanner: false,
+        theme: buildTheme(Brightness.light),
+        themeMode: ThemeMode.light, // the glass design (same as the mobile app and the web)
+        builder: (context, child) => Backdrop(child: child ?? const SizedBox()),
+        home: BlocBuilder<ServerCubit, String?>(builder: (context, server) {
+          final cubit = context.read<ServerCubit>();
+          return server == null
+              ? ConnectScreen(onConnected: cubit.connect)
+              : Shell(key: ValueKey(server), server: server, onChangeServer: cubit.change);
+        }),
+      ),
     );
   }
 }

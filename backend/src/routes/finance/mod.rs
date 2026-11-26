@@ -187,11 +187,10 @@ async fn department(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
 
 async fn receipts(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("fin.receipts", "view")?;
-    let items = all(sqlx::query(
-        "SELECT r.id, r.original_name, r.mime, r.size, r.status, r.created_at, u.name AS employee, u.employee_number, d.name AS department,
-                e.id AS expense_id, e.reference AS expense, e.merchant, e.amount/100.0 AS amount, e.currency, e.status AS expense_status, e.expense_date, e.category
-         FROM receipts r JOIN users u ON u.id = r.user_id LEFT JOIN departments d ON d.id = u.department_id LEFT JOIN expenses e ON e.receipt_id = r.id WHERE r.tenant_id = ? ORDER BY r.created_at DESC LIMIT 500"
-    ).bind(&u.tenant_id), &st.db).await?;
+    use crate::routes::employee::hub::{HUB_SELECT, decorate};
+    let sql = format!("SELECT h.*, u.name AS employee, u.employee_number, u.avatar, dp.name AS department FROM ({HUB_SELECT} WHERE r.tenant_id = ?) h
+                       JOIN users u ON u.id = h.user_id LEFT JOIN departments dp ON dp.id = u.department_id ORDER BY h.created_at DESC LIMIT 2000");
+    let items = decorate(all(sqlx::query(&sql).bind(&u.tenant_id), &st.db).await?, st.cfg.ocr.is_some());
     let by_status = all(sqlx::query("SELECT status AS name, COUNT(*) AS value FROM receipts WHERE tenant_id = ? GROUP BY 1").bind(&u.tenant_id), &st.db).await?;
     Ok(Json(json!({"items": items, "by_status": by_status})))
 }

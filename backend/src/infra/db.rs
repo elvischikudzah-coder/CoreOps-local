@@ -159,6 +159,11 @@ pub async fn connect(path: &std::path::Path) -> anyhow::Result<SqlitePool> {
     if !rcols.iter().any(|c| c == "enhanced_key") {
         sqlx::query("ALTER TABLE receipts ADD COLUMN enhanced_key TEXT").execute(&pool).await?;
     }
+    // Receipt hub: when a receipt was checked, and by whom ('auto' = read cleanly by CoreOps).
+    let rcols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('receipts')").fetch_all(&pool).await?;
+    for col in ["reviewed_at", "reviewed_by"] {
+        if !rcols.iter().any(|c| c == col) { sqlx::query(&format!("ALTER TABLE receipts ADD COLUMN {col} TEXT")).execute(&pool).await?; }
+    }
     // The demographic heat map was removed: drop access rows that pointed at it.
     sqlx::query("DELETE FROM group_permissions WHERE feature = 'ops.heatmap'").execute(&pool).await?;
     sqlx::query("DELETE FROM user_overrides WHERE feature = 'ops.heatmap'").execute(&pool).await?;

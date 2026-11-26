@@ -28,12 +28,34 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+
+def _load_env():
+    """Settings come from backend/.env (shared with the server; never committed). Variables
+    already set in the environment win."""
+    f = Path(__file__).resolve().parent.parent / "backend" / ".env"
+    if not f.exists():
+        return
+    for line in f.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            if v.strip():
+                os.environ.setdefault(k.strip(), v.strip())
+
+
+_load_env()
+
 MODEL_NAME = os.environ.get("TROCR_MODEL", "microsoft/trocr-base-handwritten")
 BIND = os.environ.get("OCR_WORKER_BIND", "127.0.0.1:8300")
 TOKEN = os.environ.get("OCR_WORKER_TOKEN", "")
 # Paths the server may ask about: its data folder (ocr-work lives inside it).
 ROOTS = [Path(p).resolve() for p in os.environ.get("OCR_WORKER_ROOTS", "").split(os.pathsep) if p]
-MAX_LINES = int(os.environ.get("OCR_WORKER_MAX_LINES", "14"))
+MAX_LINES = int(os.environ.get("OCR_WORKER_MAX_LINES", "8"))
+# A text line whose stroke widths vary more than this is treated as handwriting (pen), and is read
+# by TrOCR instead of Tesseract. Printed and thermal text has very even strokes.
+# Measured on ~1,000 printed receipt lines: printed text stays below ~1.2 on this score (99th
+# percentile of each signal); pen writing scores higher. Tune with real handwritten receipts.
+HAND_SCORE = float(os.environ.get("OCR_HAND_SCORE", "1.2"))
 JOBS = threading.BoundedSemaphore(int(os.environ.get("OCR_WORKER_JOBS", "1")))
 MAX_PIXELS = 40_000_000
 
@@ -127,7 +149,7 @@ def analyse(g: np.ndarray) -> dict:
     shadow = float(bg.std() / max(bg.mean(), 1))             # uneven light across the page
     ink = small[text_mask(small) > 0]
     ink_level = float(np.percentile(ink, 20)) if ink.size else 255.0
-    faint = ink_level > 110 or (float(np.percentile(small, 2)) > 90)  # print never gets truly dark
+    faint = ink_level > 95 or (float(np.percentile(small, 2)) > 80)  # print never gets truly dark
     return {
         "blur": round(blur, 1), "blurry": blur < 120,
         "brightness": round(mean, 1), "dark": mean < 80,
@@ -171,6 +193,62 @@ def darken_faint(g: np.ndarray) -> np.ndarray:
     return cv2.erode(s, np.ones((2, 2), np.uint8), iterations=1)
 
 
+def restore_faint(g: np.ndarray, strong: bool) -> np.ndarray:
+    """Faded / faint receipts made clearly readable: remove the paper's shading, stretch the ink so
+    the faintest print becomes dark, lift weak strokes with a gamma curve, and thicken them a little.
+    The paper stays white, so the result looks like a clean, freshly printed receipt.
+    Works at a fixed size (≤1600 px tall) so the clean-up behaves the same for every photo; the
+    result is scaled back, so it lines up with the other copies."""
+    h0, w0 = g.shape
+    if h0 > 1600:
+        small = cv2.resize(g, (round(w0 * 1600 / h0), 1600), interpolation=cv2.INTER_AREA)
+        return cv2.resize(restore_faint(small, strong), (w0, h0), interpolation=cv2.INTER_CUBIC)
+    flat = flatten_light(cv2.medianBlur(g, 3))
+    ink = 255.0 - flat.astype(np.float32)                    # ink bright, paper ~0
+    hi = float(np.percentile(ink, 99.5))
+    ink = np.clip(ink * (255.0 / max(hi, 12.0)), 0, 255) / 255.0
+    ink = np.power(ink, 0.55 if strong else 0.75)            # weak strokes up the most
+    ink[ink < (0.25 if strong else 0.15)] = 0                # paper grain back to white
+    out = (255 - ink * 255).astype(np.uint8)
+    out = clean_lines_and_specks(out)
+    if strong:
+        out = cv2.erode(out, np.ones((2, 2), np.uint8), iterations=1)
+    return sharpen(out)
+
+
+def clean_lines_and_specks(g: np.ndarray) -> np.ndarray:
+    """Printed rules that run through text (e.g. a line across "TOTAL") and paper grain stop
+    Tesseract reading a line. Remove long thin horizontal/vertical lines and tiny specks; letters
+    a rule passed through are closed up again."""
+    ink = (g < 150).astype(np.uint8) * 255
+    w = g.shape[1]
+    horiz = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (max(40, w // 6), 1)))
+    vert = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(40, g.shape[0] // 8))))
+    out = g.copy()
+    # Each horizontal rule is a thin band of rows. Along it, a column where ink continues just
+    # above and just below the band is a letter the rule crosses: keep it. Elsewhere the band is
+    # painted white. (Vertical rules rarely cross text: they are simply removed.)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(horiz, 8)
+    H = g.shape[0]
+    for i in range(1, n):
+        x, y, bw, bh = st[i, :4]
+        y0, y1 = max(0, y - 1), min(H, y + bh + 1)
+        above = ink[max(0, y0 - 3):y0, x:x + bw].max(axis=0) if y0 > 0 else np.zeros(bw, np.uint8)
+        below = ink[y1:min(H, y1 + 3), x:x + bw].max(axis=0) if y1 < H else np.zeros(bw, np.uint8)
+        keep = (above > 0) & (below > 0)
+        band = out[y0:y1, x:x + bw]
+        band[:, ~keep] = 255
+    vmask = cv2.dilate(vert, np.ones((1, 3), np.uint8))
+    out[vmask > 0] = 255
+    # Specks: ink blobs far smaller than a letter's dot.
+    ink = (out < 150).astype(np.uint8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(ink, 8)
+    small = np.zeros(n, bool)
+    small[1:] = st[1:, cv2.CC_STAT_AREA] < max(6, (g.shape[0] * g.shape[1]) // 400000)
+    out[small[lab]] = 255
+    return out
+
+
 def enhance(src: Path, out_dir: Path) -> dict:
     g = load_grey(src)
     q = analyse(g)
@@ -205,7 +283,14 @@ def enhance(src: Path, out_dir: Path) -> dict:
         p = out_dir / "cv-binary.png"
         cv2.imwrite(str(p), b)
         variants.append({"name": "opencv-binary", "path": str(p), "ops": ops + ["adaptive threshold"]})
-    return {"quality": q, "base": str(base_path), "deskewed": bool(q["skew"]), "variants": variants}
+    # The copy people look at (and the receipt cut-out): always clean, with faint print restored.
+    view = restore_faint(base, q["faint"] or q["low_contrast"])
+    vp = out_dir / "cv-view.png"
+    cv2.imwrite(str(vp), view)
+    if q["faint"]:
+        variants.append({"name": "opencv-restored", "path": str(vp), "ops": ops + ["faint-print restoration"]})
+    view_ops = ops + (["faint-print restoration"] if q["faint"] or q["low_contrast"] else ["paper whitening"])
+    return {"quality": q, "base": str(base_path), "deskewed": bool(q["skew"]), "variants": variants, "view": str(vp), "view_ops": view_ops}
 
 
 # --------------------------------------------------------------------------- handwriting
@@ -249,17 +334,39 @@ def stroke_irregularity(g: np.ndarray, b) -> float:
     return float(v.std() / max(v.mean(), 1e-3)) if v.size > 20 else 0.0
 
 
+def hand_score(g: np.ndarray, b) -> float:
+    """How handwritten a text line looks (printed ≈ 0.3–0.9, pen > ~1.2). Averages three signals,
+    each divided by its 99th percentile on printed receipts: uneven stroke width, uneven letter
+    heights, and a wandering baseline."""
+    irr = stroke_irregularity(g, b)
+    m = text_mask(g[b[1]:b[3], b[0]:b[2]])
+    _, _, st, _ = cv2.connectedComponentsWithStats(m, 8)
+    st = st[1:]
+    st = st[st[:, 3] >= max(4, 0.25 * m.shape[0])]
+    if len(st) < 3:
+        return irr / 0.45
+    hs = st[:, 3].astype(np.float32)
+    hcv = float(hs.std() / hs.mean())
+    base = float(np.std(st[:, 1] + st[:, 3]) / max(float(np.median(hs)), 1.0))
+    return (irr / 0.45 + hcv / 0.42 + base / 0.42) / 3
+
+
 def handwriting(src: Path, known: list, extra: list, detect: bool) -> dict:
     if Model.state != "ready":
         return {"model": Model.state, "lines": []}
     g = load_grey(src)
     cands = []
     if detect:
+        # Every text line is classified: handwritten (uneven pen strokes) goes to TrOCR; printed
+        # stays with Tesseract. Printed lines Tesseract couldn't read at all also get a TrOCR try.
         for b in line_boxes(g):
-            if not covered(b, known):
-                cands.append((b, "uncovered", stroke_irregularity(g, b)))
-        # Most handwriting-like first; cap the work.
-        cands.sort(key=lambda c: -c[2])
+            irr = hand_score(g, b)
+            if irr >= HAND_SCORE:
+                cands.append((b, "handwritten", irr))
+            elif not covered(b, known):
+                cands.append((b, "uncovered", irr))
+        # Handwriting first, then the most handwriting-like; cap the work (TrOCR is slow on CPU).
+        cands.sort(key=lambda c: (c[1] != "handwritten", -c[2]))
         cands = cands[:MAX_LINES]
     for b in extra[:8]:  # second opinions on low-confidence printed fields (total, date)
         cands.append((tuple(int(v) for v in b), "second-opinion", 0.0))

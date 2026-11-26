@@ -391,9 +391,10 @@ static NAV: &[Def] = &[
         ("Overview", "/e/expenses", V), ("New expense", "/e/expenses/new", C),
         ("All expenses", "/e/expenses/all", V), ("Pending", "/e/expenses/pending", V),
         ("Approved", "/e/expenses/approved", V), ("Rejected", "/e/expenses/rejected", V)]),
-    ("employee", "Main", "receipts", "Receipts", "scan-line", "/e/receipts", Some("emp.receipts"), &[
-        ("Overview", "/e/receipts", V), ("Upload receipt", "/e/receipts/upload", C),
-        ("All receipts", "/e/receipts/all", V)]),
+    // One receipts page (upload, read in the background, review, gallery). Id "receipts" is the
+    // CoreOps app's native receipt tab.
+    ("employee", "Main", "receipts", "Receipts", "scan-line", "/e/ocr", Some("emp.receipts"), &[
+        ("Review receipts", "/e/ocr", V), ("Extracted receipts", "/e/ocr/receipts", V)]),
     ("employee", "Main", "requests", "Requests", "file-text", "/e/requests", Some("emp.requests"), &[
         ("Overview", "/e/requests", V), ("New request", "/e/requests/new", C),
         ("My requests", "/e/requests/mine", V)]),
@@ -406,8 +407,6 @@ static NAV: &[Def] = &[
     ("employee", "Main", "myvehicle", "My Vehicle", "car-front", "/e/my-vehicle", Some("emp.vehicle"), &[
         ("Overview", "/e/my-vehicle", V), ("Report an issue", "/e/my-vehicle/report", C),
         ("My reports", "/e/my-vehicle/issues", V)]),
-    ("employee", "Main", "ocr", "Receipt scanner", "scan-text", "/e/ocr", Some("emp.ocr"), &[
-        ("Scan and review", "/e/ocr", V), ("Extracted receipts", "/e/ocr/receipts", V)]),
     // Child actions written "feature:action" are checked against that feature instead of the item's.
     ("employee", "Operations", "compliance", "Booths and Branches", "map-pin", "/e/compliance", Some("ops.map"), &[
         ("Overview (map and list)", "/e/compliance", V), ("Add location", "/e/compliance/new", "ops.loc_add:create"),

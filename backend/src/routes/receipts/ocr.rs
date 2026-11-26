@@ -417,11 +417,13 @@ fn spawn(st: AppState, id: String) {
         let _ = sqlx::query("UPDATE ocr_documents SET status = ?, error = ?, processed_at = ? WHERE id = ?")
             .bind(status).bind(error).bind(now()).bind(&id).execute(&st.db).await;
         if let Some(t) = &tenant { crate::realtime::publish_company(t, "ocr"); }
+        // An uploaded claim receipt that read cleanly is checked and its draft claim filled in.
+        if status == "Done" { crate::routes::employee::hub::auto_review(&st, &id).await; }
     });
 }
 
 async fn run(exe: &FsPath, args: &[&str], secs: u64) -> Result<Vec<u8>, String> {
-    let fut = tokio::process::Command::new(exe).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).output();
+    let fut = tokio::process::Command::new(exe).args(args).env("OMP_THREAD_LIMIT", "1").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).output();
     let out = tokio::time::timeout(std::time::Duration::from_secs(secs), fut).await
         .map_err(|_| "Reading the file took too long.".to_string())?
         .map_err(|e| format!("Could not start {}: {e}", exe.display()))?;
@@ -499,6 +501,26 @@ async fn process(st: &AppState, id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Runs Tesseract on every (copy, mode) at once — one thread each — and returns the passes in order.
+async fn tess_passes(exe: &FsPath, copies: &[(String, PathBuf, &[&str])]) -> Vec<Pass> {
+    let mut set = tokio::task::JoinSet::new();
+    let mut n = 0usize;
+    for (name, p, modes) in copies {
+        for psm in modes.iter() {
+            let (exe, name, p, psm, i) = (exe.to_path_buf(), name.clone(), p.clone(), psm.to_string(), n);
+            n += 1;
+            set.spawn(async move {
+                let tsv = run(&exe, &[&p.to_string_lossy(), "stdout", "-l", "eng", "--psm", &psm, "tsv"], 180).await.ok()?;
+                Some((i, Pass { variant: name, words: parse_tsv(&String::from_utf8_lossy(&tsv)) }))
+            });
+        }
+    }
+    let mut out: Vec<(usize, Pass)> = vec![];
+    while let Some(r) = set.join_next().await { if let Ok(Some(x)) = r { out.push(x); } }
+    out.sort_by_key(|x| x.0);
+    out.into_iter().map(|x| x.1).collect()
+}
+
 /// Reads one stored file straight away (used by New expense to fill in the form).
 /// Returns None when Tesseract isn't installed.
 pub async fn read_now(st: &AppState, src: &FsPath, mime: &str, tag: &str) -> Option<Result<Vec<Receipt>, String>> {
@@ -527,6 +549,8 @@ struct Prepared {
     variants: Vec<(String, PathBuf)>,
     quality: Option<Value>,
     ops: Vec<String>,
+    /// OpenCV display copy: paper whitened, faint print restored. The receipt is cut from this.
+    view: Option<PathBuf>,
 }
 
 /// Turns a file into page images, OCRs each page, and returns the receipts found.
@@ -558,20 +582,30 @@ async fn read_document(tools: &OcrTools, src: &FsPath, mime: &str, work: &FsPath
         // Different layouts read best in different modes: 6 (one block) suits till slips,
         // 4 (columns) and 11 (sparse) catch large headings and totals on invoices. Read every
         // copy and keep every word any pass saw (the most confident copy of duplicates).
+        // Fast first: the enhanced and strong copies, all modes at once (in parallel). Only when
+        // that read is unsure are the extra OpenCV copies and TrOCR (slow on a CPU) used.
         let mut copies: Vec<(String, PathBuf, &[&str])> = vec![("enhanced".into(), path.clone(), &["6", "4", "11"])];
         if let Some(p) = &prepared {
             if let Some(s) = &p.strong { copies.push(("strong".into(), s.clone(), &["6", "4"])); }
-            for (name, vp) in &p.variants { copies.push((name.clone(), vp.clone(), &["6", "4"])); }
+            // Faint print: the OpenCV restored copy is read straight away (it's often the only
+            // copy where the faded lines are readable at all).
+            for (n, vp) in p.variants.iter().filter(|(n, _)| n == "opencv-restored") { copies.push((n.clone(), vp.clone(), &["6", "4"])); }
         }
-        let mut passes: Vec<Pass> = vec![];
-        for (name, p, modes) in &copies {
-            for psm in modes.iter() {
-                if let Ok(tsv) = run(&tools.tesseract, &[&p.to_string_lossy(), "stdout", "-l", "eng", "--psm", psm, "tsv"], 180).await {
-                    passes.push(Pass { variant: name.clone(), words: parse_tsv(&String::from_utf8_lossy(&tsv)) });
-                }
+        let mut passes = tess_passes(&tools.tesseract, &copies).await;
+        if passes.is_empty() { return Err("Tesseract could not read this file.".into()); }
+        let sure = |passes: &[Pass]| {
+            let words = merge_passes(passes.iter().map(|p| p.words.clone()).collect());
+            let rs = receipts_from_pages(&[words]);
+            !rs.is_empty() && rs.iter().all(|r| r.confidence == "high" && r.shop.is_some() && r.date.is_some() && r.total.is_some() && r.currency.is_some())
+        };
+        let quick = sure(&passes);
+        if !quick {
+            if let Some(p) = &prepared {
+                let extra: Vec<(String, PathBuf, &[&str])> = p.variants.iter().filter(|(n, _)| n != "opencv-restored").map(|(n, vp)| (n.clone(), vp.clone(), &["6", "4"][..])).collect();
+                passes.extend(tess_passes(&tools.tesseract, &extra).await);
+                copies.extend(extra);
             }
         }
-        if passes.is_empty() { return Err("Tesseract could not read this file.".into()); }
         // The copy that read best (most confident words) is the one shown as "Enhanced".
         let mut score: Vec<(String, f32)> = vec![];
         for (name, _, _) in &copies {
@@ -579,16 +613,30 @@ async fn read_document(tools: &OcrTools, src: &FsPath, mime: &str, work: &FsPath
             if !ws.is_empty() { score.push((name.clone(), ws.iter().sum::<f32>() / ws.len() as f32 * (ws.len() as f32).ln_1p())); }
         }
         let best = score.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|b| b.0.clone());
-        let cut_from = best.as_ref().and_then(|b| copies.iter().find(|c| &c.0 == b)).map(|c| c.1.clone()).unwrap_or(path.clone());
+        let cut_from = prepared.as_ref().and_then(|p| p.view.clone())
+            .or_else(|| best.as_ref().and_then(|b| copies.iter().find(|c| &c.0 == b)).map(|c| c.1.clone()))
+            .unwrap_or(path.clone());
         read_paths.push((cut_from, rotated));
         let mut words = merge_passes(passes.iter().map(|p| p.words.clone()).collect());
-        // Handwriting: lines Tesseract didn't read confidently go to TrOCR, line by line.
+        // Handwriting: the worker classifies every text line. Handwritten lines are read by
+        // TrOCR and replace whatever Tesseract made of them; printed lines stay with Tesseract.
+        // Printed lines Tesseract couldn't read are tried with TrOCR only when the read is unsure.
         let base = prepared.as_ref().map(|p| p.base.clone()).unwrap_or(path.clone());
         let mut hand: Vec<Hand> = vec![];
         if let Some((url, true)) = &worker {
             let known: Vec<[i32; 4]> = words.iter().filter(|w| w.conf >= 60.0).map(|w| [w.x0, w.y0, w.x1, w.y1]).collect();
+            let unsure = !(quick || sure(&passes));
             hand = worker::handwriting(url, &base, &known, &[], true).await;
+            hand.retain(|h| h.why == "handwritten" || unsure);
             for h in hand.iter().filter(|h| h.score >= 0.45) {
+                if h.why == "handwritten" {
+                    let [x0, y0, x1, y1] = h.bx;
+                    words.retain(|w| {
+                        let ix = (w.x1.min(x1) - w.x0.max(x0)).max(0);
+                        let iy = (w.y1.min(y1) - w.y0.max(y0)).max(0);
+                        ix * iy * 2 < ((w.x1 - w.x0) * (w.y1 - w.y0)).max(1)
+                    });
+                }
                 words.push(Line { text: h.text.clone(), x0: h.bx[0], y0: h.bx[1], x1: h.bx[2], y1: h.bx[3], conf: fields::cal_trocr(h.score) });
             }
         }
@@ -703,7 +751,7 @@ async fn prepare_image(tools: &OcrTools, src: &FsPath, out: &FsPath, worker_url:
     // 2. OpenCV (optional): analysis, deskew and the variants this photo needs.
     let mut base_used = base.clone();
     let mut variants = vec![];
-    let (mut quality, mut ops) = (None, vec![]);
+    let (mut quality, mut ops, mut view) = (None, vec![], None);
     if let Some(url) = worker_url {
         let dir = out.with_file_name(format!("{stem}-cv"));
         if let Some(v) = worker::enhance(url, &base, &dir).await {
@@ -714,6 +762,10 @@ async fn prepare_image(tools: &OcrTools, src: &FsPath, out: &FsPath, worker_url:
             ops = v["variants"].as_array().and_then(|a| a.iter().filter_map(|x| x["ops"].as_array()).max_by_key(|o| o.len()))
                 .map(|o| o.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default();
             quality = Some(v["quality"].clone());
+            view = v["view"].as_str().map(PathBuf::from);
+            if let Some(vo) = v["view_ops"].as_array() {
+                ops = vo.iter().filter_map(|s| s.as_str().map(String::from)).collect();
+            }
         }
     }
     // 3. Built-in enhancement of the (straightened) copy, as before.
@@ -724,7 +776,7 @@ async fn prepare_image(tools: &OcrTools, src: &FsPath, out: &FsPath, worker_url:
         let strong = out2.with_file_name(format!("{}-strong.png", out2.file_stem().and_then(|s| s.to_str()).unwrap_or("prep")));
         Some(enhance_with(&grey, 28.0).save(&strong).ok().map(|_| strong))
     }).await.ok().flatten()?;
-    Some(Prepared { path: out.to_path_buf(), rotate, strong, base: base_used, variants, quality, ops })
+    Some(Prepared { path: out.to_path_buf(), rotate, strong, base: base_used, variants, quality, ops, view })
 }
 
 /// Faint-text enhancement: flattens uneven light (shadows, glare, a screen's glow) by dividing
