@@ -96,6 +96,11 @@ pub fn app_router(st: AppState) -> Router {
         .layer(axum::middleware::from_fn_with_state(st.clone(), infra::idempotency::layer))
         .layer(DefaultBodyLimit::max(60 * 1024 * 1024))
         .layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
+        // Flood protection: per-IP limits and IP locking, a time limit per request, and a cap
+        // on requests in flight (extra ones wait their turn instead of overwhelming the server).
+        .layer(tower_http::timeout::TimeoutLayer::with_status_code(axum::http::StatusCode::SERVICE_UNAVAILABLE, std::time::Duration::from_secs(180)))
+        .layer(tower::limit::ConcurrencyLimitLayer::new(512))
+        .layer(axum::middleware::from_fn_with_state(st.clone(), infra::shield::layer))
         .with_state(st);
     security_headers(api.fallback_service(spa), APP_CSP)
 }
@@ -112,6 +117,9 @@ pub fn console_router(st: AppState) -> Router {
         .route("/api/{*rest}", any(api_not_found))
         .layer(axum::middleware::from_fn_with_state(st.clone(), realtime::announce))
         .layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
+        .layer(tower_http::timeout::TimeoutLayer::with_status_code(axum::http::StatusCode::SERVICE_UNAVAILABLE, std::time::Duration::from_secs(60)))
+        .layer(tower::limit::ConcurrencyLimitLayer::new(128))
+        .layer(axum::middleware::from_fn_with_state(st.clone(), infra::shield::layer))
         .with_state(st);
     security_headers(api.fallback_service(spa), CONSOLE_CSP)
 }
@@ -199,7 +207,13 @@ async fn main() -> anyhow::Result<()> {
     let l2 = tokio::net::TcpListener::bind(console_bind).await?;
     tracing::info!("Company app:      {}", st.cfg.app_url);
     tracing::info!("Operator console: {} (Super Admin + local email inbox at /mailbox)", st.cfg.console_url);
-    tokio::try_join!(axum::serve(l1, app), axum::serve(l2, console))?;
+    // Blocks from before a restart stay in force; old rate-limit entries are swept.
+    infra::shield::load_blocks(&st).await;
+    infra::shield::start_sweeper();
+    tokio::try_join!(
+        axum::serve(l1, app.into_make_service_with_connect_info::<SocketAddr>()),
+        axum::serve(l2, console.into_make_service_with_connect_info::<SocketAddr>())
+    )?;
     Ok(())
 }
 

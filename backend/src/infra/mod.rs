@@ -9,5 +9,6 @@ pub mod mail;
 pub mod notify;
 pub mod realtime;
 pub mod seed;
+pub mod shield;
 pub mod state;
 pub mod util;

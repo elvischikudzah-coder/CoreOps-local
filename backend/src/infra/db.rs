@@ -12,8 +12,16 @@ pub async fn connect(path: &std::path::Path) -> anyhow::Result<SqlitePool> {
         .create_if_missing(true)
         .journal_mode(SqliteJournalMode::Wal)
         .foreign_keys(true)
-        .busy_timeout(std::time::Duration::from_secs(5));
-    let pool = SqlitePoolOptions::new().max_connections(8).connect_with(opts).await?;
+        .busy_timeout(std::time::Duration::from_secs(5))
+        // Speed: NORMAL sync is safe with WAL (no corruption; at worst the last moment is lost on a
+        // power cut), a 64 MB page cache, temporary tables in memory and memory-mapped reads.
+        .synchronous(sqlx::sqlite::SqliteSynchronous::Normal)
+        .pragma("cache_size", "-65536")
+        .pragma("temp_store", "MEMORY")
+        .pragma("mmap_size", "268435456")
+        // Security: deleted data is overwritten, not left readable in the file.
+        .pragma("secure_delete", "ON");
+    let pool = SqlitePoolOptions::new().max_connections(16).min_connections(2).connect_with(opts).await?;
     sqlx::raw_sql(include_str!("../../migrations/001_init.sql")).execute(&pool).await?;
     sqlx::raw_sql(include_str!("../../migrations/002_modules_ocr.sql")).execute(&pool).await?;
     // 003: raw OCR text per receipt (Tesseract). SQLite has no ADD COLUMN IF NOT EXISTS.
@@ -159,6 +167,30 @@ pub async fn connect(path: &std::path::Path) -> anyhow::Result<SqlitePool> {
     if !rcols.iter().any(|c| c == "enhanced_key") {
         sqlx::query("ALTER TABLE receipts ADD COLUMN enhanced_key TEXT").execute(&pool).await?;
     }
+    // Shield: addresses blocked for floods or password guessing (see infra/shield.rs).
+    sqlx::query("CREATE TABLE IF NOT EXISTS ip_blocks (ip TEXT PRIMARY KEY, reason TEXT NOT NULL, blocked_until TEXT NOT NULL, hits INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)").execute(&pool).await?;
+    // Speed: indexes for the lookups every page makes (only where the table/column exists).
+    for (name, table, cols) in [
+        ("idx_expenses_user", "expenses", "tenant_id, user_id, status"),
+        ("idx_expenses_receipt", "expenses", "receipt_id"),
+        ("idx_receipts_user", "receipts", "tenant_id, user_id, created_at"),
+        ("idx_receipts_sha", "receipts", "tenant_id, sha256"),
+        ("idx_ocr_docs_source", "ocr_documents", "source_receipt_id"),
+        ("idx_ocr_docs_status", "ocr_documents", "status"),
+        ("idx_ocr_receipts_doc", "ocr_receipts", "document_id, seq"),
+        ("idx_requests_user", "requests", "tenant_id, user_id, status"),
+        ("idx_events_entity", "entity_events", "entity_type, entity_id"),
+        ("idx_sessions_user", "sessions", "user_id"),
+        ("idx_payments_source", "payments", "source_type, source_id"),
+        ("idx_group_members_user", "group_members", "user_id"),
+    ] {
+        let have: Vec<String> = sqlx::query_scalar(&format!("SELECT name FROM pragma_table_info('{table}')")).fetch_all(&pool).await?;
+        if !have.is_empty() && cols.split(", ").all(|c| have.iter().any(|h| h == c)) {
+            sqlx::query(&format!("CREATE INDEX IF NOT EXISTS {name} ON {table} ({cols})")).execute(&pool).await?;
+        }
+    }
+    // Let SQLite refresh its query planning statistics.
+    sqlx::query("PRAGMA optimize").execute(&pool).await?;
     // Offline apps: stored responses for Idempotency-Key retries (kept 30 days).
     sqlx::query("CREATE TABLE IF NOT EXISTS idempotency_keys (user_id TEXT NOT NULL, key TEXT NOT NULL, scope TEXT NOT NULL,
                  status INTEGER NOT NULL, body BLOB, content_type TEXT, created_at TEXT NOT NULL, PRIMARY KEY (user_id, key))").execute(&pool).await?;
