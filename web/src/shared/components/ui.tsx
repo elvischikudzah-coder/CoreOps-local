@@ -22,11 +22,18 @@ export function useApi<T = any>(path: string | null, opts: { refetchInterval?: n
 
 // ------------------------------------------------------------------ layout bits
 
-export function PageHeader({ title, description, actions, children, hero }: { title: string; description?: string; actions?: ReactNode; children?: ReactNode; hero?: boolean }) {
+export function PageHeader({ title, description, actions, children, hero, back }: { title: string; description?: string; actions?: ReactNode; children?: ReactNode; hero?: boolean; back?: { to: string; label: string } }) {
   // hero = dashboard greeting (Phinova "Welcome back, …": large heading + grey subline).
+  // back = a "← All receipts" style link above the title, to the page this one belongs to.
+  const nav = useNavigate()
   return (
     <div className={`flex flex-col gap-3 md:flex-row md:justify-between ${hero ? 'mb-6 md:items-end' : 'mb-5 md:items-center'}`}>
       <div className="min-w-0">
+        {back && (
+          <button type="button" onClick={() => nav(back.to)} className="mb-2 inline-flex items-center gap-1 rounded-md text-[13px] font-medium text-ink-2 transition-colors hover:text-primary">
+            <ChevronLeft aria-hidden className="h-4 w-4" />{back.label}
+          </button>
+        )}
         <h1 className={hero ? 'font-display text-[28px] font-semibold leading-tight tracking-tight text-ink-strong sm:text-[32px]' : 'text-[22px] font-semibold tracking-tight text-ink-strong'}>{title}</h1>
         {description && <p className={`max-w-2xl text-ink-2 ${hero ? 'mt-2 text-sm' : 'mt-1 text-[13px]'}`}>{description}</p>}
         {children}

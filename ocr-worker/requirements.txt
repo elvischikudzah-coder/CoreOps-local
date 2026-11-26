@@ -1,0 +1,6 @@
+# torch (CPU build) is installed separately: pip install torch --index-url https://download.pytorch.org/whl/cpu
+transformers<5
+pillow
+opencv-python-headless
+numpy
+sentencepiece

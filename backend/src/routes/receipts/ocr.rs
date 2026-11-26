@@ -29,7 +29,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
+use super::fields::{self, Hand, Pass, PageEvidence};
 use super::reader::{Line, Receipt, merge_passes, parse_tsv, receipts_from_pages};
+use super::worker;
 use crate::{
     auth::AuthUser,
     db::{all, one},
@@ -172,7 +174,7 @@ async fn documents(State(st): State<AppState>, u: AuthUser, Query(q): Query<Scop
 pub const RECEIPT_COLS: &str = "r.id, r.document_id, r.seq, r.page, r.shop_name, r.receipt_date, r.receipt_time, r.currency,
     r.total/100.0 AS total, r.amount_tendered/100.0 AS amount_tendered, r.change_given/100.0 AS change_given, r.change_calculated,
     r.payment_method, r.receipt_number, r.confidence, r.notes, r.items, r.raw_text, r.status, r.updated_at,
-    r.crop_key IS NOT NULL AS has_crop, r.region, r.reviewed_at, r.review_note, r.category";
+    r.crop_key IS NOT NULL AS has_crop, r.region, r.reviewed_at, r.review_note, r.category, r.fields";
 
 async fn document(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     require_any_ocr(&u)?;
@@ -284,6 +286,12 @@ async fn edit_receipt(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
         if !(0.0..=100_000_000.0).contains(&v) { return Err(bad("Amounts must be positive.")); }
     }
     let status = if b.confirm.unwrap_or(false) { "Confirmed" } else { "Extracted" };
+    let mut c = st.db.acquire().await?;
+    fields::record_review(&mut c, &id, &u.id, &[
+        ("shop", clean(&b.shop_name)), ("date", date.clone()), ("time", time.clone()), ("currency", clean(&b.currency).map(|c| c.to_uppercase())),
+        ("total", b.total.map(|t| format!("{t:.2}"))), ("number", clean(&b.receipt_number)),
+    ], b.confirm.unwrap_or(false), &now()).await?;
+    drop(c);
     sqlx::query("UPDATE ocr_receipts SET shop_name=?, receipt_date=?, receipt_time=?, currency=?, total=?, amount_tendered=?, change_given=?, change_calculated=0,
                  payment_method=?, receipt_number=?, category=?, status=?, updated_at=? WHERE id=?")
         .bind(clean(&b.shop_name)).bind(date).bind(time).bind(clean(&b.currency).map(|c| c.to_uppercase()))
@@ -292,6 +300,17 @@ async fn edit_receipt(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
         .execute(&st.db).await?;
     u.audit(&st, "ocr.receipt_edited", Some(&id), Some(status)).await;
     Ok(Json(json!({"ok": true})))
+}
+
+/// Who verified or corrected each field of a receipt, and when (the owner and Finance).
+async fn field_history(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
+    require_any_ocr(&u)?;
+    let owner: Option<String> = sqlx::query_scalar("SELECT user_id FROM ocr_receipts WHERE id = ? AND tenant_id = ?").bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
+    let owner = owner.ok_or(AppError::NotFound)?;
+    if owner != u.id && !sees_all(&u, Some("all")) { return Err(AppError::NotFound); }
+    let items = crate::db::all(sqlx::query("SELECT h.field, h.old_value, h.new_value, h.action, h.engine, h.confidence, h.created_at, u.name AS by_name
+        FROM ocr_field_history h LEFT JOIN users u ON u.id = h.user_id WHERE h.receipt_id = ? AND h.tenant_id = ? ORDER BY h.created_at DESC").bind(&id).bind(&u.tenant_id), &st.db).await?;
+    Ok(Json(json!({"items": items})))
 }
 
 async fn export(State(st): State<AppState>, u: AuthUser, Query(q): Query<ScopeQ>) -> AppResult<Response> {
@@ -453,6 +472,7 @@ async fn process(st: &AppState, id: &str) -> Result<(), String> {
     };
     if let Some(p) = &phone {
         super::phone::merge(&mut list, p);
+        if list.len() == 1 { let r = list[0].clone(); fields::apply_phone(&mut list[0].fields, &r); }
         if crop_keys.is_empty() { crop_keys = vec![None; list.len()]; }
     }
 
@@ -460,15 +480,15 @@ async fn process(st: &AppState, id: &str) -> Result<(), String> {
     sqlx::query("DELETE FROM ocr_receipts WHERE document_id = ?").bind(id).execute(&mut *tx).await.map_err(|e| e.to_string())?;
     for (i, r) in list.iter().enumerate() {
         sqlx::query("INSERT INTO ocr_receipts (id, document_id, tenant_id, user_id, seq, page, shop_name, receipt_date, receipt_time, currency, total, amount_tendered,
-                     change_given, change_calculated, payment_method, receipt_number, confidence, notes, items, raw_text, crop_key, region, category, status, created_at, updated_at)
-                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'Extracted',?,?)")
+                     change_given, change_calculated, payment_method, receipt_number, confidence, notes, items, raw_text, crop_key, region, category, fields, status, created_at, updated_at)
+                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'Extracted',?,?)")
             .bind(new_id()).bind(id).bind(&tenant).bind(&user).bind((i + 1) as i64).bind(r.page as i64)
             .bind(&r.shop).bind(&r.date).bind(&r.time).bind(&r.currency)
             .bind(r.total.map(to_cents)).bind(r.tendered.map(to_cents)).bind(r.change.map(to_cents)).bind(r.change_calculated as i64)
             .bind(&r.payment).bind(&r.number).bind(&r.confidence).bind(r.notes.join(" "))
             .bind(Value::Array(r.items.iter().map(|(d, a)| json!({"description": d, "amount": a})).collect()).to_string())
             .bind(&r.raw).bind(crop_keys.get(i).cloned().flatten()).bind(r.region_frac.map(|f| json!(f).to_string()))
-            .bind(&r.category).bind(now()).bind(now())
+            .bind(&r.category).bind((!r.fields.is_null()).then(|| r.fields.to_string())).bind(now()).bind(now())
             .execute(&mut *tx).await.map_err(|e| e.to_string())?;
     }
     sqlx::query("UPDATE ocr_documents SET pages = ?, receipt_count = ?, model = ? WHERE id = ?")
@@ -493,6 +513,22 @@ pub async fn read_now(st: &AppState, src: &FsPath, mime: &str, tag: &str) -> Opt
     Some(r)
 }
 
+/// One page made ready for reading. All copies share the same size and geometry, so words read
+/// from any of them line up.
+struct Prepared {
+    /// Built-in enhanced grey copy (always read).
+    path: PathBuf,
+    rotate: u32,
+    /// Stronger copy for very faded print.
+    strong: Option<PathBuf>,
+    /// Straightened grey copy (TrOCR reads this: it prefers natural images).
+    base: PathBuf,
+    /// OpenCV variants chosen for this photo by the worker: (name, path).
+    variants: Vec<(String, PathBuf)>,
+    quality: Option<Value>,
+    ops: Vec<String>,
+}
+
 /// Turns a file into page images, OCRs each page, and returns the receipts found.
 async fn read_document(tools: &OcrTools, src: &FsPath, mime: &str, work: &FsPath) -> Result<(usize, Vec<Receipt>), String> {
     let mut images: Vec<PathBuf> = vec![];
@@ -510,61 +546,112 @@ async fn read_document(tools: &OcrTools, src: &FsPath, mime: &str, work: &FsPath
     } else {
         images.push(src.to_path_buf());
     }
+    // The OCR worker (OpenCV + TrOCR) is optional: without it, reading works as before.
+    let worker = match worker::url() { Some(u) => worker::health(&u).await.map(|ready| (u, ready)), None => None };
     let mut pages: Vec<Vec<Line>> = vec![];
-    let mut read_paths: Vec<(PathBuf, bool)> = vec![]; // (image that was read, turned before reading)
+    let mut evidence: Vec<PageEvidence> = vec![];
+    let mut read_paths: Vec<(PathBuf, bool)> = vec![]; // (image the receipts are cut from, turned before reading)
+    let mut bases: Vec<PathBuf> = vec![];
     for (i, img) in images.iter().enumerate() {
-        let prepared = prepare_image(tools, img, &work.join(format!("prep-{i}.png"))).await;
-        let (path, rotated) = match &prepared { Some((p, rot, _)) => (p.as_path(), *rot != 0), None => (img.as_path(), false) };
-        let strong = prepared.as_ref().and_then(|(_, _, s)| s.clone());
-        read_paths.push((path.to_path_buf(), rotated));
+        let prepared = prepare_image(tools, img, &work.join(format!("prep-{i}.png")), worker.as_ref().map(|w| w.0.as_str())).await;
+        let (path, rotated) = match &prepared { Some(p) => (p.path.clone(), p.rotate != 0), None => (img.clone(), false) };
         // Different layouts read best in different modes: 6 (one block) suits till slips,
-        // 4 (columns) and 11 (sparse) catch large headings and totals on invoices. Read all
-        // three and keep every word any of them saw (the most confident copy of duplicates).
-        let mut passes: Vec<Vec<Line>> = vec![];
-        for psm in ["6", "4", "11"] {
-            if let Ok(tsv) = run(&tools.tesseract, &[&path.to_string_lossy(), "stdout", "-l", "eng", "--psm", psm, "tsv"], 180).await {
-                passes.push(parse_tsv(&String::from_utf8_lossy(&tsv)));
-            }
+        // 4 (columns) and 11 (sparse) catch large headings and totals on invoices. Read every
+        // copy and keep every word any pass saw (the most confident copy of duplicates).
+        let mut copies: Vec<(String, PathBuf, &[&str])> = vec![("enhanced".into(), path.clone(), &["6", "4", "11"])];
+        if let Some(p) = &prepared {
+            if let Some(s) = &p.strong { copies.push(("strong".into(), s.clone(), &["6", "4"])); }
+            for (name, vp) in &p.variants { copies.push((name.clone(), vp.clone(), &["6", "4"])); }
         }
-        // Very faded print: also read the strong copy (same size and position, so words line up).
-        if let Some(sp) = &strong {
-            for psm in ["6", "4"] {
-                if let Ok(tsv) = run(&tools.tesseract, &[&sp.to_string_lossy(), "stdout", "-l", "eng", "--psm", psm, "tsv"], 180).await {
-                    passes.push(parse_tsv(&String::from_utf8_lossy(&tsv)));
+        let mut passes: Vec<Pass> = vec![];
+        for (name, p, modes) in &copies {
+            for psm in modes.iter() {
+                if let Ok(tsv) = run(&tools.tesseract, &[&p.to_string_lossy(), "stdout", "-l", "eng", "--psm", psm, "tsv"], 180).await {
+                    passes.push(Pass { variant: name.clone(), words: parse_tsv(&String::from_utf8_lossy(&tsv)) });
                 }
             }
         }
         if passes.is_empty() { return Err("Tesseract could not read this file.".into()); }
-        pages.push(merge_passes(passes));
+        // The copy that read best (most confident words) is the one shown as "Enhanced".
+        let mut score: Vec<(String, f32)> = vec![];
+        for (name, _, _) in &copies {
+            let ws: Vec<f32> = passes.iter().filter(|p| &p.variant == name).flat_map(|p| p.words.iter().map(|w| w.conf)).collect();
+            if !ws.is_empty() { score.push((name.clone(), ws.iter().sum::<f32>() / ws.len() as f32 * (ws.len() as f32).ln_1p())); }
+        }
+        let best = score.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|b| b.0.clone());
+        let cut_from = best.as_ref().and_then(|b| copies.iter().find(|c| &c.0 == b)).map(|c| c.1.clone()).unwrap_or(path.clone());
+        read_paths.push((cut_from, rotated));
+        let mut words = merge_passes(passes.iter().map(|p| p.words.clone()).collect());
+        // Handwriting: lines Tesseract didn't read confidently go to TrOCR, line by line.
+        let base = prepared.as_ref().map(|p| p.base.clone()).unwrap_or(path.clone());
+        let mut hand: Vec<Hand> = vec![];
+        if let Some((url, true)) = &worker {
+            let known: Vec<[i32; 4]> = words.iter().filter(|w| w.conf >= 60.0).map(|w| [w.x0, w.y0, w.x1, w.y1]).collect();
+            hand = worker::handwriting(url, &base, &known, &[], true).await;
+            for h in hand.iter().filter(|h| h.score >= 0.45) {
+                words.push(Line { text: h.text.clone(), x0: h.bx[0], y0: h.bx[1], x1: h.bx[2], y1: h.bx[3], conf: fields::cal_trocr(h.score) });
+            }
+        }
+        bases.push(base);
+        pages.push(words);
+        evidence.push(PageEvidence {
+            passes, hand,
+            quality: prepared.as_ref().and_then(|p| p.quality.clone()),
+            ops: prepared.as_ref().map(|p| p.ops.clone()).unwrap_or_default(),
+            best_variant: best,
+        });
     }
     let mut receipts = receipts_from_pages(&pages);
-    // Cut each receipt out of the page it was read from (shown to Finance as the processed
-    // receipt), and keep small previews of PDF pages (the uploaded file, page by page).
+    for r in receipts.iter_mut() {
+        if let Some(ev) = evidence.get(r.page.saturating_sub(1)) { r.fields = fields::report(r, ev); }
+    }
+    // Second opinion: printed totals and dates Tesseract wasn't sure of are also read by TrOCR;
+    // if the two engines disagree, the field is flagged for review.
+    if let Some((url, true)) = &worker {
+        for (pi, ev) in evidence.iter_mut().enumerate() {
+            let mut extra: Vec<[i32; 4]> = vec![];
+            for r in receipts.iter().filter(|r| r.page == pi + 1) {
+                for k in ["total", "date"] {
+                    let f = &r.fields[k];
+                    if f["engine"] != "tesseract" || f["confidence"].as_f64().unwrap_or(100.0) >= 85.0 { continue; }
+                    let v: Vec<i32> = f["box"].as_array().map(|b| b.iter().filter_map(|x| x.as_i64().map(|x| x as i32)).collect()).unwrap_or_default();
+                    if v.len() == 4 { extra.push([v[0], v[1], v[2], v[3]]); }
+                }
+            }
+            if extra.is_empty() { continue; }
+            let more = worker::handwriting(url, &bases[pi], &[], &extra, false).await;
+            ev.hand.extend(more);
+            for r in receipts.iter_mut().filter(|r| r.page == pi + 1) { r.fields = fields::report(r, ev); }
+        }
+    }
+    // Cut each receipt out of the copy that read best (shown as the enhanced receipt), and keep
+    // small previews of PDF pages (the uploaded file, page by page).
     let pdf = mime == "application/pdf";
     let jobs: Vec<(usize, PathBuf, bool, Option<(i32, i32, i32, i32)>)> = receipts.iter().enumerate()
         .filter_map(|(i, r)| read_paths.get(r.page.saturating_sub(1)).map(|(p, rot)| (i, p.clone(), *rot, r.region))).collect();
     let page_imgs: Vec<PathBuf> = if pdf { images.clone() } else { vec![] };
     let work2 = work.to_path_buf();
+    type Cut = (usize, Option<PathBuf>, Option<[f32; 4]>, Option<(i32, i32, i32, i32)>);
     let cut = tokio::task::spawn_blocking(move || {
-        let mut out: Vec<(usize, Option<PathBuf>, Option<[f32; 4]>)> = vec![];
+        let mut out: Vec<Cut> = vec![];
         let mut cache: Option<(PathBuf, image::DynamicImage)> = None;
         for (i, path, rotated, region) in jobs {
-            let Some((x0, y0, x1, y1)) = region else { out.push((i, None, None)); continue };
+            let Some((x0, y0, x1, y1)) = region else { out.push((i, None, None, None)); continue };
             if cache.as_ref().map(|(p, _)| p != &path).unwrap_or(true) {
-                match image::open(&path) { Ok(img) => cache = Some((path.clone(), img)), Err(_) => { out.push((i, None, None)); continue } }
+                match image::open(&path) { Ok(img) => cache = Some((path.clone(), img)), Err(_) => { out.push((i, None, None, None)); continue } }
             }
             let img = &cache.as_ref().unwrap().1;
             let (w, h) = (img.width() as i32, img.height() as i32);
             let pad = (w.max(h) / 80).max(8);
             let (cx0, cy0) = ((x0 - pad).max(0), (y0 - pad).max(0));
             let (cx1, cy1) = ((x1 + pad).min(w), (y1 + pad).min(h));
-            if cx1 <= cx0 || cy1 <= cy0 { out.push((i, None, None)); continue; }
+            if cx1 <= cx0 || cy1 <= cy0 { out.push((i, None, None, None)); continue; }
             let mut c = img.crop_imm(cx0 as u32, cy0 as u32, (cx1 - cx0) as u32, (cy1 - cy0) as u32);
             if c.width() > 1400 { c = c.resize(1400, u32::MAX, image::imageops::FilterType::Triangle); }
             let file = work2.join(format!("crop-{i}.png"));
             let saved = c.save(&file).ok().map(|_| file);
             let frac = (!rotated).then(|| [cx0 as f32 / w as f32, cy0 as f32 / h as f32, cx1 as f32 / w as f32, cy1 as f32 / h as f32]);
-            out.push((i, saved, frac));
+            out.push((i, saved, frac, Some((cx0, cy0, cx1, cy1))));
         }
         for (n, p) in page_imgs.iter().enumerate() {
             if let Ok(img) = image::open(p) {
@@ -574,46 +661,70 @@ async fn read_document(tools: &OcrTools, src: &FsPath, mime: &str, work: &FsPath
         }
         out
     }).await.unwrap_or_default();
-    for (i, crop, frac) in cut { receipts[i].crop = crop; receipts[i].region_frac = frac; }
+    for (i, crop, frac, rect) in cut {
+        receipts[i].crop = crop;
+        receipts[i].region_frac = frac;
+        // Boxes are shown on the cut-out receipt: convert page pixels to fractions of it.
+        if let Some(rc) = rect { fields::to_crop_fractions(&mut receipts[i].fields, rc); }
+        else { fields::drop_boxes(&mut receipts[i].fields); }
+    }
     if std::env::var("OCR_KEEP_WORK").is_ok() {
         let dump: Vec<String> = receipts.iter().map(|r| r.raw.clone()).collect();
-        let _ = tokio::fs::write(work.join("receipts.txt"), dump.join("
-
-========
-
-")).await;
+        let _ = tokio::fs::write(work.join("receipts.txt"), dump.join("\n\n========\n\n")).await;
     }
     Ok((images.len(), receipts))
 }
 
 /// Straightens and enlarges an image before reading: rotates using Tesseract's orientation
 /// check (photos taken sideways or upside down) and scales up small images, which Tesseract
-/// reads poorly below ~1600 px. Returns None to read the original unchanged.
-async fn prepare_image(tools: &OcrTools, src: &FsPath, out: &FsPath) -> Option<(PathBuf, u32, Option<PathBuf>)> {
+/// reads poorly below ~1600 px. With the OCR worker running, OpenCV then analyses the photo,
+/// corrects skew and writes only the enhanced copies this photo needs. Returns None to read the
+/// original unchanged. The uploaded original is never modified.
+async fn prepare_image(tools: &OcrTools, src: &FsPath, out: &FsPath, worker_url: Option<&str>) -> Option<Prepared> {
     let osd = run(&tools.tesseract, &[&src.to_string_lossy(), "stdout", "--psm", "0"], 60).await.ok().map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default();
     let field = |name: &str| osd.lines().find_map(|l| l.strip_prefix(name).map(|v| v.trim().to_string()));
     let rotate: u32 = field("Rotate:").and_then(|v| v.parse().ok()).unwrap_or(0);
     let conf: f32 = field("Orientation confidence:").and_then(|v| v.parse().ok()).unwrap_or(0.0);
     let rotate = if conf >= 2.0 { rotate } else { 0 };
-    let (src, out) = (src.to_path_buf(), out.to_path_buf());
+    let stem = out.file_stem().and_then(|s| s.to_str()).unwrap_or("prep").to_string();
+    let base = out.with_file_name(format!("{stem}-base.png"));
+    // 1. Turned and enlarged grey copy.
+    let (src2, base2) = (src.to_path_buf(), base.clone());
     tokio::task::spawn_blocking(move || {
-        let img = image::open(&src).ok()?;
+        let img = image::open(&src2).ok()?;
         let mut img = match rotate { 90 => img.rotate90(), 180 => img.rotate180(), 270 => img.rotate270(), _ => img };
         let long = img.width().max(img.height());
-        let enlarge = long < 1600;
-        if enlarge {
+        if long < 1600 {
             let k = (2000.0 / long as f32).min(3.0);
             img = img.resize((img.width() as f32 * k) as u32, (img.height() as f32 * k) as u32, image::imageops::FilterType::CatmullRom);
         }
-        // Always read an enhanced grey copy (the uploaded original is kept unchanged): faint
-        // thermal print and phone photos with shadows read far better once evened out.
-        let grey = img.to_luma8();
-        enhance(&grey).save(&out).ok()?;
-        // A second, stronger copy for very faded print; reading keeps the best words of both.
-        let strong = out.with_file_name(format!("{}-strong.png", out.file_stem().and_then(|s| s.to_str()).unwrap_or("prep")));
-        let strong = enhance_with(&grey, 28.0).save(&strong).ok().map(|_| strong);
-        Some((out, rotate, strong))
-    }).await.ok().flatten()
+        img.to_luma8().save(&base2).ok()
+    }).await.ok().flatten()?;
+    // 2. OpenCV (optional): analysis, deskew and the variants this photo needs.
+    let mut base_used = base.clone();
+    let mut variants = vec![];
+    let (mut quality, mut ops) = (None, vec![]);
+    if let Some(url) = worker_url {
+        let dir = out.with_file_name(format!("{stem}-cv"));
+        if let Some(v) = worker::enhance(url, &base, &dir).await {
+            if v["deskewed"] == true { if let Some(b) = v["base"].as_str() { base_used = PathBuf::from(b); } }
+            for x in v["variants"].as_array().into_iter().flatten() {
+                if let (Some(n), Some(p)) = (x["name"].as_str(), x["path"].as_str()) { variants.push((n.to_string(), PathBuf::from(p))); }
+            }
+            ops = v["variants"].as_array().and_then(|a| a.iter().filter_map(|x| x["ops"].as_array()).max_by_key(|o| o.len()))
+                .map(|o| o.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default();
+            quality = Some(v["quality"].clone());
+        }
+    }
+    // 3. Built-in enhancement of the (straightened) copy, as before.
+    let (bu, out2) = (base_used.clone(), out.to_path_buf());
+    let strong = tokio::task::spawn_blocking(move || {
+        let grey = image::open(&bu).ok()?.to_luma8();
+        enhance(&grey).save(&out2).ok()?;
+        let strong = out2.with_file_name(format!("{}-strong.png", out2.file_stem().and_then(|s| s.to_str()).unwrap_or("prep")));
+        Some(enhance_with(&grey, 28.0).save(&strong).ok().map(|_| strong))
+    }).await.ok().flatten()?;
+    Some(Prepared { path: out.to_path_buf(), rotate, strong, base: base_used, variants, quality, ops })
 }
 
 /// Faint-text enhancement: flattens uneven light (shadows, glare, a screen's glow) by dividing
@@ -665,6 +776,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/ocr/documents/{id}/retry", post(retry))
         .route("/api/ocr/receipts", get(receipts))
         .route("/api/ocr/receipts/{id}", put(edit_receipt))
+        .route("/api/ocr/receipts/{id}/history", get(field_history))
         .route("/api/ocr/export.xlsx", get(export))
 }
 

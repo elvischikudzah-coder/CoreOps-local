@@ -282,6 +282,18 @@ async fn decide(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>,
     if status == "Rejected" && note.is_none() { return Err(bad("Say why the receipt is rejected, so the person can fix it.")); }
 
     let mut tx = st.db.begin().await?;
+    if b.edited || status == "Approved" {
+        // Audit trail per field: Finance's corrections, or verification on approval.
+        let cur: Option<(Option<String>, Option<String>, Option<String>, Option<String>, Option<i64>, Option<String>)> = if b.edited { None } else {
+            sqlx::query_as("SELECT shop_name, receipt_date, receipt_time, currency, total, receipt_number FROM ocr_receipts WHERE id = ?").bind(&id).fetch_optional(&mut *tx).await?
+        };
+        let vals: Vec<(&str, Option<String>)> = match cur {
+            Some(c) => vec![("shop", c.0), ("date", c.1), ("time", c.2), ("currency", c.3), ("total", c.4.map(|v| format!("{:.2}", v as f64 / 100.0))), ("number", c.5)],
+            None => vec![("shop", clean(&b.shop_name)), ("date", clean(&b.receipt_date)), ("time", clean(&b.receipt_time)), ("currency", clean(&b.currency).map(|c| c.to_uppercase())),
+                         ("total", b.total.map(|t| format!("{t:.2}"))), ("number", clean(&b.receipt_number))],
+        };
+        super::fields::record_review(&mut tx, &id, &u.id, &vals, status == "Approved", &now()).await?;
+    }
     if b.edited {
         let date = clean(&b.receipt_date);
         if let Some(d) = &date { if chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_err() { return Err(bad("Use the date format YYYY-MM-DD.")); } }

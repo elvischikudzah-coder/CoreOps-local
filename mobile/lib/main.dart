@@ -1,14 +1,22 @@
+// CoreOps mobile. Feature-first layout (lib/features/<feature>/{bloc,data,view}) with Bloc:
+// AuthCubit (getting in), ModulesCubit (tab bar), HomeCubit (home + notifications),
+// ReceiptsCubit (scan / import, offline reading, OpenCV, upload, gallery).
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:workmanager/workmanager.dart';
 
-import 'api.dart';
-import 'glass.dart';
-import 'logo.dart';
-import 'receipts.dart';
-import 'screens/home.dart';
-import 'screens/onboarding.dart';
-import 'screens/signin.dart';
-import 'theme.dart';
+import 'package:coreops/core/api/api.dart';
+import 'package:coreops/core/ui/glass.dart';
+import 'package:coreops/core/ui/logo.dart';
+import 'package:coreops/core/ui/theme.dart';
+import 'package:coreops/features/auth/bloc/auth_cubit.dart';
+import 'package:coreops/features/auth/view/onboarding.dart';
+import 'package:coreops/features/auth/view/signin.dart';
+import 'package:coreops/features/home/bloc/home_cubit.dart';
+import 'package:coreops/features/home/view/home_shell.dart';
+import 'package:coreops/features/modules/bloc/modules_cubit.dart';
+import 'package:coreops/features/receipts/bloc/receipts_cubit.dart';
+import 'package:coreops/features/receipts/data/receipt_store.dart';
 
 @pragma('vm:entry-point')
 void callbackDispatcher() {
@@ -21,7 +29,15 @@ void callbackDispatcher() {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const CoreOpsApp());
+  runApp(MultiBlocProvider(
+    providers: [
+      BlocProvider(create: (_) => AuthCubit(Session.i)..start(registerBackground: () => registerReceiptSync(callbackDispatcher))),
+      BlocProvider(create: (_) => ModulesCubit(Session.i)..load()),
+      BlocProvider(create: (_) => HomeCubit()),
+      BlocProvider(create: (_) => ReceiptsCubit(Receipts.i)),
+    ],
+    child: const CoreOpsApp(),
+  ));
 }
 
 class CoreOpsApp extends StatelessWidget {
@@ -38,7 +54,7 @@ class CoreOpsApp extends StatelessWidget {
       );
 }
 
-/// Splash (logo) → onboarding (first run) → sign in → new password (if asked) → fingerprint/face → the app.
+/// Splash (spinning logo) → onboarding → sign in → new password → fingerprint/face → the app.
 class Root extends StatefulWidget {
   const Root({super.key});
   @override
@@ -46,16 +62,10 @@ class Root extends StatefulWidget {
 }
 
 class _RootState extends State<Root> with WidgetsBindingObserver {
-  bool ready = false;
-  bool locked = false;
-
-  DateTime? _away;
-
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _start();
   }
 
   @override
@@ -64,44 +74,32 @@ class _RootState extends State<Root> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  // Back after 5 minutes or more in the background: lock again, like a banking app.
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) async {
-    if (state == AppLifecycleState.paused) _away = DateTime.now();
-    if (state == AppLifecycleState.resumed && _away != null && DateTime.now().difference(_away!) > const Duration(minutes: 5)) {
-      _away = null;
-      if (Session.i.signedIn && Session.i.biometric && await canUseBiometrics() && mounted) setState(() => locked = true);
-    }
-  }
-
-  Future<void> _start() async {
-    final started = DateTime.now();
-    await Session.i.load();
-    try {
-      await Workmanager().initialize(callbackDispatcher);
-      await Workmanager().registerPeriodicTask('sync-receipts', 'sync-receipts', frequency: const Duration(minutes: 15),
-          constraints: Constraints(networkType: NetworkType.connected), existingWorkPolicy: ExistingPeriodicWorkPolicy.keep);
-    } catch (_) {}
-    if (Session.i.signedIn) {
-      try { await Session.i.refreshMe(); } catch (_) {} // offline: keep the saved profile
-      await Receipts.i.load();
-      // Reopening the app: unlock with fingerprint / face (if the phone has it and it's on).
-      locked = Session.i.biometric && await canUseBiometrics();
-    }
-    // Let the logo be seen for a moment.
-    final wait = const Duration(milliseconds: 1200) - DateTime.now().difference(started);
-    if (wait > Duration.zero) await Future.delayed(wait);
-    if (mounted) setState(() => ready = true);
-    Session.i.addListener(() { if (mounted) setState(() {}); });
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final auth = context.read<AuthCubit>();
+    if (state == AppLifecycleState.paused) auth.paused();
+    if (state == AppLifecycleState.resumed) auth.resumed();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!ready) return const Scaffold(backgroundColor: Colors.transparent, body: Center(child: LogoLoader(label: 'CoreOps')));
-    if (!Session.i.onboarded) return Onboarding(onDone: () => Session.i.setOnboarded());
-    if (!Session.i.signedIn) return SignIn(onSignedIn: () async { locked = false; await Receipts.i.load(); if (mounted) setState(() {}); });
-    if (Session.i.mustChangePassword) return const ChangePasswordScreen();
-    if (locked) return LockScreen(onUnlocked: () => setState(() => locked = false));
-    return const HomeShell();
+    return BlocConsumer<AuthCubit, AuthState>(
+      listener: (context, st) {
+        // Permissions / modules may have changed: follow them.
+        context.read<ModulesCubit>().load();
+      },
+      builder: (context, st) {
+        final auth = context.read<AuthCubit>();
+        final page = switch (st.stage) {
+          AuthStage.starting => const Scaffold(backgroundColor: Colors.transparent, body: LoadingView(label: 'CoreOps')),
+          AuthStage.onboarding => Onboarding(onDone: auth.onboarded),
+          AuthStage.signedOut => SignIn(onSignedIn: auth.signedIn),
+          AuthStage.changePassword => const ChangePasswordScreen(),
+          AuthStage.locked => LockScreen(onUnlocked: auth.unlocked),
+          AuthStage.ready => const HomeShell(),
+        };
+        return AnimatedSwitcher(duration: const Duration(milliseconds: 300), child: KeyedSubtree(key: ValueKey(st.stage), child: page));
+      },
+    );
   }
 }

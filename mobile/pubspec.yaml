@@ -50,6 +50,11 @@ dependencies:
   webview_flutter: ^4.14.1
   flutter_secure_storage: ^11.2.0
   local_auth: ^3.0.2
+  flutter_bloc: ^9.1.2
+  equatable: ^3.0.0
+  image_picker: ^1.2.4
+  file_picker: ^13.4.1
+  opencv_dart: ^2.3.3
 
 dev_dependencies:
   flutter_test:

@@ -8,7 +8,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle, ArrowLeft, Calendar, Check, CheckCircle2, ChevronLeft, ChevronRight, Clock, ExternalLink, FileText, Hash, ImageOff,
-  LayoutGrid, List, Loader2, Lock, Pencil, RotateCcw, Save, ScanText, Search, Store, UserPlus, X, XCircle,
+  LayoutGrid, List, Loader2, Lock, Pencil, RotateCcw, Save, ScanText, Search, Store, UserPlus, X, XCircle, ZoomIn, ZoomOut, Layers, PenLine, History,
 } from 'lucide-react'
 import { api } from '@/shared/lib/api'
 import { UserAvatar } from '@/shared/components/avatar'
@@ -416,6 +416,48 @@ export function ReviewPerson({ id, from = 'review' }: { id: string; from?: 'revi
 
 // ================================================================== gallery viewer
 
+// Per-field evidence from the hybrid reader (Tesseract for print, TrOCR for handwriting, the
+// phone's ML Kit, or a rule like subtotal + VAT): confidence, engine, status and where it was read.
+const FIELD_KEY: Record<string, string> = { shop_name: 'shop', receipt_date: 'date', receipt_time: 'time', currency: 'currency', total: 'total', receipt_number: 'number' }
+const ENGINE: Record<string, string> = { tesseract: 'Printed text', trocr: 'Handwriting', 'tesseract+trocr': 'Print + handwriting agree', phone: 'Phone (ML Kit)', rules: 'Worked out', person: 'Typed in' }
+const STATUS_TONE: Record<string, string> = {
+  read: 'bg-success-bg text-success-ink', check: 'bg-warning-bg text-warning-ink', conflict: 'bg-error-bg text-error-ink',
+  verified: 'bg-primary-tint text-primary-deep', corrected: 'bg-primary-tint text-primary-deep',
+}
+const STATUS_TEXT: Record<string, string> = { read: 'Read', check: 'Check', conflict: 'Engines disagree', verified: 'Verified', corrected: 'Corrected' }
+function FieldEvidence({ f, onFocus }: { f: any; onFocus?: () => void }) {
+  if (!f) return null
+  const lvl = f.level === 'high' ? 'text-success-ink' : f.level === 'medium' ? 'text-warning-ink' : 'text-error-ink'
+  return (
+    <span className="mt-1 flex flex-wrap items-center gap-1 text-[10.5px] leading-none" title={f.note ?? undefined}>
+      <span className={`rounded-full px-1.5 py-0.5 font-medium ${STATUS_TONE[f.status] ?? 'bg-bg text-ink-2'}`}>{STATUS_TEXT[f.status] ?? f.status}</span>
+      {f.confidence != null && <span className={`tabular font-medium ${lvl}`}>{Math.round(f.confidence)}%</span>}
+      <button type="button" onClick={onFocus} disabled={!f.box} className="cursor-pointer text-ink-3 hover:text-primary disabled:cursor-default disabled:hover:text-ink-3">{ENGINE[f.engine] ?? f.engine}{f.variant && f.variant !== 'enhanced' ? ` · ${f.variant.replace('opencv-', '')}` : ''}</button>
+      {f.note && <span className="w-full pt-0.5 text-ink-3">{f.note}</span>}
+    </span>
+  )
+}
+
+function FieldHistory({ id }: { id: string }) {
+  const { data } = useApi<any>(`/api/ocr/receipts/${id}/history`)
+  const rows: any[] = data?.items ?? []
+  if (!rows.length) return null
+  return (
+    <details className="rounded-xl bg-bg px-3 py-2 text-[12px]">
+      <summary className="flex cursor-pointer items-center gap-1.5 text-xs text-ink-2"><History aria-hidden className="h-3 w-3" />Checked and corrected ({rows.length})</summary>
+      <ul className="mt-2 space-y-1.5">
+        {rows.map((h, k) => (
+          <li key={k} className="flex flex-wrap gap-x-1.5 border-t border-line pt-1.5 text-ink-body">
+            <span className="font-medium capitalize text-ink-strong">{h.field}</span>
+            {h.action === 'corrected' ? <span>{h.old_value ?? '—'} → <b>{h.new_value ?? '—'}</b></span> : <span>verified{h.new_value ? ` (${h.new_value})` : ''}</span>}
+            <span className="text-ink-3">· {h.by_name ?? 'someone'} · {dateTime(h.created_at)}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
+}
+
 const FIELDS: [string, string, 'text' | 'date' | 'time' | 'money'][] = [
   ['shop_name', 'Shop name', 'text'], ['receipt_date', 'Date', 'date'], ['receipt_time', 'Time', 'time'], ['currency', 'Currency', 'text'],
   ['total', 'Total', 'money'], ['amount_tendered', 'Tendered', 'money'], ['change_given', 'Change given', 'money'], ['payment_method', 'Payment', 'text'], ['receipt_number', 'Receipt no.', 'text'],
@@ -438,6 +480,10 @@ export function ReviewViewer({ items: initial, start, person, canReview: canRevi
   const [done, setDone] = useState(false)
   const [sentFailed, setSentFailed] = useState(false)
   const [raw, setRaw] = useState(false)
+  const [showRegions, setShowRegions] = useState(false)
+  const [zoom, setZoom] = useState(1)
+  const [focusBox, setFocusBox] = useState<number[] | null>(null)
+  const [rereading, setRereading] = useState(false)
   const snack = useSnack()
   const strip = useRef<HTMLDivElement>(null)
   const r = items[i]
@@ -527,6 +573,16 @@ export function ReviewViewer({ items: initial, start, person, canReview: canRevi
   const items_: any[] = (() => { try { return JSON.parse(r.items ?? '[]') ?? [] } catch { return [] } })()
   const set = (k: string, x: any) => { setV({ ...v, [k]: x }); setEdited(true) }
   const remaining = items.filter(isWaiting).length
+  const fx: any = (() => { try { return JSON.parse(r.fields ?? 'null') ?? {} } catch { return {} } })()
+  const regions: any[] = Array.isArray(fx._regions) ? fx._regions : []
+  const img = fx._image ?? {}
+  const hasHand = regions.some((g) => g.engine === 'trocr')
+  const reread = async () => {
+    setRereading(true)
+    try { await api(`/api/ocr/documents/${r.document_id}/retry`, { method: 'POST' }); snack({ tone: 'success', message: 'Reading the file again — it appears here when done.' }); onDecided() }
+    catch (e) { snack({ tone: 'error', message: (e as Error).message }) }
+    finally { setRereading(false) }
+  }
 
   // Portal: the page wrapper animates with a transform, which would trap a fixed overlay inside it.
   return createPortal(
@@ -575,13 +631,38 @@ export function ReviewViewer({ items: initial, start, person, canReview: canRevi
 
           {/* 2. what the scanner processed */}
           <section className="flex min-h-[320px] flex-col overflow-hidden rounded-2xl bg-white/5">
-            <h3 className="px-4 py-2.5 text-xs font-medium uppercase tracking-wide text-white/60">Processed receipt</h3>
+            <h3 className="flex items-center gap-2 px-4 py-2 text-xs font-medium uppercase tracking-wide text-white/60">
+              <span className="flex-1">Enhanced receipt</span>
+              {regions.length > 0 && <button onClick={() => setShowRegions(!showRegions)} aria-pressed={showRegions} title="Show the text regions that were read"
+                className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 normal-case tracking-normal ${showRegions ? 'bg-white text-ink' : 'bg-white/10 text-white/80 hover:bg-white/20'}`}><Layers aria-hidden className="h-3 w-3" />Regions</button>}
+              <button onClick={() => setZoom(Math.max(1, zoom - 0.5))} disabled={zoom <= 1} className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-30" aria-label="Zoom out"><ZoomOut aria-hidden className="h-3.5 w-3.5" /></button>
+              <button onClick={() => setZoom(Math.min(4, zoom + 0.5))} className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 hover:bg-white/20" aria-label="Zoom in"><ZoomIn aria-hidden className="h-3.5 w-3.5" /></button>
+            </h3>
             <div className="flex min-h-0 flex-1 items-start justify-center overflow-auto p-3">
-              {r.has_crop ? <img src={`/api/ocr/receipts/${r.id}/crop`} alt="Receipt as cut out and cleaned up for reading" className="w-auto max-w-full rounded-lg bg-white" />
-                : <div className="m-auto flex max-w-xs flex-col items-center gap-2 text-center text-sm text-white/60"><ImageOff aria-hidden className="h-10 w-10" />This receipt was scanned before cut-outs were kept. Reading the file again creates one.</div>}
+              {r.has_crop ? (
+                <div className="relative inline-block" style={{ width: zoom > 1 ? `${zoom * 100}%` : undefined }}>
+                  <img src={`/api/ocr/receipts/${r.id}/crop`} alt="Receipt as straightened and enhanced for reading" className="block w-full max-w-none rounded-lg bg-white" style={{ maxWidth: zoom > 1 ? 'none' : '100%' }} />
+                  {showRegions && regions.map((g, k) => Array.isArray(g.box) && (
+                    <span key={k} aria-hidden title={g.text} className={`pointer-events-none absolute rounded-sm border ${g.engine === 'trocr' ? 'border-2 border-[#F59E0B] bg-[#F59E0B]/15' : 'border-[#3B82F6]/70 bg-[#3B82F6]/10'}`}
+                      style={{ left: `${g.box[0] * 100}%`, top: `${g.box[1] * 100}%`, width: `${(g.box[2] - g.box[0]) * 100}%`, height: `${(g.box[3] - g.box[1]) * 100}%` }} />
+                  ))}
+                  {focusBox && <span aria-hidden className="pointer-events-none absolute rounded-md border-2 border-secondary shadow-[0_0_0_9999px_rgba(11,29,33,.35)] transition-all"
+                    style={{ left: `${focusBox[0] * 100}%`, top: `${focusBox[1] * 100}%`, width: `${(focusBox[2] - focusBox[0]) * 100}%`, height: `${(focusBox[3] - focusBox[1]) * 100}%` }} />}
+                </div>
+              ) : <div className="m-auto flex max-w-xs flex-col items-center gap-2 text-center text-sm text-white/60"><ImageOff aria-hidden className="h-10 w-10" />This receipt was scanned before cut-outs were kept. Reading the file again creates one.</div>}
             </div>
+            {(showRegions || (img.ops?.length ?? 0) > 0) && (
+              <div className="flex flex-wrap items-center gap-1.5 border-t border-white/10 px-4 py-2 text-[11px] text-white/60">
+                {showRegions && <><span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border border-[#3B82F6] bg-[#3B82F6]/30" />Printed</span>
+                  <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border-2 border-[#F59E0B] bg-[#F59E0B]/30" />Handwritten{hasHand ? '' : ' (none found)'}</span></>}
+                {(img.ops ?? []).map((o: string) => <span key={o} className="rounded-full bg-white/10 px-2 py-0.5">{o}</span>)}
+              </div>
+            )}
             <div className="border-t border-white/10 px-4 py-2">
-              <button className="text-xs text-white/70 hover:text-white" onClick={() => setRaw(!raw)} aria-expanded={raw}>{raw ? 'Hide' : 'Show'} the text the scanner read</button>
+              <div className="flex items-center justify-between gap-2">
+                <button className="text-xs text-white/70 hover:text-white" onClick={() => setRaw(!raw)} aria-expanded={raw}>{raw ? 'Hide' : 'Show'} the text the scanner read</button>
+                {canReview && waiting && <button className="inline-flex items-center gap-1 text-xs text-white/70 hover:text-white disabled:opacity-40" disabled={rereading} onClick={reread} title="Read the file again (keeps the original)"><RotateCcw aria-hidden className="h-3 w-3" />Read again</button>}
+              </div>
               {raw && <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-white/80">{r.raw_text ?? '—'}</pre>}
             </div>
           </section>
@@ -625,7 +706,9 @@ export function ReviewViewer({ items: initial, start, person, canReview: canRevi
                         : <input className={`input h-9 text-[13px] ${k === 'total' ? 'font-semibold' : ''} ${missing ? 'border-error/50' : ''} ${type === 'money' ? 'tabular' : ''} ${k === 'currency' ? 'uppercase' : ''}`}
                         type={type === 'money' ? 'number' : type} step={type === 'money' ? '0.01' : undefined} min={type === 'money' ? '0' : undefined} maxLength={k === 'currency' ? 3 : undefined}
                         disabled={!canReview || !waiting} value={v[k] ?? ''}
+                        onFocus={() => setFocusBox(fx[FIELD_KEY[k]]?.box ?? null)} onBlur={() => setFocusBox(null)}
                         onChange={(e) => set(k, type === 'money' ? (e.target.value === '' ? null : Number(e.target.value)) : e.target.value)} />}
+                      {FIELD_KEY[k] && <FieldEvidence f={fx[FIELD_KEY[k]]} onFocus={() => setFocusBox(fx[FIELD_KEY[k]]?.box ?? null)} />}
                     </label>
                   )
                 })}
@@ -636,6 +719,10 @@ export function ReviewViewer({ items: initial, start, person, canReview: canRevi
               </div>
               {edited && <p className="flex items-center gap-1.5 text-xs text-primary-deep"><Pencil aria-hidden className="h-3 w-3" />{self ? 'Not saved yet — Save keeps it to check; Confirm saves and moves on.' : 'Not saved yet — Save keeps it waiting; Approve saves and approves.'}</p>}
               {canReview && waiting && !edited && (r.confidence === 'low' || r.total == null) && <p className="flex items-center gap-1.5 text-xs text-ink-2"><Pencil aria-hidden className="h-3 w-3" />Correct any value from the receipt image, then Save or Approve.</p>}
+              {Object.values(fx).some((f: any) => f?.status === 'conflict') && (
+                <p className="flex items-start gap-2 rounded-xl bg-error-bg px-3 py-2 text-xs text-error-ink"><PenLine aria-hidden className="mt-0.5 h-3.5 w-3.5 shrink-0" />The printed-text and handwriting readers (or the phone) disagree on a value. Check it against the receipt.</p>
+              )}
+              <FieldHistory id={r.id} />
               {items_.length > 0 && (
                 <details className="rounded-xl bg-bg px-3 py-2 text-[13px]">
                   <summary className="cursor-pointer text-xs text-ink-2">{items_.length} line item{items_.length === 1 ? '' : 's'}</summary>

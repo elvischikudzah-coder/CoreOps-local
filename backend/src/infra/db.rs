@@ -140,12 +140,24 @@ pub async fn connect(path: &std::path::Path) -> anyhow::Result<SqlitePool> {
     // Receipt categories: guessed by the reader (editable), and each company's own extra categories.
     let ocols2: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('ocr_receipts')").fetch_all(&pool).await?;
     if !ocols2.iter().any(|c| c == "category") { sqlx::query("ALTER TABLE ocr_receipts ADD COLUMN category TEXT").execute(&pool).await?; }
+    // Hybrid OCR: per-field evidence (engine, confidence, box, image copy, status) as JSON, and
+    // the audit trail of who verified or corrected each field, and when.
+    if !ocols2.iter().any(|c| c == "fields") { sqlx::query("ALTER TABLE ocr_receipts ADD COLUMN fields TEXT").execute(&pool).await?; }
+    sqlx::query("CREATE TABLE IF NOT EXISTS ocr_field_history (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+                 receipt_id TEXT NOT NULL REFERENCES ocr_receipts(id) ON DELETE CASCADE, field TEXT NOT NULL, old_value TEXT, new_value TEXT,
+                 action TEXT NOT NULL, engine TEXT, confidence REAL, user_id TEXT NOT NULL, created_at TEXT NOT NULL)")
+        .execute(&pool).await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS ocr_field_history_receipt ON ocr_field_history (receipt_id, created_at)").execute(&pool).await?;
     sqlx::query("CREATE TABLE IF NOT EXISTS expense_categories (tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE, name TEXT NOT NULL, created_by TEXT, created_at TEXT NOT NULL, PRIMARY KEY (tenant_id, name))")
         .execute(&pool).await?;
     // The CoreOps app's own reading of a receipt photo (JSON), merged with the server's OCR.
     let rcols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('receipts')").fetch_all(&pool).await?;
     if !rcols.iter().any(|c| c == "device_reading") {
         sqlx::query("ALTER TABLE receipts ADD COLUMN device_reading TEXT").execute(&pool).await?;
+    }
+    // The app's OpenCV-enhanced copy of a receipt photo (the original is kept unchanged).
+    if !rcols.iter().any(|c| c == "enhanced_key") {
+        sqlx::query("ALTER TABLE receipts ADD COLUMN enhanced_key TEXT").execute(&pool).await?;
     }
     // The demographic heat map was removed: drop access rows that pointed at it.
     sqlx::query("DELETE FROM group_permissions WHERE feature = 'ops.heatmap'").execute(&pool).await?;

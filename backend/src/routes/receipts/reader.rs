@@ -246,6 +246,8 @@ pub struct Receipt {
     /// Region as fractions of the page, for highlighting it on the uploaded file
     /// (None when the page had to be turned before reading).
     pub region_frac: Option<[f32; 4]>,
+    /// Per-field evidence: engine, confidence, box, image copy, status (see `fields`).
+    pub fields: serde_json::Value,
 }
 
 fn re(p: &str) -> Regex { Regex::new(p).unwrap() }

@@ -243,7 +243,7 @@ export function NewExpense() {
 
   return (
     <>
-      <PageHeader title="New expense" description="Attach the receipt and enter the details as printed on it." />
+      <PageHeader title="New expense" description="Attach the receipt and enter the details as printed on it." back={can('emp.receipts') ? { to: '/e/receipts/all', label: 'All receipts' } : { to: '/e/expenses/all', label: 'All expenses' }} />
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <Card title="Receipt evidence" description="JPEG, PNG or PDF, up to 10 MB. The original file is kept unchanged.">
           {receipt ? (
@@ -495,7 +495,7 @@ export function UploadReceipt() {
 
   return (
     <>
-      <PageHeader title="Upload receipt" description="Add receipts now — the details are read for you — and turn them into expense claims when you’re ready." />
+      <PageHeader title="Upload receipt" back={{ to: '/e/receipts/all', label: 'All receipts' }} description="Add receipts now — the details are read for you — and turn them into expense claims when you’re ready." />
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <Card title="Receipt evidence" description="JPEG, PNG or PDF, up to 10 MB each. The original file is kept unchanged.">
           <label className={`flex h-56 cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed text-center transition-colors ${drag ? 'border-primary bg-primary-tint' : 'border-line hover:border-primary hover:bg-primary-tint'} ${busy ? 'opacity-60' : ''}`}

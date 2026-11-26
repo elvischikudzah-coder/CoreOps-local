@@ -324,15 +324,23 @@ async fn upload_receipt(State(st): State<AppState>, u: AuthUser, mut mp: Multipa
     // Files, plus an optional "reading" field from the CoreOps app (what the phone read).
     let mut files: Vec<(String, axum::body::Bytes)> = vec![];
     let mut reading: Option<String> = None;
+    // The CoreOps app also sends its OpenCV-enhanced copy of a single photo ("enhanced"). It is
+    // kept next to the original, which is never changed.
+    let mut enhanced: Option<axum::body::Bytes> = None;
     while let Some(field) = mp.next_field().await.map_err(|_| bad("Upload failed."))? {
         if field.name() == Some("reading") {
             reading = field.text().await.ok().and_then(|t| crate::routes::receipts::phone::PhoneReading::parse(&t).map(|_| t));
+            continue;
+        }
+        if field.name() == Some("enhanced") {
+            enhanced = field.bytes().await.ok().filter(|b| b.len() <= 10 * 1024 * 1024 && matches!(sniff(b), Some(("image/jpeg", _)) | Some(("image/png", _))));
             continue;
         }
         let name = field.file_name().unwrap_or("receipt").to_string();
         let data = field.bytes().await.map_err(|_| bad("Upload failed or file too large (max 10 MB)."))?;
         files.push((name, data));
     }
+    let single = files.len() == 1;
     for (name, data) in files {
         let (mime, ext) = sniff(&data).ok_or_else(|| bad(format!("{name}: only JPEG, PNG or PDF files are accepted.")))?;
         if data.len() > 10 * 1024 * 1024 { return Err(bad(format!("{name} is larger than 10 MB."))); }
@@ -350,6 +358,12 @@ async fn upload_receipt(State(st): State<AppState>, u: AuthUser, mut mp: Multipa
         sqlx::query("INSERT INTO receipts (id, tenant_id, user_id, file_key, original_name, mime, size, sha256, status, created_at, device_reading) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
             .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(&key).bind(&name).bind(mime).bind(data.len() as i64).bind(&hash).bind(status).bind(now()).bind(&reading)
             .execute(&st.db).await?;
+        if let (true, Some(e)) = (single, &enhanced) {
+            let ekey = format!("receipts/{}/{}-enhanced.{}", u.tenant_id, id, sniff(e).map(|x| x.1).unwrap_or("jpg"));
+            if tokio::fs::write(st.cfg.data_dir.join(&ekey), e).await.is_ok() {
+                sqlx::query("UPDATE receipts SET enhanced_key = ? WHERE id = ?").bind(&ekey).bind(&id).execute(&st.db).await?;
+            }
+        }
         u.audit(&st, "receipt.uploaded", Some(&id), Some(&name)).await;
         // Also read it in the background, so Finance can compare it with the claim.
         crate::routes::receipts::ocr::queue_claim_receipt(&st, &id).await;
@@ -395,11 +409,20 @@ async fn read_receipt(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
     Ok(Json(json!({"configured": true, "receipts": receipts})))
 }
 
-async fn receipt_file(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Response> {
+#[derive(Deserialize)]
+struct FileQ { version: Option<String> }
+
+/// The uploaded file, or (?version=enhanced) the app's enhanced copy when there is one.
+async fn receipt_file(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Query(q): Query<FileQ>) -> AppResult<Response> {
     let finance = u.perms.can("fin.receipts", "view") || u.perms.can("fin.exceptions", "view") || u.perms.can("fin.expenses", "view");
-    let row: Option<(String, String)> = sqlx::query_as("SELECT file_key, mime FROM receipts WHERE id = ? AND tenant_id = ? AND (user_id = ? OR ?)")
+    let row: Option<(String, String, Option<String>)> = sqlx::query_as("SELECT file_key, mime, enhanced_key FROM receipts WHERE id = ? AND tenant_id = ? AND (user_id = ? OR ?)")
         .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(finance).fetch_optional(&st.db).await?;
-    let Some((key, mime)) = row else { return Err(AppError::NotFound) };
+    let Some((key, mime, enhanced)) = row else { return Err(AppError::NotFound) };
+    let (key, mime) = match (q.version.as_deref(), enhanced) {
+        (Some("enhanced"), Some(e)) => { let m = if e.ends_with(".png") { "image/png" } else { "image/jpeg" }; (e, m.to_string()) }
+        (Some("enhanced"), None) => return Err(AppError::NotFound),
+        _ => (key, mime),
+    };
     let bytes = tokio::fs::read(st.cfg.data_dir.join(key)).await.map_err(|_| AppError::NotFound)?;
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, mime)
