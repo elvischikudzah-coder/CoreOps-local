@@ -8,8 +8,14 @@ pub mod admin;
 pub mod employee;
 /// Finance portal: dashboard, approvals, payments, reports, department dashboards and budgets.
 pub mod finance;
-/// Operations: booths and branches, compliance, kitchen, fleet, IT assets, maps.
+/// Operations: booths and branches, compliance, fleet, maps.
 pub mod operations;
+/// Kitchen: portal, daily meals, lunch sheets, food orders.
+pub mod kitchen;
+/// IT: asset register and company phones (MDM).
+pub mod it;
+/// Garage: job cards and invoices.
+pub mod garage;
 /// Operator console (platform Super Admin): companies, their admins, staff, audit.
 pub mod platform;
 /// Receipt scanner (OCR) and Finance receipt review.

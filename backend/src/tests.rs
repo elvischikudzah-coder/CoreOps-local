@@ -699,7 +699,7 @@ async fn lunch_today_only_marked_automatically_and_on_the_sheet() {
     assert_ne!(t.req("POST", "/api/kitchen/sheets", Some(json!({"start": today, "end": today}))).await.0, StatusCode::OK);
     // The workbook builds (one tab per sheet).
     let tenant: String = sqlx::query_scalar("SELECT tenant_id FROM users WHERE email = 'kitchen@demo.co.zw'").fetch_one(&st.db).await.unwrap();
-    let bytes = crate::routes::operations::lunch::workbook(&st.db, &tenant).await.unwrap();
+    let bytes = crate::routes::kitchen::lunch::workbook(&st.db, &tenant).await.unwrap();
     assert!(bytes.len() > 1000 && bytes.starts_with(b"PK"));
     // Microsoft 365: validated; the secret is never sent back.
     assert_eq!(k.req("PUT", "/api/kitchen/m365", Some(json!({"directory_id": "nope", "client_id": "x"}))).await.0, StatusCode::BAD_REQUEST);

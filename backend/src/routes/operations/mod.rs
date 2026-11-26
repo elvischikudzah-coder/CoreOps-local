@@ -1,22 +1,13 @@
-//! Optional modules (enabled per company by the Super Admin) and the Garage portal.
+//! Operations: booths and branches (compliance), fleet and maps.
+//! Kitchen, IT and Garage have their own folders (routes/kitchen, routes/it, routes/garage).
 
 /// My Vehicle (drivers) and the Fleet Manager tools behind it.
 pub mod vehicles;
-/// Kitchen module: Kitchen portal (dashboard, staff and roles, settings).
-pub mod kitchen;
-/// CoreOps' own MDM: managed phones, enrollment, lost-phone tracking.
-pub mod devices;
-/// Food orders (for yourself, colleagues in your department, guests).
-pub mod orders;
-pub mod lunch;
 pub mod maptiles;
 
 use axum::{
     Json, Router,
-    body::Body,
     extract::{Path, Query, State},
-    http::header,
-    response::Response,
     routing::{get, post},
 };
 use serde::Deserialize;
@@ -314,126 +305,6 @@ async fn inspections(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<
     Ok(Json(json!({"items": items})))
 }
 
-// ================================================================== Kitchen
-
-#[derive(Deserialize)]
-struct DateQ { date: Option<String>, month: Option<String>, from: Option<String>, to: Option<String> }
-
-async fn kitchen_daily(State(st): State<AppState>, u: AuthUser, Query(q): Query<DateQ>) -> AppResult<Json<Value>> {
-    u.require("ops.kitchen", "view")?;
-    let date = q.date.unwrap_or_else(today);
-    let items = all(sqlx::query(
-        "SELECT u.id, u.name, u.employee_number, IFNULL(d.name,'') AS department, m.created_at AS marked_at, (SELECT name FROM users WHERE id = m.marked_by) AS marked_by, m.user_id IS NOT NULL AS ate
-         FROM users u LEFT JOIN departments d ON d.id = u.department_id LEFT JOIN meal_entries m ON m.user_id = u.id AND m.meal_date = ? AND m.tenant_id = u.tenant_id
-         WHERE u.tenant_id = ? AND u.role != 'garage' AND u.status != 'suspended' ORDER BY u.name"
-    ).bind(&date).bind(&u.tenant_id), &st.db).await?;
-    Ok(Json(json!({"date": date, "items": items})))
-}
-
-#[derive(Deserialize)]
-struct MarkBody { user_id: String, date: String, ate: bool }
-
-async fn kitchen_mark(State(st): State<AppState>, u: AuthUser, Json(b): Json<MarkBody>) -> AppResult<Json<Value>> {
-    u.require("ops.kitchen", "create")?;
-    if chrono::NaiveDate::parse_from_str(&b.date, "%Y-%m-%d").is_err() { return Err(bad("Invalid date.")); }
-    if b.date > today() { return Err(bad("You cannot mark future dates.")); }
-    if b.date < today() { u.require("ops.kitchen", "manage")?; }
-    let ok: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE id = ? AND tenant_id = ?").bind(&b.user_id).bind(&u.tenant_id).fetch_one(&st.db).await?;
-    if ok == 0 { return Err(AppError::NotFound); }
-    if b.ate {
-        sqlx::query("INSERT OR IGNORE INTO meal_entries (tenant_id, user_id, meal_date, marked_by, created_at) VALUES (?,?,?,?,?)")
-            .bind(&u.tenant_id).bind(&b.user_id).bind(&b.date).bind(&u.id).bind(now()).execute(&st.db).await?;
-    } else {
-        sqlx::query("DELETE FROM meal_entries WHERE tenant_id = ? AND user_id = ? AND meal_date = ?").bind(&u.tenant_id).bind(&b.user_id).bind(&b.date).execute(&st.db).await?;
-    }
-    if b.date < today() { u.audit(&st, "meal.past_date_changed", Some(&b.user_id), Some(&b.date)).await; }
-    lunch::mark_dirty(&st.db, &u.tenant_id).await;
-    Ok(Json(json!({"ok": true})))
-}
-
-async fn month_grid(st: &AppState, tenant: &str, from: &str, to: &str) -> AppResult<(Vec<String>, Vec<(String, String, String, Vec<bool>)>)> {
-    let f = chrono::NaiveDate::parse_from_str(from, "%Y-%m-%d").map_err(|_| bad("Invalid start date."))?;
-    let t = chrono::NaiveDate::parse_from_str(to, "%Y-%m-%d").map_err(|_| bad("Invalid end date."))?;
-    if t < f || (t - f).num_days() > 366 { return Err(bad("Choose a period of up to one year.")); }
-    let days: Vec<String> = f.iter_days().take_while(|d| *d <= t).map(|d| d.format("%Y-%m-%d").to_string()).collect();
-    let users: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT u.id, u.name, u.employee_number, d.name FROM users u LEFT JOIN departments d ON d.id = u.department_id WHERE u.tenant_id = ? AND u.role != 'garage' ORDER BY u.name",
-    ).bind(tenant).fetch_all(&st.db).await?;
-    let entries: Vec<(String, String)> = sqlx::query_as("SELECT user_id, meal_date FROM meal_entries WHERE tenant_id = ? AND meal_date BETWEEN ? AND ?")
-        .bind(tenant).bind(from).bind(to).fetch_all(&st.db).await?;
-    let set: std::collections::HashSet<(String, String)> = entries.into_iter().collect();
-    let rows = users.into_iter().map(|(id, n, num, dept)| {
-        let marks = days.iter().map(|d| set.contains(&(id.clone(), d.clone()))).collect();
-        (n, num.unwrap_or_default(), dept.unwrap_or_default(), marks)
-    }).collect();
-    Ok((days, rows))
-}
-
-fn month_range(month: &str) -> AppResult<(String, String)> {
-    let f = chrono::NaiveDate::parse_from_str(&format!("{month}-01"), "%Y-%m-%d").map_err(|_| bad("Invalid month."))?;
-    let next = if f.format("%m").to_string() == "12" { chrono::NaiveDate::from_ymd_opt(f.format("%Y").to_string().parse::<i32>().unwrap() + 1, 1, 1) } else { f.checked_add_months(chrono::Months::new(1)) };
-    let last = next.unwrap().pred_opt().unwrap();
-    Ok((f.format("%Y-%m-%d").to_string(), last.format("%Y-%m-%d").to_string()))
-}
-
-async fn kitchen_summary(State(st): State<AppState>, u: AuthUser, Query(q): Query<DateQ>) -> AppResult<Json<Value>> {
-    u.require("ops.kitchen", "view")?;
-    let month = q.month.unwrap_or_else(|| today()[..7].to_string());
-    let (from, to) = month_range(&month)?;
-    let (days, rows) = month_grid(&st, &u.tenant_id, &from, &to).await?;
-    let per_day: Vec<i64> = (0..days.len()).map(|i| rows.iter().filter(|r| r.3[i]).count() as i64).collect();
-    let today_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM meal_entries WHERE tenant_id = ? AND meal_date = ?").bind(&u.tenant_id).bind(today()).fetch_one(&st.db).await?;
-    let by_dept = all(sqlx::query("SELECT IFNULL(d.name,'Unassigned') AS name, COUNT(*) AS value FROM meal_entries m JOIN users u ON u.id = m.user_id LEFT JOIN departments d ON d.id = u.department_id WHERE m.tenant_id = ? AND m.meal_date BETWEEN ? AND ? GROUP BY 1").bind(&u.tenant_id).bind(&from).bind(&to), &st.db).await?;
-    Ok(Json(json!({
-        "month": month, "days": days, "per_day": per_day, "today": today_count, "by_department": by_dept,
-        "rows": rows.into_iter().map(|(n, num, dept, m)| { let total = m.iter().filter(|x| **x).count(); json!({"name": n, "employee_number": num, "department": dept, "marks": m, "total": total}) }).collect::<Vec<_>>(),
-    })))
-}
-
-async fn kitchen_export(State(st): State<AppState>, u: AuthUser, Query(q): Query<DateQ>) -> AppResult<Response> {
-    u.require("ops.kitchen", "view")?;
-    let (from, to) = match (q.from, q.to) {
-        (Some(f), Some(t)) => (f, t),
-        _ => month_range(&q.month.unwrap_or_else(|| today()[..7].to_string()))?,
-    };
-    let (days, rows) = month_grid(&st, &u.tenant_id, &from, &to).await?;
-    let mut wb = rust_xlsxwriter::Workbook::new();
-    let ws = wb.add_worksheet();
-    ws.set_name("Meals").map_err(anyhow::Error::from)?;
-    let bold = rust_xlsxwriter::Format::new().set_bold();
-    let e = |r: Result<&mut rust_xlsxwriter::Worksheet, rust_xlsxwriter::XlsxError>| r.map(|_| ()).map_err(anyhow::Error::from);
-    e(ws.write_with_format(0, 0, "Employee number", &bold))?;
-    e(ws.write_with_format(0, 1, "Name", &bold))?;
-    e(ws.write_with_format(0, 2, "Department", &bold))?;
-    for (i, d) in days.iter().enumerate() { e(ws.write_with_format(0, (i + 3) as u16, d.as_str(), &bold))?; }
-    let tc = (days.len() + 3) as u16;
-    e(ws.write_with_format(0, tc, "Total", &bold))?;
-    for (r, (n, num, dept, marks)) in rows.iter().enumerate() {
-        let rr = (r + 1) as u32;
-        e(ws.write(rr, 0, num.as_str()))?;
-        e(ws.write(rr, 1, n.as_str()))?;
-        e(ws.write(rr, 2, dept.as_str()))?;
-        for (i, m) in marks.iter().enumerate() { if *m { e(ws.write(rr, (i + 3) as u16, 1))?; } }
-        let fc = rust_xlsxwriter::utility::column_number_to_name(3);
-        let lc = rust_xlsxwriter::utility::column_number_to_name(tc - 1);
-        e(ws.write_formula(rr, tc, format!("=SUM({fc}{}:{lc}{})", rr + 1, rr + 1).as_str()))?;
-    }
-    let tr = (rows.len() + 1) as u32;
-    e(ws.write_with_format(tr, 1, "Total per day", &bold))?;
-    for i in 0..=days.len() {
-        let col = (i + 3) as u16;
-        let cn = rust_xlsxwriter::utility::column_number_to_name(col);
-        e(ws.write_formula(tr, col, format!("=SUM({cn}2:{cn}{})", tr).as_str()))?;
-    }
-    ws.set_freeze_panes(1, 3).map_err(anyhow::Error::from)?;
-    let buf = wb.save_to_buffer().map_err(anyhow::Error::from)?;
-    u.audit(&st, "kitchen.exported", None, Some(&format!("{from}..{to}"))).await;
-    Ok(Response::builder()
-        .header(header::CONTENT_TYPE, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-        .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"meals_{from}_{to}.xlsx\""))
-        .body(Body::from(buf)).unwrap())
-}
-
 // ================================================================== Fleet
 
 async fn vehicles(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
@@ -475,142 +346,6 @@ async fn create_vehicle(State(st): State<AppState>, u: AuthUser, Json(b): Json<V
     Ok(Json(json!({"id": id})))
 }
 
-// ================================================================== Garage jobs
-
-#[derive(Deserialize)]
-struct JobQ { status: Option<String> }
-
-async fn jobs(State(st): State<AppState>, u: AuthUser, Query(q): Query<JobQ>) -> AppResult<Json<Value>> {
-    u.require_any(&[("gar.jobs", "view"), ("ops.fleet", "view"), ("gar.invoices", "view")])?;
-    let status = match q.status.as_deref() { Some("open") => "Open", Some("in-progress") => "In progress", Some("completed") => "Completed", Some("waiting") => "Waiting for parts", _ => "%" };
-    let items = all(sqlx::query(
-        "SELECT j.id, j.job_number, j.job_type, j.description, j.status, j.technician, j.parts_total/100.0 AS parts, j.labour_total/100.0 AS labour,
-                (j.parts_total + j.labour_total)/100.0 AS total, j.invoice_status, j.opened_at, j.due_at, j.completed_at,
-                j.mileage_at_service, j.work_summary, j.parts_replaced, j.recommendations,
-                v.registration, v.make || ' ' || v.model AS vehicle, v.mileage
-         FROM garage_jobs j JOIN vehicles v ON v.id = j.vehicle_id WHERE j.tenant_id = ? AND j.status LIKE ? ORDER BY j.opened_at DESC"
-    ).bind(&u.tenant_id).bind(status), &st.db).await?;
-    let by_status = all(sqlx::query("SELECT status AS name, COUNT(*) AS value FROM garage_jobs WHERE tenant_id = ? GROUP BY 1").bind(&u.tenant_id), &st.db).await?;
-    let mut over_time = all(sqlx::query("SELECT substr(opened_at,1,7) AS name, COUNT(*) AS value FROM garage_jobs WHERE tenant_id = ? GROUP BY 1 ORDER BY 1 DESC LIMIT 6").bind(&u.tenant_id), &st.db).await?;
-    over_time.reverse();
-    Ok(Json(json!({"items": items, "by_status": by_status, "over_time": over_time})))
-}
-
-#[derive(Deserialize)]
-struct JobBody { vehicle_id: Option<String>, job_type: Option<String>, description: Option<String>, due_at: Option<String>, technician: Option<String> }
-
-async fn create_job(State(st): State<AppState>, u: AuthUser, Json(b): Json<JobBody>) -> AppResult<Json<Value>> {
-    u.require("gar.jobs", "create")?;
-    let vid = req_str(&b.vehicle_id, "Vehicle")?;
-    let ok: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM vehicles WHERE id = ? AND tenant_id = ?").bind(&vid).bind(&u.tenant_id).fetch_one(&st.db).await?;
-    if ok == 0 { return Err(bad("Unknown vehicle.")); }
-    let jt = req_str(&b.job_type, "Job type")?;
-    if !["Service", "Repair", "Inspection", "Accident"].contains(&jt.as_str()) { return Err(bad("Choose a job type.")); }
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM garage_jobs WHERE tenant_id = ?").bind(&u.tenant_id).fetch_one(&st.db).await?;
-    let id = new_id();
-    let num = format!("JOB-{:04}", n + 101);
-    sqlx::query("INSERT INTO garage_jobs (id, tenant_id, job_number, vehicle_id, job_type, description, status, technician, opened_at, due_at) VALUES (?,?,?,?,?,?, 'Open', ?, ?, ?)")
-        .bind(&id).bind(&u.tenant_id).bind(&num).bind(&vid).bind(&jt).bind(req_str(&b.description, "Reported issue")?)
-        .bind(b.technician.filter(|s| !s.is_empty())).bind(now()).bind(b.due_at.filter(|s| !s.is_empty())).execute(&st.db).await?;
-    u.audit(&st, "job.created", Some(&num), None).await;
-    Ok(Json(json!({"id": id, "job_number": num})))
-}
-
-#[derive(Deserialize)]
-struct JobUpdate {
-    status: Option<String>, parts: Option<f64>, labour: Option<f64>, technician: Option<String>,
-    mileage_at_service: Option<i64>, work_summary: Option<String>, parts_replaced: Option<String>, recommendations: Option<String>,
-}
-
-async fn update_job(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<JobUpdate>) -> AppResult<Json<Value>> {
-    u.require("gar.jobs", "edit")?;
-    let status = req_str(&b.status, "Status")?;
-    if !["Open", "In progress", "Waiting for parts", "Completed"].contains(&status.as_str()) { return Err(bad("Unknown status.")); }
-    let r = sqlx::query(
-        "UPDATE garage_jobs SET status = ?, parts_total = COALESCE(?, parts_total), labour_total = COALESCE(?, labour_total), technician = COALESCE(?, technician),
-         completed_at = CASE WHEN ? = 'Completed' THEN COALESCE(completed_at, ?) ELSE NULL END,
-         invoice_status = CASE WHEN ? = 'Completed' THEN COALESCE(invoice_status, 'Draft') ELSE invoice_status END
-         WHERE id = ? AND tenant_id = ? AND IFNULL(invoice_status,'Draft') = 'Draft'")
-        .bind(&status).bind(b.parts.map(to_cents)).bind(b.labour.map(to_cents)).bind(b.technician.filter(|s| !s.is_empty()))
-        .bind(&status).bind(now()).bind(&status).bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
-    if r.rows_affected() == 0 { return Err(bad("This job cannot be changed after its invoice is submitted.")); }
-    // Service record for the driver (My Vehicle): mileage at service, work done, recommendations.
-    if b.mileage_at_service.is_some_and(|m| !(0..=2_000_000).contains(&m)) { return Err(bad("Enter the mileage in kilometres.")); }
-    let txt = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
-    sqlx::query("UPDATE garage_jobs SET mileage_at_service = COALESCE(?, mileage_at_service), work_summary = COALESCE(?, work_summary),
-                 parts_replaced = COALESCE(?, parts_replaced), recommendations = COALESCE(?, recommendations) WHERE id = ? AND tenant_id = ?")
-        .bind(b.mileage_at_service).bind(txt(&b.work_summary)).bind(txt(&b.parts_replaced)).bind(txt(&b.recommendations)).bind(&id).bind(&u.tenant_id)
-        .execute(&st.db).await?;
-    if status == "Completed" {
-        // A completed service restarts the service intervals; a hand-set next date is cleared.
-        sqlx::query("UPDATE vehicles SET mileage = MAX(IFNULL(mileage, 0), IFNULL(j.mileage_at_service, 0)),
-                       last_service_date = CASE WHEN j.job_type = 'Service' THEN substr(j.completed_at, 1, 10) ELSE last_service_date END,
-                       last_service_km = CASE WHEN j.job_type = 'Service' THEN COALESCE(j.mileage_at_service, vehicles.mileage) ELSE last_service_km END,
-                       next_service = CASE WHEN j.job_type = 'Service' THEN NULL ELSE next_service END
-                     FROM (SELECT vehicle_id, job_type, completed_at, mileage_at_service FROM garage_jobs WHERE id = ?) AS j WHERE vehicles.id = j.vehicle_id")
-            .bind(&id).execute(&st.db).await?;
-    }
-    u.audit(&st, "job.updated", Some(&id), Some(&status)).await;
-    Ok(Json(json!({"ok": true})))
-}
-
-async fn submit_invoice(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
-    u.require("gar.invoices", "submit")?;
-    let r = sqlx::query("UPDATE garage_jobs SET invoice_status = 'Submitted' WHERE id = ? AND tenant_id = ? AND status = 'Completed' AND invoice_status IN ('Draft','Disputed') AND parts_total + labour_total > 0")
-        .bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
-    if r.rows_affected() == 0 { return Err(bad("Complete the job and add parts or labour before submitting the invoice.")); }
-    u.audit(&st, "garage_invoice.submitted", Some(&id), None).await;
-    Ok(Json(json!({"ok": true})))
-}
-
-// ================================================================== IT assets
-
-async fn assets(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
-    u.require("ops.it_assets", "view")?;
-    let items = all(sqlx::query(
-        "SELECT a.id, a.asset_tag, a.device_type, a.make, a.model, a.serial, a.status, a.purchase_date, a.cost/100.0 AS cost, a.currency, a.warranty_end, a.assigned_to, u.name AS assigned_name
-         FROM it_assets a LEFT JOIN users u ON u.id = a.assigned_to WHERE a.tenant_id = ? ORDER BY a.asset_tag"
-    ).bind(&u.tenant_id), &st.db).await?;
-    let by_type = all(sqlx::query("SELECT device_type AS name, COUNT(*) AS value FROM it_assets WHERE tenant_id = ? GROUP BY 1").bind(&u.tenant_id), &st.db).await?;
-    let by_status = all(sqlx::query("SELECT status AS name, COUNT(*) AS value FROM it_assets WHERE tenant_id = ? GROUP BY 1").bind(&u.tenant_id), &st.db).await?;
-    let people = all(sqlx::query("SELECT id, name FROM users WHERE tenant_id = ? AND status != 'suspended' ORDER BY name").bind(&u.tenant_id), &st.db).await?;
-    Ok(Json(json!({"items": items, "by_type": by_type, "by_status": by_status, "people": people})))
-}
-
-#[derive(Deserialize)]
-struct AssetBody { device_type: Option<String>, make: Option<String>, model: Option<String>, serial: Option<String>, purchase_date: Option<String>, cost: Option<f64>, currency: Option<String>, warranty_end: Option<String> }
-
-async fn create_asset(State(st): State<AppState>, u: AuthUser, Json(b): Json<AssetBody>) -> AppResult<Json<Value>> {
-    u.require("ops.it_assets", "create")?;
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM it_assets WHERE tenant_id = ?").bind(&u.tenant_id).fetch_one(&st.db).await?;
-    let tag = format!("AST-{:05}", n + 1);
-    let id = new_id();
-    sqlx::query("INSERT INTO it_assets (id, tenant_id, asset_tag, device_type, make, model, serial, purchase_date, cost, currency, warranty_end, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(&id).bind(&u.tenant_id).bind(&tag).bind(req_str(&b.device_type, "Device type")?).bind(req_str(&b.make, "Make")?).bind(req_str(&b.model, "Model")?)
-        .bind(req_str(&b.serial, "Serial number")?).bind(b.purchase_date.filter(|s| !s.is_empty())).bind(b.cost.map(to_cents)).bind(b.currency.unwrap_or_else(|| "USD".into()))
-        .bind(b.warranty_end.filter(|s| !s.is_empty())).bind(now()).execute(&st.db).await
-        .map_err(|e| match AppError::from(e) { AppError::Conflict(_) => bad("This serial number is already registered."), o => o })?;
-    u.audit(&st, "asset.created", Some(&tag), None).await;
-    Ok(Json(json!({"id": id, "asset_tag": tag})))
-}
-
-#[derive(Deserialize)]
-struct AssignBody { user_id: Option<String> }
-
-async fn assign_asset(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<AssignBody>) -> AppResult<Json<Value>> {
-    u.require("ops.it_assets", "edit")?;
-    let uid = b.user_id.filter(|s| !s.is_empty());
-    if let Some(x) = &uid {
-        let ok: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE id = ? AND tenant_id = ?").bind(x).bind(&u.tenant_id).fetch_one(&st.db).await?;
-        if ok == 0 { return Err(bad("Unknown person.")); }
-    }
-    let status = if uid.is_some() { "Assigned" } else { "In stock" };
-    let r = sqlx::query("UPDATE it_assets SET assigned_to = ?, status = ? WHERE id = ? AND tenant_id = ?").bind(&uid).bind(status).bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
-    if r.rows_affected() == 0 { return Err(AppError::NotFound); }
-    u.audit(&st, if uid.is_some() { "asset.assigned" } else { "asset.returned" }, Some(&id), uid.as_deref()).await;
-    Ok(Json(json!({"ok": true})))
-}
-
 /// Maps are MapLibre + OpenStreetMap data (OpenFreeMap). Street view uses Mapillary when the
 /// company has a client token (made for browsers; given only to signed-in users of the company).
 async fn maps_config(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
@@ -630,19 +365,6 @@ pub fn routes() -> Router<AppState> {
         .route("/api/compliance/managers", get(candidate_managers))
         .route("/api/compliance/inspections", get(inspections))
         .route("/api/config/maps", get(maps_config))
-        .route("/api/kitchen/daily", get(kitchen_daily))
-        .route("/api/kitchen/mark", post(kitchen_mark))
-        .route("/api/kitchen/summary", get(kitchen_summary))
-        .route("/api/kitchen/export.xlsx", get(kitchen_export))
         .route("/api/fleet/vehicles", get(vehicles).post(create_vehicle))
-        .route("/api/garage/jobs", get(jobs).post(create_job))
-        .route("/api/garage/jobs/{id}", post(update_job))
-        .route("/api/garage/jobs/{id}/invoice", post(submit_invoice))
-        .route("/api/it-assets", get(assets).post(create_asset))
         .merge(vehicles::routes())
-        .merge(kitchen::routes())
-        .merge(devices::routes())
-        .merge(orders::routes())
-        .merge(lunch::routes())
-        .route("/api/it-assets/{id}/assign", post(assign_asset))
 }

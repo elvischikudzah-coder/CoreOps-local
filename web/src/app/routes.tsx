@@ -6,7 +6,10 @@ const E = () => import('@/features/employee/employee')
 const F = () => import('@/features/finance/finance')
 const RH = () => import('@/features/receipts/hub')
 const A = () => import('@/features/admin/admin')
-const O = () => import('@/features/operations/operations')
+const O = () => import('@/features/operations/compliance-pages')
+const KD = () => import('@/features/kitchen/daily')
+const FP = () => import('@/features/vehicles/fleet-pages')
+const IT = () => import('@/features/it/assets')
 const G = () => import('@/features/garage/garage')
 const OC = () => import('@/features/receipts/scanner')
 const AC = () => import('@/features/admin/access')
@@ -16,7 +19,7 @@ const ST = () => import('@/features/settings/settings')
 const MV = () => import('@/features/vehicles/my-vehicle')
 const FV = () => import('@/features/vehicles/fleet')
 const K = () => import('@/features/kitchen/kitchen')
-const DV = () => import('@/features/devices/devices')
+const DV = () => import('@/features/it/devices')
 const KO = () => import('@/features/kitchen/orders')
 const KL = () => import('@/features/kitchen/lunch')
 const CM = () => import('@/features/operations/compliance-map')
@@ -38,9 +41,6 @@ const ROUTES: R[] = [
   ['/e/expenses/pending', () => L(E, 'ExpenseList'), { status: 'pending' }],
   ['/e/expenses/approved', () => L(E, 'ExpenseList'), { status: 'approved' }],
   ['/e/expenses/rejected', () => L(E, 'ExpenseList'), { status: 'rejected' }],
-  ['/e/receipts', () => L(E, 'ReceiptsOverview')],
-  ['/e/receipts/upload', () => L(RH, 'ReceiptHub')],
-  ['/e/receipts/all', () => L(RH, 'ExtractedReceipts')],
   ['/e/requests', () => L(E, 'RequestsOverview'), { kind: 'general' }],
   ['/e/requests/new', () => L(E, 'NewRequest'), { kind: 'general' }],
   ['/e/requests/mine', () => L(E, 'RequestList'), { kind: 'general' }],
@@ -65,12 +65,12 @@ const ROUTES: R[] = [
   ['/f/ocr/review/:id', () => L(RV, 'ReviewPerson')],
   ['/f/ocr/:id', () => L(OC, 'OcrDocument')],
   ['/a/access', () => L(AC, 'ModuleAccess')],
-  ['/e/kitchen', () => L(O, 'KitchenOverview')],
-  ['/e/kitchen/daily', () => L(O, 'KitchenDaily')],
+  ['/e/kitchen', () => L(KD, 'KitchenOverview')],
+  ['/e/kitchen/daily', () => L(KD, 'KitchenDaily')],
   ['/e/kitchen/summary', () => L(KL, 'LunchSheets')],
-  ['/e/fleet', () => L(O, 'FleetOverview')],
-  ['/e/fleet/vehicles', () => L(O, 'FleetVehicles')],
-  ['/e/fleet/records', () => L(O, 'FleetRecords')],
+  ['/e/fleet', () => L(FP, 'FleetOverview')],
+  ['/e/fleet/vehicles', () => L(FP, 'FleetVehicles')],
+  ['/e/fleet/records', () => L(FP, 'FleetRecords')],
   ['/e/fleet/vehicles/:id', () => L(FV, 'FleetVehicle')],
   ['/e/fleet/issues', () => L(FV, 'FleetIssues')],
   ['/e/fleet/mileage', () => L(FV, 'FleetMileage')],
@@ -85,9 +85,9 @@ const ROUTES: R[] = [
   ['/e/meals/order', () => L(KO, 'OrderFood')],
   ['/k/staff', () => L(K, 'KitchenStaff')],
   ['/k/settings', () => L(K, 'KitchenSettings')],
-  ['/e/it-assets', () => L(O, 'AssetsOverview')],
-  ['/e/it-assets/registry', () => L(O, 'AssetRegistry')],
-  ['/e/it-assets/new', () => L(O, 'AddAsset')],
+  ['/e/it-assets', () => L(IT, 'AssetsOverview')],
+  ['/e/it-assets/registry', () => L(IT, 'AssetRegistry')],
+  ['/e/it-assets/new', () => L(IT, 'AddAsset')],
   ['/e/it-assets/phones', () => L(DV, 'ManagedPhones')],
   ['/e/it-assets/phones/:id', () => L(DV, 'PhoneDetail')],
   ['/e/it-assets/lost', () => L(DV, 'LostPhones')],

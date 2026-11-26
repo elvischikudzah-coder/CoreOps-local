@@ -79,6 +79,9 @@ pub fn app_router(st: AppState) -> Router {
         .merge(routes::employee::routes())
         .merge(routes::finance::routes())
         .merge(routes::operations::routes())
+        .merge(routes::kitchen::routes())
+        .merge(routes::it::routes())
+        .merge(routes::garage::routes())
         .merge(routes::operations::maptiles::routes())
         .merge(routes::receipts::ocr::routes())
         .merge(routes::account::stats::routes())
@@ -198,8 +201,8 @@ async fn main() -> anyhow::Result<()> {
     // Vehicle service-due and document-expiry reminders (bell + live updates).
     routes::operations::vehicles::spawn_reminders(st.db.clone());
     // Lost-phone location history is deleted after the retention period.
-    routes::operations::devices::spawn_housekeeping(st.db.clone());
-    routes::operations::lunch::spawn_sync(st.db.clone());
+    routes::it::devices::spawn_housekeeping(st.db.clone());
+    routes::kitchen::lunch::spawn_sync(st.db.clone());
 
     let app = app_router(st.clone());
     let console = console_router(st.clone());
