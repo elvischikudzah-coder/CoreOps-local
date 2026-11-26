@@ -92,6 +92,8 @@ pub fn app_router(st: AppState) -> Router {
         .route("/api/health", get(health))
         .route("/api/{*rest}", any(api_not_found))
         .layer(axum::middleware::from_fn_with_state(st.clone(), realtime::announce))
+        // Offline apps resend changes: the same Idempotency-Key never does the work twice.
+        .layer(axum::middleware::from_fn_with_state(st.clone(), infra::idempotency::layer))
         .layer(DefaultBodyLimit::max(60 * 1024 * 1024))
         .layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
         .with_state(st);

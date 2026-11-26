@@ -71,6 +71,15 @@ impl Client {
         let v = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         (status, v)
     }
+    /// A change with an Idempotency-Key header (how the offline app sends its outbox).
+    async fn req_key(&mut self, method: &str, path: &str, body: Value, key: &str) -> (StatusCode, Value) {
+        let mut b = Request::builder().method(method).uri(path).header("idempotency-key", key).header(header::CONTENT_TYPE, "application/json");
+        if let Some(c) = &self.cookie { b = b.header(header::COOKIE, c); }
+        let res = self.app.clone().oneshot(b.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        let status = res.status();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
     async fn login(app: &Router, email: &str, pw: &str) -> (Self, StatusCode) {
         let mut c = Client::new(app);
         let (s, _) = c.req("POST", "/api/auth/login", Some(json!({"email": email, "password": pw}))).await;
@@ -847,4 +856,22 @@ async fn people_add_categories_for_the_company_and_claim_with_them() {
     assert_eq!(c.req("POST", "/api/expenses", Some(ok)).await.0, StatusCode::OK);
     let bad = json!({"merchant": "X", "expense_date": "2026-01-10", "category": "Made up", "amount": 20, "currency": "USD", "submit": false});
     assert_eq!(c.req("POST", "/api/expenses", Some(bad)).await.0, StatusCode::BAD_REQUEST);
+}
+
+
+#[tokio::test]
+async fn offline_outbox_resend_does_not_duplicate() {
+    let (app, _, st) = setup().await;
+    let (mut c, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
+    let claim = json!({"merchant": "Offline Cafe", "expense_date": "2026-01-05", "category": "Meals", "amount": 12.5, "currency": "USD", "submit": false});
+    let (s1, r1) = c.req_key("POST", "/api/expenses", claim.clone(), "outbox-abc-1").await;
+    let (s2, r2) = c.req_key("POST", "/api/expenses", claim.clone(), "outbox-abc-1").await;
+    assert_eq!(s1, StatusCode::OK);
+    assert_eq!(s2, StatusCode::OK);
+    assert_eq!(r1["reference"], r2["reference"], "the resend gets the first answer");
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM expenses WHERE merchant = 'Offline Cafe'").fetch_one(&st.db).await.unwrap();
+    assert_eq!(n, 1);
+    // A new key is a new change; the same key on another endpoint is refused.
+    assert_eq!(c.req_key("POST", "/api/expenses", claim.clone(), "outbox-abc-2").await.0, StatusCode::OK);
+    assert_eq!(c.req_key("POST", "/api/requests", json!({}), "outbox-abc-1").await.0, StatusCode::UNPROCESSABLE_ENTITY);
 }

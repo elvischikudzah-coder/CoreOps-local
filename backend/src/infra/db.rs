@@ -159,6 +159,10 @@ pub async fn connect(path: &std::path::Path) -> anyhow::Result<SqlitePool> {
     if !rcols.iter().any(|c| c == "enhanced_key") {
         sqlx::query("ALTER TABLE receipts ADD COLUMN enhanced_key TEXT").execute(&pool).await?;
     }
+    // Offline apps: stored responses for Idempotency-Key retries (kept 30 days).
+    sqlx::query("CREATE TABLE IF NOT EXISTS idempotency_keys (user_id TEXT NOT NULL, key TEXT NOT NULL, scope TEXT NOT NULL,
+                 status INTEGER NOT NULL, body BLOB, content_type TEXT, created_at TEXT NOT NULL, PRIMARY KEY (user_id, key))").execute(&pool).await?;
+    sqlx::query("DELETE FROM idempotency_keys WHERE created_at < datetime('now', '-30 days')").execute(&pool).await?;
     // Receipt hub: when a receipt was checked, and by whom ('auto' = read cleanly by CoreOps).
     let rcols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('receipts')").fetch_all(&pool).await?;
     for col in ["reviewed_at", "reviewed_by"] {
