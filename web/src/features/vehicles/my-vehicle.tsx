@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, CalendarClock, Camera, CarFront, FileText, Fuel, Gauge, MessageSquare, Phone, Plus, Receipt, Send, ShieldAlert, Wrench, X } from 'lucide-react'
+import { AlertTriangle, CalendarClock, Camera, CarFront, ChevronDown, FileText, Fuel, Gauge, MessageSquare, Phone, Plus, Receipt, Send, ShieldAlert, Wrench, X } from 'lucide-react'
 import { api } from '@/shared/lib/api'
 import {
   Badge, Card, DataTable, DetailList, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, Spinner, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate, useSnack,
@@ -178,6 +178,16 @@ export function MyVehicle() {
   )
 }
 
+/** Everything else a fuel receipt says, kept with the fill-up (keys as the server's FUEL_DETAILS). */
+const FUEL_DETAILS: { key: string; label: string; hint?: string }[] = [
+  { key: 'receipt_number', label: 'Receipt no.' }, { key: 'filled_time', label: 'Time' }, { key: 'pump', label: 'Pump' },
+  { key: 'attendant', label: 'Attendant' }, { key: 'product', label: 'Product' }, { key: 'unit_price', label: 'Unit price', hint: 'Per litre' },
+  { key: 'payment_method', label: 'Payment method' }, { key: 'card_last4', label: 'Card (last 4)', hint: 'Only the last 4 digits are kept' },
+  { key: 'card_transaction', label: 'Card transaction' }, { key: 'card_balance_before', label: 'Card balance before' },
+  { key: 'fuel_redeemed', label: 'Fuel redeemed' }, { key: 'card_balance_after', label: 'Card balance after' }, { key: 'payment_status', label: 'Status' },
+]
+const emptyDetails = () => Object.fromEntries(FUEL_DETAILS.map((d) => [d.key, ''])) as Record<string, string>
+
 /** Fill-ups: odometer, distance since the last fill-up, litres, km per litre, cost and the receipt. */
 export function FuelTable({ rows, loading, driver }: { rows?: any[]; loading?: boolean; driver?: boolean }) {
   return <DataTable rows={rows} loading={loading} emptyTitle="No fill-ups yet" emptyText="Use Add fuel after filling up: a photo of the odometer and the fuel receipt." exportName="fuel" columns={[
@@ -189,6 +199,9 @@ export function FuelTable({ rows, loading, driver }: { rows?: any[]; loading?: b
     { key: 'km_per_litre', header: 'km / L', align: 'right', render: (r) => r.km_per_litre ?? '—' },
     { key: 'amount', header: 'Amount', align: 'right', render: (r) => (r.amount != null ? money(r.amount, r.currency ?? 'USD') : '—') },
     { key: 'station', header: 'Station', render: (r) => r.station ?? '—' },
+    { key: 'product', header: 'Product', render: (r) => r.product ?? '—' },
+    ...FUEL_DETAILS.filter((d) => d.key !== 'product').map((d) => ({ key: d.key, header: d.label, hidden: true,
+      render: (r: any) => (r[d.key] == null || r[d.key] === '' ? '—' : d.key === 'card_last4' ? `•••• ${r[d.key]}` : d.key === 'unit_price' ? money(r[d.key], r.currency ?? 'USD') : String(r[d.key])) })),
     { key: 'reading_status', header: 'Reading', render: (r) => <span title={r.flag_reason ?? undefined}><StatusBadge status={r.reading_status === 'Flagged' ? 'Under review' : r.reading_status ?? 'Accepted'} /></span> },
     { key: 'files', header: 'Photos', sortable: false, filter: false, render: (r) => (
       <span className="flex gap-2">
@@ -221,7 +234,10 @@ function FuelModal({ open, onClose, vehicle }: { open: boolean; onClose: () => v
   const [f, setF] = useState({ reading: '', recorded_on: todayISO(), litres: '', amount: '', currency: 'USD', station: '' })
   const [odo, setOdo] = useState<File | null>(null)
   const [rec, setRec] = useState<File | null>(null)
-  useEffect(() => { if (open) { setF({ reading: '', recorded_on: todayISO(), litres: '', amount: '', currency: 'USD', station: '' }); setOdo(null); setRec(null); setFound([]) } }, [open])
+  const [details, setDetails] = useState<Record<string, string>>(emptyDetails)
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [warning, setWarning] = useState<string | null>(null)
+  useEffect(() => { if (open) { setF({ reading: '', recorded_on: todayISO(), litres: '', amount: '', currency: 'USD', station: '' }); setOdo(null); setRec(null); setFound([]); setDetails(emptyDetails()); setMoreOpen(false); setWarning(null) } }, [open])
   const set = (k: string, v: string) => setF((x) => ({ ...x, [k]: v }))
   // Reading the photos: the odometer number, and litres / amount / currency / station / date from the
   // receipt. Only empty fields are filled; the driver checks everything before saving.
@@ -246,6 +262,13 @@ function FuelModal({ open, onClose, vehicle }: { open: boolean; onClose: () => v
         }
         return n
       })
+      if (kind === 'receipt') {
+        // Every other labelled line on the receipt (pump, attendant, card…); empty fields only.
+        const seen = FUEL_DETAILS.filter((d) => r[d.key] != null && r[d.key] !== '')
+        setDetails((x) => { const n = { ...x }; seen.forEach((d) => { if (!x[d.key]) n[d.key] = String(r[d.key]) }); return n })
+        if (seen.length) { got.push(`${seen.length} receipt detail${seen.length === 1 ? '' : 's'}`); setMoreOpen(true) }
+        setWarning(r.warning ?? null)
+      }
       setFound((g) => [...new Set([...g, ...got])])
       if (kind === 'odometer' && r.reading == null) snack({ tone: 'warning', message: 'Couldn’t read the odometer from the photo — type the reading.' })
     } catch { /* reading is a help only; the form still works */ }
@@ -255,6 +278,7 @@ function FuelModal({ open, onClose, vehicle }: { open: boolean; onClose: () => v
   const save = async () => {
     const fd = new FormData()
     Object.entries(f).forEach(([k, v]) => v && fd.append(k, v))
+    Object.entries(details).forEach(([k, v]) => v.trim() && fd.append(k, v.trim()))
     if (odo) fd.append('odometer', odo)
     if (rec) fd.append('receipt', rec)
     const r = await run(() => api<any>(`/api/my-vehicle/${vehicle.id}/fuel`, { form: fd }))
@@ -275,6 +299,7 @@ function FuelModal({ open, onClose, vehicle }: { open: boolean; onClose: () => v
         </div>
         {(reading.odometer || reading.receipt) && <Notice tone="blue"><span className="inline-flex items-center gap-2"><Spinner label="Reading" />Reading {reading.odometer && reading.receipt ? 'the photos' : reading.odometer ? 'the odometer' : 'the receipt'}…</span></Notice>}
         {!reading.odometer && !reading.receipt && found.length > 0 && <Notice tone="success">Filled in from the photos: {found.join(', ')}. Check them before saving.</Notice>}
+        {warning && <Notice tone="warning">{warning}</Notice>}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Odometer reading (km)" required error={lower ? `Must be at least ${num(vehicle.mileage)} km.` : undefined}>{(id) => <input id={id} inputMode="numeric" className="input tabular" value={f.reading} onChange={(e) => set('reading', e.target.value.replace(/\D/g, ''))} placeholder={vehicle?.mileage ? `Last: ${num(vehicle.mileage)}` : ''} />}</Field>
           <Field label="Date" required>{(id) => <DateInput id={id} className="input" value={f.recorded_on} max={todayISO()} onChange={(e) => set('recorded_on', e.target.value)} />}</Field>
@@ -286,6 +311,25 @@ function FuelModal({ open, onClose, vehicle }: { open: boolean; onClose: () => v
             </div>
           )}</Field>
           <Field label="Station" className="sm:col-span-2">{(id) => <input id={id} className="input" value={f.station} onChange={(e) => set('station', e.target.value)} placeholder="Read from the receipt if left empty" />}</Field>
+        </div>
+        <div className="rounded-2xl border border-line">
+          <button type="button" className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left" aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)}>
+            <span>
+              <span className="block text-[13px] font-medium text-ink-strong">Receipt details</span>
+              <span className="block text-[11.5px] text-ink-3">{Object.values(details).filter(Boolean).length ? `${Object.values(details).filter(Boolean).length} of ${FUEL_DETAILS.length} filled in` : 'Receipt no., pump, attendant, product, payment and card'}</span>
+            </span>
+            <ChevronDown aria-hidden className={`h-4 w-4 text-ink-3 transition-transform ${moreOpen ? 'rotate-180' : ''}`} />
+          </button>
+          {moreOpen && (
+            <div className="grid grid-cols-1 gap-3 border-t border-line px-4 py-4 sm:grid-cols-2">
+              {FUEL_DETAILS.map((d) => (
+                <Field key={d.key} label={d.label} hint={d.hint}>{(id) => (
+                  <input id={id} className="input" value={details[d.key]} inputMode={d.key === 'unit_price' || d.key === 'card_last4' || d.key === 'pump' ? 'decimal' : undefined}
+                    onChange={(e) => { const v = d.key === 'card_last4' ? e.target.value.replace(/\D/g, '').slice(-4) : e.target.value; setDetails((x) => ({ ...x, [d.key]: v })) }} />
+                )}</Field>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </Modal>

@@ -113,6 +113,8 @@ pub async fn connect(path: &std::path::Path) -> anyhow::Result<SqlitePool> {
                  vehicle_id TEXT NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
                  mileage_log_id TEXT, odometer_doc_id TEXT, receipt_id TEXT, reading INTEGER NOT NULL, litres REAL, amount INTEGER, currency TEXT,
                  station TEXT, filled_on TEXT NOT NULL, created_at TEXT NOT NULL)").execute(&pool).await?;
+    // Everything else on the fuel receipt (see operations::fuel_read::FUEL_DETAILS).
+    add_columns(&pool, "vehicle_fuel_logs", &[("receipt_number", "TEXT"), ("filled_time", "TEXT"), ("pump", "TEXT"), ("attendant", "TEXT"), ("product", "TEXT"), ("unit_price", "REAL"), ("payment_method", "TEXT"), ("card_last4", "TEXT"), ("card_transaction", "TEXT"), ("card_balance_before", "TEXT"), ("fuel_redeemed", "TEXT"), ("card_balance_after", "TEXT"), ("payment_status", "TEXT")]).await?;
     sqlx::query("CREATE INDEX IF NOT EXISTS idx_fuel_vehicle ON vehicle_fuel_logs (tenant_id, vehicle_id, reading)").execute(&pool).await?;
     // Shield: addresses blocked for floods or password guessing (see infra/shield.rs).
     sqlx::query("CREATE TABLE IF NOT EXISTS ip_blocks (ip TEXT PRIMARY KEY, reason TEXT NOT NULL, blocked_until TEXT NOT NULL, hits INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)").execute(&pool).await?;

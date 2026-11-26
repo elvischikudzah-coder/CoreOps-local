@@ -591,7 +591,7 @@ export function SnackbarProvider({ children }: { children: ReactNode }) {
 
 // ------------------------------------------------------------------ table
 
-export type Column<T> = { key: string; header: string; render?: (r: T) => ReactNode; value?: (r: T) => any; align?: 'right'; sortable?: boolean; className?: string
+export type Column<T> = { key: string; header: string; /** Starts hidden; shown from the Columns menu. */ hidden?: boolean; render?: (r: T) => ReactNode; value?: (r: T) => any; align?: 'right'; sortable?: boolean; className?: string
   /** false: never offer a value filter for this column; true: always (if it has a few values). */
   filter?: boolean }
 
@@ -600,7 +600,8 @@ type ColLayout = { order: string[]; hidden: string[]; widths: Record<string, num
 function useColumnLayout<T>(columns: Column<T>[]) {
   const keys = columns.map((c) => c.key)
   const storeKey = `co.cols:${typeof location === 'undefined' ? '' : location.pathname}:${keys.join(',')}`
-  const read = (): ColLayout => { try { return { order: [], hidden: [], widths: {}, ...JSON.parse(localStorage.getItem(storeKey) ?? '{}') } } catch { return { order: [], hidden: [], widths: {} } } }
+  const initial = (): ColLayout => ({ order: [], hidden: columns.filter((c) => c.hidden).map((c) => c.key), widths: {} })
+  const read = (): ColLayout => { try { return { ...initial(), ...JSON.parse(localStorage.getItem(storeKey) ?? '{}') } } catch { return initial() } }
   const [layout, setLayout] = useState<ColLayout>(read)
   useEffect(() => setLayout(read()), [storeKey])
   const save = (l: ColLayout) => { setLayout(l); try { localStorage.setItem(storeKey, JSON.stringify(l)) } catch { /* private mode */ } }
@@ -617,8 +618,8 @@ function useColumnLayout<T>(columns: Column<T>[]) {
       o.splice(j, 0, o.splice(i, 1)[0]); save({ ...layout, order: o })
     },
     resize: (k: string, w: number) => { const widths = { ...layout.widths }; if (w <= 0) delete widths[k]; else widths[k] = Math.max(70, Math.round(w)); save({ ...layout, widths }) },
-    reset: () => save({ order: [], hidden: [], widths: {} }),
-    custom: layout.order.length > 0 || layout.hidden.length > 0 || Object.keys(layout.widths).length > 0,
+    reset: () => save(initial()),
+    custom: JSON.stringify(layout) !== JSON.stringify(initial()),
   }
 }
 

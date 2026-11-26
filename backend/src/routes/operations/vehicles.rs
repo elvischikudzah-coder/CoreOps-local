@@ -388,6 +388,21 @@ async fn add_fuel(State(st): State<AppState>, u: AuthUser, Path(id): Path<String
         .bind(&fid).bind(&u.tenant_id).bind(&id).bind(&u.id).bind(&lid).bind(&doc).bind(&rid).bind(reading).bind(litres).bind(amount).bind(&currency)
         .bind(get("station")).bind(now()).bind(&lid)
         .execute(&st.db).await?;
+    // The receipt's other details, as read and checked on the form. A card number is kept as its last 4 digits only.
+    for (col, _) in super::fuel_read::FUEL_DETAILS {
+        let Some(mut v) = get(col) else { continue };
+        if *col == "card_last4" {
+            let digits: String = v.chars().filter(|c| c.is_ascii_digit()).collect();
+            v = digits[digits.len().saturating_sub(4)..].to_string();
+        }
+        v.truncate(60);
+        if *col == "unit_price" {
+            let Ok(p) = v.replace(',', ".").parse::<f64>() else { continue };
+            sqlx::query("UPDATE vehicle_fuel_logs SET unit_price = ? WHERE id = ?").bind(p).bind(&fid).execute(&st.db).await?;
+        } else {
+            sqlx::query(&format!("UPDATE vehicle_fuel_logs SET {col} = ? WHERE id = ?")).bind(v).bind(&fid).execute(&st.db).await?;
+        }
+    }
     u.audit(&st, "vehicle.fuel_added", Some(&fid), Some(&format!("{reading} km"))).await;
     Ok(Json(json!({"id": fid, "status": status, "flag_reason": flag, "receipt_id": rid, "possible_duplicate": dup})))
 }
@@ -398,7 +413,9 @@ pub(crate) async fn fuel_rows(st: &AppState, tenant: &str, vehicle: Option<&str>
     let mut rows = all(sqlx::query(
         "SELECT f.id, f.vehicle_id, v.registration, u.name AS driver, f.reading, f.filled_on, f.created_at, f.odometer_doc_id, f.receipt_id,
                 COALESCE(f.litres, NULL) AS litres, COALESCE(f.amount, o.total) / 100.0 AS amount, COALESCE(f.currency, o.currency) AS currency,
-                COALESCE(f.station, o.shop_name) AS station, m.status AS reading_status, m.flag_reason
+                COALESCE(f.station, o.shop_name) AS station, m.status AS reading_status, m.flag_reason,
+                f.receipt_number, f.filled_time, f.pump, f.attendant, f.product, f.unit_price, f.payment_method, f.card_last4,
+                f.card_transaction, f.card_balance_before, f.fuel_redeemed, f.card_balance_after, f.payment_status
          FROM vehicle_fuel_logs f JOIN vehicles v ON v.id = f.vehicle_id JOIN users u ON u.id = f.user_id
          LEFT JOIN vehicle_mileage_logs m ON m.id = f.mileage_log_id
          LEFT JOIN ocr_documents d ON d.source_receipt_id = f.receipt_id LEFT JOIN ocr_receipts o ON o.document_id = d.id AND o.seq = 1
