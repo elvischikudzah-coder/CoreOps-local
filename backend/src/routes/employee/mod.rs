@@ -344,35 +344,40 @@ async fn upload_receipt(State(st): State<AppState>, u: AuthUser, mut mp: Multipa
     }
     let single = files.len() == 1;
     for (name, data) in files {
-        let (mime, ext) = sniff(&data).ok_or_else(|| bad(format!("{name}: only JPEG, PNG or PDF files are accepted.")))?;
-        if data.len() > 10 * 1024 * 1024 { return Err(bad(format!("{name} is larger than 10 MB."))); }
-        let hash = sha256_hex(&data);
-        let dup: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM receipts WHERE tenant_id = ? AND sha256 = ?")
-            .bind(&u.tenant_id).bind(&hash).fetch_one(&st.db).await?;
-        let id = new_id();
-        let key = format!("receipts/{}/{}.{}", u.tenant_id, id, ext);
-        let path = st.cfg.data_dir.join(&key);
-        tokio::fs::create_dir_all(path.parent().unwrap()).await.map_err(anyhow::Error::from)?;
-        tokio::fs::write(&path, &data).await.map_err(anyhow::Error::from)?;
-        // The values are read on request (POST /api/receipts/{id}/read, local Tesseract) and the
-        // employee confirms them in the expense form, so the receipt starts as "Needs your review".
-        let status = if dup > 0 { "Flagged" } else { "Needs your review" };
-        sqlx::query("INSERT INTO receipts (id, tenant_id, user_id, file_key, original_name, mime, size, sha256, status, created_at, device_reading) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
-            .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(&key).bind(&name).bind(mime).bind(data.len() as i64).bind(&hash).bind(status).bind(now()).bind(&reading)
-            .execute(&st.db).await?;
+        let (id, status, dup) = store_receipt(&st, &u, &name, &data, reading.clone()).await?;
         if let (true, Some(e)) = (single, &enhanced) {
             let ekey = format!("receipts/{}/{}-enhanced.{}", u.tenant_id, id, sniff(e).map(|x| x.1).unwrap_or("jpg"));
             if tokio::fs::write(st.cfg.data_dir.join(&ekey), e).await.is_ok() {
                 sqlx::query("UPDATE receipts SET enhanced_key = ? WHERE id = ?").bind(&ekey).bind(&id).execute(&st.db).await?;
             }
         }
-        u.audit(&st, "receipt.uploaded", Some(&id), Some(&name)).await;
-        // Also read it in the background, so Finance can compare it with the claim.
-        crate::routes::receipts::ocr::queue_claim_receipt(&st, &id).await;
-        out.push(json!({"id": id, "name": name, "status": status, "possible_duplicate": dup > 0}));
+        out.push(json!({"id": id, "name": name, "status": status, "possible_duplicate": dup}));
     }
     if out.is_empty() { return Err(bad("Choose at least one file.")); }
     Ok(Json(json!({"items": out})))
+}
+
+/// Keeps one receipt file for the signed-in person and reads it in the background (it then shows
+/// in their Receipts and, once claimed, to Finance). The original is never changed.
+/// Returns (receipt id, status, looks like a duplicate). Used by receipt uploads and fuel fill-ups.
+pub(crate) async fn store_receipt(st: &AppState, u: &AuthUser, name: &str, data: &[u8], reading: Option<String>) -> AppResult<(String, &'static str, bool)> {
+    let (mime, ext) = sniff(data).ok_or_else(|| bad(format!("{name}: only JPEG, PNG or PDF files are accepted.")))?;
+    if data.len() > 10 * 1024 * 1024 { return Err(bad(format!("{name} is larger than 10 MB."))); }
+    let hash = sha256_hex(data);
+    let dup: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM receipts WHERE tenant_id = ? AND sha256 = ?")
+        .bind(&u.tenant_id).bind(&hash).fetch_one(&st.db).await?;
+    let id = new_id();
+    let key = format!("receipts/{}/{}.{}", u.tenant_id, id, ext);
+    let path = st.cfg.data_dir.join(&key);
+    tokio::fs::create_dir_all(path.parent().unwrap()).await.map_err(anyhow::Error::from)?;
+    tokio::fs::write(&path, data).await.map_err(anyhow::Error::from)?;
+    let status = if dup > 0 { "Flagged" } else { "Needs your review" };
+    sqlx::query("INSERT INTO receipts (id, tenant_id, user_id, file_key, original_name, mime, size, sha256, status, created_at, device_reading) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(&key).bind(name).bind(mime).bind(data.len() as i64).bind(&hash).bind(status).bind(now()).bind(&reading)
+        .execute(&st.db).await?;
+    u.audit(st, "receipt.uploaded", Some(&id), Some(name)).await;
+    crate::routes::receipts::ocr::queue_claim_receipt(st, &id).await;
+    Ok((id, status, dup > 0))
 }
 
 fn sniff(d: &[u8]) -> Option<(&'static str, &'static str)> {

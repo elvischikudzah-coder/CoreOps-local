@@ -5,12 +5,13 @@ import { useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Car, Plus, Wrench } from 'lucide-react'
 import { api } from '@/shared/lib/api'
 import { ChartCard } from '@/shared/components/charts'
-import { DataTable, Field, Modal, PageHeader, StatCard, StatGrid, useApi, useMutate } from '@/shared/components/ui'
+import { DataTable, Field, Modal, PageHeader, StatCard, StatGrid, Tabs, useApi, useMutate } from '@/shared/components/ui'
 import { date, money, num, todayISO } from '@/shared/lib/format'
 import { useCan } from '@/app/session'
 import { fleetVehicleCols } from '@/features/common/shared'
 import { DateInput, Select } from '@/shared/components/pickers'
 import { ForYouCard } from '@/shared/components/for-you'
+import { FuelTable } from '@/features/vehicles/my-vehicle'
 
 const usd = (v: number) => money(v)
 
@@ -74,13 +75,16 @@ export function FleetVehicles() {
 
 export function FleetRecords() {
   const { data, isLoading } = useApi<any>('/api/garage/jobs?status=completed')
+  const { data: fuel, isLoading: loadingFuel } = useApi<any>('/api/fleet/fuel')
+  const [tab, setTab] = useState<'service' | 'fuel'>('service')
   return (
     <>
-      <PageHeader title="Service records" description="History from completed garage jobs." />
-      <DataTable loading={isLoading} rows={data?.items} searchKeys={['registration', 'job_number', 'description']} exportName="service-records" columns={[
+      <PageHeader title="Service and fuel records" description="Completed garage jobs, and every fill-up drivers recorded with the odometer photo and fuel receipt." />
+      <Tabs label="Records" value={tab} onChange={setTab} tabs={[{ value: 'service', label: 'Service', count: data?.items?.length }, { value: 'fuel', label: 'Fuel', count: fuel?.items?.length }]} />
+      {tab === 'fuel' ? <FuelTable rows={fuel?.items} loading={loadingFuel} driver /> : <DataTable loading={isLoading} rows={data?.items} searchKeys={['registration', 'job_number', 'description']} exportName="service-records" columns={[
         { key: 'completed_at', header: 'Date', render: (r) => date(r.completed_at) }, { key: 'registration', header: 'Vehicle', className: 'font-medium' }, { key: 'job_type', header: 'Service type' },
         { key: 'description', header: 'Work' }, { key: 'total', header: 'Cost', align: 'right', render: (r) => usd(r.total) }, { key: 'job_number', header: 'Job' },
-      ]} />
+      ]} />}
     </>
   )
 }

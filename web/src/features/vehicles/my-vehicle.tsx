@@ -1,10 +1,11 @@
 // My Vehicle (Employee portal). Shown only while a vehicle is assigned to the signed-in person —
 // the server grants the menu item and checks every request. Read-only, except reporting issues
-// and submitting mileage. No costs unless the Fleet Manager turns them on for the vehicle.
+// and submitting mileage or fuel fill-ups (odometer photo + fuel receipt). No costs unless the Fleet
+// Manager turns them on for the vehicle.
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, CalendarClock, Camera, CarFront, FileText, Gauge, MessageSquare, Phone, Plus, Send, ShieldAlert, Wrench, X } from 'lucide-react'
+import { AlertTriangle, CalendarClock, Camera, CarFront, FileText, Fuel, Gauge, MessageSquare, Phone, Plus, Receipt, Send, ShieldAlert, Wrench, X } from 'lucide-react'
 import { api } from '@/shared/lib/api'
 import {
   Badge, Card, DataTable, DetailList, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate, useSnack,
@@ -71,8 +72,10 @@ export function MyVehicle() {
   const { items, isLoading, current, pick } = useVehicles()
   const { data, isLoading: loadingOne } = useApi<any>(current ? `/api/my-vehicle/${current.id}` : null)
   const can = useCan()
-  const [tab, setTab] = useState<'history' | 'documents' | 'readings' | 'reports'>('history')
+  const [tab, setTab] = useState<'history' | 'documents' | 'readings' | 'fuel' | 'reports'>('history')
   const [mileage, setMileage] = useState(false)
+  const [fuel, setFuel] = useState(false)
+  const { data: fills, isLoading: loadingFuel } = useApi<any>(current ? `/api/my-vehicle/${current.id}/fuel` : null)
   if (isLoading) return <div className="space-y-4"><Skeleton className="h-10 w-64" /><Skeleton className="h-40" /><Skeleton className="h-64" /></div>
   if (!current) return <><PageHeader title="My Vehicle" /><EmptyState title="No vehicle is assigned to you" text="When your fleet manager assigns you a vehicle it appears here." /></>
   const v = data?.vehicle ?? current
@@ -83,6 +86,7 @@ export function MyVehicle() {
       <PageHeader title="My Vehicle" description="Service status, documents and history for the vehicle assigned to you. Report problems and keep the mileage up to date."
         actions={can('emp.vehicle', 'create') && <>
           <button className="btn-secondary" onClick={() => setMileage(true)}><Gauge aria-hidden className="h-4 w-4" />Submit mileage</button>
+          <button className="btn-secondary" onClick={() => setFuel(true)}><Fuel aria-hidden className="h-4 w-4" />Add fuel</button>
           <Link className="btn-primary" to={`/e/my-vehicle/report?v=${current.id}`}><AlertTriangle aria-hidden className="h-4 w-4" />Report an issue</Link>
         </>} />
       <VehiclePicker items={items} current={current} pick={pick} />
@@ -123,6 +127,7 @@ export function MyVehicle() {
         { value: 'history', label: 'Service history', count: data?.history?.length },
         { value: 'documents', label: 'Documents', count: data?.documents?.length },
         { value: 'readings', label: 'My mileage readings', count: data?.readings?.length },
+        { value: 'fuel', label: 'Fuel', count: fills?.items?.length },
         { value: 'reports', label: 'My reports', count: data?.issues?.length },
       ]} />
       <div className="mt-4">
@@ -164,10 +169,96 @@ export function MyVehicle() {
           { key: 'status', header: 'Status', render: (r) => <span title={r.flag_reason ?? undefined}><StatusBadge status={r.status === 'Flagged' ? 'Under review' : r.status} /></span> },
           { key: 'note', header: 'Note' },
         ]} />}
+        {tab === 'fuel' && <FuelTable rows={fills?.items} loading={loadingFuel} />}
         {tab === 'reports' && <IssueList rows={data?.issues} loading={loadingOne} />}
       </div>
       <MileageModal open={mileage} onClose={() => setMileage(false)} vehicle={v} />
+      <FuelModal open={fuel} onClose={() => setFuel(false)} vehicle={v} />
     </>
+  )
+}
+
+/** Fill-ups: odometer, distance since the last fill-up, litres, km per litre, cost and the receipt. */
+export function FuelTable({ rows, loading, driver }: { rows?: any[]; loading?: boolean; driver?: boolean }) {
+  return <DataTable rows={rows} loading={loading} emptyTitle="No fill-ups yet" emptyText="Use Add fuel after filling up: a photo of the odometer and the fuel receipt." exportName="fuel" columns={[
+    { key: 'filled_on', header: 'Date', render: (r) => date(r.filled_on) },
+    ...(driver ? [{ key: 'registration', header: 'Vehicle' }, { key: 'driver', header: 'Driver' }] : []),
+    { key: 'reading', header: 'Odometer', align: 'right', render: (r) => km(r.reading) },
+    { key: 'distance', header: 'Distance', align: 'right', render: (r) => (r.distance ? `${num(r.distance)} km` : '—') },
+    { key: 'litres', header: 'Litres', align: 'right', render: (r) => (r.litres ? `${r.litres} L` : '—') },
+    { key: 'km_per_litre', header: 'km / L', align: 'right', render: (r) => r.km_per_litre ?? '—' },
+    { key: 'amount', header: 'Amount', align: 'right', render: (r) => (r.amount != null ? money(r.amount, r.currency ?? 'USD') : '—') },
+    { key: 'station', header: 'Station', render: (r) => r.station ?? '—' },
+    { key: 'reading_status', header: 'Reading', render: (r) => <span title={r.flag_reason ?? undefined}><StatusBadge status={r.reading_status === 'Flagged' ? 'Under review' : r.reading_status ?? 'Accepted'} /></span> },
+    { key: 'files', header: 'Photos', sortable: false, filter: false, render: (r) => (
+      <span className="flex gap-2">
+        {r.odometer_doc_id && <a className="link inline-flex items-center gap-1" href={`/api/vehicle-files/${r.odometer_doc_id}`} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}><Gauge aria-hidden className="h-3.5 w-3.5" />Odometer</a>}
+        {r.receipt_id && <a className="link inline-flex items-center gap-1" href={`/api/receipts/${r.receipt_id}/file`} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}><Receipt aria-hidden className="h-3.5 w-3.5" />Receipt</a>}
+      </span>
+    ) },
+  ]} />
+}
+
+/** One photo for the fuel form: take or choose it, with a preview. */
+function PhotoPick({ label, hint, file, onPick, accept = 'image/*' }: { label: string; hint: string; file: File | null; onPick: (f: File | null) => void; accept?: string }) {
+  const url = useMemo(() => (file && file.type.startsWith('image/') ? URL.createObjectURL(file) : null), [file])
+  useEffect(() => () => { if (url) URL.revokeObjectURL(url) }, [url])
+  return (
+    <label className={`flex cursor-pointer flex-col items-center justify-center gap-1.5 overflow-hidden rounded-2xl border-2 border-dashed text-center transition-colors ${file ? 'border-primary/40' : 'border-line hover:border-primary hover:bg-primary-tint'} h-36`}>
+      {url ? <img src={url} alt="" className="h-full w-full object-cover" />
+        : file ? <span className="px-3 text-[13px] font-medium text-ink-strong"><FileText aria-hidden className="mx-auto mb-1 h-5 w-5 text-primary" />{file.name}</span>
+          : <><Camera aria-hidden className="h-5 w-5 text-primary" /><span className="text-[13px] font-medium text-ink-strong">{label}</span><span className="px-3 text-[11px] text-ink-3">{hint}</span></>}
+      <input type="file" accept={accept} className="sr-only" onChange={(e) => onPick(e.target.files?.[0] ?? null)} />
+    </label>
+  )
+}
+
+/** Add fuel: odometer reading and photo, the fuel receipt (goes to your Receipts too), and optionally litres, amount and station. */
+function FuelModal({ open, onClose, vehicle }: { open: boolean; onClose: () => void; vehicle: any }) {
+  const qc = useQueryClient()
+  const { busy, run } = useMutate()
+  const snack = useSnack()
+  const [f, setF] = useState({ reading: '', recorded_on: todayISO(), litres: '', amount: '', currency: 'USD', station: '' })
+  const [odo, setOdo] = useState<File | null>(null)
+  const [rec, setRec] = useState<File | null>(null)
+  useEffect(() => { if (open) { setF({ reading: '', recorded_on: todayISO(), litres: '', amount: '', currency: 'USD', station: '' }); setOdo(null); setRec(null) } }, [open])
+  const set = (k: string, v: string) => setF((x) => ({ ...x, [k]: v }))
+  const lower = f.reading !== '' && vehicle?.mileage != null && Number(f.reading) < vehicle.mileage
+  const save = async () => {
+    const fd = new FormData()
+    Object.entries(f).forEach(([k, v]) => v && fd.append(k, v))
+    if (odo) fd.append('odometer', odo)
+    if (rec) fd.append('receipt', rec)
+    const r = await run(() => api<any>(`/api/my-vehicle/${vehicle.id}/fuel`, { form: fd }))
+    if (!r) return
+    qc.invalidateQueries()
+    onClose()
+    snack(r.status === 'Flagged'
+      ? { tone: 'error', message: `Saved. The reading was sent to your fleet manager to check: ${r.flag_reason}` }
+      : { tone: 'success', message: 'Fill-up saved. The receipt is in your Receipts, where it’s read for you.' })
+  }
+  return (
+    <Modal open={open} onClose={onClose} title={`Add fuel · ${vehicle?.registration ?? ''}`}
+      footer={<><button className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy || !f.reading || lower || !odo || !rec} onClick={save}><Fuel aria-hidden className="h-4 w-4" />Save fill-up</button></>}>
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 gap-3">
+          <PhotoPick label="Odometer photo" hint="The dashboard reading, clearly visible" file={odo} onPick={setOdo} />
+          <PhotoPick label="Fuel receipt" hint="Photo or PDF of the receipt" file={rec} onPick={setRec} accept="image/*,application/pdf" />
+        </div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Field label="Odometer reading (km)" required error={lower ? `Must be at least ${num(vehicle.mileage)} km.` : undefined}>{(id) => <input id={id} inputMode="numeric" className="input tabular" value={f.reading} onChange={(e) => set('reading', e.target.value.replace(/\D/g, ''))} placeholder={vehicle?.mileage ? `Last: ${num(vehicle.mileage)}` : ''} />}</Field>
+          <Field label="Date" required>{(id) => <DateInput id={id} className="input" value={f.recorded_on} max={todayISO()} onChange={(e) => set('recorded_on', e.target.value)} />}</Field>
+          <Field label="Litres" hint="For km per litre.">{(id) => <input id={id} inputMode="decimal" className="input tabular" value={f.litres} onChange={(e) => set('litres', e.target.value.replace(/[^\d.]/g, ''))} />}</Field>
+          <Field label="Amount" hint="Read from the receipt if left empty.">{(id) => (
+            <div className="flex gap-2">
+              <Select id={`${id}-c`} aria-label="Currency" className="input w-24" value={f.currency} onChange={(e) => set('currency', e.target.value)}>{['USD', 'ZWG', 'ZAR'].map((c) => <option key={c}>{c}</option>)}</Select>
+              <input id={id} inputMode="decimal" className="input tabular flex-1" value={f.amount} onChange={(e) => set('amount', e.target.value.replace(/[^\d.]/g, ''))} />
+            </div>
+          )}</Field>
+          <Field label="Station" className="sm:col-span-2">{(id) => <input id={id} className="input" value={f.station} onChange={(e) => set('station', e.target.value)} placeholder="Read from the receipt if left empty" />}</Field>
+        </div>
+      </div>
+    </Modal>
   )
 }
 

@@ -875,3 +875,45 @@ async fn offline_outbox_resend_does_not_duplicate() {
     assert_eq!(c.req_key("POST", "/api/expenses", claim.clone(), "outbox-abc-2").await.0, StatusCode::OK);
     assert_eq!(c.req_key("POST", "/api/requests", json!({}), "outbox-abc-1").await.0, StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+#[tokio::test]
+async fn fuel_fill_up_records_odometer_and_receipt() {
+    let (app, _, st) = setup().await;
+    let (mut t, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
+    let (_, mine) = t.req("GET", "/api/my-vehicle", None).await;
+    let v = mine["items"].as_array().unwrap().iter().find(|v| v["registration"] == "AEZ 4512").unwrap().clone();
+    let id = v["id"].as_str().unwrap().to_string();
+    let reading = v["mileage"].as_i64().unwrap_or(0) + 350;
+    // A tiny PNG stands in for both photos.
+    let png: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
+    let multipart = |with_receipt: bool| {
+        let b = "XyZboundary";
+        let mut body = Vec::new();
+        for (k, val) in [("reading", reading.to_string()), ("litres", "40".into()), ("amount", "62.50".into()), ("currency", "USD".into())] {
+            body.extend(format!("--{b}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{val}\r\n").as_bytes());
+        }
+        let files: &[&str] = if with_receipt { &["odometer", "receipt"] } else { &["odometer"] };
+        for name in files {
+            body.extend(format!("--{b}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{name}.png\"\r\nContent-Type: image/png\r\n\r\n").as_bytes());
+            body.extend(png);
+            body.extend(b"\r\n");
+        }
+        body.extend(format!("--{b}--\r\n").as_bytes());
+        Request::builder().method("POST").uri(format!("/api/my-vehicle/{id}/fuel"))
+            .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={b}"))
+            .header(header::COOKIE, t.cookie.clone().unwrap()).body(Body::from(body)).unwrap()
+    };
+    // The fuel receipt is required.
+    let res = app.clone().oneshot(multipart(false)).await.unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    let res = app.clone().oneshot(multipart(true)).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    // The odometer is updated, the fill-up is listed, and the receipt is in the driver's Receipts.
+    let (_, fuel) = t.req("GET", &format!("/api/my-vehicle/{id}/fuel"), None).await;
+    assert_eq!(fuel["items"][0]["reading"], json!(reading));
+    assert_eq!(fuel["items"][0]["litres"], json!(40.0));
+    let mileage: i64 = sqlx::query_scalar("SELECT mileage FROM vehicles WHERE id = ?").bind(&id).fetch_one(&st.db).await.unwrap();
+    assert_eq!(mileage, reading);
+    let (_, receipts) = t.req("GET", "/api/receipts", None).await;
+    assert_eq!(receipts["items"].as_array().unwrap().len(), 1);
+}

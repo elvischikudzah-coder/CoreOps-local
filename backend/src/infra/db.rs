@@ -108,6 +108,12 @@ pub async fn connect(path: &std::path::Path) -> anyhow::Result<SqlitePool> {
     add_columns(&pool, "receipts", &[("device_reading", "TEXT"), ("enhanced_key", "TEXT"), ("reviewed_at", "TEXT"), ("reviewed_by", "TEXT")]).await?;
     // Street view (Mapillary) client key, set by the Company Admin.
     add_columns(&pool, "tenants", &[("street_view_token", "TEXT")]).await?;
+    // Fuel fill-ups: odometer reading + photo and the fuel receipt (also in the driver's Receipts).
+    sqlx::query("CREATE TABLE IF NOT EXISTS vehicle_fuel_logs (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+                 vehicle_id TEXT NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
+                 mileage_log_id TEXT, odometer_doc_id TEXT, receipt_id TEXT, reading INTEGER NOT NULL, litres REAL, amount INTEGER, currency TEXT,
+                 station TEXT, filled_on TEXT NOT NULL, created_at TEXT NOT NULL)").execute(&pool).await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_fuel_vehicle ON vehicle_fuel_logs (tenant_id, vehicle_id, reading)").execute(&pool).await?;
     // Shield: addresses blocked for floods or password guessing (see infra/shield.rs).
     sqlx::query("CREATE TABLE IF NOT EXISTS ip_blocks (ip TEXT PRIMARY KEY, reason TEXT NOT NULL, blocked_until TEXT NOT NULL, hits INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)").execute(&pool).await?;
     // Offline apps: stored responses for Idempotency-Key retries (kept 30 days).

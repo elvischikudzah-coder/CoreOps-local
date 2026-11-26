@@ -305,17 +305,24 @@ async fn submit_mileage(State(st): State<AppState>, u: AuthUser, Path(id): Path<
     require_driver(&st, &u, &id).await?;
     u.require("emp.vehicle", "create")?;
     let reading = b.reading.ok_or_else(|| bad("Enter the odometer reading."))?;
+    let (lid, status, flag) = record_mileage(&st, &u, &id, reading, b.recorded_on.as_deref(), b.note.as_deref()).await?;
+    Ok(Json(json!({"id": lid, "status": status, "flag_reason": flag})))
+}
+
+/// Records an odometer reading (checked against the last one; unusual jumps go to the fleet
+/// manager). Used by "Submit mileage" and by fuel fill-ups. Returns (id, status, flag reason).
+async fn record_mileage(st: &AppState, u: &AuthUser, id: &str, reading: i64, recorded_on: Option<&str>, note: Option<&str>) -> AppResult<(String, &'static str, Option<String>)> {
     let today = Utc::now().date_naive();
-    let on = match b.recorded_on.as_deref().filter(|s| !s.is_empty()) {
+    let on = match recorded_on.filter(|s| !s.is_empty()) {
         Some(s) => day(s).ok_or_else(|| bad("Choose the date of the reading."))?,
         None => today,
     };
     if on > today { return Err(bad("The reading date can't be in the future.")); }
     if (today - on).num_days() > 31 { return Err(bad("Readings older than a month can't be added. Ask your fleet manager.")); }
-    let (mileage, reg): (Option<i64>, String) = sqlx::query_as("SELECT mileage, registration FROM vehicles WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
+    let (mileage, reg): (Option<i64>, String) = sqlx::query_as("SELECT mileage, registration FROM vehicles WHERE id = ?").bind(id).fetch_one(&st.db).await?;
     // Days since the last accepted reading (or since the vehicle's mileage was last set).
     let last_on: Option<String> = sqlx::query_scalar("SELECT MAX(recorded_on) FROM vehicle_mileage_logs WHERE vehicle_id = ? AND status = 'Accepted'")
-        .bind(&id).fetch_one(&st.db).await?;
+        .bind(id).fetch_one(&st.db).await?;
     let days = last_on.as_deref().and_then(day).map(|d| (on - d).num_days()).unwrap_or(30);
     if days < 0 && mileage.is_some_and(|m| reading > m) {
         return Err(bad("A later reading is already recorded. Enter today's reading instead."));
@@ -324,21 +331,102 @@ async fn submit_mileage(State(st): State<AppState>, u: AuthUser, Path(id): Path<
     let status = if flag.is_some() { "Flagged" } else { "Accepted" };
     let lid = new_id();
     sqlx::query("INSERT INTO vehicle_mileage_logs (id, tenant_id, vehicle_id, user_id, reading, previous, recorded_on, note, status, flag_reason, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(&lid).bind(&u.tenant_id).bind(&id).bind(&u.id).bind(reading).bind(mileage).bind(on.to_string())
-        .bind(b.note.as_deref().map(str::trim).filter(|s| !s.is_empty())).bind(status).bind(&flag).bind(now())
+        .bind(&lid).bind(&u.tenant_id).bind(id).bind(&u.id).bind(reading).bind(mileage).bind(on.to_string())
+        .bind(note.map(str::trim).filter(|s| !s.is_empty())).bind(status).bind(&flag).bind(now())
         .execute(&st.db).await?;
     if flag.is_none() {
-        sqlx::query("UPDATE vehicles SET mileage = MAX(IFNULL(mileage, 0), ?) WHERE id = ?").bind(reading).bind(&id).execute(&st.db).await?;
+        sqlx::query("UPDATE vehicles SET mileage = MAX(IFNULL(mileage, 0), ?) WHERE id = ?").bind(reading).bind(id).execute(&st.db).await?;
     } else {
         let fleet = notify::people_with(&st.db, &u.tenant_id, "ops.fleet", "edit").await;
-        notify::send(&st, &u.tenant_id, &fleet, &Note {
+        notify::send(st, &u.tenant_id, &fleet, &Note {
             kind: "vehicle.mileage_flagged", title: format!("Mileage to check: {reg}"),
             body: format!("{} entered {reading} km. {}", u.name, flag.clone().unwrap_or_default()),
             link: Some("/e/fleet/mileage".into()), dedupe: None,
         }).await;
     }
-    u.audit(&st, "vehicle.mileage_submitted", Some(&reg), Some(&format!("{reading} km ({status})"))).await;
-    Ok(Json(json!({"id": lid, "status": status, "flag_reason": flag})))
+    u.audit(st, "vehicle.mileage_submitted", Some(&reg), Some(&format!("{reading} km ({status})"))).await;
+    Ok((lid, status, flag))
+}
+
+/// Fuel fill-up: the odometer reading with a photo of the odometer, and the fuel receipt (which
+/// also goes to the driver's Receipts, is read there and can be claimed). Litres, amount and
+/// station are optional — the receipt's reading fills them in for the fleet view.
+async fn add_fuel(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, mut mp: Multipart) -> AppResult<Json<Value>> {
+    require_driver(&st, &u, &id).await?;
+    u.require("emp.vehicle", "create")?;
+    let (mut fields, mut odometer, mut receipt) = (std::collections::HashMap::<String, String>::new(), None, None);
+    while let Some(field) = mp.next_field().await.map_err(|_| bad("Upload failed."))? {
+        let fname = field.name().unwrap_or("").to_string();
+        let file = field.file_name().map(String::from);
+        match (fname.as_str(), file) {
+            ("odometer", Some(f)) => odometer = Some((f, field.bytes().await.map_err(|_| bad("The odometer photo is too large (max 10 MB)."))?)),
+            ("receipt", Some(f)) => receipt = Some((f, field.bytes().await.map_err(|_| bad("The receipt is too large (max 10 MB)."))?)),
+            (k, None) => { fields.insert(k.to_string(), field.text().await.unwrap_or_default().trim().to_string()); }
+            _ => {}
+        }
+    }
+    let get = |k: &str| fields.get(k).filter(|v| !v.is_empty()).cloned();
+    let reading: i64 = get("reading").and_then(|v| v.replace([',', ' '], "").parse().ok()).ok_or_else(|| bad("Enter the odometer reading."))?;
+    let (odo_name, odo) = odometer.ok_or_else(|| bad("Add a photo of the odometer."))?;
+    if receipt.is_none() { return Err(bad("Add the fuel receipt.")); }
+    let num = |k: &str| get(k).and_then(|v| v.replace(',', "").parse::<f64>().ok()).filter(|v| *v > 0.0);
+    let litres = num("litres");
+    let amount = num("amount").map(to_cents);
+    let currency = get("currency").filter(|c| ["USD", "ZWG", "ZAR"].contains(&c.as_str()));
+
+    let (lid, status, flag) = record_mileage(&st, &u, &id, reading, get("recorded_on").as_deref(), get("note").as_deref()).await?;
+    let (key, mime) = store_file(&st, &u.tenant_id, &odo, true, &odo_name).await?;
+    let doc = new_id();
+    sqlx::query("INSERT INTO vehicle_documents (id, tenant_id, vehicle_id, doc_type, title, file_key, mime, size, employee_visible, uploaded_by, created_at) VALUES (?,?,?, 'Odometer photo', ?,?,?,?, 1, ?, ?)")
+        .bind(&doc).bind(&u.tenant_id).bind(&id).bind(format!("Odometer {reading} km")).bind(&key).bind(mime).bind(odo.len() as i64).bind(&u.id).bind(now())
+        .execute(&st.db).await?;
+    let (rname, rdata) = receipt.unwrap();
+    let (rid, _, dup) = crate::routes::employee::store_receipt(&st, &u, &rname, &rdata, None).await?;
+    let fid = new_id();
+    sqlx::query("INSERT INTO vehicle_fuel_logs (id, tenant_id, vehicle_id, user_id, mileage_log_id, odometer_doc_id, receipt_id, reading, litres, amount, currency, station, filled_on, created_at)
+                 SELECT ?,?,?,?,?,?,?,?,?,?,?,?, recorded_on, ? FROM vehicle_mileage_logs WHERE id = ?")
+        .bind(&fid).bind(&u.tenant_id).bind(&id).bind(&u.id).bind(&lid).bind(&doc).bind(&rid).bind(reading).bind(litres).bind(amount).bind(&currency)
+        .bind(get("station")).bind(now()).bind(&lid)
+        .execute(&st.db).await?;
+    u.audit(&st, "vehicle.fuel_added", Some(&fid), Some(&format!("{reading} km"))).await;
+    Ok(Json(json!({"id": fid, "status": status, "flag_reason": flag, "receipt_id": rid, "possible_duplicate": dup})))
+}
+
+/// Fill-ups with distance since the previous one and km per litre (full-tank method). Litres,
+/// amount and station fall back to what was read from the receipt.
+pub(crate) async fn fuel_rows(st: &AppState, tenant: &str, vehicle: Option<&str>, user: Option<&str>) -> AppResult<Vec<Value>> {
+    let mut rows = all(sqlx::query(
+        "SELECT f.id, f.vehicle_id, v.registration, u.name AS driver, f.reading, f.filled_on, f.created_at, f.odometer_doc_id, f.receipt_id,
+                COALESCE(f.litres, NULL) AS litres, COALESCE(f.amount, o.total) / 100.0 AS amount, COALESCE(f.currency, o.currency) AS currency,
+                COALESCE(f.station, o.shop_name) AS station, m.status AS reading_status, m.flag_reason
+         FROM vehicle_fuel_logs f JOIN vehicles v ON v.id = f.vehicle_id JOIN users u ON u.id = f.user_id
+         LEFT JOIN vehicle_mileage_logs m ON m.id = f.mileage_log_id
+         LEFT JOIN ocr_documents d ON d.source_receipt_id = f.receipt_id LEFT JOIN ocr_receipts o ON o.document_id = d.id AND o.seq = 1
+         WHERE f.tenant_id = ? AND (? IS NULL OR f.vehicle_id = ?) AND (? IS NULL OR f.user_id = ?)
+         ORDER BY f.vehicle_id, f.reading")
+        .bind(tenant).bind(vehicle).bind(vehicle).bind(user).bind(user), &st.db).await?;
+    for i in 0..rows.len() {
+        let prev = if i > 0 && rows[i - 1]["vehicle_id"] == rows[i]["vehicle_id"] { rows[i - 1]["reading"].as_i64() } else { None };
+        let km = prev.and_then(|p| rows[i]["reading"].as_i64().map(|r| r - p)).filter(|d| *d > 0);
+        let per_l = km.zip(rows[i]["litres"].as_f64()).filter(|(_, l)| *l > 0.0).map(|(d, l)| (d as f64 / l * 10.0).round() / 10.0);
+        rows[i]["distance"] = json!(km);
+        rows[i]["km_per_litre"] = json!(per_l);
+    }
+    rows.reverse();
+    Ok(rows)
+}
+
+async fn my_fuel(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
+    require_driver(&st, &u, &id).await?;
+    Ok(Json(json!({"items": fuel_rows(&st, &u.tenant_id, Some(&id), Some(&u.id)).await?})))
+}
+
+#[derive(Deserialize)]
+struct FuelQ { vehicle: Option<String> }
+
+async fn fleet_fuel(State(st): State<AppState>, u: AuthUser, Query(q): Query<FuelQ>) -> AppResult<Json<Value>> {
+    u.require("ops.fleet", "view")?;
+    Ok(Json(json!({"items": fuel_rows(&st, &u.tenant_id, q.vehicle.as_deref(), None).await?})))
 }
 
 #[derive(Deserialize)]
@@ -873,6 +961,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/my-vehicle/issues/{id}/comments", post(comment_issue))
         .route("/api/my-vehicle/{id}", get(my_vehicle))
         .route("/api/my-vehicle/{id}/mileage", post(submit_mileage))
+        .route("/api/my-vehicle/{id}/fuel", get(my_fuel).post(add_fuel))
+        .route("/api/fleet/fuel", get(fleet_fuel))
         .route("/api/my-vehicle/{id}/issues", post(report_issue))
         .route("/api/vehicle-files/{id}", get(vehicle_file))
         .route("/api/fleet/drivers", get(drivers_pick))
