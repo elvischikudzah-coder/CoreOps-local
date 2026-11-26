@@ -8,6 +8,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:coreops/core/offline/offline_store.dart';
+
 class ApiError implements Exception {
   final int status;
   final String message;
@@ -119,6 +121,9 @@ class Session extends ChangeNotifier {
     final p = await SharedPreferences.getInstance();
     await p.remove('me');
     try { await _secure.delete(key: 'token'); } catch (_) {}
+    // Nothing of this person's stays on the device.
+    await ReadCache.clear();
+    await Outbox.i.clear();
     notifyListeners();
   }
 }
@@ -129,14 +134,65 @@ class Api {
         if (Session.i.token != null) 'Authorization': 'Bearer ${Session.i.token}',
       };
 
-  static Future<dynamic> get(String path) => raw('GET', '${Session.i.server}$path');
-  static Future<dynamic> post(String path, Map<String, dynamic> body) => raw('POST', '${Session.i.server}$path', body: body);
-  static Future<dynamic> delete(String path) => raw('DELETE', '${Session.i.server}$path');
+  /// Who the device cache belongs to (server + person), so people never see each other's data.
+  static String get _scope => '${Session.i.server}|${Session.i.me?['user']?['id'] ?? ''}';
 
-  static Future<dynamic> raw(String method, String url, {Map<String, dynamic>? body}) async {
+  /// Reads from CoreOps and keeps a copy on the device; offline, the last copy is returned.
+  static Future<dynamic> get(String path) async {
+    try {
+      final data = await raw('GET', '${Session.i.server}$path');
+      ReadCache.put(_scope, path, data);
+      return data;
+    } on ApiError catch (e) {
+      if (e.status != 0) rethrow;
+      final cached = await ReadCache.get(_scope, path);
+      if (cached == null) rethrow;
+      return cached.$1;
+    }
+  }
+
+  static Future<dynamic> post(String path, Map<String, dynamic> body) => change('POST', path, body);
+  static Future<dynamic> delete(String path) => change('DELETE', path, const {});
+
+  /// A change (create, update, cancel…). Offline it waits on the device and is sent when CoreOps
+  /// is reachable again; the answer is then `{'queued': true, 'message': …}`. Sign-in and
+  /// password changes always need the server.
+  static Future<dynamic> change(String method, String path, Map<String, dynamic> body) async {
+    final key = Outbox.newKey();
+    try {
+      return await raw(method, '${Session.i.server}$path', body: method == 'DELETE' ? null : body, key: key);
+    } on ApiError catch (e) {
+      if (e.status != 0 || path.startsWith('/api/auth/') || path.startsWith('/api/mobile/')) rethrow;
+      await Outbox.i.add(OutboxItem(key: key, method: method, path: path, body: body, label: labelFor(path), created: DateTime.now()));
+      return {'queued': true, 'message': 'Saved on this device. It will be sent when you’re back online.'};
+    }
+  }
+
+  /// A short name for a waiting change ("Expense claim", "Food order"…).
+  static String labelFor(String path) {
+    if (path.startsWith('/api/expenses')) return path.endsWith('/submit') ? 'Submit claim' : path.endsWith('/withdraw') ? 'Withdraw claim' : 'Expense claim';
+    if (path.startsWith('/api/requests')) return path.contains('decision') ? 'Approval' : path.endsWith('/cancel') ? 'Cancel request' : 'Request';
+    if (path.startsWith('/api/meals')) return 'Food order';
+    if (path.startsWith('/api/notifications')) return 'Mark notifications read';
+    if (path.startsWith('/api/my-vehicle')) return 'Vehicle';
+    return 'Change';
+  }
+
+  /// Sends one waiting change (with the key it was given when it was made).
+  static Future<dynamic> sendQueued(OutboxItem item) async {
+    try {
+      return await raw(item.method, '${Session.i.server}${item.path}', body: item.method == 'DELETE' ? null : item.body, key: item.key);
+    } on ApiError catch (e) {
+      if (e.status == 0 || e.status == 409 || e.status == 429 || e.status >= 500) throw OfflineError();
+      rethrow;
+    }
+  }
+
+  static Future<dynamic> raw(String method, String url, {Map<String, dynamic>? body, String? key}) async {
     http.Response res;
     try {
       final req = http.Request(method, Uri.parse(url))..headers.addAll(_headers());
+      if (key != null) req.headers['Idempotency-Key'] = key;
       if (body != null) req.body = jsonEncode(body);
       res = await http.Response.fromStream(await req.send().timeout(const Duration(seconds: 25)));
     } catch (_) {

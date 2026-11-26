@@ -4,7 +4,8 @@
 //!   attempts and uploads each have their own budget. Over budget → `429 Too Many Requests`
 //!   with `Retry-After`.
 //! * **IP locking**: an address that keeps failing to sign in, or keeps hitting the limits, is
-//!   blocked for a while (`403`). Blocks are stored in the database, so they survive a restart,
+//!   blocked for a while (`403`). The PC itself (127.0.0.1) is never blocked — on a local install
+//!   everyone comes from there — but its limits still apply. Blocks are stored in the database, so they survive a restart,
 //!   and every block is written to the server log.
 //! * **Global caps** (set in main.rs): a maximum number of requests in flight and a time limit
 //!   per request, so a flood can't exhaust the server.
@@ -91,7 +92,8 @@ fn check(ip: IpAddr, kind: &'static str, b: Budget) -> (Verdict, bool) {
     if *tokens >= 1.0 { *tokens -= 1.0; return (Verdict::Ok, false); }
     e.strikes += 1;
     let wait = ((1.0 - *tokens) / b.per_sec).ceil() as u64;
-    if e.strikes >= MAX_STRIKES {
+    // This PC itself (everyone on a local install) is rate-limited but never locked out.
+    if e.strikes >= MAX_STRIKES && !ip.is_loopback() {
         e.blocked_until = Some(now + BLOCK_FOR);
         return (Verdict::Blocked(BLOCK_FOR.as_secs()), true);
     }
@@ -105,7 +107,7 @@ fn failed_sign_in(ip: IpAddr) -> bool {
     let e = t.entry(ip).or_default();
     if e.since.map(|s| now - s > WINDOW).unwrap_or(true) { e.since = Some(now); e.failed = 0; e.strikes = 0; }
     e.failed += 1;
-    if e.failed >= MAX_FAILED { e.blocked_until = Some(now + BLOCK_FOR); return true; }
+    if e.failed >= MAX_FAILED && !ip.is_loopback() { e.blocked_until = Some(now + BLOCK_FOR); return true; }
     false
 }
 
@@ -191,6 +193,14 @@ mod tests {
         for _ in 0..MAX_STRIKES { newly |= check(ip, "sign-in", SIGN_IN).1; }
         assert!(newly);
         assert!(matches!(check(ip, "api", API).0, Verdict::Blocked(_)));
+    }
+
+    #[test]
+    fn this_pc_is_never_blocked() {
+        let ip: IpAddr = "127.0.0.1".parse().unwrap();
+        for _ in 0..MAX_FAILED + 5 { assert!(!failed_sign_in(ip)); }
+        for _ in 0..(MAX_STRIKES + 20) { let _ = check(ip, "sign-in", SIGN_IN); }
+        assert!(!matches!(check(ip, "api", API).0, Verdict::Blocked(_)));
     }
 
     #[test]

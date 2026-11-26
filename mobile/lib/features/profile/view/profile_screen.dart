@@ -1,6 +1,8 @@
 // Profile, this device (company device management) and sign out.
 import 'package:flutter/material.dart';
 
+import 'package:coreops/core/offline/offline_store.dart';
+import 'package:coreops/core/offline/storage.dart';
 import 'package:coreops/features/appearance/view/appearance_screen.dart';
 
 import 'package:coreops/features/modules/view/customise_tabs.dart';
@@ -74,6 +76,8 @@ class _MoreTabState extends State<MoreTab> {
                 onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AppearanceScreen()))),
           ])),
           const SectionTitle('This phone'),
+          const _StorageCard(),
+          const SizedBox(height: Space.gap),
           Glass(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (d == null) Text('Checking…', style: TextStyle(color: c.ink2))
             else if (d['deviceOwner'] == true) ...[
@@ -184,4 +188,43 @@ class _ChangePasswordState extends State<_ChangePassword> {
         const SizedBox(height: 20),
         FilledButton(onPressed: busy ? null : _save, child: const Text('Change password')),
       ]);
+}
+
+
+/// Space CoreOps uses on this device, and "Free up space" (sent receipts, cache, temporary files).
+class _StorageCard extends StatefulWidget {
+  const _StorageCard();
+  @override
+  State<_StorageCard> createState() => _StorageCardState();
+}
+
+class _StorageCardState extends State<_StorageCard> {
+  (int, int, int)? use;
+  bool busy = false;
+  @override
+  void initState() { super.initState(); _load(); }
+  Future<void> _load() async { final u = await DeviceStorage.usage(); if (mounted) setState(() => use = u); }
+  Future<void> _free() async {
+    setState(() => busy = true);
+    await Receipts.i.tidy(everythingSent: true);
+    await ReadCache.clear();
+    await DeviceStorage.clearTemp();
+    await _load();
+    if (mounted) { setState(() => busy = false); toast(context, 'Space freed. Receipts not sent yet were kept.'); }
+  }
+  @override
+  Widget build(BuildContext context) {
+    final c = C.of(context);
+    final u = use;
+    return Glass(child: Row(children: [
+      const IconBubble(Icons.sd_storage_outlined, size: 40),
+      const SizedBox(width: 12),
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(u == null ? 'Storage on this phone' : 'CoreOps uses ${DeviceStorage.human(u.$1 + u.$2 + u.$3)}', style: TextStyle(color: c.inkStrong, fontWeight: FontWeight.w500)),
+        Text(u == null ? 'Checking…' : 'Receipts ${DeviceStorage.human(u.$1)} · offline pages ${DeviceStorage.human(u.$2)} · temporary ${DeviceStorage.human(u.$3)}', style: TextStyle(color: c.ink2, fontSize: 12)),
+        Text('Sent receipts leave the phone after 14 days; they stay in CoreOps.', style: TextStyle(color: c.ink3, fontSize: 11.5)),
+      ])),
+      TextButton(onPressed: busy ? null : _free, child: Text(busy ? 'Freeing…' : 'Free up space')),
+    ]));
+  }
 }

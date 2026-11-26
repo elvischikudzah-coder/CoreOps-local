@@ -91,7 +91,6 @@ class _Thumb extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = C.of(context);
-    final img = s.enhancedPath != null && File(s.enhancedPath!).existsSync() ? s.enhancedPath! : s.path;
     return GestureDetector(
       onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ReceiptView(s: s))),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -100,7 +99,7 @@ class _Thumb extends StatelessWidget {
           child: Stack(fit: StackFit.expand, children: [
             ClipRRect(borderRadius: BorderRadius.circular(14), child: s.isPdf
                 ? Container(color: Colors.white, child: Icon(Icons.picture_as_pdf_outlined, size: 36, color: c.ink2))
-                : Image.file(File(img), fit: BoxFit.cover, cacheWidth: 300)),
+                : Image(image: Receipts.i.imageOf(s, cacheWidth: 300), fit: BoxFit.cover, errorBuilder: (_, _, _) => Icon(Icons.image_not_supported_outlined, color: c.ink3))),
             Positioned(right: 6, top: 6, child: _dot(c)),
           ]),
         ),
@@ -137,8 +136,7 @@ class _ReceiptViewState extends State<ReceiptView> {
   Widget build(BuildContext context) {
     final c = C.of(context);
     final s = widget.s;
-    final hasEnhanced = s.enhancedPath != null && File(s.enhancedPath!).existsSync();
-    final path = enhanced && hasEnhanced ? s.enhancedPath! : s.path;
+    final hasEnhanced = (s.enhancedPath != null && File(s.enhancedPath!).existsSync()) || (!File(s.path).existsSync() && s.serverId != null);
     return GlassPage(
       title: s.shop ?? 'Receipt',
       trailing: RoundButton(icon: Icons.delete_outline, tooltip: 'Remove from this phone', onTap: s.status != 'Synced' ? null : () async {
@@ -159,7 +157,7 @@ class _ReceiptViewState extends State<ReceiptView> {
           padding: const EdgeInsets.all(8),
           child: s.isPdf
               ? Padding(padding: const EdgeInsets.all(30), child: Column(children: [Icon(Icons.picture_as_pdf_outlined, size: 48, color: c.ink2), const SizedBox(height: 8), Text('PDF — read by CoreOps after sending', style: TextStyle(color: c.ink2))]))
-              : InteractiveViewer(maxScale: 5, child: ClipRRect(borderRadius: BorderRadius.circular(16), child: Image.file(File(path)))),
+              : InteractiveViewer(maxScale: 5, child: ClipRRect(borderRadius: BorderRadius.circular(16), child: Image(image: Receipts.i.imageOf(s, enhanced: enhanced && hasEnhanced)))),
         ),
         if (s.ops.isNotEmpty && enhanced) Padding(
           padding: const EdgeInsets.only(top: 8),

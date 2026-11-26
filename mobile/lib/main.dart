@@ -1,11 +1,15 @@
 // CoreOps mobile. Feature-first layout (lib/features/<feature>/{bloc,data,view}) with Bloc:
 // AuthCubit (getting in), ModulesCubit (tab bar), HomeCubit (home + notifications),
 // ReceiptsCubit (scan / import, offline reading, OpenCV, upload, gallery).
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:workmanager/workmanager.dart';
 
 import 'package:coreops/core/api/api.dart';
+import 'package:coreops/core/offline/offline_store.dart';
+import 'package:coreops/core/offline/storage.dart';
 import 'package:coreops/core/ui/glass.dart';
 import 'package:coreops/core/ui/logo.dart';
 import 'package:coreops/core/ui/theme.dart';
@@ -18,6 +22,7 @@ import 'package:coreops/features/home/view/home_shell.dart';
 import 'package:coreops/features/modules/bloc/modules_cubit.dart';
 import 'package:coreops/features/receipts/bloc/receipts_cubit.dart';
 import 'package:coreops/features/receipts/data/receipt_store.dart';
+import 'package:coreops/features/sync/bloc/sync_cubit.dart';
 
 @pragma('vm:entry-point')
 void callbackDispatcher() {
@@ -30,6 +35,8 @@ void callbackDispatcher() {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Small on the device: image memory capped, old temporary files and excess cache removed.
+  unawaited(DeviceStorage.startup());
   runApp(MultiBlocProvider(
     providers: [
       BlocProvider(create: (_) => AuthCubit(Session.i)..start(registerBackground: () => registerReceiptSync(callbackDispatcher))),
@@ -37,6 +44,7 @@ Future<void> main() async {
       BlocProvider(create: (_) => HomeCubit()),
       BlocProvider(create: (_) => ReceiptsCubit(Receipts.i)),
       BlocProvider(create: (_) => AppearanceCubit()..load()),
+      BlocProvider(create: (_) => SyncCubit(Outbox.i)),
     ],
     child: const CoreOpsApp(),
   ));

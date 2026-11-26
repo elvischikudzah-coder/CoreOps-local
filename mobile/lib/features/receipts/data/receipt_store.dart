@@ -10,6 +10,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:flutter/painting.dart';
 import 'dart:math' as math;
 
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -131,12 +133,40 @@ class Receipts extends ChangeNotifier {
     final p = await SharedPreferences.getInstance();
     scans
       ..clear()
-      ..addAll(((jsonDecode(p.getString('scans') ?? '[]') as List).cast<Map<String, dynamic>>()).map(Scan.fromJson).where((s) => File(s.path).existsSync()));
+      // Sent receipts whose photo was tidied away stay listed (shown from the server).
+      ..addAll(((jsonDecode(p.getString('scans') ?? '[]') as List).cast<Map<String, dynamic>>()).map(Scan.fromJson)
+          .where((s) => File(s.path).existsSync() || (s.status == 'Synced' && s.serverId != null)));
     // Sync whenever the connection comes back.
     _net ??= Connectivity().onConnectivityChanged.listen((r) { if (!r.contains(ConnectivityResult.none)) sync(); });
     for (final s in scans.where((s) => s.status == 'Reading')) { unawaited(_read(s)); }
     notifyListeners();
-    unawaited(sync());
+    unawaited(sync().then((_) => tidy()));
+  }
+
+  /// Keeps receipts from filling the device: a receipt already sent to CoreOps has its photos
+  /// removed from the device after 14 days, or sooner (oldest first) while the receipts here take
+  /// more than 150 MB. The receipt stays listed and is shown from the server.
+  Future<void> tidy({bool everythingSent = false}) async {
+    final sent = scans.where((s) => s.status == 'Synced' && s.serverId != null && File(s.path).existsSync()).toList()
+      ..sort((a, b) => a.takenAt.compareTo(b.takenAt));
+    int sizeOf(Scan s) => [s.path, s.enhancedPath].whereType<String>().map(File.new).where((f) => f.existsSync()).fold(0, (a, f) => a + f.lengthSync());
+    var total = scans.fold<int>(0, (a, s) => a + sizeOf(s));
+    final old = DateTime.now().subtract(const Duration(days: 14));
+    for (final s in sent) {
+      if (!everythingSent && !s.takenAt.isBefore(old) && total <= 150 * 1024 * 1024) continue;
+      total -= sizeOf(s);
+      for (final p in [s.path, s.enhancedPath].whereType<String>()) { try { await File(p).delete(); } catch (_) {} }
+    }
+    notifyListeners();
+  }
+
+  /// The photo to show: from the device when it's still here, otherwise from CoreOps.
+  ImageProvider imageOf(Scan s, {bool enhanced = true, int? cacheWidth}) {
+    final local = enhanced && s.enhancedPath != null && File(s.enhancedPath!).existsSync() ? s.enhancedPath! : s.path;
+    final ImageProvider p = File(local).existsSync()
+        ? FileImage(File(local))
+        : NetworkImage('${Session.i.server}/api/receipts/${s.serverId}/file${enhanced ? '?version=enhanced' : ''}', headers: {'Authorization': 'Bearer ${Session.i.token}'});
+    return cacheWidth == null ? p : ResizeImage(p, width: cacheWidth);
   }
 
   Future<void> _save() async {

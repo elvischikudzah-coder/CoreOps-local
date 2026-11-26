@@ -1,6 +1,7 @@
 // The app shell: a floating glass tab bar with Home, every module the person can use (scrolls
 // sideways when there are many), Activity, and a "+" to create something. Profile and settings
 // open from the avatar at the top of Home.
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 
@@ -9,10 +10,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:image_picker/image_picker.dart';
 
+import 'package:coreops/core/offline/storage.dart';
 import 'package:coreops/core/api/api.dart';
 import 'package:coreops/core/ui/glass.dart';
 import 'package:coreops/core/ui/logo.dart';
 import 'package:coreops/core/ui/theme.dart';
+import 'package:coreops/features/sync/view/sync_banner.dart';
 import 'package:coreops/features/expenses/view/expenses_screen.dart';
 import 'package:coreops/features/food/view/food_screen.dart';
 import 'package:coreops/features/home/bloc/home_cubit.dart';
@@ -59,7 +62,11 @@ class _HomeShellState extends State<HomeShell> {
       return Scaffold(
         backgroundColor: Colors.transparent,
         extendBody: true,
-        body: IndexedStack(index: ids.indexOf(tab), children: [for (final id in ids) KeyedSubtree(key: ValueKey(id), child: page(id))]),
+        body: Column(children: [
+          // Offline / waiting to send (hidden when everything is sent).
+          const SafeArea(bottom: false, child: SyncBanner()),
+          Expanded(child: IndexedStack(index: ids.indexOf(tab), children: [for (final id in ids) KeyedSubtree(key: ValueKey(id), child: page(id))])),
+        ]),
         bottomNavigationBar: SafeArea(
           top: false,
           child: Padding(
@@ -141,11 +148,14 @@ Future<void> importReceipts(BuildContext context, {required bool files}) async {
     final r = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['jpg', 'jpeg', 'png', 'webp', 'pdf']);
     picked = [for (final f in r) if (f.path != null) File(f.path!)];
   } else {
-    final r = await ImagePicker().pickMultiImage(imageQuality: 92);
+    // Sized for reading, not printing: keeps each receipt small on the device.
+    final r = await ImagePicker().pickMultiImage(imageQuality: 85, maxWidth: 2200, maxHeight: 3200);
     picked = [for (final x in r) File(x.path)];
   }
   if (picked.isEmpty || !context.mounted) return;
   final n = await cubit.import(picked);
+  // The picker's own copies aren't needed once the receipts are kept.
+  unawaited(DeviceStorage.clearTemp());
   if (!context.mounted) return;
   toast(context, n == 0 ? 'Those files aren’t photos or PDFs.' : '$n receipt${n == 1 ? '' : 's'} added — reading them now, then they go to Finance.');
   Navigator.push(context, MaterialPageRoute(builder: (_) => const ReceiptsTab()));
