@@ -24,7 +24,7 @@ pub const HUB_SELECT: &str =
             (r.enhanced_key IS NOT NULL) AS has_enhanced,
             e.id AS expense_id, e.reference AS expense, e.status AS expense_status, e.merchant, e.expense_date, e.category,
             e.amount/100.0 AS amount, e.currency, e.tax/100.0 AS tax, e.description,
-            d.status AS ocr_status, d.error AS ocr_error, d.receipt_count,
+            d.id AS doc_id, d.status AS ocr_status, d.error AS ocr_error, d.receipt_count,
             o.id AS ocr_id, o.shop_name AS read_shop, o.receipt_date AS read_date, o.total/100.0 AS read_total, o.currency AS read_currency,
             o.category AS read_category, o.confidence AS read_confidence, o.fields AS read_fields, o.crop_key IS NOT NULL AS has_crop
      FROM receipts r
@@ -73,6 +73,12 @@ pub fn decorate(mut rows: Vec<Value>, ocr_on: bool) -> Vec<Value> {
     for r in rows.iter_mut() {
         let (st, why) = stage(r, ocr_on);
         r["stage"] = json!(st);
+        if st == "reading" {
+            // Progress bar: waiting in line, or how far the read has got.
+            let (pct, step) = r["doc_id"].as_str().and_then(crate::routes::receipts::ocr::progress_of)
+                .unwrap_or((0, if r["ocr_status"] == "Queued" { "Waiting in line".into() } else { "Starting".into() }));
+            r["progress"] = json!({"percent": pct, "step": step});
+        }
         r["reasons"] = json!(why);
         // Filled in by CoreOps (read cleanly) but not yet confirmed by a person: no green tick.
         r["auto_checked"] = json!(r["reviewed_by"] == "auto" && r["reviewed_at"].is_null());

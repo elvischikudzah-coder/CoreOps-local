@@ -62,6 +62,21 @@ function CheckedBadge({ r }: { r: any }) {
   return <Badge tone="success" icon={UserCheck}>Reviewed</Badge>
 }
 
+/** Reading progress of one receipt: a bar with the percentage and the current step. */
+function ReadProgress({ r, compact }: { r: any; compact?: boolean }) {
+  const pct = r.progress?.percent ?? 0
+  return (
+    <div className={compact ? '' : 'w-full max-w-sm'} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label="Reading the receipt">
+      <div className={`overflow-hidden rounded-full bg-muted ${compact ? 'h-1.5' : 'h-2'}`}>
+        <div className="h-full rounded-full bg-primary transition-[width] duration-700" style={{ width: `${Math.max(pct, 3)}%` }} />
+      </div>
+      <div className={`mt-1 flex justify-between gap-2 text-ink-2 ${compact ? 'text-[10.5px]' : 'text-xs'}`}>
+        <span className="truncate">{r.progress?.step ?? 'Reading'}</span><span className="tabular">{pct}%</span>
+      </div>
+    </div>
+  )
+}
+
 function Thumb({ r, onOpen, who }: { r: any; onOpen: () => void; who?: boolean }) {
   const pdf = r.mime === 'application/pdf'
   const amount = r.amount ?? r.read_total
@@ -78,8 +93,9 @@ function Thumb({ r, onOpen, who }: { r: any; onOpen: () => void; who?: boolean }
                 : <span title="Filled in — confirm" className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-white shadow"><Sparkles aria-hidden className="h-3.5 w-3.5" /></span>}
         </span>
       </span>
-      <span className="mt-1.5 block truncate text-[13px] font-medium text-ink-strong">{r.merchant ?? r.read_shop ?? (r.stage === 'reading' ? 'Reading…' : r.original_name)}</span>
-      <span className="block truncate text-xs text-ink-2">{amount != null ? money(amount, cur ?? 'USD') : '—'}{who && r.employee ? ` · ${r.employee}` : ''}</span>
+      {r.stage === 'reading' ? <span className="mt-1.5 block"><ReadProgress r={r} compact /></span> : <>
+      <span className="mt-1.5 block truncate text-[13px] font-medium text-ink-strong">{r.merchant ?? r.read_shop ?? r.original_name}</span>
+      <span className="block truncate text-xs text-ink-2">{amount != null ? money(amount, cur ?? 'USD') : '—'}{who && r.employee ? ` · ${r.employee}` : ''}</span></>}
     </button>
   )
 }
@@ -241,7 +257,7 @@ export function ReceiptHub() {
   const up = useUploads()
   const [drag, setDrag] = useState(false)
   const [sel, setSel] = useState<string | null>(null)
-  const { data, isLoading } = useApi<any>('/api/receipts', { refetchInterval: 4000 })
+  const { data, isLoading } = useApi<any>('/api/receipts', { refetchInterval: 2000 })
   const items: any[] = data?.items ?? []
   const queue = items.filter((r) => r.stage !== 'done')
   const current = queue.find((r) => r.id === sel) ?? queue.find((r) => r.stage === 'review') ?? queue[0] ?? null
@@ -296,7 +312,7 @@ export function ReceiptHub() {
           <form onSubmit={(e: FormEvent) => { e.preventDefault(); form.save(false) }} noValidate>
             <Card title="Expense details">
               {current.stage === 'reading' ? (
-                <div className="flex flex-col items-center gap-3 py-16 text-center text-ink-2"><Spinner label="Reading" /><p>Reading this receipt… the details appear here in a moment.</p></div>
+                <div className="flex flex-col items-center gap-4 py-16 text-center text-ink-2"><ReadProgress r={current} /><p>Reading this receipt… the details appear here as soon as it’s done.</p></div>
               ) : (
                 <>
                   {current.reasons?.length > 0

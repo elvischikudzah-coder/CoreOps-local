@@ -410,6 +410,7 @@ fn spawn(st: AppState, id: String) {
         let tenant: Option<String> = sqlx::query_scalar("SELECT tenant_id FROM ocr_documents WHERE id = ?").bind(&id).fetch_optional(&st.db).await.ok().flatten();
         if let Some(t) = &tenant { crate::realtime::publish_company(t, "ocr"); }
         let result = process(&st, &id).await;
+        if let Ok(mut m) = progress_map().lock() { m.remove(&id); }
         let (status, error) = match &result {
             Ok(_) => ("Done", None),
             Err(e) => { tracing::warn!("OCR {id} failed: {e}"); ("Failed", Some(e.clone())) }
@@ -553,6 +554,26 @@ struct Prepared {
     view: Option<PathBuf>,
 }
 
+/// How far each read has got (document id → percent, step), for the progress bars.
+fn progress_map() -> &'static std::sync::Mutex<std::collections::HashMap<String, (u8, String)>> {
+    static M: OnceLock<std::sync::Mutex<std::collections::HashMap<String, (u8, String)>>> = OnceLock::new();
+    M.get_or_init(Default::default)
+}
+
+/// Progress of the read in `work` (its folder is named after the document).
+fn set_progress(work: &FsPath, page: usize, pages: usize, within: u8, step: &str) {
+    let Some(key) = work.file_name().map(|k| k.to_string_lossy().to_string()) else { return };
+    let pages = pages.max(1);
+    let pct = ((page * 100 + within as usize) / pages).min(99) as u8;
+    let step = if pages > 1 { format!("{step} · page {} of {pages}", page + 1) } else { step.to_string() };
+    if let Ok(mut m) = progress_map().lock() { m.insert(key, (pct, step)); }
+}
+
+/// (percent, step) for a document being read, if it is being read right now.
+pub fn progress_of(doc_id: &str) -> Option<(u8, String)> {
+    progress_map().lock().ok().and_then(|m| m.get(doc_id).cloned())
+}
+
 /// Turns a file into page images, OCRs each page, and returns the receipts found.
 async fn read_document(tools: &OcrTools, src: &FsPath, mime: &str, work: &FsPath) -> Result<(usize, Vec<Receipt>), String> {
     let mut images: Vec<PathBuf> = vec![];
@@ -576,7 +597,9 @@ async fn read_document(tools: &OcrTools, src: &FsPath, mime: &str, work: &FsPath
     let mut evidence: Vec<PageEvidence> = vec![];
     let mut read_paths: Vec<(PathBuf, bool)> = vec![]; // (image the receipts are cut from, turned before reading)
     let mut bases: Vec<PathBuf> = vec![];
+    let n = images.len();
     for (i, img) in images.iter().enumerate() {
+        set_progress(work, i, n, 5, "Straightening and enhancing");
         let prepared = prepare_image(tools, img, &work.join(format!("prep-{i}.png")), worker.as_ref().map(|w| w.0.as_str())).await;
         let (path, rotated) = match &prepared { Some(p) => (p.path.clone(), p.rotate != 0), None => (img.clone(), false) };
         // Different layouts read best in different modes: 6 (one block) suits till slips,
@@ -591,6 +614,7 @@ async fn read_document(tools: &OcrTools, src: &FsPath, mime: &str, work: &FsPath
             // copy where the faded lines are readable at all).
             for (n, vp) in p.variants.iter().filter(|(n, _)| n == "opencv-restored") { copies.push((n.clone(), vp.clone(), &["6", "4"])); }
         }
+        set_progress(work, i, n, 25, "Reading printed text");
         let mut passes = tess_passes(&tools.tesseract, &copies).await;
         if passes.is_empty() { return Err("Tesseract could not read this file.".into()); }
         let sure = |passes: &[Pass]| {
@@ -600,6 +624,7 @@ async fn read_document(tools: &OcrTools, src: &FsPath, mime: &str, work: &FsPath
         };
         let quick = sure(&passes);
         if !quick {
+            set_progress(work, i, n, 45, "Trying clearer copies");
             if let Some(p) = &prepared {
                 let extra: Vec<(String, PathBuf, &[&str])> = p.variants.iter().filter(|(n, _)| n != "opencv-restored").map(|(n, vp)| (n.clone(), vp.clone(), &["6", "4"][..])).collect();
                 passes.extend(tess_passes(&tools.tesseract, &extra).await);
@@ -626,6 +651,7 @@ async fn read_document(tools: &OcrTools, src: &FsPath, mime: &str, work: &FsPath
         if let Some((url, true)) = &worker {
             let known: Vec<[i32; 4]> = words.iter().filter(|w| w.conf >= 60.0).map(|w| [w.x0, w.y0, w.x1, w.y1]).collect();
             let unsure = !(quick || sure(&passes));
+            set_progress(work, i, n, 65, "Looking for handwriting");
             hand = worker::handwriting(url, &base, &known, &[], true).await;
             hand.retain(|h| h.why == "handwritten" || unsure);
             for h in hand.iter().filter(|h| h.score >= 0.45) {
@@ -649,6 +675,7 @@ async fn read_document(tools: &OcrTools, src: &FsPath, mime: &str, work: &FsPath
             best_variant: best,
         });
     }
+    set_progress(work, n.saturating_sub(1), n, 85, "Checking the details");
     let mut receipts = receipts_from_pages(&pages);
     for r in receipts.iter_mut() {
         if let Some(ev) = evidence.get(r.page.saturating_sub(1)) { r.fields = fields::report(r, ev); }
