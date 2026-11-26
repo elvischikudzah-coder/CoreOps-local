@@ -3,6 +3,8 @@
 
 /// My Vehicle (drivers) and the Fleet Manager tools behind it.
 pub mod vehicles;
+/// Reading the fuel form's photos (odometer number, fuel receipt).
+mod fuel_read;
 pub mod maptiles;
 
 use axum::{

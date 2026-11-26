@@ -423,7 +423,7 @@ fn spawn(st: AppState, id: String) {
     });
 }
 
-async fn run(exe: &FsPath, args: &[&str], secs: u64) -> Result<Vec<u8>, String> {
+pub(crate) async fn run(exe: &FsPath, args: &[&str], secs: u64) -> Result<Vec<u8>, String> {
     let fut = tokio::process::Command::new(exe).args(args).env("OMP_THREAD_LIMIT", "1").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).output();
     let out = tokio::time::timeout(std::time::Duration::from_secs(secs), fut).await
         .map_err(|_| "Reading the file took too long.".to_string())?

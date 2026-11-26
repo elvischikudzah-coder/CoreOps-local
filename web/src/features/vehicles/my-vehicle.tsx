@@ -8,7 +8,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, CalendarClock, Camera, CarFront, FileText, Fuel, Gauge, MessageSquare, Phone, Plus, Receipt, Send, ShieldAlert, Wrench, X } from 'lucide-react'
 import { api } from '@/shared/lib/api'
 import {
-  Badge, Card, DataTable, DetailList, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate, useSnack,
+  Badge, Card, DataTable, DetailList, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, Spinner, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate, useSnack,
 } from '@/shared/components/ui'
 import { date, dateTime, money, num, relative, todayISO } from '@/shared/lib/format'
 import { useCan } from '@/app/session'
@@ -221,8 +221,36 @@ function FuelModal({ open, onClose, vehicle }: { open: boolean; onClose: () => v
   const [f, setF] = useState({ reading: '', recorded_on: todayISO(), litres: '', amount: '', currency: 'USD', station: '' })
   const [odo, setOdo] = useState<File | null>(null)
   const [rec, setRec] = useState<File | null>(null)
-  useEffect(() => { if (open) { setF({ reading: '', recorded_on: todayISO(), litres: '', amount: '', currency: 'USD', station: '' }); setOdo(null); setRec(null) } }, [open])
+  useEffect(() => { if (open) { setF({ reading: '', recorded_on: todayISO(), litres: '', amount: '', currency: 'USD', station: '' }); setOdo(null); setRec(null); setFound([]) } }, [open])
   const set = (k: string, v: string) => setF((x) => ({ ...x, [k]: v }))
+  // Reading the photos: the odometer number, and litres / amount / currency / station / date from the
+  // receipt. Only empty fields are filled; the driver checks everything before saving.
+  const [reading, setReading] = useState<{ odometer?: boolean; receipt?: boolean }>({})
+  const [found, setFound] = useState<string[]>([])
+  const readPhoto = async (kind: 'odometer' | 'receipt', file: File | null) => {
+    if (kind === 'odometer') setOdo(file); else setRec(file)
+    if (!file) return
+    setReading((r) => ({ ...r, [kind]: true }))
+    try {
+      const fd = new FormData(); fd.append(kind, file)
+      const r = await api<any>(`/api/my-vehicle/${vehicle.id}/fuel/read`, { form: fd })
+      const got: string[] = []
+      setF((x) => {
+        const n = { ...x }
+        const fill = (k: keyof typeof x, v: any, label: string) => { if (v != null && v !== '' && !x[k]) { (n as any)[k] = String(v); got.push(label) } }
+        if (kind === 'odometer') fill('reading', r.reading, 'odometer')
+        else {
+          fill('litres', r.litres, 'litres'); fill('amount', r.amount != null ? Number(r.amount).toFixed(2) : null, 'amount'); fill('station', r.station, 'station')
+          if (r.currency && ['USD', 'ZWG', 'ZAR', 'ZWL'].includes(r.currency)) { n.currency = r.currency; got.push('currency') }
+          if (r.date && r.date <= todayISO()) { n.recorded_on = r.date; got.push('date') }
+        }
+        return n
+      })
+      setFound((g) => [...new Set([...g, ...got])])
+      if (kind === 'odometer' && r.reading == null) snack({ tone: 'warning', message: 'Couldn’t read the odometer from the photo — type the reading.' })
+    } catch { /* reading is a help only; the form still works */ }
+    finally { setReading((r) => ({ ...r, [kind]: false })) }
+  }
   const lower = f.reading !== '' && vehicle?.mileage != null && Number(f.reading) < vehicle.mileage
   const save = async () => {
     const fd = new FormData()
@@ -239,19 +267,21 @@ function FuelModal({ open, onClose, vehicle }: { open: boolean; onClose: () => v
   }
   return (
     <Modal open={open} onClose={onClose} title={`Add fuel · ${vehicle?.registration ?? ''}`}
-      footer={<><button className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy || !f.reading || lower || !odo || !rec} onClick={save}><Fuel aria-hidden className="h-4 w-4" />Save fill-up</button></>}>
+      footer={<><button className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy || !f.reading || lower || !odo || !rec || reading.odometer || reading.receipt} onClick={save}><Fuel aria-hidden className="h-4 w-4" />Save fill-up</button></>}>
       <div className="space-y-4">
         <div className="grid grid-cols-2 gap-3">
-          <PhotoPick label="Odometer photo" hint="The dashboard reading, clearly visible" file={odo} onPick={setOdo} />
-          <PhotoPick label="Fuel receipt" hint="Photo or PDF of the receipt" file={rec} onPick={setRec} accept="image/*,application/pdf" />
+          <PhotoPick label="Odometer photo" hint="The dashboard reading, clearly visible" file={odo} onPick={(x) => readPhoto('odometer', x)} />
+          <PhotoPick label="Fuel receipt" hint="Photo or PDF of the receipt" file={rec} onPick={(x) => readPhoto('receipt', x)} accept="image/*,application/pdf" />
         </div>
+        {(reading.odometer || reading.receipt) && <Notice tone="blue"><span className="inline-flex items-center gap-2"><Spinner label="Reading" />Reading {reading.odometer && reading.receipt ? 'the photos' : reading.odometer ? 'the odometer' : 'the receipt'}…</span></Notice>}
+        {!reading.odometer && !reading.receipt && found.length > 0 && <Notice tone="success">Filled in from the photos: {found.join(', ')}. Check them before saving.</Notice>}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Odometer reading (km)" required error={lower ? `Must be at least ${num(vehicle.mileage)} km.` : undefined}>{(id) => <input id={id} inputMode="numeric" className="input tabular" value={f.reading} onChange={(e) => set('reading', e.target.value.replace(/\D/g, ''))} placeholder={vehicle?.mileage ? `Last: ${num(vehicle.mileage)}` : ''} />}</Field>
           <Field label="Date" required>{(id) => <DateInput id={id} className="input" value={f.recorded_on} max={todayISO()} onChange={(e) => set('recorded_on', e.target.value)} />}</Field>
           <Field label="Litres" hint="For km per litre.">{(id) => <input id={id} inputMode="decimal" className="input tabular" value={f.litres} onChange={(e) => set('litres', e.target.value.replace(/[^\d.]/g, ''))} />}</Field>
           <Field label="Amount" hint="Read from the receipt if left empty.">{(id) => (
             <div className="flex gap-2">
-              <Select id={`${id}-c`} aria-label="Currency" className="input w-24" value={f.currency} onChange={(e) => set('currency', e.target.value)}>{['USD', 'ZWG', 'ZAR'].map((c) => <option key={c}>{c}</option>)}</Select>
+              <Select id={`${id}-c`} aria-label="Currency" className="input w-24" value={f.currency} onChange={(e) => set('currency', e.target.value)}>{['USD', 'ZWG', 'ZAR', 'ZWL'].map((c) => <option key={c}>{c}</option>)}</Select>
               <input id={id} inputMode="decimal" className="input tabular flex-1" value={f.amount} onChange={(e) => set('amount', e.target.value.replace(/[^\d.]/g, ''))} />
             </div>
           )}</Field>

@@ -212,7 +212,7 @@ async fn is_driver(st: &AppState, u: &AuthUser, vehicle: &str) -> AppResult<bool
 }
 
 /// 404 (not 403) for vehicles that aren't the driver's, so other vehicles can't be discovered.
-async fn require_driver(st: &AppState, u: &AuthUser, vehicle: &str) -> AppResult<()> {
+pub(super) async fn require_driver(st: &AppState, u: &AuthUser, vehicle: &str) -> AppResult<()> {
     u.require("emp.vehicle", "view")?;
     if is_driver(st, u, vehicle).await? { Ok(()) } else { Err(AppError::NotFound) }
 }
@@ -372,7 +372,7 @@ async fn add_fuel(State(st): State<AppState>, u: AuthUser, Path(id): Path<String
     let num = |k: &str| get(k).and_then(|v| v.replace(',', "").parse::<f64>().ok()).filter(|v| *v > 0.0);
     let litres = num("litres");
     let amount = num("amount").map(to_cents);
-    let currency = get("currency").filter(|c| ["USD", "ZWG", "ZAR"].contains(&c.as_str()));
+    let currency = get("currency").filter(|c| ["USD", "ZWG", "ZAR", "ZWL"].contains(&c.as_str()));
 
     let (lid, status, flag) = record_mileage(&st, &u, &id, reading, get("recorded_on").as_deref(), get("note").as_deref()).await?;
     let (key, mime) = store_file(&st, &u.tenant_id, &odo, true, &odo_name).await?;
@@ -962,6 +962,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/my-vehicle/{id}", get(my_vehicle))
         .route("/api/my-vehicle/{id}/mileage", post(submit_mileage))
         .route("/api/my-vehicle/{id}/fuel", get(my_fuel).post(add_fuel))
+        .route("/api/my-vehicle/{id}/fuel/read", post(super::fuel_read::read_photos))
         .route("/api/fleet/fuel", get(fleet_fuel))
         .route("/api/my-vehicle/{id}/issues", post(report_issue))
         .route("/api/vehicle-files/{id}", get(vehicle_file))
