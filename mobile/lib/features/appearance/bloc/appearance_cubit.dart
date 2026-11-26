@@ -1,0 +1,53 @@
+// Profile → Appearance: the look of the surfaces ("morphism") and how glassy they are.
+// Same choices as the web and desktop app: Glass (CoreOps' own), Flat, Neumorphic, Material,
+// Skeuomorphic, and a Glass and transparency slider (0 = solid, 100 = very see-through).
+import 'package:equatable/equatable.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+enum UiStyle { glass, flat, neumorphic, material, skeuomorphic }
+
+extension UiStyleName on UiStyle {
+  String get label => switch (this) {
+        UiStyle.glass => 'Glass',
+        UiStyle.flat => 'Flat',
+        UiStyle.neumorphic => 'Neumorphic',
+        UiStyle.material => 'Material',
+        UiStyle.skeuomorphic => 'Skeuomorphic',
+      };
+}
+
+class AppearanceState extends Equatable {
+  final UiStyle style;
+  /// 0–100: 0 solid, 100 very see-through.
+  final double glass;
+  const AppearanceState({this.style = UiStyle.glass, this.glass = 40});
+
+  /// Card fill opacity and blur for the Glass style.
+  double get cardOpacity => (.97 - glass * .0065).clamp(.3, .97);
+  double get blur => 4 + glass * .32;
+
+  AppearanceState copyWith({UiStyle? style, double? glass}) => AppearanceState(style: style ?? this.style, glass: glass ?? this.glass);
+  @override
+  List<Object?> get props => [style, glass];
+}
+
+class AppearanceCubit extends Cubit<AppearanceState> {
+  AppearanceCubit() : super(const AppearanceState());
+
+  Future<void> load() async {
+    final p = await SharedPreferences.getInstance();
+    final s = UiStyle.values.asNameMap()[p.getString('ui_style') ?? ''] ?? UiStyle.glass;
+    emit(AppearanceState(style: s, glass: p.getDouble('ui_glass') ?? 40));
+  }
+
+  Future<void> setStyle(UiStyle s) async {
+    emit(state.copyWith(style: s));
+    (await SharedPreferences.getInstance()).setString('ui_style', s.name);
+  }
+
+  Future<void> setGlass(double g) async {
+    emit(state.copyWith(glass: g.clamp(0, 100)));
+    (await SharedPreferences.getInstance()).setDouble('ui_glass', state.glass);
+  }
+}

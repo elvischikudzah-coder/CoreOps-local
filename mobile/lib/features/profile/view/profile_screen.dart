@@ -1,6 +1,8 @@
 // Profile, this device (company device management) and sign out.
 import 'package:flutter/material.dart';
 
+import 'package:coreops/features/appearance/view/appearance_screen.dart';
+
 import 'package:coreops/features/modules/view/customise_tabs.dart';
 import 'package:flutter/services.dart';
 
@@ -68,6 +70,8 @@ class _MoreTabState extends State<MoreTab> {
                 onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const _ChangePassword()))),
             GlassRow(leading: const IconBubble(Icons.view_carousel_outlined, size: 40), title: 'Tab bar', subtitle: 'Order and hide modules', trailing: Icon(Icons.chevron_right, color: c.ink3),
                 onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CustomiseTabsScreen()))),
+            GlassRow(leading: const IconBubble(Icons.palette_outlined, size: 40), title: 'Appearance', subtitle: 'Style, glass and transparency', trailing: Icon(Icons.chevron_right, color: c.ink3),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AppearanceScreen()))),
           ])),
           const SectionTitle('This phone'),
           Glass(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

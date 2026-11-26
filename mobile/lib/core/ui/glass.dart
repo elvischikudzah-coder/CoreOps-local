@@ -3,8 +3,10 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:coreops/core/ui/theme.dart';
+import 'package:coreops/features/appearance/bloc/appearance_cubit.dart';
 
 /// One spacing scale for every screen, so edges line up: page gutters, card insets, gaps.
 abstract final class Space {
@@ -31,30 +33,59 @@ class Backdrop extends StatelessWidget {
   Widget build(BuildContext context) => DecoratedBox(decoration: const BoxDecoration(gradient: kBackdrop), child: child);
 }
 
-/// Frosted card: blurred, translucent white with a bright hairline edge.
+/// The surface of a card in each style (Settings → Appearance). `glass` is 0–100.
+BoxDecoration surfaceDecoration(UiStyle style, double radius, double glass) {
+  final r = BorderRadius.circular(radius);
+  return switch (style) {
+    UiStyle.glass => BoxDecoration(borderRadius: r, color: Colors.white.withValues(alpha: (.97 - glass * .0065).clamp(.3, .97)),
+        border: Border.all(color: const Color(0xD9FFFFFF)), boxShadow: const [BoxShadow(color: Color(0x141E2D46), blurRadius: 24, offset: Offset(0, 8))]),
+    UiStyle.flat => BoxDecoration(borderRadius: r, color: Colors.white, border: Border.all(color: const Color(0xFFD5DBE5))),
+    UiStyle.neumorphic => BoxDecoration(borderRadius: r, color: const Color(0xFFE4E9F1), boxShadow: const [
+        BoxShadow(color: Color(0x99A3B1C6), blurRadius: 16, offset: Offset(7, 7)),
+        BoxShadow(color: Color(0xE6FFFFFF), blurRadius: 16, offset: Offset(-7, -7)),
+      ]),
+    UiStyle.material => BoxDecoration(borderRadius: r, color: Colors.white, boxShadow: const [
+        BoxShadow(color: Color(0x1F141E32), blurRadius: 3, offset: Offset(0, 1)),
+        BoxShadow(color: Color(0x14141E32), blurRadius: 12, offset: Offset(0, 4)),
+      ]),
+    UiStyle.skeuomorphic => BoxDecoration(borderRadius: r,
+        gradient: const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.white, Color(0xFFEFEAE0)]),
+        border: Border.all(color: const Color(0x4D786850)), boxShadow: const [
+          BoxShadow(color: Color(0x1F786850), offset: Offset(0, 2)),
+          BoxShadow(color: Color(0x40403420), blurRadius: 20, offset: Offset(0, 10), spreadRadius: -10),
+        ]),
+  };
+}
+
+/// A card. In the Glass style it's frosted (blurred, translucent, bright edge); the other styles
+/// change its surface, and switching animates between them.
 class Glass extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
   final double radius;
   final VoidCallback? onTap;
-  final double opacity;
-  const Glass({super.key, required this.child, this.padding = const EdgeInsets.all(Space.card), this.radius = 24, this.onTap, this.opacity = .62});
+  /// Fixed opacity (overrides the transparency setting) — for cards that must stay readable.
+  final double? opacity;
+  const Glass({super.key, required this.child, this.padding = const EdgeInsets.all(Space.card), this.radius = 24, this.onTap, this.opacity});
   @override
   Widget build(BuildContext context) {
+    final look = context.watch<AppearanceCubit?>()?.state ?? const AppearanceState();
     final r = BorderRadius.circular(radius);
-    return Container(
-      decoration: BoxDecoration(borderRadius: r, boxShadow: const [BoxShadow(color: Color(0x141E2D46), blurRadius: 24, offset: Offset(0, 8))]),
-      child: ClipRRect(
-        borderRadius: r,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-          child: Material(
-            color: Colors.white.withValues(alpha: opacity),
-            shape: RoundedRectangleBorder(borderRadius: r, side: const BorderSide(color: Color(0xD9FFFFFF))),
-            child: InkWell(onTap: onTap, borderRadius: r, child: Padding(padding: padding, child: child)),
-          ),
-        ),
-      ),
+    final glass = opacity != null ? (.97 - opacity!) / .0065 : look.glass;
+    final content = Material(
+      type: MaterialType.transparency,
+      child: InkWell(onTap: onTap, borderRadius: r, child: Padding(padding: padding, child: child)),
+    );
+    final card = AnimatedContainer(
+      duration: const Duration(milliseconds: 320),
+      curve: Curves.easeOutCubic,
+      decoration: surfaceDecoration(look.style, radius, glass),
+      child: content,
+    );
+    if (look.style != UiStyle.glass) return card;
+    return ClipRRect(
+      borderRadius: r,
+      child: BackdropFilter(filter: ImageFilter.blur(sigmaX: look.blur, sigmaY: look.blur), child: card),
     );
   }
 }

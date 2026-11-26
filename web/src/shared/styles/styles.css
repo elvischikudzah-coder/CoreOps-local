@@ -355,7 +355,7 @@ select.input option { background-color: rgb(var(--c-surface)); color: rgb(var(--
 html { background: var(--backdrop) fixed; min-height: 100%; }
 body, .bg-page { background-color: transparent !important; }
 /* The app frame (sidebar + content): a large pane of light glass. */
-.bg-frame { background-color: rgb(var(--glass) / .32) !important; backdrop-filter: blur(26px) saturate(1.15); -webkit-backdrop-filter: blur(26px) saturate(1.15); border-color: var(--glass-edge) !important; }
+.bg-frame { background-color: rgb(var(--glass) / var(--frame-a, .32)) !important; backdrop-filter: blur(calc(var(--glass-blur, 18px) + 8px)) saturate(1.15); -webkit-backdrop-filter: blur(calc(var(--glass-blur, 18px) + 8px)) saturate(1.15); border-color: var(--glass-edge) !important; }
 /* Cards and white panels: frosted, with a bright edge and a soft shadow. */
 .card, .bg-surface { background-color: rgb(var(--glass) / var(--glass-a)) !important; border: 1px solid var(--glass-edge); box-shadow: inset 0 1px 0 var(--glass-hi), 0 10px 30px -18px rgba(30, 45, 70, .3); }
 /* Stat cards and inner panels: a slightly deeper navy tint with the same edge. */
@@ -363,7 +363,7 @@ body, .bg-page { background-color: transparent !important; }
 :root:not([data-theme='dark']) .bg-bg { background-color: rgb(232 238 248 / .7) !important; }
 
 /* Hover: cards and stat cards lift a little and their edge turns navy. */
-.card, .bg-bg, .co-lift { transition: transform .22s ease, box-shadow .22s ease, border-color .22s ease, background-color .22s ease; }
+.card, .bg-bg, .co-lift { transition: transform .22s ease, box-shadow .35s ease, border-color .22s ease, background-color .35s ease, border-radius .35s ease, backdrop-filter .35s ease; }
 .card:hover { border-color: rgb(var(--c-primary) / .32); box-shadow: inset 0 1px 0 var(--glass-hi), 0 18px 38px -18px rgba(30, 45, 70, .38); }
 .co-lift:hover, button.bg-bg:hover, a.bg-bg:hover { transform: translateY(-3px); border-color: rgb(var(--c-primary) / .35); box-shadow: 0 16px 32px -16px rgba(30, 45, 70, .35); }
 /* Charts: the plot brightens and the shape under the pointer stands out. */
@@ -374,7 +374,7 @@ body, .bg-page { background-color: transparent !important; }
 .recharts-pie .recharts-sector:hover { opacity: 1; transform: scale(1.03); }
 .recharts-area-area { transition: opacity .2s ease; }
 .recharts-wrapper:hover .recharts-area-area { opacity: .85; }
-.card { backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border-radius: 24px; }
+.card { backdrop-filter: blur(var(--glass-blur, 18px)); -webkit-backdrop-filter: blur(var(--glass-blur, 18px)); border-radius: 24px; }
 .bg-bg { background-color: rgb(var(--glass) / .42) !important; }
 .bg-muted { background-color: rgb(var(--glass) / .55) !important; }
 /* Things that float over content stay readable: dialogs, drawers, menus, popovers, the top bar's menus. */
@@ -408,3 +408,41 @@ h1 { font-weight: 400 !important; letter-spacing: -0.02em; }
 .link { color: rgb(var(--c-primary)); text-decoration-color: rgb(var(--c-primary) / .35); }
 .link:hover { text-decoration-color: rgb(var(--c-primary)); }
 ::selection { background: rgb(var(--c-primary) / .25); }
+
+
+/* ------------------------------------------------------------------ notices */
+.co-notice { backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 8px 22px -16px rgb(var(--n) / .55); animation: co-notice-in .28s ease both; }
+.co-notice-icon { background: rgb(var(--n) / .12); box-shadow: inset 0 0 0 1px rgb(var(--n) / .18); color: rgb(var(--n)); }
+:root[data-theme='dark'] .co-notice { box-shadow: inset 0 1px 0 rgba(255,255,255,.05), 0 8px 22px -16px rgb(var(--n) / .7); }
+@keyframes co-notice-in { from { opacity: 0; transform: translateY(-3px) scale(.99); } to { opacity: 1; transform: none; } }
+.co-reduce-motion .co-notice { animation: none; }
+
+/* ------------------------------------------------------------------ styles (Settings → Appearance)
+   Glass is the default above. The others "morph" the same surfaces: switching animates
+   background, edges, corners and shadows. */
+/* Flat: clean solid surfaces, no blur or shadow. */
+:root[data-style='flat'] .card, :root[data-style='flat'] .bg-surface { background-color: rgb(var(--glass)) !important; backdrop-filter: none !important; box-shadow: none !important; border-radius: 16px; }
+:root[data-style='flat'] .bg-frame { background-color: rgb(var(--glass) / .9) !important; backdrop-filter: none !important; }
+:root[data-style='flat'] .btn, :root[data-style='flat'] .btn-primary { box-shadow: none !important; }
+:root[data-style='flat'] .card:hover { box-shadow: none !important; }
+/* Neumorphic: surfaces moulded from the page itself — soft light and dark shadows, no edges. */
+:root[data-style='neumorphic'] { --neu: 228 233 241; --neu-lo: rgba(163, 177, 198, .6); --neu-hi: rgba(255, 255, 255, .9); background: rgb(var(--neu)); }
+:root[data-theme='dark'][data-style='neumorphic'] { --neu: 30 39 56; --neu-lo: rgba(8, 12, 20, .7); --neu-hi: rgba(60, 76, 104, .45); }
+:root[data-style='neumorphic'] .bg-frame { background-color: rgb(var(--neu)) !important; backdrop-filter: none !important; border-color: transparent !important; }
+:root[data-style='neumorphic'] .card, :root[data-style='neumorphic'] .bg-surface { background-color: rgb(var(--neu)) !important; border-color: transparent !important; backdrop-filter: none !important; box-shadow: 8px 8px 18px var(--neu-lo), -8px -8px 18px var(--neu-hi) !important; }
+:root[data-style='neumorphic'] .card:hover { box-shadow: 10px 10px 22px var(--neu-lo), -10px -10px 22px var(--neu-hi) !important; }
+:root[data-style='neumorphic'] .input, :root[data-style='neumorphic'] .bg-bg, :root[data-style='neumorphic'] .bg-muted { background-color: rgb(var(--neu)) !important; border-color: transparent !important; box-shadow: inset 4px 4px 9px var(--neu-lo), inset -4px -4px 9px var(--neu-hi) !important; }
+:root[data-style='neumorphic'] .btn-secondary, :root[data-style='neumorphic'] .co-icon-btn { background-color: rgb(var(--neu)) !important; border-color: transparent !important; box-shadow: 4px 4px 10px var(--neu-lo), -4px -4px 10px var(--neu-hi) !important; }
+:root[data-style='neumorphic'] .btn-secondary:active, :root[data-style='neumorphic'] .co-icon-btn:active { box-shadow: inset 3px 3px 7px var(--neu-lo), inset -3px -3px 7px var(--neu-hi) !important; }
+/* Material: solid layers with elevation; cards rise further on hover. */
+:root[data-style='material'] .card, :root[data-style='material'] .bg-surface { background-color: rgb(var(--glass)) !important; backdrop-filter: none !important; border-color: transparent !important; border-radius: 16px; box-shadow: 0 1px 3px rgba(20, 30, 50, .12), 0 4px 12px rgba(20, 30, 50, .08) !important; }
+:root[data-style='material'] .card:hover { transform: translateY(-2px); box-shadow: 0 6px 14px rgba(20, 30, 50, .14), 0 14px 30px rgba(20, 30, 50, .12) !important; }
+:root[data-style='material'] .bg-frame { background-color: rgb(var(--glass) / .85) !important; backdrop-filter: none !important; }
+:root[data-style='material'] .btn { border-radius: 10px !important; }
+:root[data-style='material'] .btn-primary { box-shadow: 0 2px 4px rgba(20, 30, 50, .2), 0 4px 10px rgb(var(--c-primary) / .35) !important; }
+/* Skeuomorphic: paper-like cards with a bevel, pressed buttons with a gradient. */
+:root[data-style='skeuomorphic'] .card, :root[data-style='skeuomorphic'] .bg-surface { background-image: linear-gradient(180deg, rgba(255,255,255,.75), rgba(240,236,228,.55)) !important; background-color: rgb(var(--glass)) !important; backdrop-filter: none !important; border: 1px solid rgba(120, 104, 80, .22) !important; box-shadow: inset 0 1px 0 #fff, inset 0 -2px 0 rgba(120, 104, 80, .08), 0 2px 0 rgba(120, 104, 80, .12), 0 10px 24px -12px rgba(60, 50, 30, .35) !important; }
+:root[data-theme='dark'][data-style='skeuomorphic'] .card, :root[data-theme='dark'][data-style='skeuomorphic'] .bg-surface { background-image: linear-gradient(180deg, rgba(255,255,255,.06), rgba(0,0,0,.18)) !important; border-color: rgba(0,0,0,.45) !important; box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 2px 0 rgba(0,0,0,.4), 0 12px 26px -12px rgba(0,0,0,.7) !important; }
+:root[data-style='skeuomorphic'] .btn-primary { background-image: linear-gradient(180deg, rgba(255,255,255,.22), rgba(0,0,0,.12)); box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 2px 0 rgb(var(--c-primary-deep)), 0 8px 16px -8px rgba(0,0,0,.45) !important; }
+:root[data-style='skeuomorphic'] .btn-primary:not(:disabled):active { transform: translateY(2px); box-shadow: inset 0 2px 4px rgba(0,0,0,.3) !important; }
+:root[data-style='skeuomorphic'] .bg-frame { backdrop-filter: none !important; }

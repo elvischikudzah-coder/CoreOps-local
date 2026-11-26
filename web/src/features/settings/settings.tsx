@@ -12,7 +12,7 @@ import { PageHeader, Skeleton, useApi, useSnack } from '@/shared/components/ui'
 import { ChangePasswordForm } from '@/shared/components/auth-pages'
 import { date, dateTime, relative, roleLabel } from '@/shared/lib/format'
 import { CARTOON_COUNT, Cartoon, UserAvatar } from '@/shared/components/avatar'
-import { Appearance, ThemeMode, getAppearance, getMode, setAppearance, setTheme, useAppearance, useThemeMode } from '@/shared/lib/theme'
+import { Appearance, ThemeMode, UiStyle, getAppearance, getMode, setAppearance, setTheme, useAppearance, useThemeMode } from '@/shared/lib/theme'
 import { Switch } from '@/shared/components/user-table'
 import { useMe } from '@/app/session'
 import { MyAppCode } from '@/shared/components/app-code'
@@ -242,6 +242,15 @@ function AccountTab({ data }: { data: any }) {
 
 // ================================================================== appearance
 
+/** The styles ("morphism") with a tiny preview of a card on its page. */
+const STYLES: { key: UiStyle; label: string; page: string; card: React.CSSProperties }[] = [
+  { key: 'glass', label: 'Glass', page: 'linear-gradient(160deg,#E7EBF1,#93A3BB)', card: { background: 'rgba(255,255,255,.45)', border: '1px solid rgba(255,255,255,.8)', borderRadius: 10, backdropFilter: 'blur(4px)', boxShadow: '0 6px 14px -8px rgba(30,45,70,.4)' } },
+  { key: 'flat', label: 'Flat', page: '#E7EBF1', card: { background: '#fff', border: '1px solid #D5DBE5', borderRadius: 8 } },
+  { key: 'neumorphic', label: 'Neumorphic', page: '#E4E9F1', card: { background: '#E4E9F1', borderRadius: 10, boxShadow: '4px 4px 9px rgba(163,177,198,.7), -4px -4px 9px #fff' } },
+  { key: 'material', label: 'Material', page: '#EEF1F5', card: { background: '#fff', borderRadius: 8, boxShadow: '0 1px 3px rgba(20,30,50,.15), 0 6px 12px rgba(20,30,50,.12)' } },
+  { key: 'skeuomorphic', label: 'Skeuomorphic', page: '#E9E4DA', card: { background: 'linear-gradient(180deg,#fff,#EFEAE0)', border: '1px solid rgba(120,104,80,.3)', borderRadius: 8, boxShadow: 'inset 0 1px 0 #fff, 0 2px 0 rgba(120,104,80,.2), 0 6px 10px -6px rgba(60,50,30,.5)' } },
+]
+
 function AppearanceTab() {
   const mode = useThemeMode()
   const a = useAppearance()
@@ -283,6 +292,30 @@ function AppearanceTab() {
               </button>
             )
           })}
+        </div>
+      </Row>
+      <Row title="Style" text="How cards, buttons and panels look. Glass is CoreOps’ own; the others change the surfaces as you pick them.">
+        <div role="radiogroup" aria-label="Style" className="grid max-w-2xl grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          {STYLES.map((s) => {
+            const on = a.style === s.key
+            return (
+              <button key={s.key} role="radio" aria-checked={on} onClick={() => change({ style: s.key })}
+                className={`cursor-pointer rounded-2xl p-2 text-left transition ${on ? 'ring-2 ring-primary' : 'ring-1 ring-line hover:ring-primary-light'}`}>
+                <span className="flex h-16 items-center justify-center rounded-xl" style={{ background: s.page }}>
+                  <span className="h-9 w-14 transition-all" style={s.card} />
+                </span>
+                <span className="mt-2 flex items-center gap-1 px-1 text-[12.5px] text-ink-strong">{s.label}{on && <Check aria-hidden className="ml-auto h-3.5 w-3.5 text-primary" />}</span>
+              </button>
+            )
+          })}
+        </div>
+      </Row>
+      <Row title="Glass and transparency" text="How much of the background shows through. Solid is easiest to read; glassy is the most see-through.">
+        <div className={`max-w-md ${a.style === 'glass' ? '' : 'opacity-50'}`}>
+          <input type="range" min={0} max={100} step={5} value={a.glass} aria-label="Glass and transparency" disabled={a.style !== 'glass'}
+            onChange={(e) => change({ glass: Number(e.target.value) })} className="co-range w-full accent-[rgb(var(--c-primary))]" />
+          <div className="mt-1 flex justify-between text-[11px] text-ink-3"><span>Solid</span><span className="tabular text-ink-2">{a.glass}%</span><span>Glassy</span></div>
+          {a.style !== 'glass' && <p className="mt-2 text-[11px] text-ink-3">Choose the Glass style to adjust this.</p>}
         </div>
       </Row>
       <Row title="Text size" text="Makes everything a little smaller or bigger.">

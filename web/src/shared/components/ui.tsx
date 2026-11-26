@@ -407,9 +407,20 @@ export function ErrorState({ error, onRetry }: { error?: Error | null; onRetry?:
 }
 
 export function Notice({ tone = 'blue', children }: { tone?: 'blue' | 'warning' | 'error' | 'success'; children: ReactNode }) {
-  const cls = { blue: 'bg-primary-tint text-ink-strong', warning: 'bg-warning-bg text-warning-ink', error: 'bg-error-bg text-error-ink', success: 'bg-success-bg text-success-ink' }[tone]
+  // Frosted, tinted glass with a soft edge in the tone's colour and the icon in a small bubble.
+  const cls = {
+    blue: 'border-primary/20 bg-primary-tint/70 text-ink-strong [--n:var(--c-primary)]',
+    warning: 'border-warning/25 bg-warning-bg/80 text-warning-ink [--n:var(--c-warning)]',
+    error: 'border-error/25 bg-error-bg/80 text-error-ink [--n:var(--c-error)]',
+    success: 'border-success/25 bg-success-bg/80 text-success-ink [--n:var(--c-success)]',
+  }[tone]
   const Icon = { blue: Info, warning: AlertTriangle, error: XCircle, success: CheckCircle2 }[tone]
-  return <div className={`flex gap-2 rounded-xl px-4 py-3 ${cls}`}><Icon aria-hidden className="mt-0.5 h-4 w-4 shrink-0" /><div>{children}</div></div>
+  return (
+    <div role={tone === 'error' ? 'alert' : 'status'} className={`co-notice flex items-start gap-3 rounded-2xl border px-3.5 py-3 text-[13px] leading-relaxed ${cls}`}>
+      <span className="co-notice-icon flex h-7 w-7 shrink-0 items-center justify-center rounded-full"><Icon aria-hidden className="h-4 w-4" /></span>
+      <div className="min-w-0 pt-[3px]">{children}</div>
+    </div>
+  )
 }
 
 // ------------------------------------------------------------------ forms

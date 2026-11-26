@@ -9,6 +9,7 @@ import 'package:coreops/core/api/api.dart';
 import 'package:coreops/core/ui/glass.dart';
 import 'package:coreops/core/ui/logo.dart';
 import 'package:coreops/core/ui/theme.dart';
+import 'package:coreops/features/appearance/bloc/appearance_cubit.dart';
 import 'package:coreops/features/auth/bloc/auth_cubit.dart';
 import 'package:coreops/features/auth/view/onboarding.dart';
 import 'package:coreops/features/auth/view/signin.dart';
@@ -35,6 +36,7 @@ Future<void> main() async {
       BlocProvider(create: (_) => ModulesCubit(Session.i)..load()),
       BlocProvider(create: (_) => HomeCubit()),
       BlocProvider(create: (_) => ReceiptsCubit(Receipts.i)),
+      BlocProvider(create: (_) => AppearanceCubit()..load()),
     ],
     child: const CoreOpsApp(),
   ));

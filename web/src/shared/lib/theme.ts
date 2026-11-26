@@ -55,8 +55,11 @@ export function useThemeMode(): ThemeMode {
 
 // ------------------------------------------------------------------ appearance (Settings → Appearance)
 
-export type Appearance = { text: 'small' | 'default' | 'large'; motion: 'full' | 'reduced'; rail: 'icons' | 'labels' }
-export const DEFAULT_APPEARANCE: Appearance = { text: 'default', motion: 'full', rail: 'labels' }
+/** Look of the surfaces ("morphism"): frosted glass (CoreOps' own), flat, neumorphic (soft,
+ *  moulded), material (layered elevation) or skeuomorphic (paper and bevels). */
+export type UiStyle = 'glass' | 'flat' | 'neumorphic' | 'material' | 'skeuomorphic'
+export type Appearance = { text: 'small' | 'default' | 'large'; motion: 'full' | 'reduced'; rail: 'icons' | 'labels'; style: UiStyle; glass: number }
+export const DEFAULT_APPEARANCE: Appearance = { text: 'default', motion: 'full', rail: 'labels', style: 'glass', glass: 40 }
 const APP_KEY = 'co.appearance'
 
 export function getAppearance(): Appearance {
@@ -71,6 +74,12 @@ function applyAppearance() {
   for (const k of ['primary', 'primary-deep', 'primary-medium', 'primary-light', 'primary-tint', 'primary-pale', 'violet', 'violet-tint']) root.style.removeProperty(`--c-${k}`)
   root.style.fontSize = a.text === 'small' ? '15px' : a.text === 'large' ? '17px' : ''
   root.classList.toggle('co-reduce-motion', a.motion === 'reduced')
+  // Style and glass: 0 = solid, 100 = very see-through (more blur, so text stays readable).
+  root.dataset.style = a.style
+  const g = Math.max(0, Math.min(100, Number(a.glass) || 0))
+  root.style.setProperty('--glass-a', (0.97 - g * 0.0065).toFixed(3))
+  root.style.setProperty('--frame-a', (0.62 - g * 0.0055).toFixed(3))
+  root.style.setProperty('--glass-blur', `${Math.round(4 + g * 0.36)}px`)
 }
 
 export function setAppearance(next: Partial<Appearance>) {
