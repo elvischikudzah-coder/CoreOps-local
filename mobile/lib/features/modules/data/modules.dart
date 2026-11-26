@@ -12,6 +12,7 @@ import 'package:coreops/features/food/view/food_screen.dart';
 import 'package:coreops/features/map/view/map_screen.dart';
 import 'package:coreops/features/receipts/view/receipts_screen.dart';
 import 'package:coreops/features/requests/view/requests_screen.dart';
+import 'package:coreops/features/vehicle/view/vehicle_screen.dart';
 import 'package:coreops/features/modules/view/web_module.dart';
 
 class Module {
@@ -34,6 +35,7 @@ final Map<String, Widget Function(Module)> _native = {
   'petty': (_) => const RequestsScreen(kind: 'petty_cash'),
   'meals': (_) => const FoodTab(),
   'compliance': (_) => const MapTab(),
+  'myvehicle': (_) => const VehicleScreen(),
 };
 
 IconData moduleIcon(String lucide) => switch (lucide) {
