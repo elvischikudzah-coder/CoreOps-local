@@ -17,7 +17,17 @@ export function CoreOpsMark({ className = 'h-9 w-9', round = 14 }: { className?:
   )
 }
 
-/** Loading screen: the mark with the "O" turning, and a soft pulse. Respects reduced motion. */
+/** Small loading mark for buttons, badges and panels: the "C" stays still, the diamond spins. */
+export function LogoSpin({ className = 'h-4 w-4', label = 'Loading' }: { className?: string; label?: string }) {
+  return (
+    <svg role="img" aria-label={label} viewBox="0 0 48 48" className={`inline-block shrink-0 ${className}`}>
+      <path fill="currentColor" fillRule="evenodd" d={MARK_C} />
+      <g className="co-logo-o"><path fill="currentColor" fillRule="evenodd" d={MARK_O} /></g>
+    </svg>
+  )
+}
+
+/** Loading screen: the mark with the "C" still and the diamond spinning, and a soft pulse. */
 export function LogoLoader({ label = 'Loading CoreOps' }: { label?: string }) {
   return (
     <div role="status" aria-label={label} className="flex h-screen flex-col items-center justify-center gap-4 bg-page">

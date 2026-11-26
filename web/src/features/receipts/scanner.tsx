@@ -1,3 +1,4 @@
+import { LogoSpin } from '@/shared/components/logo'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
@@ -107,7 +108,7 @@ export function OcrScan() {
           className={`relative mb-6 overflow-hidden rounded-card border-2 border-dashed p-8 text-center transition-colors ${drag ? 'border-primary bg-primary-tint' : 'border-line bg-white'}`}
         >
                     <div className="relative">
-            <span className="chip mx-auto mb-3 h-14 w-14 bg-primary-tint text-primary">{uploading ? <Loader2 aria-hidden className="h-6 w-6 animate-spin" /> : <CloudUpload aria-hidden className="h-6 w-6" />}</span>
+            <span className="chip mx-auto mb-3 h-14 w-14 bg-primary-tint text-primary">{uploading ? <LogoSpin className="h-6 w-6" /> : <CloudUpload aria-hidden className="h-6 w-6" />}</span>
             <p className="text-base font-semibold">{uploading ? 'Uploading…' : 'Drop receipts here'}</p>
             <p className="mx-auto mt-1 max-w-md text-[13px] text-ink-2">JPEG, PNG, WebP, TIFF{st?.pdf === false ? '' : ' or PDF'}, up to {st?.max_mb ?? 20} MB each. A scanned PDF with dozens of receipts is fine — they are separated automatically.</p>
             <button className="btn-primary mt-4" disabled={uploading || (st && !st.configured)} onClick={() => input.current?.click()}><ScanText aria-hidden className="h-4 w-4" />Choose files</button>
@@ -137,7 +138,7 @@ export function OcrScan() {
                   <span className="block truncate font-medium">{d.original_name}</span>
                   <span className="mt-0.5 block text-xs text-ink-2">{dateTime(d.created_at)}{d.pages ? ` · ${d.pages} page${d.pages === 1 ? '' : 's'}` : ''}</span>
                   <span className="mt-2 flex flex-wrap items-center gap-2">
-                    {busy(d.status) ? <Badge tone="blue" icon={Loader2}>{d.status === 'Queued' ? 'Waiting' : 'Reading…'}</Badge> : <StatusBadge status={d.status} />}
+                    {busy(d.status) ? <Badge tone="blue" icon={LogoSpin}>{d.status === 'Queued' ? 'Waiting' : 'Reading…'}</Badge> : <StatusBadge status={d.status} />}
                     {d.status === 'Done' && <Badge tone="blue">{d.receipt_count} receipt{d.receipt_count === 1 ? '' : 's'}</Badge>}
                     {d.status === 'Done' && d.confirmed > 0 && <Badge tone="success">{d.confirmed} confirmed</Badge>}
                   </span>
@@ -182,7 +183,7 @@ export function OcrDocument({ id }: { id: string }) {
           {can_edit && <button className="btn-ghost text-error" disabled={working} onClick={remove}><Trash2 aria-hidden className="h-4 w-4" />Delete</button>}
         </>}>
         <div className="mt-3 flex flex-wrap gap-2">
-          {reading ? <Badge tone="blue" icon={Loader2}>{d.status === 'Queued' ? 'Waiting to be read' : 'Reading receipts…'}</Badge> : <StatusBadge status={d.status} />}
+          {reading ? <Badge tone="blue" icon={LogoSpin}>{d.status === 'Queued' ? 'Waiting to be read' : 'Reading receipts…'}</Badge> : <StatusBadge status={d.status} />}
           {d.status === 'Done' && <Badge tone="blue">{receipts.length} receipt{receipts.length === 1 ? '' : 's'} found</Badge>}
           {Object.entries(sumBy).map(([c, v]) => <Badge key={c}>Total {amount(v as number, c === '—' ? null : c)}</Badge>)}
         </div>

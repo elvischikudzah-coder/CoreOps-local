@@ -2,6 +2,7 @@
 // and compare the uploaded file, the processed cut-out and the extracted values side by side.
 // Approve (or reject) and the viewer slides to the next receipt, like a photo gallery.
 // One finance person reviews a given person at a time: the review task shows who holds it.
+import { LogoSpin } from '@/shared/components/logo'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate } from 'react-router-dom'
@@ -337,7 +338,7 @@ export function ReviewPerson({ id, from = 'review' }: { id: string; from?: 'revi
               const reading = f.status === 'Queued' || f.status === 'Processing'
               return (
                 <li key={f.id} className="card flex items-start gap-3 p-4">
-                  <span className="chip bg-bg text-ink-body">{reading ? <Loader2 aria-hidden className="h-4 w-4 animate-spin" /> : <FileText aria-hidden className="h-4 w-4" />}</span>
+                  <span className="chip bg-bg text-ink-body">{reading ? <LogoSpin className="h-4 w-4" /> : <FileText aria-hidden className="h-4 w-4" />}</span>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[13px] font-medium text-ink-strong">{f.original_name}</p>
                     <p className="mt-0.5 text-xs text-ink-2">{dateTime(f.created_at)}{f.claim_ref ? ` · claim ${f.claim_ref}` : ''}</p>

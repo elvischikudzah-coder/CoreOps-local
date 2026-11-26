@@ -3,9 +3,10 @@ import { createPortal } from 'react-dom'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import {
-  AlertTriangle, ArrowDown, ArrowUp, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Download, Info, Inbox, Loader2, RefreshCw, Search, X, XCircle,
+  AlertTriangle, ArrowDown, ArrowUp, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Columns3, Download, Eye, EyeOff, GripVertical, Info, Inbox, RefreshCw, RotateCcw, Search, X, XCircle,
 } from 'lucide-react'
 import { api, ApiError } from '@/shared/lib/api'
+import { LogoSpin } from '@/shared/components/logo'
 import { DateFilter, DateRange, FilterBanner, FilterMenu, SortMenu, dateBounds, dateLabel } from '@/shared/components/filters'
 import { Select } from '@/shared/components/pickers'
 
@@ -379,7 +380,7 @@ export function ScoreBadge({ score }: { score?: number | null }) {
 // ------------------------------------------------------------------ states
 
 export function Spinner({ label = 'Loading' }: { label?: string }) {
-  return <Loader2 aria-label={label} className="h-4 w-4 animate-spin" />
+  return <LogoSpin label={label} className="h-4 w-4 text-primary" />
 }
 
 export function Skeleton({ className = 'h-4 w-full' }: { className?: string }) {
@@ -594,6 +595,73 @@ export type Column<T> = { key: string; header: string; render?: (r: T) => ReactN
   /** false: never offer a value filter for this column; true: always (if it has a few values). */
   filter?: boolean }
 
+/** A table's column layout, remembered on this browser per page and table: order, hidden, widths. */
+type ColLayout = { order: string[]; hidden: string[]; widths: Record<string, number> }
+function useColumnLayout<T>(columns: Column<T>[]) {
+  const keys = columns.map((c) => c.key)
+  const storeKey = `co.cols:${typeof location === 'undefined' ? '' : location.pathname}:${keys.join(',')}`
+  const read = (): ColLayout => { try { return { order: [], hidden: [], widths: {}, ...JSON.parse(localStorage.getItem(storeKey) ?? '{}') } } catch { return { order: [], hidden: [], widths: {} } } }
+  const [layout, setLayout] = useState<ColLayout>(read)
+  useEffect(() => setLayout(read()), [storeKey])
+  const save = (l: ColLayout) => { setLayout(l); try { localStorage.setItem(storeKey, JSON.stringify(l)) } catch { /* private mode */ } }
+  // Known keys in the saved order first, then any new columns in their natural place.
+  const ordered = [...layout.order.filter((k) => keys.includes(k)), ...keys.filter((k) => !layout.order.includes(k))]
+    .map((k) => columns.find((c) => c.key === k)!)
+  const visible = ordered.filter((c) => !layout.hidden.includes(c.key))
+  return {
+    ordered, visible: visible.length ? visible : ordered.slice(0, 1), layout,
+    toggle: (k: string) => save({ ...layout, hidden: layout.hidden.includes(k) ? layout.hidden.filter((x) => x !== k) : [...layout.hidden, k] }),
+    move: (from: string, to: string) => {
+      const o = ordered.map((c) => c.key); const i = o.indexOf(from); const j = o.indexOf(to)
+      if (i < 0 || j < 0 || i === j) return
+      o.splice(j, 0, o.splice(i, 1)[0]); save({ ...layout, order: o })
+    },
+    resize: (k: string, w: number) => { const widths = { ...layout.widths }; if (w <= 0) delete widths[k]; else widths[k] = Math.max(70, Math.round(w)); save({ ...layout, widths }) },
+    reset: () => save({ order: [], hidden: [], widths: {} }),
+    custom: layout.order.length > 0 || layout.hidden.length > 0 || Object.keys(layout.widths).length > 0,
+  }
+}
+
+/** "Columns" menu: show or hide each column and move it up or down. */
+function ColumnsMenu<T>({ cols }: { cols: ReturnType<typeof useColumnLayout<T>> }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false) }
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    document.addEventListener('mousedown', close); document.addEventListener('keydown', esc)
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc) }
+  }, [open])
+  const keys = cols.ordered.map((c) => c.key)
+  return (
+    <div ref={ref} className="relative">
+      <button type="button" aria-haspopup="true" aria-expanded={open} onClick={() => setOpen(!open)} className="btn btn-sm border border-line bg-surface text-ink-body hover:bg-muted">
+        <Columns3 aria-hidden className="h-3.5 w-3.5" />Columns{cols.custom && <span className="h-1.5 w-1.5 rounded-full bg-primary" />}
+      </button>
+      {open && (
+        <div data-co-popover role="menu" className="absolute right-0 z-30 mt-2 w-64 rounded-2xl border border-line bg-surface p-2 shadow-pop">
+          <p className="px-2 pb-1 pt-1 text-[11px] text-ink-3">Show, hide and order columns. You can also drag a header to move it, or its edge to resize it.</p>
+          {cols.ordered.map((c, i) => {
+            const shown = !cols.layout.hidden.includes(c.key)
+            return (
+              <div key={c.key} className="flex items-center gap-1 rounded-xl px-1 py-0.5 hover:bg-muted">
+                <button type="button" role="menuitemcheckbox" aria-checked={shown} onClick={() => cols.toggle(c.key)} className="flex flex-1 cursor-pointer items-center gap-2 px-1 py-1.5 text-left text-[13px] text-ink-strong">
+                  {shown ? <Eye aria-hidden className="h-4 w-4 text-primary" /> : <EyeOff aria-hidden className="h-4 w-4 text-ink-3" />}
+                  <span className={shown ? '' : 'text-ink-3 line-through'}>{c.header || c.key}</span>
+                </button>
+                <button type="button" aria-label={`Move ${c.header} up`} disabled={i === 0} onClick={() => cols.move(c.key, keys[i - 1])} className="rounded-lg p-1 text-ink-3 hover:text-ink-strong disabled:opacity-30"><ArrowUp aria-hidden className="h-3.5 w-3.5" /></button>
+                <button type="button" aria-label={`Move ${c.header} down`} disabled={i === keys.length - 1} onClick={() => cols.move(c.key, keys[i + 1])} className="rounded-lg p-1 text-ink-3 hover:text-ink-strong disabled:opacity-30"><ArrowDown aria-hidden className="h-3.5 w-3.5" /></button>
+              </div>
+            )
+          })}
+          {cols.custom && <button type="button" onClick={cols.reset} className="mt-1 flex w-full cursor-pointer items-center gap-2 rounded-xl px-2 py-2 text-[13px] text-ink-2 hover:bg-muted hover:text-ink-strong"><RotateCcw aria-hidden className="h-3.5 w-3.5" />Reset columns</button>}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function DataTable<T extends Record<string, any>>({
   columns, rows, loading, error, onRetry, onRowClick, searchKeys, pageSize = 25, emptyTitle = 'Nothing here yet', emptyText, toolbar, exportName, rowKey = 'id',
 }: {
@@ -606,6 +674,8 @@ export function DataTable<T extends Record<string, any>>({
   const [size, setSize] = useState(pageSize)
   const [picked, setPicked] = useState<Record<string, string[]>>({})
   const [range, setRange] = useState<DateRange>(null)
+  const cols = useColumnLayout(columns)
+  const [dragCol, setDragCol] = useState<string | null>(null)
   const val = (r: T, c: Column<T>) => (c.value ? c.value(r) : r[c.key])
   const all = rows ?? []
   // Filters offered automatically: columns with a handful of text values (status, category,
@@ -670,7 +740,7 @@ export function DataTable<T extends Record<string, any>>({
 
   const exportCsv = () => {
     const esc = (v: any) => { const s = v === null || v === undefined ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s }
-    const lines = [columns.map((c) => esc(c.header)).join(','), ...filtered.map((r) => columns.map((c) => esc(val(r, c))).join(','))]
+    const lines = [cols.visible.map((c) => esc(c.header)).join(','), ...filtered.map((r) => cols.visible.map((c) => esc(val(r, c))).join(','))]
     const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
@@ -692,6 +762,7 @@ export function DataTable<T extends Record<string, any>>({
           {facets.map((f) => <FilterMenu key={f.key} label={f.label} options={f.options} selected={picked[f.key] ?? []} onChange={(v) => setPicked((p) => ({ ...p, [f.key]: v }))} />)}
           {dateCol && all.length >= 4 && <DateFilter label={dateCol.header} value={range} onChange={setRange} />}
           {orderOptions.length > 0 && all.length >= 4 && <SortMenu options={orderOptions} value={sort ? `${sort.key}:${sort.dir}` : ''} onChange={(v) => { if (!v) setSort(null); else { const [k, d] = v.split(':'); setSort({ key: k, dir: Number(d) as 1 | -1 }) } }} />}
+          <ColumnsMenu cols={cols} />
           {exportName && <button className="btn btn-sm border border-line bg-surface text-ink-body hover:bg-muted" onClick={exportCsv} disabled={!filtered.length}><Download aria-hidden className="h-3.5 w-3.5" />Export</button>}
         </div>
       </div>
@@ -703,16 +774,30 @@ export function DataTable<T extends Record<string, any>>({
           <table className="w-full min-w-[640px] border-separate border-spacing-0 px-4 text-left">
             <thead className="sticky top-0">
               <tr>
-                {columns.map((c) => {
+                {cols.visible.map((c) => {
                   const active = sort?.key === c.key
                   const canSort = c.sortable !== false
+                  const w = cols.layout.widths[c.key]
                   return (
-                    <th key={c.key} scope="col" aria-sort={active ? (sort!.dir === 1 ? 'ascending' : 'descending') : undefined} className={`whitespace-nowrap bg-bg px-4 py-3 text-[13px] font-normal text-ink-2 first:rounded-l-xl last:rounded-r-xl ${c.align === 'right' ? 'text-right' : ''}`}>
+                    <th key={c.key} scope="col" aria-sort={active ? (sort!.dir === 1 ? 'ascending' : 'descending') : undefined}
+                      draggable onDragStart={(e) => { setDragCol(c.key); e.dataTransfer.effectAllowed = 'move' }} onDragEnd={() => setDragCol(null)}
+                      onDragOver={(e) => { if (dragCol && dragCol !== c.key) e.preventDefault() }} onDrop={() => { if (dragCol) cols.move(dragCol, c.key); setDragCol(null) }}
+                      style={w ? { width: w, minWidth: w, maxWidth: w } : undefined}
+                      className={`group/th relative whitespace-nowrap bg-bg px-4 py-3 text-[13px] font-normal text-ink-2 first:rounded-l-xl last:rounded-r-xl ${c.align === 'right' ? 'text-right' : ''} ${dragCol === c.key ? 'opacity-50' : ''}`}>
+                      <GripVertical aria-hidden className="absolute left-0.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 cursor-grab text-ink-4 opacity-0 transition group-hover/th:opacity-100" />
                       {canSort ? (
                         <button className="inline-flex cursor-pointer items-center gap-1 hover:text-ink" onClick={() => setSort(active ? (sort!.dir === 1 ? { key: c.key, dir: -1 } : null) : { key: c.key, dir: 1 })}>
                           {c.header}{active && (sort!.dir === 1 ? <ArrowUp aria-hidden className="h-3 w-3" /> : <ArrowDown aria-hidden className="h-3 w-3" />)}
                         </button>
                       ) : c.header}
+                      {/* Drag the edge to resize; double-click it to fit the content again. */}
+                      <span aria-hidden onDoubleClick={() => cols.resize(c.key, 0)} onMouseDown={(e) => {
+                        e.preventDefault(); e.stopPropagation()
+                        const th = (e.currentTarget.parentElement as HTMLElement), start = e.clientX, width = th.getBoundingClientRect().width
+                        const move = (ev: MouseEvent) => { th.style.width = th.style.minWidth = th.style.maxWidth = `${Math.max(70, width + ev.clientX - start)}px` }
+                        const up = (ev: MouseEvent) => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); cols.resize(c.key, width + ev.clientX - start) }
+                        document.addEventListener('mousemove', move); document.addEventListener('mouseup', up)
+                      }} className="absolute right-0 top-2 bottom-2 w-1.5 cursor-col-resize rounded-full transition hover:bg-primary/40" />
                     </th>
                   )
                 })}
@@ -720,7 +805,7 @@ export function DataTable<T extends Record<string, any>>({
             </thead>
             <tbody>
               {loading && Array.from({ length: 5 }).map((_, i) => (
-                <tr key={i}>{columns.map((c) => <td key={c.key} className="border-b border-line px-4 py-3.5"><Skeleton /></td>)}</tr>
+                <tr key={i}>{cols.visible.map((c) => <td key={c.key} className="border-b border-line px-4 py-3.5"><Skeleton /></td>)}</tr>
               ))}
               {!loading && shown.map((r, i) => (
                 <tr
@@ -730,8 +815,8 @@ export function DataTable<T extends Record<string, any>>({
                   tabIndex={onRowClick ? 0 : undefined}
                   className={`text-ink-body ${onRowClick ? 'cursor-pointer hover:bg-bg focus:bg-primary-tint' : ''}`}
                 >
-                  {columns.map((c) => (
-                    <td key={c.key} className={`border-b border-line px-4 py-3.5 align-middle text-[13px] ${c.align === 'right' ? 'tabular text-right' : ''} ${c.className ?? ''}`}>{c.render ? c.render(r) : r[c.key] ?? '—'}</td>
+                  {cols.visible.map((c) => (
+                    <td key={c.key} className={`border-b border-line px-4 py-3.5 align-middle text-[13px] ${cols.layout.widths[c.key] ? 'truncate' : ''} ${c.align === 'right' ? 'tabular text-right' : ''} ${c.className ?? ''}`}>{c.render ? c.render(r) : r[c.key] ?? '—'}</td>
                   ))}
                 </tr>
               ))}
