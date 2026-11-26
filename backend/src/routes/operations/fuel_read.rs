@@ -22,6 +22,10 @@ pub(super) async fn read_photos(State(st): State<AppState>, u: AuthUser, Path(id
     let last: Option<i64> = sqlx::query_scalar("SELECT mileage FROM vehicles WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
     let work = st.cfg.data_dir.join("ocr-work").join(format!("fuel-{}", new_id()));
     tokio::fs::create_dir_all(&work).await.map_err(anyhow::Error::from)?;
+    // Removed however the request ends (also when the browser gives up waiting).
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+    let _cleanup = Cleanup(work.clone());
     let mut out = json!({});
     while let Some(field) = mp.next_field().await.map_err(|_| bad("Upload failed."))? {
         let name = field.name().unwrap_or("").to_string();
@@ -35,7 +39,6 @@ pub(super) async fn read_photos(State(st): State<AppState>, u: AuthUser, Path(id
             _ => {}
         }
     }
-    let _ = tokio::fs::remove_dir_all(&work).await;
     Ok(Json(out))
 }
 
@@ -133,24 +136,94 @@ fn odometer_variants(data: &[u8], dir: &FsPath) -> Vec<PathBuf> {
 
 // ------------------------------------------------------------------ fuel receipt
 
+/// The fuel receipt, read while the driver waits: two quick Tesseract passes (block and column
+/// layouts, which miss different lines) merged — about 2 seconds. A PDF goes through the full
+/// receipt reader instead (at most 45 s). The receipt is read in full again in Receipts.
 async fn read_receipt(st: &AppState, data: &[u8], work: &FsPath) -> Value {
     let pdf = data.starts_with(b"%PDF");
     let file = work.join(if pdf { "receipt.pdf" } else { "receipt.img" });
     if tokio::fs::write(&file, data).await.is_err() { return json!({}); }
+    if !pdf && let Some(tools) = st.cfg.ocr.as_ref() {
+        let f = file.to_string_lossy().to_string();
+        let run = |psm: &'static str| {
+            let f = f.clone();
+            async move { crate::routes::receipts::ocr::run(&tools.tesseract, &[&f, "stdout", "--psm", psm], 40).await }
+        };
+        let (a, b) = tokio::join!(run("4"), run("6"));
+        let texts: Vec<String> = [a, b].into_iter().flatten().map(|t| clean_lines(&String::from_utf8_lossy(&t))).filter(|t| !t.trim().is_empty()).collect();
+        if !texts.is_empty() { return from_texts(&texts, quick_basics(&texts)); }
+    }
     let tag = work.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let Some(Ok(list)) = crate::routes::receipts::ocr::read_now(st, &file, if pdf { "application/pdf" } else { "image/jpeg" }, &tag).await else { return json!({}) };
+    let read = crate::routes::receipts::ocr::read_now(st, &file, if pdf { "application/pdf" } else { "image/jpeg" }, &tag);
+    let Ok(Some(Ok(list))) = tokio::time::timeout(std::time::Duration::from_secs(45), read).await else { return json!({}) };
     let Some(r) = list.into_iter().next() else { return json!({}) };
-    let mut out = json!({"station": r.shop, "date": r.date, "amount": r.total, "currency": r.currency, "receipt_number": r.number});
-    let details = fuel_details(&r.raw);
-    for (k, v) in &details { out[k] = v.clone(); }
+    let base = json!({"station": r.shop, "date": r.date, "amount": r.total, "currency": r.currency, "receipt_number": r.number});
+    from_texts(&[clean_lines(&r.raw)], base)
+}
+
+/// Adds the labelled details, litres and the not-valid warning to what was read. Earlier texts win.
+fn from_texts(texts: &[String], mut out: Value) -> Value {
+    let mut details = serde_json::Map::new();
+    for t in texts {
+        for (k, v) in fuel_details(t) { details.entry(k).or_insert(v); }
+    }
+    for (k, v) in &details {
+        if out.get(k).is_none_or(|x| x.is_null()) { out[k] = v.clone(); }
+    }
     // Litres: the quantity line; else the litres redeemed on a fuel card; else amount ÷ unit price.
     let price = details.get("unit_price").and_then(|v| v.as_str()).and_then(|v| v.parse::<f64>().ok()).filter(|p| *p > 0.0);
-    let litres = litres_in(&r.raw)
+    let total = out.get("amount").and_then(|v| v.as_f64());
+    let litres = texts.iter().find_map(|t| litres_in(t))
         .or_else(|| details.get("fuel_redeemed").and_then(|v| v.as_str()).and_then(litres_in))
-        .or_else(|| r.total.zip(price).map(|(t, p)| (t / p * 100.0).round() / 100.0));
+        .or_else(|| total.zip(price).map(|(t, p)| (t / p * 100.0).round() / 100.0));
     out["litres"] = json!(litres);
-    if not_valid(&r.raw) { out["warning"] = json!("This receipt says it isn’t valid for payment (sample, copy or training receipt). Use the real receipt."); }
+    if texts.iter().any(|t| not_valid(t)) {
+        out["warning"] = json!("This receipt says it isn’t valid for payment (sample, copy or training receipt). Use the real receipt.");
+    }
     out
+}
+
+/// OCR of a photographed receipt puts noise at the edges ("== Pump: 04 =", "-— Date: …"):
+/// trim it from every line.
+fn clean_lines(text: &str) -> String {
+    let junk = |c: char| c.is_whitespace() || "=-—–~_|‘’'\"`".contains(c);
+    text.lines().map(|l| l.trim_matches(junk)).collect::<Vec<_>>().join("\n")
+}
+
+/// Total, currency, date and station from plain text (the quick read).
+fn quick_basics(texts: &[String]) -> Value {
+    let money = regex::Regex::new(r"(\d{1,3}(?:[ ,]\d{3})*|\d+)[.,](\d{2})\b").unwrap();
+    let cur = regex::Regex::new(r"(?i)\b(USD|ZWG|ZIG|ZAR|ZWL|RTGS)\b|US\$|\$").unwrap();
+    let total_line = regex::Regex::new(r"(?i)^(?:grand\s+|amount\s+)?(?:total|amount\s+due|to\s+pay)\b").unwrap();
+    let date = regex::Regex::new(r"\b(\d{1,2})[/.\-](\d{1,2})[/.\-](20\d{2})\b").unwrap();
+    let station = regex::Regex::new(r"(?i)\b(service\s+station|filling\s+station|service\s+cent(?:re|er)|petroleum|energy|garage|fuels?\s+(?:station|depot)|motorway)\b").unwrap();
+    let code = |c: &regex::Captures| match c.get(1).map(|m| m.as_str().to_uppercase()) {
+        Some(x) if x == "ZIG" => "ZWG".to_string(),
+        Some(x) if x == "RTGS" => "ZWL".to_string(),
+        Some(x) => x,
+        None => "USD".to_string(),
+    };
+    let (mut amount, mut currency, mut on, mut shop) = (None, None, None, None);
+    for t in texts {
+        for l in t.lines() {
+            if amount.is_none() && total_line.is_match(l) && !l.to_lowercase().contains("sub")
+                && let Some(c) = money.captures_iter(l).last() {
+                amount = format!("{}.{}", c[1].replace([' ', ','], ""), &c[2]).parse::<f64>().ok();
+                currency = cur.captures(l).map(|c| code(&c));
+            }
+            if on.is_none() && let Some(c) = date.captures(l) {
+                let (d, m, y) = (c[1].parse::<u32>().unwrap_or(0), c[2].parse::<u32>().unwrap_or(0), &c[3]);
+                // Day first (as printed in Zimbabwe) unless that can't be a date.
+                let (d, m) = if m > 12 && d <= 12 { (m, d) } else { (d, m) };
+                if (1..=31).contains(&d) && (1..=12).contains(&m) { on = Some(format!("{y}-{m:02}-{d:02}")); }
+            }
+            if shop.is_none() && station.is_match(l) && l.chars().filter(|c| c.is_alphabetic()).count() >= 6 { shop = Some(l.trim().to_string()); }
+        }
+    }
+    if currency.is_none() {
+        currency = texts.iter().find_map(|t| cur.captures(t).map(|c| code(&c))).filter(|c| ["USD", "ZWG", "ZAR", "ZWL"].contains(&c.as_str()));
+    }
+    json!({"amount": amount, "currency": currency, "date": on, "station": shop})
 }
 
 /// Litres on a fuel receipt: "Quantity: 25.00 L", "Litres 32.50", "Qty 32.50", "32.50 LTRS".
@@ -178,7 +251,7 @@ pub const FUEL_DETAILS: &[(&str, &str)] = &[
 /// end of the line.
 pub fn fuel_details(text: &str) -> serde_json::Map<String, Value> {
     let mut out = serde_json::Map::new();
-    let find = |pat: &str| regex::Regex::new(&format!(r"(?im)^[ \t]*{pat}")).unwrap().captures(text).map(|c| c[1].trim().trim_end_matches(['.', ',']).to_string()).filter(|v| !v.is_empty());
+    let find = |pat: &str| regex::Regex::new(&format!(r"(?im)^[^A-Za-z0-9\n]*{pat}")).unwrap().captures(text).map(|c| c[1].trim().trim_end_matches(['.', ',']).to_string()).filter(|v| !v.is_empty());
     let amount = r"(\d{1,6}[.,]\d{2,3})";
     let mut put = |k: &str, v: Option<String>| { if let Some(v) = v { out.insert(k.into(), json!(v)); } };
     put("receipt_number", find(r"(?:receipt|invoice|bill|slip)\s*(?:no|num|number|#)\.?\s*[:#]?\s*([A-Z0-9][A-Z0-9\-/]{2,})"));
@@ -189,7 +262,7 @@ pub fn fuel_details(text: &str) -> serde_json::Map<String, Value> {
         .or_else(|| regex::Regex::new(r"(?i)\b(petrol|diesel|blend|unleaded(?:\s*\d{2})?|paraffin|ulp\s*\d{2}|d50)\b").unwrap().captures(text).map(|c| c[1].to_string())));
     put("unit_price", find(&format!(r"(?:unit\s*price|price\s*(?:/|per)\s*(?:l|litre|liter)|rate|price)\s*[:.]?\s*(?:[A-Z]{{3}}\s*)?{amount}")).map(|v| v.replace(',', ".")));
     put("payment_method", find(r"(?:payment\s*(?:method|type)?|paid\s*(?:by|with)|tender(?:\s*type)?)\s*[:.]?\s*([A-Za-z][A-Za-z0-9 /&\-]{1,30}?)\s*$"));
-    put("card_last4", find(r"card\s*(?:no|num|number|#)\.?\s*[:#]?[^\n]*?(\d{4})\s*$"));
+    put("card_last4", find(r"card\s*(?:no|num|number|#)\.?\s*[:#]?[^\n]*?(\d{4})\b[^\d\n]{0,4}$"));
     put("card_transaction", find(r"(?:card\s*)?(?:transaction|txn|trans|trx)\s*(?:no|id|ref|#)?\.?\s*[:#]?\s*([A-Z0-9][A-Z0-9\-/]{3,})\s*$"));
     let litres_or_money = |label: &str| find(&format!(r"{label}\s*[:.]?\s*((?:[A-Z]{{3}}\s*)?\d{{1,6}}[.,]\d{{1,3}}(?:\s*(?:L|LT|LTR|LTRS|litres?))?)\b"));
     put("card_balance_before", litres_or_money(r"(?:card\s*)?(?:balance|bal)\.?\s*(?:before|prev(?:ious)?|opening|b/?f)"));
@@ -247,6 +320,35 @@ Thank you for choosing Redan.\nDrive safely.";
         assert_eq!(fuel_details("Card No: KEK KEKE KKK 4821\n").get("card_last4").and_then(|v| v.as_str()), Some("4821"));
         assert!(not_valid(REDAN));
         assert!(!not_valid("Total USD 20.00 Thank you"));
+    }
+
+    /// What Tesseract made of a photo of the Redan receipt (column layout, then block layout).
+    #[test]
+    fn a_photographed_receipt_is_read_through_the_noise() {
+        let block = clean_lines("== Fueling Your Tomorrow\n= REDAN SERVICE STATION\n== Eastlea, Harare =\n= SAMPLE RECEIPT - NOT VALID FOR PAYMENT\n== Receipt No: RF-TEST-009184 =\n=— Date: 26/11/2026 ==\n== Time: 15512828 =\n= Attendant: Tawanda =\n=— Product: Petrol =\n== Quantity: 25.00 1 =\n= Unit Price: USD 1.55/L ==\n= Total: USD 38.75\n=— Payment Method: REDAN FUEL CARD\n= Card No: RRR ORK keEK 1891 z=\n-— Card Transaction: FC-781204 ==\n= Card Balance Before: 60.00 L =\n=~ fuel Redeemed: 25.00 L —\n= Card Balance After: 35.00 L =\n= Status: APPROVED ==");
+        let columns = clean_lines("Time: 15:12:38\nPump: 04\nQuantity:\nCard No: RAKK KKKK KKK 4821");
+        let texts = vec![columns, block];
+        let r = from_texts(&texts, quick_basics(&texts));
+        let s = |k: &str| r[k].as_str().unwrap_or("").to_string();
+        assert_eq!(s("station"), "REDAN SERVICE STATION");
+        assert_eq!(s("date"), "2026-11-26");
+        assert_eq!(s("currency"), "USD");
+        assert_eq!(r["amount"].as_f64(), Some(38.75));
+        assert_eq!(r["litres"].as_f64(), Some(25.0));
+        assert_eq!(s("filled_time"), "15:12:38");
+        assert_eq!(s("pump"), "04");
+        assert_eq!(s("card_last4"), "4821");
+        assert_eq!(s("receipt_number"), "RF-TEST-009184");
+        assert_eq!(s("attendant"), "Tawanda");
+        assert_eq!(s("product"), "Petrol");
+        assert_eq!(s("unit_price"), "1.55");
+        assert_eq!(s("payment_method"), "REDAN FUEL CARD");
+        assert_eq!(s("card_transaction"), "FC-781204");
+        assert_eq!(s("payment_status"), "APPROVED");
+        assert_eq!(s("card_balance_before"), "60.00 L");
+        assert_eq!(s("fuel_redeemed"), "25.00 L");
+        assert_eq!(s("card_balance_after"), "35.00 L");
+        assert!(r["warning"].is_string());
     }
 
     #[test]

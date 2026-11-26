@@ -35,6 +35,9 @@ impl Row {
     }
 }
 
+/// Blank rows inside one digit that still count as the same digit (working-image pixels).
+const GAP: usize = 5;
+
 /// Working size: the long side of the photo is scaled to this.
 const WORK: u32 = 1400;
 
@@ -84,7 +87,7 @@ pub fn find_rows(img: &GrayImage) -> Vec<Row> {
     // The same row is found by several settings. For each place on the photo keep a reading of
     // the whole line, then one that isn't mostly "1"s (a digit broken into bars reads as "1"s),
     // then the longest.
-    rows.sort_by_key(|r| (std::cmp::Reverse(r.digits.is_some()), std::cmp::Reverse(r.whole_line), r.digits.as_deref().map(|d| d.matches('1').count() * 2 > d.len()).unwrap_or(false), std::cmp::Reverse(r.marks), std::cmp::Reverse(r.height)));
+    rows.sort_by_key(|r| (std::cmp::Reverse(r.digits.is_some()), std::cmp::Reverse(r.digits.as_ref().is_some_and(|d| (5..=7).contains(&d.len()))), std::cmp::Reverse(r.whole_line), r.digits.as_deref().map(|d| d.matches('1').count() * 2 > d.len()).unwrap_or(false), std::cmp::Reverse(r.marks), std::cmp::Reverse(r.height)));
     let mut out: Vec<Row> = vec![];
     for r in rows {
         if !out.iter().any(|o| o.overlaps(&r)) { out.push(r); }
@@ -181,7 +184,29 @@ fn split_line(joined: &Blob, ink: &[bool], inks: &Integral, w: u32, g: &GrayImag
             let s0 = i;
             let (mut t, mut b) = (u32::MAX, 0);
             while i < sw && col[i] > 0 { t = t.min(top[i]); b = b.max(bot[i]); i += 1; }
-            cells.push(Blob { x0: area.x0 + s0 as u32, y0: t, x1: area.x0 + i as u32 - 1, y1: b });
+            // A label right above or below ("ODO", "km/h") shares the columns: keep the tallest
+            // unbroken stretch of ink, which is the digit.
+            let (c0, c1) = (s0 as i64, i as i64 - 1);
+            let rows_ink: Vec<bool> = (t..=b).map(|y| {
+                let lean = (slant * (area.y1 - y) as f32) as i64;
+                (c0..=c1).any(|sx| { let x = sx + lean + area.x0 as i64; x >= 0 && x < w as i64 && ink[(y * w + x as u32) as usize] })
+            }).collect();
+            // Gaps of a few pixels (between the two bars of a "1") don't break a stretch.
+            let mut rows_ink = rows_ink;
+            let mut k = 0;
+            while k < rows_ink.len() {
+                if !rows_ink[k] { let e = (k..rows_ink.len()).find(|j| rows_ink[*j]).unwrap_or(rows_ink.len()); if k > 0 && e < rows_ink.len() && e - k <= GAP { rows_ink[k..e].fill(true); } k = e; } else { k += 1; }
+            }
+            let (mut best_run, mut run_start) = ((t, t), None::<u32>);
+            for (k, on) in rows_ink.iter().chain([&false]).enumerate() {
+                let y = t + k as u32;
+                match (on, run_start) {
+                    (true, None) => run_start = Some(y),
+                    (false, Some(y0)) => { if y - y0 > best_run.1 - best_run.0 { best_run = (y0, y); } run_start = None; }
+                    _ => {}
+                }
+            }
+            cells.push(Blob { x0: area.x0 + s0 as u32, y0: best_run.0, x1: area.x0 + i as u32 - 1, y1: best_run.1.saturating_sub(1).max(best_run.0) });
         }
         // Digits are the tallest cells; drop labels ("km", "ODO") and specks.
         let tall = cells.iter().map(|c| c.h()).max().unwrap_or(0);
@@ -196,24 +221,47 @@ fn split_line(joined: &Blob, ink: &[bool], inks: &Integral, w: u32, g: &GrayImag
             if run.len() > longest.len() { longest = run.clone(); }
         }
         if longest.len() < 3 { continue; }
-        // Each digit: the ink inside its straightened column, read by the CNN.
-        let mut text = String::new();
-        let mut sure = 0f32;
+        // Two digits that touch (tight italic displays) make one wide cell: split it at its
+        // thinnest column.
+        let mut widths: Vec<u32> = longest.iter().map(|c| c.w()).collect();
+        widths.sort();
+        let typical = widths[widths.len() / 2].max(tall / 3);
+        let mut parts: Vec<Blob> = vec![];
         for c in &longest {
+            if c.w() * 20 > typical * 27 && c.w() * 10 > tall * 6 {
+                let (from, to) = ((c.x0 + c.w() * 3 / 10 - area.x0) as usize, (c.x0 + c.w() * 7 / 10 - area.x0) as usize);
+                let cut = (from..=to).min_by_key(|i| col[*i]).unwrap_or(from) as u32 + area.x0;
+                parts.push(Blob { x1: cut.saturating_sub(1).max(c.x0), ..*c });
+                parts.push(Blob { x0: cut + 1, ..*c });
+            } else {
+                parts.push(*c);
+            }
+        }
+        // Each digit: the ink inside its straightened column, read by the CNN. Something that
+        // isn't a digit (the "P" of the gear display, a label) ends a run; the longest run of
+        // digits is the reading.
+        let read: Vec<Option<(char, f32)>> = parts.iter().map(|c| {
             let in_cell = |x: u32, y: u32| {
                 let sx = x as i64 - (slant * (area.y1 - y) as f32) as i64;
                 ink[(y * w + x) as usize] && sx >= c.x0 as i64 && sx <= c.x1 as i64
             };
             let x1 = (c.x1 + (slant * (area.y1 - c.y0) as f32) as u32 + 1).min(w - 1);
-            match classify(c.x0, c.y0, x1, c.y1, in_cell) {
-                Some((d, p)) => { text.push(d); sure += p.ln(); }
-                None => { text.clear(); break; }
+            classify(c.x0, c.y0, x1, c.y1, in_cell)
+        }).collect();
+        let (mut start, mut run) = (0, (0usize, 0usize));
+        for i in 0..=read.len() {
+            if i == read.len() || read[i].is_none() {
+                if i - start > run.1 - run.0 { run = (start, i); }
+                start = i + 1;
             }
         }
-        if text.is_empty() { continue; }
-        let score = sure / text.len() as f32;
+        if run.1 - run.0 < 3 { continue; }
+        let text: String = read[run.0..run.1].iter().map(|d| d.unwrap().0).collect();
+        let sure: f32 = read[run.0..run.1].iter().map(|d| d.unwrap().1.ln()).sum();
+        // Longer readings first, then the more confident.
+        let score = text.len() as f32 * 10.0 + sure / text.len() as f32;
         if best.as_ref().is_none_or(|b| score > b.0) {
-            let digits: Vec<Blob> = longest.iter().map(|c| Blob { x0: c.x0 + (slant * (area.y1 - c.y1) as f32) as u32, y0: c.y0, x1: c.x1 + (slant * (area.y1 - c.y0) as f32) as u32, y1: c.y1 }).collect();
+            let digits: Vec<Blob> = parts[run.0..run.1].iter().map(|c| Blob { x0: c.x0 + (slant * (area.y1 - c.y1) as f32) as u32, y0: c.y0, x1: c.x1 + (slant * (area.y1 - c.y0) as f32) as u32, y1: c.y1 }).collect();
             best = Some((score, digits, text));
         }
     }
