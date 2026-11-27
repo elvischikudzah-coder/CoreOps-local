@@ -817,6 +817,32 @@ async fn provincial_managers_remove_only_their_own_locations() {
 }
 
 #[tokio::test]
+async fn a_new_inspection_is_scored_and_updates_the_location() {
+    let (app, _, st) = setup().await;
+    let nyasha: String = sqlx::query_scalar("SELECT id FROM users WHERE email = 'compliance@demo.co.zw'").fetch_one(&st.db).await.unwrap();
+    let mine: String = sqlx::query_scalar("SELECT location_id FROM location_managers WHERE user_id = ? LIMIT 1").bind(&nyasha).fetch_one(&st.db).await.unwrap();
+    let (mut c, _) = Client::login(&app, "compliance@demo.co.zw", PW).await;
+    let (_, tpl) = c.req("GET", "/api/compliance/template", None).await;
+    let keys: Vec<String> = tpl["categories"].as_array().unwrap().iter().flat_map(|c| c["items"].as_array().unwrap().iter().map(|i| i["key"].as_str().unwrap().to_string())).collect();
+    // Every item but one "Yes", one "No": the score is Yes / (Yes + No).
+    let mut answers = serde_json::Map::new();
+    for (i, k) in keys.iter().enumerate() { answers.insert(k.clone(), json!({"answer": if i == 0 { "No" } else { "Yes" }})); }
+    let expect = ((keys.len() as f64 - 1.0) / keys.len() as f64 * 100.0).round() as i64;
+    let (s, r) = c.req("POST", &format!("/api/compliance/locations/{mine}/inspections"), Some(json!({"answers": answers}))).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["score"], expect);
+    let (_, loc) = c.req("GET", &format!("/api/compliance/locations/{mine}"), None).await;
+    assert_eq!(loc["location"]["score"], expect);
+    assert_eq!(loc["inspections"][0]["score"], expect);
+    // Incomplete checklist: refused.
+    let (s, _) = c.req("POST", &format!("/api/compliance/locations/{mine}/inspections"), Some(json!({"answers": {}}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    // Someone without location rights can't inspect.
+    let (mut t, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
+    assert_eq!(t.req("POST", &format!("/api/compliance/locations/{mine}/inspections"), Some(json!({"answers": answers}))).await.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
 async fn mobile_app_signs_in_with_password_and_signs_out() {
     let (app, _, _) = setup().await;
     // Wrong password: refused, same message as the web.

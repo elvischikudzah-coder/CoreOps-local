@@ -269,7 +269,7 @@ function DepartmentFinancialGoals({ d, link, peopleLink }: { d: any; link: (id: 
     <Panel className="flex min-h-[320px] flex-col">
       <CardTitle action={<Link to={peopleLink} className={roundBtn} style={{ borderColor: C.line }} aria-label="All people in this department"><ChevronRight aria-hidden className="h-4 w-4" /></Link>}>People and allocations</CardTitle>
       {!users.length ? <Empty text="Nobody is in this department yet." /> : (
-        <ul className="-mr-2 max-h-[300px] flex-1 overflow-y-auto pr-2 [scrollbar-color:rgb(var(--c-line))_transparent] [scrollbar-width:thin]">
+        <ul className="-mr-2 max-h-[300px] flex-1 overflow-y-auto pr-2">
           {users.map((u) => {
             const used = u.allocation ? (u.processed / u.allocation) * 100 : null
             const over = u.difference != null && u.difference < 0
@@ -538,7 +538,7 @@ function RecentProcessedReceipts({ d, link }: { d: any; link: (id: string) => st
     <div className="relative flex min-h-[260px] flex-1 flex-col">
       <CardTitle action={<Link to="/f/ocr/review" className={roundBtn} style={{ borderColor: C.line }} aria-label="Receipt review"><ChevronRight aria-hidden className="h-4 w-4" /></Link>}>Recent receipts</CardTitle>
       {!rows.length ? <Empty text="No receipts read for this department yet." /> : (
-        <ul className="max-h-[380px] flex-1 space-y-2 overflow-y-auto [scrollbar-width:thin]">
+        <ul className="max-h-[380px] flex-1 space-y-2 overflow-y-auto">
           {rows.map((r) => (
             <li key={r.id}>
               <button onClick={() => nav(link(r.user_id))} className="flex w-full cursor-pointer items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition hover:bg-muted" style={{ background: C.inner }} title={`${r.name}${r.shop_name ? ` · ${r.shop_name}` : ''} — open their receipts`}>

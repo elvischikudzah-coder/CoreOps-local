@@ -32,6 +32,23 @@ const pageScript = r'''
   };
   window.addEventListener('mousedown', side, true);
   window.addEventListener('mouseup', side, true);
+  // Two-finger touchpad scrolling, passed in by the app (Windows sends it as a pan gesture the web
+  // view doesn't scroll by itself): scrolls the panel, table or list under the pointer, or the page.
+  const canScroll = (el, dx, dy) => {
+    const s = getComputedStyle(el);
+    const y = /(auto|scroll|overlay)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 1 &&
+      ((dy > 0 && el.scrollTop + el.clientHeight < el.scrollHeight - 1) || (dy < 0 && el.scrollTop > 0));
+    const x = /(auto|scroll|overlay)/.test(s.overflowX) && el.scrollWidth > el.clientWidth + 1 &&
+      ((dx > 0 && el.scrollLeft + el.clientWidth < el.scrollWidth - 1) || (dx < 0 && el.scrollLeft > 0));
+    return (Math.abs(dy) >= Math.abs(dx) ? y : x) || x || y;
+  };
+  window.__coScroll = (dx, dy, px, py) => {
+    const z = parseFloat(document.documentElement.style.zoom || '1') || 1;
+    let el = document.elementFromPoint(px / z, py / z);
+    while (el && el !== document.body && el !== document.documentElement && !canScroll(el, dx, dy)) el = el.parentElement;
+    if (!el || el === document.body || el === document.documentElement) el = document.scrollingElement || document.documentElement;
+    el.scrollBy({ left: dx / z, top: dy / z, behavior: 'instant' });
+  };
 })();
 ''';
 

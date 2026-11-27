@@ -308,9 +308,52 @@ class Receipts extends ChangeNotifier {
         }
         await _save();
       }
+      await _pull();
     } finally {
       _syncing = false;
       notifyListeners();
+    }
+  }
+
+  /// Everything on the account shows on every device: receipts sent from another phone or the
+  /// web are listed here too (shown from CoreOps), details follow what was reviewed there, and
+  /// sent receipts deleted elsewhere disappear. Receipts still waiting on this phone are kept.
+  Future<void> _pull() async {
+    try {
+      final r = await Api.get('/api/receipts');
+      final items = ((r['items'] as List?) ?? const []).cast<Map>();
+      final byServer = {for (final s in scans.where((s) => s.serverId != null)) s.serverId!: s};
+      final seen = <String>{};
+      String? str(dynamic v) => v == null || '$v'.isEmpty ? null : '$v';
+      for (final it in items) {
+        final id = it['id'] as String;
+        seen.add(id);
+        final shop = str(it['merchant'] ?? it['read_shop']);
+        final total = (it['amount'] ?? it['read_total']) as num?;
+        final currency = str(it['currency'] ?? it['read_currency']);
+        final date = str(it['expense_date'] ?? it['read_date']);
+        final mine = byServer[id];
+        if (mine != null) {
+          // Reviewed on the web or another phone: show what was confirmed there.
+          mine
+            ..shop = shop ?? mine.shop
+            ..total = total?.toStringAsFixed(2) ?? mine.total
+            ..currency = currency ?? mine.currency
+            ..date = date ?? mine.date;
+        } else {
+          scans.add(Scan(
+            id: 'server-$id', path: '', serverId: id, status: 'Synced',
+            takenAt: DateTime.tryParse('${it['created_at']}')?.toLocal() ?? DateTime.now(),
+            shop: shop, total: total?.toStringAsFixed(2), currency: currency, date: date,
+            mime: str(it['mime']) ?? 'image/jpeg',
+          ));
+        }
+      }
+      scans.removeWhere((s) => s.status == 'Synced' && s.serverId != null && !seen.contains(s.serverId));
+      scans.sort((a, b) => b.takenAt.compareTo(a.takenAt));
+      await _save();
+    } catch (_) {
+      // Offline or not allowed: the phone's own list stays as it is.
     }
   }
 }

@@ -1,7 +1,12 @@
-// Locations: MapLibre map in the CoreOps style (OpenStreetMap data from OpenFreeMap, locked to
-// Zimbabwe), or a list nearest first. Tap a marker for its card: distance, drive time and
-// directions; the road route is drawn in green. Your position is used only on this screen, on the
-// phone; the route comes from the OSRM routing service (start and end coordinates only).
+// Compliance on the phone, in the tracking-app design:
+// * Overview — greeting, "Today's compliance / Status update.", a search pill, two overview cards
+//   (locations, average score), this week's inspections as bars, and the locations (nearest first).
+// * Capture location / New inspection — grouped cards (position by GPS, details, the checklist)
+//   with the live score and the save button in a bar at the bottom.
+// * A location — the map on top (route from you in navy), and a sheet with its status and the
+//   timeline of inspections; Directions and New inspection at the bottom.
+// Your position is used only on these screens, on the phone; routes come from the OSRM service
+// (start and end coordinates only).
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -12,11 +17,52 @@ import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:coreops/core/api/api.dart';
+import 'package:coreops/core/ui/glass.dart';
 import 'package:coreops/core/ui/logo.dart';
-import 'package:coreops/features/map/data/mapstyle.dart';
 import 'package:coreops/core/ui/theme.dart';
+import 'package:coreops/features/map/data/mapstyle.dart';
 
-const _route = '#5EE6B0';
+const _ink = Color(0xFF14181F);
+const _soft = Color(0xFFF3F5F9);
+
+(String, Color) _band(num? s) {
+  if (s == null) return ('Not inspected', const Color(0xFF8D98A9));
+  if (s >= 80) return ('Compliant', const Color(0xFF2E9E6A));
+  if (s >= 50) return ('At risk', const Color(0xFFC98A1B));
+  return ('Non-compliant', const Color(0xFFE5484D));
+}
+
+IconData _typeIcon(String t) => t == 'Booth' ? Icons.storefront_outlined : t == 'Lite Branch' ? Icons.home_outlined : Icons.apartment;
+
+Future<LatLng?> _myPosition({bool ask = true}) async {
+  try {
+    var p = await Geolocator.checkPermission();
+    if (p == LocationPermission.denied && ask) p = await Geolocator.requestPermission();
+    if (p == LocationPermission.denied || p == LocationPermission.deniedForever) return null;
+    final pos = await Geolocator.getCurrentPosition(locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 15)));
+    return LatLng(pos.latitude, pos.longitude);
+  } catch (_) {
+    return null;
+  }
+}
+
+double _distance(LatLng a, double lat, double lng) {
+  double rad(num d) => d * math.pi / 180;
+  final dLat = rad(lat - a.latitude), dLng = rad(lng - a.longitude);
+  final h = math.pow(math.sin(dLat / 2), 2) + math.cos(rad(a.latitude)) * math.cos(rad(lat)) * math.pow(math.sin(dLng / 2), 2);
+  return 2 * 6371.0 * math.asin(math.sqrt(h));
+}
+
+String _eta(double minutes) => minutes < 60 ? '${minutes.round()} min' : '${minutes ~/ 60} h ${(minutes % 60).round()} min';
+
+Future<void> _directions(Map l) async {
+  final u = Uri.parse('https://www.google.com/maps/dir/?api=1&destination=${l['lat']},${l['lng']}&travelmode=driving');
+  if (!await launchUrl(u, mode: LaunchMode.externalApplication)) {
+    await launchUrl(Uri.parse('geo:${l['lat']},${l['lng']}?q=${l['lat']},${l['lng']}(${Uri.encodeComponent('${l['name']}')})'));
+  }
+}
+
+// ================================================================== overview
 
 class MapTab extends StatefulWidget {
   const MapTab({super.key});
@@ -24,22 +70,14 @@ class MapTab extends StatefulWidget {
   State<MapTab> createState() => _MapTabState();
 }
 
-class _Route {
-  final double km, minutes;
-  _Route(this.km, this.minutes);
-}
-
 class _MapTabState extends State<MapTab> {
-  MapLibreMapController? ctl;
   List<Map<String, dynamic>> locs = [];
+  List inspections = const [];
   LatLng? me;
-  Map<String, dynamic>? sel;
-  _Route? route;
-  Line? routeLine;
-  bool listView = false, loading = true, styled = false;
+  bool loading = true;
   String? error;
   String q = '';
-  bool? darkStyle;
+  final search = TextEditingController();
 
   @override
   void initState() {
@@ -47,257 +85,927 @@ class _MapTabState extends State<MapTab> {
     _load();
   }
 
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
+  }
+
   Future<void> _load() async {
     try {
       final r = await Api.get('/api/compliance/locations');
       locs = (r['items'] as List).cast<Map<String, dynamic>>();
+      error = null;
     } on ApiError catch (e) {
       error = e.message;
     }
+    if (Session.i.can('ops.inspections')) {
+      try { inspections = ((await Api.get('/api/compliance/inspections'))['items'] as List?) ?? const []; } catch (_) {}
+    }
     if (mounted) setState(() => loading = false);
-    _locate();
-    _drawMarkers();
+    final p = await _myPosition(ask: false);
+    if (p != null && mounted) setState(() => me = p);
   }
 
-  Future<void> _locate() async {
-    try {
-      var p = await Geolocator.checkPermission();
-      if (p == LocationPermission.denied) p = await Geolocator.requestPermission();
-      if (p == LocationPermission.denied || p == LocationPermission.deniedForever) return;
-      final pos = await Geolocator.getCurrentPosition(locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 15)));
-      if (mounted) setState(() => me = LatLng(pos.latitude, pos.longitude));
-    } catch (_) {}
-  }
+  double? _km(Map l) => me == null ? null : _distance(me!, (l['lat'] as num).toDouble(), (l['lng'] as num).toDouble());
 
-  double? _km(Map l) {
-    if (me == null) return null;
-    const r = 6371.0;
-    double rad(num d) => d * math.pi / 180;
-    final la = (l['lat'] as num).toDouble(), lo = (l['lng'] as num).toDouble();
-    final dLat = rad(la - me!.latitude), dLng = rad(lo - me!.longitude);
-    final h = math.pow(math.sin(dLat / 2), 2) + math.cos(rad(me!.latitude)) * math.cos(rad(la)) * math.pow(math.sin(dLng / 2), 2);
-    return 2 * r * math.asin(math.sqrt(h));
-  }
-
-  List<Map<String, dynamic>> get _sorted {
+  List<Map<String, dynamic>> get _shown {
     final f = locs.where((l) => q.isEmpty || '${l['name']} ${l['province']} ${l['loc_type']}'.toLowerCase().contains(q.toLowerCase())).toList();
-    if (me != null) f.sort((a, b) => _km(a)!.compareTo(_km(b)!));
+    if (me != null) { f.sort((a, b) => _km(a)!.compareTo(_km(b)!)); } else { f.sort((a, b) => '${a['name']}'.compareTo('${b['name']}')); }
     return f;
   }
 
-  static (String, Color) band(num? s) {
-    if (s == null) return ('No inspection', const Color(0xFF9A9AA6));
-    if (s >= 80) return ('Compliant', const Color(0xFF2E9E6A));
-    if (s >= 50) return ('At risk', const Color(0xFFC98A1B));
-    return ('Non-compliant', const Color(0xFFE5484D));
+  Future<void> _open(Widget page) async {
+    final changed = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => page));
+    if (changed == true) _load();
   }
 
-  /// Pins coloured by compliance (green / amber / red; grey = not inspected yet) with a white
-  /// edge; the score shows under a pin only when there is one.
-  Future<void> _drawMarkers() async {
+  @override
+  Widget build(BuildContext context) {
+    final c = C.of(context);
+    final s = Session.i;
+    final hour = DateTime.now().hour;
+    final greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+    final scored = locs.where((l) => l['score'] != null).toList();
+    final avg = scored.isEmpty ? null : scored.fold<num>(0, (a, l) => a + (l['score'] as num)) / scored.length;
+    final compliant = scored.where((l) => (l['score'] as num) >= 80).length;
+    final shown = _shown;
+    return Scaffold(
+      backgroundColor: const Color(0xFFEEF0F3),
+      body: SafeArea(
+        bottom: false,
+        child: RefreshIndicator(
+          onRefresh: _load,
+          child: ListView(padding: const EdgeInsets.fromLTRB(Space.page, 12, Space.page, Space.bottom), children: [
+            // ------------------------------------------------ greeting
+            Row(children: [
+              Initials(s.name, size: 50),
+              const SizedBox(width: 12),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Icon(hour < 17 ? Icons.wb_sunny_outlined : Icons.nights_stay_outlined, size: 14, color: c.ink2),
+                  const SizedBox(width: 4),
+                  Text(greet, style: TextStyle(fontSize: 12.5, color: c.ink2)),
+                ]),
+                Text(s.name.split(' ').first, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600, color: _ink)),
+              ])),
+              _Pill(label: 'Map', onTap: () => _open(LocationsMap(locs: locs, me: me))),
+              if (s.can('ops.loc_add', 'create')) ...[
+                const SizedBox(width: 8),
+                _Circle(icon: Icons.add_rounded, tooltip: 'Capture a location', onTap: () => _open(const InspectionForm())),
+              ],
+            ]),
+            const SizedBox(height: 22),
+            const Text('Today’s compliance', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w500, color: _ink, height: 1.15, letterSpacing: -.4)),
+            Text('Status update.', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w400, color: c.ink2, height: 1.15, letterSpacing: -.4)),
+            const SizedBox(height: 18),
+            // ------------------------------------------------ search + nearest
+            Row(children: [
+              Expanded(child: Container(
+                height: 54,
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(99)),
+                child: TextField(
+                  controller: search,
+                  onChanged: (v) => setState(() => q = v),
+                  decoration: InputDecoration(
+                    hintText: 'Find a location', prefixIcon: const Icon(Icons.search_rounded, color: _ink),
+                    suffixIcon: q.isEmpty ? null : IconButton(icon: const Icon(Icons.close_rounded), onPressed: () { search.clear(); setState(() => q = ''); }),
+                    filled: false, border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 17),
+                  ),
+                ),
+              )),
+              const SizedBox(width: 10),
+              _Circle(icon: Icons.my_location_rounded, dark: true, size: 54, tooltip: 'Nearest to me', onTap: () async {
+                final p = await _myPosition();
+                if (!context.mounted) return;
+                if (p == null) { toast(context, 'Turn on location to sort by distance.', tone: ToastTone.warning); return; }
+                setState(() => me = p);
+              }),
+            ]),
+            const SizedBox(height: 24),
+            // ------------------------------------------------ overview cards
+            _Heading(title: 'Compliance overview', action: 'See all', onAction: () => _open(LocationsMap(locs: locs, me: me))),
+            const SizedBox(height: 10),
+            if (loading)
+              const _Card(child: Padding(padding: EdgeInsets.symmetric(vertical: 30), child: Center(child: LogoLoader(size: 44))))
+            else if (error != null)
+              _Card(child: Text(error!, style: TextStyle(color: c.ink2)))
+            else ...[
+              Row(children: [
+                Expanded(child: _StatCard(icon: Icons.place_outlined, chip: 'All', value: '${locs.length}', label: 'Locations',
+                    foot: '${locs.length - scored.length} not inspected', up: null)),
+                const SizedBox(width: 12),
+                Expanded(child: _StatCard(icon: Icons.verified_outlined, chip: 'Avg', value: avg == null ? '—' : '${avg.round()}%', label: 'Average score',
+                    foot: '$compliant compliant', up: avg == null ? null : avg >= 80)),
+              ]),
+              if (inspections.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                _WeekChart(inspections: inspections),
+              ],
+            ],
+            const SizedBox(height: 24),
+            // ------------------------------------------------ locations
+            _Heading(title: me == null ? 'Locations' : 'Nearest locations', action: '${shown.length}', onAction: null),
+            const SizedBox(height: 10),
+            if (!loading && error == null)
+              shown.isEmpty
+                  ? _Card(child: Text(q.isEmpty ? 'No locations yet.' : 'No location matches “$q”.', style: TextStyle(color: c.ink2)))
+                  : _Card(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                      child: Column(children: [
+                        for (final (i, l) in shown.take(40).indexed) ...[
+                          if (i > 0) const Divider(height: 1, color: Color(0x141E2D46)),
+                          _LocationRow(l: l, km: _km(l), onTap: () => _open(LocationPage(id: '${l['id']}', summary: l, me: me))),
+                        ],
+                      ]),
+                    ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class _LocationRow extends StatelessWidget {
+  final Map l;
+  final double? km;
+  final VoidCallback onTap;
+  const _LocationRow({required this.l, required this.km, required this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    final c = C.of(context);
+    final (label, col) = _band(l['score'] as num?);
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Row(children: [
+          Container(width: 44, height: 44, decoration: BoxDecoration(color: _soft, borderRadius: BorderRadius.circular(14)),
+              child: Icon(_typeIcon('${l['loc_type']}'), color: _ink, size: 22)),
+          const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${l['name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: _ink)),
+            const SizedBox(height: 2),
+            Text([if (km != null) '${km!.toStringAsFixed(1)} km', '${l['loc_type']}', '${l['province']}'].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, color: c.ink2)),
+          ])),
+          const SizedBox(width: 8),
+          _StatusChip(text: l['score'] == null ? label : '${l['score']}%', color: col),
+        ]),
+      ),
+    );
+  }
+}
+
+/// This week's inspections, one bar per day; today in black with its count above.
+class _WeekChart extends StatelessWidget {
+  final List inspections;
+  const _WeekChart({required this.inspections});
+  @override
+  Widget build(BuildContext context) {
+    final c = C.of(context);
+    final now = DateTime.now();
+    final monday = DateTime(now.year, now.month, now.day).subtract(Duration(days: now.weekday - 1));
+    final counts = List.filled(7, 0);
+    for (final i in inspections) {
+      final d = DateTime.tryParse('${i['created_at']}')?.toLocal();
+      if (d == null) continue;
+      final k = DateTime(d.year, d.month, d.day).difference(monday).inDays;
+      if (k >= 0 && k < 7) counts[k]++;
+    }
+    final top = counts.reduce(math.max).clamp(1, 1 << 30);
+    final today = now.weekday - 1;
+    return _Card(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Expanded(child: Text('Weekly inspections', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: _ink))),
+          _Pill(label: 'This week', small: true, onTap: null),
+        ]),
+        const SizedBox(height: 14),
+        SizedBox(
+          height: 150,
+          child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            for (var i = 0; i < 7; i++)
+              Expanded(child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
+                  if (i == today)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), boxShadow: const [BoxShadow(color: Color(0x221E2D46), blurRadius: 8)]),
+                      child: Text('${counts[i]}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: _ink)),
+                    ),
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 500),
+                    curve: Curves.easeOutCubic,
+                    height: 14 + 86 * counts[i] / top,
+                    decoration: BoxDecoration(
+                      color: i == today ? _ink : c.primary.withValues(alpha: .18),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(['M', 'T', 'W', 'T', 'F', 'S', 'S'][i], style: TextStyle(fontSize: 11, color: i == today ? _ink : c.ink2, fontWeight: i == today ? FontWeight.w700 : FontWeight.w500)),
+                ]),
+              )),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
+// ================================================================== all locations on the map
+
+class LocationsMap extends StatefulWidget {
+  final List<Map<String, dynamic>> locs;
+  final LatLng? me;
+  const LocationsMap({super.key, required this.locs, this.me});
+  @override
+  State<LocationsMap> createState() => _LocationsMapState();
+}
+
+class _LocationsMapState extends State<LocationsMap> {
+  MapLibreMapController? ctl;
+
+  Future<void> _pins() async {
     final c = ctl;
-    if (c == null || !styled) return;
-    await c.clearCircles();
-    await c.clearSymbols();
-    final dark = darkStyle ?? true;
-    for (final l in locs) {
-      final pos = LatLng((l['lat'] as num).toDouble(), (l['lng'] as num).toDouble());
-      final selected = sel?['id'] == l['id'];
-      final col = band(l['score'] as num?).$2;
-      final hex = '#${(col.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
-      await c.addCircle(CircleOptions(geometry: pos, circleRadius: selected ? 13 : 9, circleColor: l['score'] == null ? '#8D98A9' : hex, circleStrokeColor: selected ? '#3B5583' : '#ffffff',
-          circleStrokeWidth: selected ? 4 : 2.5, circleOpacity: 1), {'id': l['id']});
-      if (l['score'] != null) {
-        await c.addSymbol(SymbolOptions(geometry: pos, textField: '${l['score']}%', textSize: 11, textOffset: const Offset(0, 1.7), fontNames: ['Noto Sans Bold'],
-            textColor: dark ? '#ffffff' : '#162033', textHaloColor: dark ? '#141418' : '#ffffff', textHaloWidth: 2));
-      }
+    if (c == null) return;
+    for (final l in widget.locs) {
+      final col = _band(l['score'] as num?).$2;
+      await c.addCircle(CircleOptions(geometry: LatLng((l['lat'] as num).toDouble(), (l['lng'] as num).toDouble()), circleRadius: 9,
+          circleColor: '#${(col.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}', circleStrokeColor: '#ffffff', circleStrokeWidth: 2.5), {'id': l['id']});
     }
   }
 
-  Future<void> _select(Map<String, dynamic> l, {bool move = true}) async {
-    setState(() { sel = l; route = null; listView = false; });
-    final dest = LatLng((l['lat'] as num).toDouble(), (l['lng'] as num).toDouble());
-    _drawMarkers();
-    if (routeLine != null) { await ctl?.removeLine(routeLine!); routeLine = null; }
-    if (move) ctl?.animateCamera(CameraUpdate.newLatLngZoom(dest, 13));
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Scaffold(
+      body: Stack(children: [
+        MapLibreMap(
+          styleString: coreOpsStyle(dark: dark),
+          initialCameraPosition: CameraPosition(target: widget.me ?? const LatLng(-19.0, 29.85), zoom: widget.me == null ? 5.6 : 10),
+          cameraTargetBounds: CameraTargetBounds(LatLngBounds(southwest: LatLng(zimSouthWest[0], zimSouthWest[1]), northeast: LatLng(zimNorthEast[0], zimNorthEast[1]))),
+          minMaxZoomPreference: const MinMaxZoomPreference(5.3, 18),
+          rotateGesturesEnabled: false, tiltGesturesEnabled: false, compassEnabled: false,
+          myLocationEnabled: widget.me != null,
+          onMapCreated: (m) {
+            ctl = m;
+            m.onCircleTapped.add((circle) {
+              final l = widget.locs.where((x) => x['id'] == circle.data?['id']).firstOrNull;
+              if (l != null) Navigator.push(context, MaterialPageRoute(builder: (_) => LocationPage(id: '${l['id']}', summary: l, me: widget.me)));
+            });
+          },
+          onStyleLoadedCallback: _pins,
+        ),
+        SafeArea(child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+          child: Row(children: [
+            _Circle(icon: Icons.arrow_back_rounded, onTap: () => Navigator.pop(context)),
+            const Expanded(child: Center(child: _Title('All locations'))),
+            const SizedBox(width: 48),
+          ]),
+        )),
+      ]),
+    );
+  }
+}
+
+// ================================================================== one location
+
+class LocationPage extends StatefulWidget {
+  final String id;
+  final Map summary;
+  final LatLng? me;
+  const LocationPage({super.key, required this.id, required this.summary, this.me});
+  @override
+  State<LocationPage> createState() => _LocationPageState();
+}
+
+class _LocationPageState extends State<LocationPage> {
+  Map? data;
+  MapLibreMapController? ctl;
+  LatLng? me;
+  double? km, minutes;
+  bool changed = false;
+
+  Map get l => (data?['location'] as Map?) ?? widget.summary;
+  LatLng get at => LatLng((l['lat'] as num).toDouble(), (l['lng'] as num).toDouble());
+
+  @override
+  void initState() {
+    super.initState();
+    me = widget.me;
+    _load();
+  }
+
+  Future<void> _load() async {
+    try { data = await Api.get('/api/compliance/locations/${widget.id}') as Map; } catch (_) {}
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _drawn() async {
+    final c = ctl;
+    if (c == null) return;
+    final col = _band(l['score'] as num?).$2;
+    await c.addCircle(CircleOptions(geometry: at, circleRadius: 11, circleColor: '#${(col.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}', circleStrokeColor: '#ffffff', circleStrokeWidth: 3));
+    me ??= await _myPosition(ask: false);
     if (me == null) return;
+    km = _distance(me!, at.latitude, at.longitude);
+    if (mounted) setState(() {});
     try {
-      final u = Uri.parse('https://router.project-osrm.org/route/v1/driving/${me!.longitude},${me!.latitude};${dest.longitude},${dest.latitude}?overview=full&geometries=geojson');
+      final u = Uri.parse('https://router.project-osrm.org/route/v1/driving/${me!.longitude},${me!.latitude};${at.longitude},${at.latitude}?overview=full&geometries=geojson');
       final r = jsonDecode((await http.get(u).timeout(const Duration(seconds: 12))).body) as Map<String, dynamic>;
       final rt = (r['routes'] as List).first as Map<String, dynamic>;
       final pts = ((rt['geometry'] as Map)['coordinates'] as List).map((p) => LatLng((p[1] as num).toDouble(), (p[0] as num).toDouble())).toList();
-      if (!mounted || sel != l) return;
-      setState(() => route = _Route((rt['distance'] as num) / 1000, (rt['duration'] as num) / 60));
-      routeLine = await ctl?.addLine(LineOptions(geometry: pts, lineColor: _route, lineWidth: 4, lineOpacity: 0.95, lineJoin: 'round'));
-      final b = _bounds([me!, dest, ...pts]);
-      ctl?.animateCamera(CameraUpdate.newLatLngBounds(b, left: 40, top: 80, right: 40, bottom: 300));
+      if (!mounted) return;
+      setState(() { km = (rt['distance'] as num) / 1000; minutes = (rt['duration'] as num) / 60; });
+      await c.addLine(LineOptions(geometry: pts, lineColor: '#3B5583', lineWidth: 5, lineJoin: 'round'));
+      await c.addCircle(CircleOptions(geometry: me!, circleRadius: 7, circleColor: '#3B5583', circleStrokeColor: '#ffffff', circleStrokeWidth: 3));
+      final la = [...pts.map((p) => p.latitude)], lo = [...pts.map((p) => p.longitude)];
+      c.animateCamera(CameraUpdate.newLatLngBounds(LatLngBounds(southwest: LatLng(la.reduce(math.min), lo.reduce(math.min)), northeast: LatLng(la.reduce(math.max), lo.reduce(math.max))),
+          left: 50, top: 110, right: 50, bottom: 40));
     } catch (_) {
-      // Offline or routing unavailable: the card shows a straight-line estimate instead.
+      // Offline or routing unavailable: the straight-line distance is shown.
     }
   }
-
-  LatLngBounds _bounds(List<LatLng> p) {
-    final la = p.map((e) => e.latitude), lo = p.map((e) => e.longitude);
-    return LatLngBounds(southwest: LatLng(la.reduce(math.min), lo.reduce(math.min)), northeast: LatLng(la.reduce(math.max), lo.reduce(math.max)));
-  }
-
-  Future<void> _directions(Map l) async {
-    final u = Uri.parse('https://www.google.com/maps/dir/?api=1&destination=${l['lat']},${l['lng']}&travelmode=driving');
-    if (!await launchUrl(u, mode: LaunchMode.externalApplication)) {
-      await launchUrl(Uri.parse('geo:${l['lat']},${l['lng']}?q=${l['lat']},${l['lng']}(${Uri.encodeComponent(l['name'] as String)})'));
-    }
-  }
-
-  static String _eta(double minutes) => minutes < 60 ? '${minutes.round()} min' : '${minutes ~/ 60} h ${(minutes % 60).round()} min';
 
   @override
   Widget build(BuildContext context) {
     final c = C.of(context);
     final dark = Theme.of(context).brightness == Brightness.dark;
-    if (darkStyle != null && darkStyle != dark) { styled = false; }
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Locations'),
-        leading: sel != null ? IconButton(tooltip: 'Close', icon: const Icon(Icons.close), onPressed: () async {
-          setState(() { sel = null; route = null; });
-          if (routeLine != null) { await ctl?.removeLine(routeLine!); routeLine = null; }
-          _drawMarkers();
-        }) : null,
-        actions: [TextButton.icon(onPressed: () => setState(() => listView = !listView), icon: Icon(listView ? Icons.map_outlined : Icons.list), label: Text(listView ? 'Map' : 'List'))],
-      ),
-      body: loading
-          ? const Center(child: LogoLoader(size: 48))
-          : error != null
-              ? Center(child: Text(error!, style: TextStyle(color: c.ink2)))
-              : IndexedStack(index: listView ? 1 : 0, children: [_map(c, dark), _list(c)]),
-    );
-  }
-
-  Widget _map(C c, bool dark) {
-    return Stack(children: [
-      MapLibreMap(
-        key: ValueKey(dark), // a new style when the theme changes
-        styleString: coreOpsStyle(dark: dark),
-        initialCameraPosition: CameraPosition(target: me ?? const LatLng(-19.0, 29.85), zoom: me == null ? 5.6 : 11),
-        cameraTargetBounds: CameraTargetBounds(LatLngBounds(southwest: LatLng(zimSouthWest[0], zimSouthWest[1]), northeast: LatLng(zimNorthEast[0], zimNorthEast[1]))),
-        minMaxZoomPreference: const MinMaxZoomPreference(5.3, 18), // never further out than Zimbabwe
-        rotateGesturesEnabled: false,
-        tiltGesturesEnabled: false,
-        compassEnabled: false,
-        myLocationEnabled: me != null,
-        attributionButtonPosition: AttributionButtonPosition.bottomLeft,
-        onMapCreated: (m) {
-          ctl = m;
-          m.onCircleTapped.add((circle) {
-            final id = circle.data?['id'];
-            final l = locs.where((x) => x['id'] == id).firstOrNull;
-            if (l != null) _select(l, move: false);
-          });
-        },
-        onStyleLoadedCallback: () { styled = true; darkStyle = dark; _drawMarkers(); },
-      ),
-      Positioned(right: 16, top: 16, child: FloatingActionButton.small(heroTag: 'me', tooltip: 'My location', backgroundColor: c.surface, foregroundColor: c.inkStrong,
-          onPressed: () async { await _locate(); if (me != null) ctl?.animateCamera(CameraUpdate.newLatLngZoom(me!, 13)); }, child: const Icon(Icons.my_location))),
-      if (sel == null)
-        Positioned(left: 16, right: 16, bottom: 16, child: FilledButton.icon(
-            onPressed: () => setState(() => listView = true), icon: const Icon(Icons.search), label: Text(me == null ? 'Search locations' : 'Nearest locations'))),
-      if (sel != null) Positioned(left: 12, right: 12, bottom: 12, child: _card(sel!)),
-    ]);
-  }
-
-  /// The dark location card (same as the web), in both themes.
-  Widget _card(Map<String, dynamic> l) {
-    final km = route?.km ?? _km(l);
-    final (label, col) = band(l['score'] as num?);
-    final eta = route != null ? _eta(route!.minutes) : km != null ? '~${_eta(km * 1.3)}' : null;
-    const white = Colors.white;
-    final dim = Colors.white.withValues(alpha: .6);
-    Widget chip(IconData i, String t) => Expanded(child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          decoration: BoxDecoration(border: Border.all(color: Colors.white.withValues(alpha: .14)), borderRadius: BorderRadius.circular(10)),
-          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [Icon(i, size: 14, color: dim), const SizedBox(width: 4), Text(t, style: const TextStyle(color: white, fontSize: 12))]),
-        ));
-    final type = l['loc_type'] as String;
-    return Material(
-      color: const Color(0xF718181B),
-      elevation: 10,
-      borderRadius: BorderRadius.circular(22),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            CircleAvatar(radius: 20, backgroundColor: white, child: Icon(type == 'Booth' ? Icons.storefront_outlined : type == 'Lite Branch' ? Icons.home_outlined : Icons.apartment, color: const Color(0xFF111114), size: 20)),
-            const SizedBox(width: 12),
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(l['name'] as String, style: const TextStyle(color: white, fontSize: 15, fontWeight: FontWeight.w700), maxLines: 1, overflow: TextOverflow.ellipsis),
-              Text.rich(TextSpan(style: TextStyle(color: dim, fontSize: 12), children: [
-                TextSpan(text: [if (km != null) '${km.toStringAsFixed(1)} km', if (eta != null) '$eta drive'].join(' · ')),
-                const TextSpan(text: '  •  '),
-                TextSpan(text: label, style: TextStyle(color: col)),
-              ])),
-            ])),
-          ]),
-          const SizedBox(height: 12),
-          Row(children: [
-            chip(Icons.shield_outlined, l['score'] == null ? '—' : '${l['score']}%'),
-            const SizedBox(width: 6),
-            chip(Icons.people_outline, '${l['tellers']}'),
-            const SizedBox(width: 6),
-            chip(Icons.event_available_outlined, l['last_inspection'] == null ? '—' : (l['last_inspection'] as String).substring(5, 10).split('-').reversed.join('/')),
-          ]),
-          const SizedBox(height: 12),
-          Text('$type in ${l['province']}', style: const TextStyle(color: white, fontSize: 15, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 4),
-          Text('• ${l['partner_status'] == 'Stand-alone' ? 'Stand-alone location' : 'Third-party partner: ${l['partner_name']}'}${l['head_teller'] != null ? ' · head teller ${l['head_teller']}' : ''}',
-              style: TextStyle(color: dim, fontSize: 12.5, height: 1.4)),
-          if (l['managers'] != null) Text('• Provincial manager: ${l['managers']}', style: TextStyle(color: dim, fontSize: 12.5, height: 1.4)),
-          const SizedBox(height: 12),
-          SizedBox(width: double.infinity, child: OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(foregroundColor: white, side: BorderSide(color: Colors.white.withValues(alpha: .18)), backgroundColor: Colors.white.withValues(alpha: .05)),
-            onPressed: () => _directions(l), icon: const Icon(Icons.navigation_outlined, size: 18), label: const Text('Directions'))),
-        ]),
-      ),
-    );
-  }
-
-  Widget _list(C c) {
-    final items = _sorted;
-    return Column(children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-        child: Row(children: [
-          Expanded(child: TextField(onChanged: (v) => setState(() => q = v), decoration: const InputDecoration(hintText: 'Search…', suffixIcon: Icon(Icons.search), isDense: true))),
-          const SizedBox(width: 10),
-          Text(me == null ? 'A–Z' : 'Nearest', style: TextStyle(color: c.ink2)),
-        ]),
-      ),
-      Expanded(
-        child: ListView.builder(
-          padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
-          itemCount: items.length,
-          itemBuilder: (_, i) {
-            final l = items[i];
-            final km = _km(l);
-            final (label, col) = band(l['score'] as num?);
-            final type = l['loc_type'] as String;
-            return ListTile(
-              onTap: () => _select(l),
-              leading: CircleAvatar(backgroundColor: Colors.white, child: Icon(type == 'Booth' ? Icons.storefront_outlined : type == 'Lite Branch' ? Icons.home_outlined : Icons.apartment, color: const Color(0xFF111114), size: 20)),
-              title: Text(l['name'] as String, style: TextStyle(color: c.inkStrong, fontWeight: FontWeight.w600, fontSize: 14)),
-              subtitle: Text.rich(TextSpan(style: TextStyle(color: c.ink3, fontSize: 12), children: [
-                TextSpan(text: km != null ? '${km.toStringAsFixed(1)} km' : l['province'] as String),
-                const TextSpan(text: '  •  '),
-                TextSpan(text: '$label${l['score'] != null ? ' ${l['score']}%' : ''}', style: TextStyle(color: col)),
-              ])),
-              trailing: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                Icon(Icons.verified_user_outlined, size: 16, color: l['gps_verified'] == 1 ? c.ink2 : c.ink3.withValues(alpha: .4)),
-                const SizedBox(height: 4),
-                Icon(Icons.people_outline, size: 16, color: c.ink3),
+    final (label, col) = _band(l['score'] as num?);
+    final ins = (data?['inspections'] as List?) ?? const [];
+    final canInspect = data?['can_edit'] == true;
+    final h = MediaQuery.sizeOf(context).height;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) { if (!didPop) Navigator.pop(context, changed); },
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        body: Stack(children: [
+          SizedBox(
+            height: h * .42,
+            child: MapLibreMap(
+              styleString: coreOpsStyle(dark: dark),
+              initialCameraPosition: CameraPosition(target: at, zoom: 13),
+              rotateGesturesEnabled: false, tiltGesturesEnabled: false, compassEnabled: false,
+              attributionButtonPosition: AttributionButtonPosition.bottomLeft,
+              onMapCreated: (m) => ctl = m,
+              onStyleLoadedCallback: _drawn,
+            ),
+          ),
+          SafeArea(child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            child: Row(children: [
+              _Circle(icon: Icons.arrow_back_rounded, onTap: () => Navigator.pop(context, changed)),
+              const Expanded(child: Center(child: _Title('Location'))),
+              _Circle(icon: Icons.center_focus_strong_outlined, tooltip: 'Centre', onTap: () => ctl?.animateCamera(CameraUpdate.newLatLngZoom(at, 14))),
+            ]),
+          )),
+          // ------------------------------------------------ sheet
+          DraggableScrollableSheet(
+            initialChildSize: .6, minChildSize: .6, maxChildSize: .92,
+            builder: (context, scroll) => Container(
+              decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
+                  boxShadow: [BoxShadow(color: Color(0x1A1E2D46), blurRadius: 20, offset: Offset(0, -4))]),
+              child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(22, 10, 22, 120), children: [
+                Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: const Color(0x331E2D46), borderRadius: BorderRadius.circular(99)))),
+                const SizedBox(height: 16),
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('${l['name']}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: _ink, letterSpacing: -.3)),
+                    const SizedBox(height: 4),
+                    Row(children: [
+                      Icon(_typeIcon('${l['loc_type']}'), size: 14, color: c.ink2),
+                      const SizedBox(width: 4),
+                      Flexible(child: Text('${l['loc_type']} · ${l['province']}', style: TextStyle(fontSize: 12.5, color: c.ink2))),
+                      if (km != null) ...[
+                        Icon(Icons.arrow_right_alt_rounded, size: 18, color: c.ink3),
+                        Text('${km!.toStringAsFixed(1)} km${minutes != null ? ' · ${_eta(minutes!)}' : ''}', style: TextStyle(fontSize: 12.5, color: c.ink2)),
+                      ],
+                    ]),
+                  ])),
+                  _StatusChip(text: l['score'] == null ? label : '$label · ${l['score']}%', color: col, big: true),
+                ]),
+                const SizedBox(height: 18),
+                _Facts(rows: [
+                  ('Partner', l['partner_status'] == 'Stand-alone' ? 'Stand-alone' : '${l['partner_name'] ?? 'Third-party partner'}'),
+                  ('Tellers', '${(data?['tellers'] as List?)?.length ?? l['tellers'] ?? '—'}'),
+                  ('Managers', ((data?['managers'] as List?) ?? const []).map((m) => m['name']).join(', ')),
+                ]),
+                const SizedBox(height: 20),
+                const Text('Inspections', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: _ink)),
+                const SizedBox(height: 12),
+                if (data == null)
+                  const Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Center(child: LogoLoader(size: 40)))
+                else if (ins.isEmpty)
+                  Text('Not inspected yet.', style: TextStyle(color: c.ink2))
+                else
+                  for (final (i, x) in ins.indexed) _TimelineStep(x: x, first: i == 0, last: i == ins.length - 1),
               ]),
-            );
-          },
-        ),
+            ),
+          ),
+          // ------------------------------------------------ actions
+          Positioned(
+            left: 0, right: 0, bottom: 0,
+            child: Container(
+              color: Colors.white,
+              padding: EdgeInsets.fromLTRB(20, 10, 20, 12 + MediaQuery.paddingOf(context).bottom),
+              child: Row(children: [
+                Expanded(child: SizedBox(height: 54, child: FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: c.primary, shape: const StadiumBorder()),
+                  onPressed: () => _directions(l), icon: const Icon(Icons.navigation_outlined, size: 19), label: const Text('Directions')))),
+                if (canInspect) ...[
+                  const SizedBox(width: 12),
+                  Expanded(child: SizedBox(height: 54, child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(foregroundColor: _ink, side: const BorderSide(color: Color(0x331E2D46)), shape: const StadiumBorder()),
+                    onPressed: () async {
+                      final done = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => InspectionForm(location: l)));
+                      if (done == true) { changed = true; _load(); }
+                    },
+                    icon: const Icon(Icons.fact_check_outlined, size: 19), label: const Text('New inspection')))),
+                ],
+              ]),
+            ),
+          ),
+        ]),
       ),
-    ]);
+    );
+  }
+}
+
+class _TimelineStep extends StatelessWidget {
+  final Map x;
+  final bool first, last;
+  const _TimelineStep({required this.x, required this.first, required this.last});
+  @override
+  Widget build(BuildContext context) {
+    final c = C.of(context);
+    final (label, col) = _band(x['score'] as num?);
+    return IntrinsicHeight(
+      child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SizedBox(width: 26, child: Column(children: [
+          Container(
+            width: 16, height: 16, margin: const EdgeInsets.only(top: 2),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: first ? Colors.white : _ink,
+              border: Border.all(color: _ink, width: first ? 4 : 0),
+            ),
+          ),
+          if (!last) Expanded(child: Container(width: 3, color: _ink.withValues(alpha: first ? 1 : .85))),
+        ])),
+        const SizedBox(width: 10),
+        Expanded(child: Padding(
+          padding: const EdgeInsets.only(bottom: 18),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(x['score'] == null ? 'Inspected' : '${x['score']}% · $label', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: _ink)),
+              const SizedBox(height: 3),
+              Text(niceDate(x['created_at'] as String?), style: TextStyle(fontSize: 12.5, color: c.ink2)),
+            ])),
+            Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              Text('${x['submitted_by'] ?? ''}', style: TextStyle(fontSize: 12.5, color: c.inkBody)),
+              const SizedBox(height: 3),
+              Text('${x['yes_count'] ?? 0} yes · ${x['no_count'] ?? 0} no', style: TextStyle(fontSize: 11.5, color: col)),
+            ]),
+          ]),
+        )),
+      ]),
+    );
+  }
+}
+
+// ================================================================== capture / inspect
+
+/// Capture a new location (with its first inspection) or, given [location], inspect it again.
+class InspectionForm extends StatefulWidget {
+  final Map? location;
+  const InspectionForm({super.key, this.location});
+  @override
+  State<InspectionForm> createState() => _InspectionFormState();
+}
+
+class _InspectionFormState extends State<InspectionForm> {
+  Map? tpl;
+  final name = TextEditingController(), partner = TextEditingController();
+  String? type, province;
+  String partnerStatus = 'Stand-alone';
+  LatLng? pos;
+  bool locating = false, busy = false;
+  final answers = <String, String>{};
+
+  bool get capture => widget.location == null;
+  List get items => [for (final cat in (tpl?['categories'] as List?) ?? const []) ...(cat['items'] as List)];
+  int? get score {
+    final y = answers.values.where((a) => a == 'Yes').length, n = answers.values.where((a) => a == 'No').length;
+    return y + n == 0 ? null : (y / (y + n) * 100).round();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    Api.get('/api/compliance/template').then((t) { if (mounted) setState(() => tpl = t as Map); }).catchError((_) {});
+    if (capture) _locate();
+  }
+
+  @override
+  void dispose() {
+    name.dispose();
+    partner.dispose();
+    super.dispose();
+  }
+
+  Future<void> _locate() async {
+    setState(() => locating = true);
+    final p = await _myPosition();
+    if (mounted) setState(() { pos = p ?? pos; locating = false; });
+    if (p == null && mounted) toast(context, 'Couldn’t get your position. Turn on location and try again.', tone: ToastTone.warning);
+  }
+
+  Future<void> _save() async {
+    final missing = items.where((i) => !answers.containsKey(i['key'])).length;
+    if (capture && (name.text.trim().isEmpty || type == null || province == null || pos == null)) {
+      toast(context, 'Add the name, type, province and the position.', tone: ToastTone.error);
+      return;
+    }
+    if (missing > 0) { toast(context, 'Answer every checklist item ($missing left).', tone: ToastTone.error); return; }
+    setState(() => busy = true);
+    final a = {for (final e in answers.entries) e.key: {'answer': e.value}};
+    try {
+      final r = capture
+          ? await Api.post('/api/compliance/locations', {
+              'name': name.text.trim(), 'loc_type': type, 'province': province, 'partner_status': partnerStatus,
+              'partner_name': partner.text.trim(), 'lat': pos!.latitude, 'lng': pos!.longitude, 'position_method': 'Device GPS', 'answers': a,
+            })
+          : await Api.post('/api/compliance/locations/${widget.location!['id']}/inspections', {'answers': a});
+      if (!mounted) return;
+      toast(context, r is Map && r['queued'] == true
+          ? 'Saved on this phone. It’s sent when CoreOps can be reached.'
+          : capture ? 'Location captured · ${r['score'] ?? score}%' : 'Inspection saved · ${r['score'] ?? score}%', tone: ToastTone.success);
+      Navigator.pop(context, true);
+    } on ApiError catch (e) {
+      if (mounted) toast(context, e.message, tone: ToastTone.error);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = C.of(context);
+    final cats = (tpl?['categories'] as List?) ?? const [];
+    final done = answers.length, total = items.length;
+    return Scaffold(
+      backgroundColor: const Color(0xFFEEF0F3),
+      body: SafeArea(
+        child: Column(children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+            child: Row(children: [
+              _Circle(icon: Icons.arrow_back_rounded, onTap: () => Navigator.pop(context)),
+              Expanded(child: Center(child: _Title(capture ? 'Capture location' : 'New inspection'))),
+              const SizedBox(width: 48),
+            ]),
+          ),
+          Expanded(child: tpl == null
+              ? const Center(child: LogoLoader(size: 48))
+              : ListView(padding: const EdgeInsets.fromLTRB(Space.page, 10, Space.page, 24), children: [
+                  if (capture) ...[
+                    _Card(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      const _Label('Position'),
+                      _FieldBox(
+                        icon: Icons.place_outlined,
+                        text: pos == null ? (locating ? 'Finding your position…' : 'Not set') : '${pos!.latitude.toStringAsFixed(5)}, ${pos!.longitude.toStringAsFixed(5)}',
+                        trailing: locating
+                            ? const SizedBox(width: 22, height: 22, child: LogoLoader(size: 14))
+                            : TextButton(onPressed: _locate, child: Text(pos == null ? 'Use GPS' : 'Update')),
+                      ),
+                      const SizedBox(height: 6),
+                      Text('Stand at the location: its position is taken from your phone’s GPS.', style: TextStyle(fontSize: 11.5, color: c.ink3)),
+                    ])),
+                    const SizedBox(height: 22),
+                    const _Section('Location information'),
+                    const SizedBox(height: 10),
+                    _Card(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      const _Label('Name'),
+                      _Input(controller: name, hint: 'e.g. Mbare Booth 2'),
+                      const SizedBox(height: 14),
+                      const _Label('Type'),
+                      _Dropdown(value: type, hint: 'Branch, booth or lite branch', items: List<String>.from(tpl!['types'] as List), onChanged: (v) => setState(() => type = v)),
+                      const SizedBox(height: 14),
+                      const _Label('Province'),
+                      _Dropdown(value: province, hint: 'Choose a province', items: List<String>.from(tpl!['provinces'] as List), onChanged: (v) => setState(() => province = v)),
+                      const SizedBox(height: 14),
+                      const _Label('Partner'),
+                      _Dropdown(value: partnerStatus, hint: '', items: const ['Stand-alone', 'Third-Party Partner'], onChanged: (v) => setState(() => partnerStatus = v ?? partnerStatus)),
+                      if (partnerStatus == 'Third-Party Partner') ...[
+                        const SizedBox(height: 10),
+                        _Input(controller: partner, hint: 'Partner name'),
+                      ],
+                    ])),
+                  ] else
+                    _Card(child: Row(children: [
+                      Container(width: 46, height: 46, decoration: BoxDecoration(color: _soft, borderRadius: BorderRadius.circular(14)),
+                          child: Icon(_typeIcon('${widget.location!['loc_type']}'), color: _ink)),
+                      const SizedBox(width: 12),
+                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text('${widget.location!['name']}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: _ink)),
+                        Text('${widget.location!['loc_type']} · ${widget.location!['province']}', style: TextStyle(fontSize: 12.5, color: c.ink2)),
+                      ])),
+                    ])),
+                  const SizedBox(height: 22),
+                  Row(children: [
+                    const Expanded(child: _Section('Checklist')),
+                    Text('$done of $total', style: TextStyle(fontSize: 12.5, color: c.ink2)),
+                  ]),
+                  const SizedBox(height: 10),
+                  for (final cat in cats) ...[
+                    _Card(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('${cat['name']}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: _ink)),
+                      for (final it in cat['items'] as List) ...[
+                        const SizedBox(height: 12),
+                        Text('${it['label']}', style: TextStyle(fontSize: 13, color: c.inkBody)),
+                        const SizedBox(height: 8),
+                        Row(children: [
+                          for (final a in ['Yes', 'No', 'N/A']) ...[
+                            Expanded(child: _Answer(label: a, on: answers[it['key']] == a, onTap: () => setState(() => answers['${it['key']}'] = a))),
+                            if (a != 'N/A') const SizedBox(width: 8),
+                          ],
+                        ]),
+                      ],
+                    ])),
+                    const SizedBox(height: 12),
+                  ],
+                ])),
+          // ------------------------------------------------ bottom bar: score + save
+          Container(
+            padding: const EdgeInsets.fromLTRB(22, 14, 16, 14),
+            decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+                boxShadow: [BoxShadow(color: Color(0x1A1E2D46), blurRadius: 18, offset: Offset(0, -4))]),
+            child: Row(children: [
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Text('Score so far', style: TextStyle(fontSize: 12, color: c.ink2)),
+                Text.rich(TextSpan(children: [
+                  TextSpan(text: score == null ? '—' : '$score%', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: _ink)),
+                  if (score != null) TextSpan(text: '  ${_band(score).$1}', style: TextStyle(fontSize: 12.5, color: _band(score).$2, fontWeight: FontWeight.w600)),
+                ])),
+              ])),
+              SizedBox(height: 54, child: FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: c.primary, shape: const StadiumBorder(), padding: const EdgeInsets.symmetric(horizontal: 26)),
+                onPressed: busy || tpl == null ? null : _save,
+                child: Text(busy ? 'Saving…' : capture ? 'Save location' : 'Save inspection', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+              )),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+// ================================================================== small pieces
+
+class _Card extends StatelessWidget {
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  const _Card({required this.child, this.padding = const EdgeInsets.all(16)});
+  @override
+  Widget build(BuildContext context) => Container(
+        width: double.infinity,
+        padding: padding,
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(22)),
+        child: child,
+      );
+}
+
+class _StatCard extends StatelessWidget {
+  final IconData icon;
+  final String chip, value, label, foot;
+  final bool? up;
+  const _StatCard({required this.icon, required this.chip, required this.value, required this.label, required this.foot, required this.up});
+  @override
+  Widget build(BuildContext context) {
+    final c = C.of(context);
+    return _Card(
+      padding: const EdgeInsets.all(12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Container(width: 40, height: 40, decoration: const BoxDecoration(color: _soft, shape: BoxShape.circle), child: Icon(icon, size: 20, color: _ink)),
+          const Spacer(),
+          _Pill(label: chip, small: true, onTap: null),
+        ]),
+        const SizedBox(height: 14),
+        Text(value, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w600, color: _ink, letterSpacing: -.5)),
+        Text(label, style: TextStyle(fontSize: 12, color: c.ink2)),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          decoration: BoxDecoration(color: _soft, borderRadius: BorderRadius.circular(12)),
+          child: Row(children: [
+            if (up != null) Icon(up! ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded, size: 13, color: up! ? c.success : c.error),
+            if (up != null) const SizedBox(width: 3),
+            Expanded(child: Text(foot, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: c.inkBody))),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
+class _Heading extends StatelessWidget {
+  final String title, action;
+  final VoidCallback? onAction;
+  const _Heading({required this.title, required this.action, required this.onAction});
+  @override
+  Widget build(BuildContext context) => Row(children: [
+        Expanded(child: Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w500, color: _ink))),
+        GestureDetector(onTap: onAction, child: Text(action, style: TextStyle(fontSize: 13, color: C.of(context).ink2))),
+      ]);
+}
+
+class _Section extends StatelessWidget {
+  final String text;
+  const _Section(this.text);
+  @override
+  Widget build(BuildContext context) => Text(text, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w500, color: _ink));
+}
+
+class _Title extends StatelessWidget {
+  final String text;
+  const _Title(this.text);
+  @override
+  Widget build(BuildContext context) => Text(text, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w500, color: _ink));
+}
+
+class _Label extends StatelessWidget {
+  final String text;
+  const _Label(this.text);
+  @override
+  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(text, style: TextStyle(fontSize: 12.5, color: C.of(context).inkBody, fontWeight: FontWeight.w500)));
+}
+
+class _FieldBox extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  final Widget? trailing;
+  const _FieldBox({required this.icon, required this.text, this.trailing});
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
+        constraints: const BoxConstraints(minHeight: 52),
+        decoration: BoxDecoration(color: _soft, borderRadius: BorderRadius.circular(16)),
+        child: Row(children: [
+          Icon(icon, size: 20, color: _ink),
+          const SizedBox(width: 10),
+          Expanded(child: Text(text, style: const TextStyle(fontSize: 14, color: _ink))),
+          ?trailing,
+        ]),
+      );
+}
+
+class _Input extends StatelessWidget {
+  final TextEditingController controller;
+  final String hint;
+  const _Input({required this.controller, required this.hint});
+  @override
+  Widget build(BuildContext context) => TextField(
+        controller: controller,
+        textCapitalization: TextCapitalization.words,
+        decoration: InputDecoration(
+          hintText: hint, filled: true, fillColor: _soft,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: C.of(context).primary)),
+        ),
+      );
+}
+
+class _Dropdown extends StatelessWidget {
+  final String? value;
+  final String hint;
+  final List<String> items;
+  final ValueChanged<String?> onChanged;
+  const _Dropdown({required this.value, required this.hint, required this.items, required this.onChanged});
+  @override
+  Widget build(BuildContext context) => DropdownButtonFormField<String>(
+        initialValue: value,
+        isExpanded: true,
+        borderRadius: BorderRadius.circular(16),
+        icon: const Icon(Icons.keyboard_arrow_down_rounded),
+        hint: Text(hint),
+        decoration: InputDecoration(
+          filled: true, fillColor: _soft,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+        ),
+        items: [for (final i in items) DropdownMenuItem(value: i, child: Text(i))],
+        onChanged: onChanged,
+      );
+}
+
+class _Answer extends StatelessWidget {
+  final String label;
+  final bool on;
+  final VoidCallback onTap;
+  const _Answer({required this.label, required this.on, required this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    final c = C.of(context);
+    final col = label == 'Yes' ? c.success : label == 'No' ? c.error : c.ink2;
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        height: 40,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(color: on ? col : _soft, borderRadius: BorderRadius.circular(99)),
+        child: Text(label, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: on ? Colors.white : c.inkBody)),
+      ),
+    );
+  }
+}
+
+class _StatusChip extends StatelessWidget {
+  final String text;
+  final Color color;
+  final bool big;
+  const _StatusChip({required this.text, required this.color, this.big = false});
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: EdgeInsets.symmetric(horizontal: big ? 14 : 10, vertical: big ? 9 : 5),
+        decoration: BoxDecoration(color: color.withValues(alpha: .14), borderRadius: BorderRadius.circular(99)),
+        child: Text(text, style: TextStyle(fontSize: big ? 12.5 : 11.5, fontWeight: FontWeight.w600, color: color)),
+      );
+}
+
+class _Pill extends StatelessWidget {
+  final String label;
+  final bool small;
+  final VoidCallback? onTap;
+  const _Pill({required this.label, this.small = false, required this.onTap});
+  @override
+  Widget build(BuildContext context) => Material(
+        color: Colors.white,
+        shape: StadiumBorder(side: BorderSide(color: small ? const Color(0x1F1E2D46) : Colors.transparent)),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: small ? 10 : 18, vertical: small ? 5 : 13),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Text(label, style: TextStyle(fontSize: small ? 11.5 : 14, fontWeight: FontWeight.w500, color: _ink)),
+              if (small) const Icon(Icons.keyboard_arrow_down_rounded, size: 15, color: _ink),
+            ]),
+          ),
+        ),
+      );
+}
+
+class _Circle extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback onTap;
+  final bool dark;
+  final double size;
+  final String? tooltip;
+  const _Circle({required this.icon, required this.onTap, this.dark = false, this.size = 48, this.tooltip});
+  @override
+  Widget build(BuildContext context) {
+    final b = Material(
+      color: dark ? _ink : Colors.white,
+      shape: const CircleBorder(),
+      elevation: dark ? 0 : 2,
+      shadowColor: const Color(0x221E2D46),
+      child: InkWell(customBorder: const CircleBorder(), onTap: onTap,
+          child: SizedBox(width: size, height: size, child: Icon(icon, color: dark ? Colors.white : _ink, size: size * .44))),
+    );
+    return tooltip == null ? b : Tooltip(message: tooltip!, child: b);
+  }
+}
+
+class _Facts extends StatelessWidget {
+  final List<(String, String)> rows;
+  const _Facts({required this.rows});
+  @override
+  Widget build(BuildContext context) {
+    final c = C.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      decoration: BoxDecoration(color: _soft, borderRadius: BorderRadius.circular(18)),
+      child: Column(children: [
+        for (final r in rows)
+          if (r.$2.isNotEmpty)
+            Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SizedBox(width: 90, child: Text(r.$1, style: TextStyle(fontSize: 12.5, color: c.ink2))),
+              Expanded(child: Text(r.$2, textAlign: TextAlign.right, style: const TextStyle(fontSize: 13.5, color: _ink))),
+            ])),
+      ]),
+    );
   }
 }

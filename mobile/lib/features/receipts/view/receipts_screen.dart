@@ -1,4 +1,5 @@
-// Receipt gallery: every receipt kept on this phone, grouped by year, then month, then day.
+// Receipt gallery: every receipt on the account (this phone's, and those sent from other phones
+// or the web), grouped by year, then month, then day.
 // Each was read on the phone (offline), enhanced (OpenCV) and sent to Finance by itself.
 import 'dart:io';
 
@@ -35,7 +36,7 @@ class ReceiptsTab extends StatelessWidget {
         children: [
           Glass(child: Row(children: [
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Kept on this phone', style: TextStyle(color: c.ink2, fontSize: 13)),
+              Text('Your receipts · every device', style: TextStyle(color: c.ink2, fontSize: 13)),
               const SizedBox(height: 4),
               Text('${scans.length} receipt${scans.length == 1 ? '' : 's'}', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w400, color: c.inkStrong)),
             ])),

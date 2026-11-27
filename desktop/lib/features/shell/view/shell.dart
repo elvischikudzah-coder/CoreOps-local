@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -65,6 +66,29 @@ class _ShellState extends State<_ShellView> {
   Future<void> _refreshNav() async {
     final b = await web?.canGoBack() ?? false, f = await web?.canGoForward() ?? false;
     if (mounted) cubit.nav(b, f);
+  }
+
+  // Touchpad pan → page scroll. Deltas are summed and sent once per frame; natural direction
+  // (fingers move the content), as in a browser.
+  Offset _panPending = Offset.zero;
+  Offset? _panLast;
+  Offset _panAt = Offset.zero;
+  bool _panQueued = false;
+  void _pan(Offset total, Offset at) {
+    final step = total - (_panLast ?? Offset.zero);
+    _panLast = total;
+    _panPending += step;
+    _panAt = at;
+    if (_panQueued) return;
+    _panQueued = true;
+    SchedulerBinding.instance.scheduleFrameCallback((_) {
+      _panQueued = false;
+      final d = _panPending;
+      _panPending = Offset.zero;
+      if (d == Offset.zero) return;
+      web?.evaluateJavascript(source: 'window.__coScroll && window.__coScroll(${-d.dx}, ${-d.dy}, ${_panAt.dx}, ${_panAt.dy})');
+    });
+    SchedulerBinding.instance.scheduleFrame();
   }
 
   Future<void> _applyZoom() async => web?.evaluateJavascript(source: "document.documentElement.style.zoom = '$zoom'");
@@ -195,7 +219,13 @@ class _ShellState extends State<_ShellView> {
         )),
         Expanded(
           child: Stack(children: [
-            InAppWebView(
+            // Two-finger touchpad scrolling: Windows delivers it as a pan gesture, which the web
+            // view doesn't turn into scrolling; pass it to the page (one update per frame).
+            Listener(
+              onPointerPanZoomStart: (_) => _panLast = null,
+              onPointerPanZoomUpdate: (e) => _pan(e.pan, e.localPosition),
+              onPointerPanZoomEnd: (_) => _panLast = null,
+              child: InAppWebView(
               initialUrlRequest: URLRequest(url: WebUri('${widget.server}/')),
               initialUserScripts: UnmodifiableListView([UserScript(source: pageScript, injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START)]),
               initialSettings: InAppWebViewSettings(
@@ -234,7 +264,7 @@ class _ShellState extends State<_ShellView> {
                 resources: req.resources,
                 action: _sameOrigin(req.origin) ? PermissionResponseAction.GRANT : PermissionResponseAction.DENY,
               ),
-            ),
+            )),
             BlocBuilder<ShellCubit, ShellState>(builder: (context, st) {
               if (st.offline) return _Offline(server: widget.server, onRetry: cubit.tryReconnect, onChangeServer: widget.onChangeServer);
               // Loading screen (spinning diamond) until the first page is ready.

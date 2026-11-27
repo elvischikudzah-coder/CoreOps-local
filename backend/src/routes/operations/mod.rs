@@ -279,6 +279,18 @@ async fn update_location(State(st): State<AppState>, u: AuthUser, Path(id): Path
 }
 
 #[derive(Deserialize)]
+struct InspectionBody { answers: serde_json::Map<String, Value> }
+
+/// POST /api/compliance/locations/{id}/inspections: a new inspection of a location (the mobile
+/// app's "New inspection"), without re-sending the location's details, managers and tellers.
+async fn add_inspection(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<InspectionBody>) -> AppResult<Json<Value>> {
+    can_edit_location(&st, &u, &id).await?;
+    let s = record_inspection(&st, &u, &id, &b.answers).await?;
+    u.audit(&st, "location.inspected", Some(&id), s.map(|s| format!("{s}%")).as_deref()).await;
+    Ok(Json(json!({"ok": true, "score": s})))
+}
+
+#[derive(Deserialize)]
 struct RemoveBody { ids: Vec<String>, reason: Option<String> }
 
 /// Remove locations from the map. Provincial Managers can remove the locations they are assigned
@@ -365,6 +377,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/compliance/locations/import", post(import_locations))
         .route("/api/compliance/locations/remove", post(remove_locations))
         .route("/api/compliance/locations/{id}", get(location).put(update_location))
+        .route("/api/compliance/locations/{id}/inspections", post(add_inspection))
         .route("/api/compliance/managers", get(candidate_managers))
         .route("/api/compliance/inspections", get(inspections))
         .route("/api/config/maps", get(maps_config))

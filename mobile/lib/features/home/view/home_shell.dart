@@ -1,6 +1,7 @@
 // The app shell: a floating glass tab bar with Home, every module the person can use (scrolls
-// sideways when there are many), Activity, and a "+" to create something. Profile and settings
-// open from the avatar at the top of Home.
+// sideways when there are many) and Activity, with "+" in the middle. "+" opens a panel of
+// everything the person can start (it turns into "×" while open). Profile and settings open
+// from the avatar at the top of Home.
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
@@ -38,14 +39,18 @@ class _HomeShellState extends State<HomeShell> {
   String tab = 'home';
   /// Tabs opened so far (built lazily, then kept alive).
   final Set<String> opened = {'home'};
+  /// The "+" panel (things to start) is open; the "+" shows as "×".
+  bool creating = false;
 
   @override
   void initState() {
     super.initState();
     context.read<HomeCubit>().load();
+    // Signed in on this device: bring in receipts sent from other phones and the web.
+    context.read<ReceiptsCubit>().sync();
   }
 
-  void go(String id) => setState(() { tab = id; opened.add(id); });
+  void go(String id) => setState(() { tab = id; opened.add(id); creating = false; });
 
   @override
   Widget build(BuildContext context) {
@@ -59,24 +64,56 @@ class _HomeShellState extends State<HomeShell> {
         if (id == 'activity') return const ActivityTab();
         return tabs.firstWhere((m) => m.id == id).open();
       }
-      return Scaffold(
-        backgroundColor: Colors.transparent,
-        extendBody: true,
-        body: Column(children: [
-          // Offline / waiting to send (hidden when everything is sent).
-          const SafeArea(bottom: false, child: SyncBanner()),
-          Expanded(child: IndexedStack(index: ids.indexOf(tab), children: [for (final id in ids) KeyedSubtree(key: ValueKey(id), child: page(id))])),
-        ]),
-        bottomNavigationBar: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(Space.page - 4, 0, Space.page - 4, 10),
-            child: BlocSelector<HomeCubit, HomeState, int>(
-              selector: (s) => s.unread,
-              builder: (context, unread) => _TabBar(tab: tab, modules: tabs, unread: unread, onTap: (id) {
-                go(id);
-                if (id == 'activity') context.read<HomeCubit>().loadNotifications();
-              }, onPlus: () => showCreateSheet(context)),
+      return PopScope(
+        canPop: !creating,
+        onPopInvokedWithResult: (didPop, _) { if (!didPop && creating) setState(() => creating = false); },
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          extendBody: true,
+          body: Stack(children: [
+            Column(children: [
+              // Offline / waiting to send (hidden when everything is sent). Home shows it inside its
+              // navy header instead, so the header runs up under the status bar.
+              if (tab != 'home') const SafeArea(bottom: false, child: SyncBanner()),
+              Expanded(child: IndexedStack(index: ids.indexOf(tab), children: [for (final id in ids) KeyedSubtree(key: ValueKey(id), child: page(id))])),
+            ]),
+            // The "+" panel: dims the page and rises above the tab bar.
+            Positioned.fill(child: IgnorePointer(
+              ignoring: !creating,
+              child: AnimatedOpacity(
+                opacity: creating ? 1 : 0,
+                duration: const Duration(milliseconds: 220),
+                child: GestureDetector(onTap: () => setState(() => creating = false), child: Container(color: const Color(0x661E2D46))),
+              ),
+            )),
+            Positioned(
+              left: 0, right: 0, bottom: 0,
+              child: SafeArea(top: false, child: Padding(
+                padding: const EdgeInsets.only(bottom: 92),
+                child: AnimatedSlide(
+                  offset: creating ? Offset.zero : const Offset(0, .08),
+                  duration: const Duration(milliseconds: 260),
+                  curve: Curves.easeOutCubic,
+                  child: AnimatedOpacity(
+                    opacity: creating ? 1 : 0,
+                    duration: const Duration(milliseconds: 200),
+                    child: IgnorePointer(ignoring: !creating, child: CreatePanel(onPicked: (run) { setState(() => creating = false); run(context); })),
+                  ),
+                ),
+              )),
+            ),
+          ]),
+          bottomNavigationBar: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(Space.page - 4, 0, Space.page - 4, 10),
+              child: BlocSelector<HomeCubit, HomeState, int>(
+                selector: (s) => s.unread,
+                builder: (context, unread) => _TabBar(tab: tab, modules: tabs, unread: unread, creating: creating, onTap: (id) {
+                  go(id);
+                  if (id == 'activity') context.read<HomeCubit>().loadNotifications();
+                }, onPlus: () => setState(() => creating = !creating)),
+              ),
             ),
           ),
         ),
@@ -85,25 +122,27 @@ class _HomeShellState extends State<HomeShell> {
   }
 }
 
+/// Floating tab bar: tabs on both sides, "+" in the middle (turns into "×" while the panel is open).
 class _TabBar extends StatelessWidget {
   final String tab;
   final List<Module> modules;
   final int unread;
+  final bool creating;
   final void Function(String) onTap;
   final VoidCallback onPlus;
-  const _TabBar({required this.tab, required this.modules, required this.unread, required this.onTap, required this.onPlus});
+  const _TabBar({required this.tab, required this.modules, required this.unread, required this.creating, required this.onTap, required this.onPlus});
 
   @override
   Widget build(BuildContext context) {
     final c = C.of(context);
     Widget item(String id, IconData icon, String label, {bool dot = false}) {
-      final on = tab == id;
+      final on = tab == id && !creating;
       return InkWell(
         onTap: () => onTap(id),
         borderRadius: BorderRadius.circular(999),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
-          width: 64,
+          width: 60,
           padding: const EdgeInsets.symmetric(vertical: 8),
           decoration: BoxDecoration(color: on ? c.primary.withValues(alpha: .1) : Colors.transparent, borderRadius: BorderRadius.circular(999)),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -115,24 +154,58 @@ class _TabBar extends StatelessWidget {
       );
     }
 
+    // Home and the first half of the modules on the left; the rest and Activity on the right.
+    final all = <Widget>[
+      item('home', Icons.home_rounded, 'Home'),
+      for (final m in modules) item(m.id, m.iconData, m.short),
+      item('activity', Icons.notifications_rounded, 'Activity', dot: unread > 0),
+    ];
+    final half = (all.length / 2).ceil();
+    Widget side(List<Widget> items) => Expanded(
+      child: LayoutBuilder(builder: (context, box) {
+        final fits = items.length * 60.0 <= box.maxWidth;
+        // Spread out when they fit; scroll sideways when there are many modules.
+        return ListView(
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.zero,
+          children: [
+            if (fits) SizedBox(width: box.maxWidth, child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: items))
+            else ...items,
+          ],
+        );
+      }),
+    );
+
     return ClipRRect(
       borderRadius: BorderRadius.circular(999),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
         child: Container(
           height: 72,
-          padding: const EdgeInsets.only(left: 6, right: 8),
-          decoration: BoxDecoration(color: Colors.white.withValues(alpha: .74), borderRadius: BorderRadius.circular(999), border: Border.all(color: const Color(0xE6FFFFFF))),
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          decoration: BoxDecoration(color: Colors.white.withValues(alpha: .78), borderRadius: BorderRadius.circular(999), border: Border.all(color: const Color(0xE6FFFFFF))),
           child: Row(children: [
-            Expanded(
-              child: ListView(scrollDirection: Axis.horizontal, padding: EdgeInsets.zero, children: [
-                Center(child: item('home', Icons.home_rounded, 'Home')),
-                for (final m in modules) Center(child: item(m.id, m.iconData, m.short)),
-                Center(child: item('activity', Icons.notifications_rounded, 'Activity', dot: unread > 0)),
-              ]),
+            side(all.sublist(0, half)),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Tooltip(
+                message: creating ? 'Close' : 'Create',
+                child: Material(
+                  color: c.primary, shape: const CircleBorder(), elevation: 6, shadowColor: c.primary.withValues(alpha: .5),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: onPlus,
+                    child: SizedBox(width: 56, height: 56, child: AnimatedRotation(
+                      turns: creating ? .125 : 0, // "+" turned 45° is "×"
+                      duration: const Duration(milliseconds: 240),
+                      curve: Curves.easeOutBack,
+                      child: const Icon(Icons.add_rounded, color: Colors.white, size: 30),
+                    )),
+                  ),
+                ),
+              ),
             ),
-            const SizedBox(width: 6),
-            RoundButton(icon: Icons.add, filled: true, size: 52, tooltip: 'Create', onTap: onPlus),
+            side(all.sublist(half)),
           ]),
         ),
       ),
@@ -161,7 +234,7 @@ Future<void> importReceipts(BuildContext context, {required bool files}) async {
   Navigator.push(context, MaterialPageRoute(builder: (_) => const ReceiptsTab()));
 }
 
-/// What the person can start, for "+" and Home's quick actions.
+/// What the person can start, for the "+" panel.
 List<(IconData, String, String, void Function(BuildContext))> createActions() {
   final s = Session.i;
   void push(BuildContext c, Widget w) => Navigator.push(c, MaterialPageRoute(builder: (_) => w));
@@ -176,33 +249,87 @@ List<(IconData, String, String, void Function(BuildContext))> createActions() {
   ];
 }
 
-void showCreateSheet(BuildContext context) {
-  final c = C.of(context);
-  final items = createActions();
-  showModalBottomSheet(
-    context: context,
-    isScrollControlled: true,
-    builder: (ctx) => SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, 16),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Create', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w300, color: c.inkStrong)),
-          const SizedBox(height: 12),
-          if (items.isEmpty) Text('Nothing to create with your access.', style: TextStyle(color: c.ink2)),
-          for (final it in items)
-            GlassRow(
-              leading: IconBubble(it.$1),
-              title: it.$2,
-              subtitle: it.$3,
-              trailing: Icon(Icons.chevron_right, color: c.ink3),
-              onTap: () { Navigator.pop(ctx); it.$4(context); },
+/// The "+" panel: everything the person can start, each with a short line on what it's for.
+/// Rounded at the top, it rises above the tab bar; rows are separated by thin lines.
+class CreatePanel extends StatelessWidget {
+  final void Function(void Function(BuildContext)) onPicked;
+  const CreatePanel({super.key, required this.onPicked});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = C.of(context);
+    final items = createActions();
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Space.page - 4),
+      child: ClipRRect(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(30), bottom: Radius.circular(22)),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+          child: Container(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .62),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: .9),
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(30), bottom: Radius.circular(22)),
+              border: Border.all(color: const Color(0xE6FFFFFF)),
+              boxShadow: const [BoxShadow(color: Color(0x331E2D46), blurRadius: 30, offset: Offset(0, 12))],
             ),
-        ]),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Center(child: Container(margin: const EdgeInsets.only(top: 10), width: 38, height: 4, decoration: BoxDecoration(color: c.line.withValues(alpha: 1), borderRadius: BorderRadius.circular(99), border: Border.all(color: c.ink3.withValues(alpha: .25))))),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 14, 22, 6),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Start something', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w500, color: c.inkStrong, letterSpacing: -.2)),
+                  const SizedBox(height: 2),
+                  Text('Receipts, claims, requests and lunch — pick one.', style: TextStyle(fontSize: 12.5, color: c.ink2)),
+                ]),
+              ),
+              if (items.isEmpty)
+                Padding(padding: const EdgeInsets.fromLTRB(22, 8, 22, 22), child: Text('Nothing to start with your access.', style: TextStyle(color: c.ink2)))
+              else
+                Flexible(child: ListView.separated(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
+                  itemCount: items.length,
+                  separatorBuilder: (_, _) => Divider(height: 1, indent: 66, color: c.ink3.withValues(alpha: .18)),
+                  itemBuilder: (context, i) {
+                    final it = items[i];
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () => onPicked(it.$4),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+                        child: Row(children: [
+                          Container(
+                            width: 46, height: 46,
+                            decoration: BoxDecoration(
+                              color: c.primary.withValues(alpha: .08),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: c.primary.withValues(alpha: .12)),
+                            ),
+                            child: Icon(it.$1, color: c.primary, size: 23),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text(it.$2, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.inkStrong)),
+                            const SizedBox(height: 2),
+                            Text(it.$3, maxLines: 2, style: TextStyle(fontSize: 12, color: c.ink2, height: 1.3)),
+                          ])),
+                          Icon(Icons.chevron_right_rounded, color: c.ink3),
+                        ]),
+                      ),
+                    );
+                  },
+                )),
+            ]),
+          ),
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
+/// Home, in the dashboard design: the navy top with the company, bell and avatar; then a white
+/// sheet rounded at the top with today's figures, spending by month and recent activity.
 class HomeTab extends StatelessWidget {
   final void Function(String) onTab;
   const HomeTab({super.key, required this.onTab});
@@ -211,116 +338,260 @@ class HomeTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = C.of(context);
     final s = Session.i;
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: SafeArea(
-        bottom: false,
-        child: BlocBuilder<HomeCubit, HomeState>(builder: (context, st) {
-          final home = context.read<HomeCubit>();
-          final cards = st.cards;
-          final quick = createActions();
-          return RefreshIndicator(
-            onRefresh: () async { await s.refreshMe(); await home.load(); await context.read<ReceiptsCubit>().sync(); },
-            child: ListView(padding: const EdgeInsets.fromLTRB(Space.page, 12, Space.page, Space.bottom), children: [
-              // ------------------------------------------------ welcome (avatar → profile & settings)
-              Row(children: [
-                Semantics(
-                  button: true,
-                  label: 'Profile and settings',
-                  child: GestureDetector(
-                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MoreTab())),
-                    child: Initials(s.name, size: 50),
+    return BlocBuilder<HomeCubit, HomeState>(builder: (context, st) {
+      final home = context.read<HomeCubit>();
+      final cards = st.cards;
+      void openProfile() => Navigator.push(context, MaterialPageRoute(builder: (_) => const MoreTab()));
+      return Container(
+        decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [c.primaryDeep, c.primary, const Color(0xFF5A73A0)])),
+        child: SafeArea(
+          bottom: false,
+          child: RefreshIndicator(
+            onRefresh: () async { await s.refreshMe(); await home.load(); if (context.mounted) await context.read<ReceiptsCubit>().sync(); },
+            child: ListView(padding: EdgeInsets.zero, children: [
+              const SyncBanner(),
+              // ------------------------------------------------ navy header
+              Padding(
+                padding: const EdgeInsets.fromLTRB(Space.page, 10, Space.page, 18),
+                child: Row(children: [
+                  DecoratedBox(
+                    decoration: BoxDecoration(borderRadius: BorderRadius.circular(11), border: Border.all(color: Colors.white.withValues(alpha: .45))),
+                    child: const CoreOpsMark(size: 34),
                   ),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(s.company ?? 'CoreOps', maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w500))),
+                  _HeaderButton(icon: Icons.notifications_none_rounded, dot: st.unread > 0, onTap: () => onTab('activity')),
+                  const SizedBox(width: 10),
+                  Semantics(button: true, label: 'Profile and settings', child: GestureDetector(onTap: openProfile, child: Initials(s.name, size: 40))),
+                ]),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, 22),
+                child: GestureDetector(
+                  onTap: openProfile,
+                  child: Text('Hello, ${s.name.split(' ').first}', style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w300, letterSpacing: -.4)),
                 ),
-                const SizedBox(width: 12),
-                Expanded(child: GestureDetector(
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MoreTab())),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('Welcome back 👋', style: TextStyle(fontSize: 13, color: c.ink2)),
-                    const SizedBox(height: 2),
-                    Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 19, fontWeight: FontWeight.w500, color: c.inkStrong)),
-                  ]),
-                )),
-                RoundButton(icon: Icons.notifications_none_rounded, dot: st.unread > 0, tooltip: 'Notifications', onTap: () => onTab('activity')),
-              ]),
-              const SizedBox(height: Space.section),
-              // ------------------------------------------------ balance card
-              if (s.can('emp.expenses'))
-                Glass(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              ),
+              // ------------------------------------------------ white sheet, rounded at the top
+              Container(
+                constraints: BoxConstraints(minHeight: MediaQuery.sizeOf(context).height * .72),
+                decoration: BoxDecoration(color: c.page, borderRadius: const BorderRadius.vertical(top: Radius.circular(30))),
+                padding: const EdgeInsets.fromLTRB(Space.page, 22, Space.page, Space.bottom),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Text('Dashboard', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w600, color: c.inkStrong, letterSpacing: -.2)),
+                  const SizedBox(height: 14),
+                  if (s.can('emp.expenses')) ...[
                     Row(children: [
-                      const IconBubble(Icons.account_balance_wallet_outlined, size: 36),
-                      const SizedBox(width: 10),
-                      Expanded(child: Text('Approved this month', style: TextStyle(color: c.ink2, fontSize: 13.5))),
-                      RoundButton(icon: Icons.north_east, filled: true, size: 38, tooltip: 'Expenses',
-                          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ExpensesScreen()))),
+                      Expanded(child: _StatTile(label: 'Approved this month', value: st.hideAmounts ? '••••' : money(cards['approved_month'] as num?), icon: Icons.check_rounded, onTap: home.toggleAmounts)),
+                      const SizedBox(width: 12),
+                      Expanded(child: _StatTile(label: 'Waiting', value: '${cards['pending'] ?? 0} claim${cards['pending'] == 1 ? '' : 's'}', icon: Icons.schedule_rounded,
+                          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ExpensesScreen())))),
                     ]),
-                    const SizedBox(height: 22),
-                    Row(children: [
-                      Amount((cards['approved_month'] as num? ?? 0).toDouble(), hidden: st.hideAmounts),
-                      const SizedBox(width: 10),
-                      GestureDetector(onTap: home.toggleAmounts, child: Icon(st.hideAmounts ? Icons.visibility_outlined : Icons.visibility_off_outlined, color: c.ink2, size: 22)),
-                    ]),
-                    const SizedBox(height: 14),
-                    Wrap(spacing: 8, runSpacing: 8, children: [
-                      Pill('Awaiting reimbursement · ${st.hideAmounts ? '••••' : money(cards['awaiting'] as num?)}', icon: Icons.info_outline),
-                      if ((cards['pending'] as num? ?? 0) > 0) Pill('${cards['pending']} pending', color: c.warning),
-                    ]),
+                    const SizedBox(height: 12),
+                    _SpendCard(byMonth: (st.home?['by_month'] as List?) ?? const [], awaiting: cards['awaiting'] as num?, hidden: st.hideAmounts),
+                  ] else
+                    _StatTile(label: 'Your company', value: s.company ?? 'CoreOps', icon: Icons.apartment_outlined),
+                  // ------------------------------------------------ waiting receipts
+                  BlocBuilder<ReceiptsCubit, ReceiptsState>(builder: (context, rs) => rs.pending == 0 ? const SizedBox.shrink() : Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: _Panel(
+                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ReceiptsTab())),
+                      child: Row(children: [
+                        Icon(Icons.cloud_upload_outlined, color: c.warning),
+                        const SizedBox(width: 12),
+                        Expanded(child: Text('${rs.pending} receipt${rs.pending == 1 ? '' : 's'} waiting to send — they go by themselves when you’re online.', style: TextStyle(fontSize: 13, color: c.inkBody))),
+                      ]),
+                    ),
+                  )),
+                  // ------------------------------------------------ recent activity
+                  const SizedBox(height: 22),
+                  Row(children: [
+                    Expanded(child: Text('Recent activity', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: c.inkStrong))),
+                    if (s.can('emp.expenses'))
+                      _SeeMore(onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ExpensesScreen()))),
                   ]),
-                )
-              else
-                Glass(child: Row(children: [
-                  const IconBubble(Icons.apartment_outlined),
-                  const SizedBox(width: 12),
-                  Expanded(child: Text(s.company ?? 'CoreOps', style: TextStyle(fontSize: 16, color: c.inkStrong, fontWeight: FontWeight.w500))),
-                ])),
-              // ------------------------------------------------ waiting receipts
-              BlocBuilder<ReceiptsCubit, ReceiptsState>(builder: (context, rs) => rs.pending == 0 ? const SizedBox.shrink() : Padding(
-                padding: const EdgeInsets.only(top: Space.gap),
-                child: Glass(
-                  padding: kListCard,
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ReceiptsTab())),
-                  child: GlassRow(leading: const IconBubble(Icons.cloud_upload_outlined, size: 38), title: '${rs.pending} receipt${rs.pending == 1 ? '' : 's'} waiting to send',
-                      subtitle: 'They go to Finance by themselves when you’re online.'),
-                ),
-              )),
-              // ------------------------------------------------ quick actions (things to do, not modules)
-              if (quick.isNotEmpty) ...[
-                const SectionTitle('Quick actions'),
-                QuickGrid(actions: [for (final a in quick) QuickAction(icon: a.$1, label: a.$2, onTap: () => a.$4(context))]),
-              ],
-              // ------------------------------------------------ recent activity
-              SectionTitle('Recent activity', action: s.can('emp.expenses') ? 'See all' : null,
-                  onAction: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ExpensesScreen()))),
-              if (st.home == null)
-                const Glass(child: Loading())
-              else if (st.recent.isEmpty)
-                const EmptyNote('Your expenses and requests will show here.', icon: Icons.history)
-              else
-                Glass(
-                  padding: kListCard,
-                  child: Column(children: [
-                    for (final r in st.recent.take(6))
-                      GlassRow(
-                        leading: IconBubble((r['type'] == 'Expense') ? Icons.receipt_long_outlined : r['type'] == 'Petty cash' ? Icons.account_balance_wallet_outlined : Icons.description_outlined),
-                        title: '${r['description'] ?? r['reference']}',
-                        subtitle: '${r['type']} · ${niceDate(r['date'] as String?)}',
-                        trailing: Column(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
-                          Text(r['amount'] == null ? '—' : money(r['amount'] as num, r['currency'] as String?), style: TextStyle(fontSize: 15, color: c.inkStrong, fontWeight: FontWeight.w500)),
-                          const SizedBox(height: 4),
-                          statusPill(context, r['status'] as String?),
-                        ]),
-                        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) =>
-                            r['type'] == 'Expense' ? const ExpensesScreen() : RequestsScreen(kind: r['type'] == 'Petty cash' ? 'petty_cash' : 'general'))),
+                  const SizedBox(height: 10),
+                  if (st.home == null)
+                    const _Panel(child: Loading())
+                  else if (st.recent.isEmpty)
+                    _Panel(child: Padding(padding: const EdgeInsets.symmetric(vertical: 14), child: Text('Your expenses and requests will show here.', textAlign: TextAlign.center, style: TextStyle(color: c.ink2))))
+                  else
+                    _Panel(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                      child: Column(children: [
+                        for (final (i, r) in st.recent.take(6).indexed) ...[
+                          if (i > 0) Divider(height: 1, color: c.ink3.withValues(alpha: .15)),
+                          GlassRow(
+                            leading: IconBubble((r['type'] == 'Expense') ? Icons.receipt_long_outlined : r['type'] == 'Petty cash' ? Icons.account_balance_wallet_outlined : Icons.description_outlined, size: 40),
+                            title: '${r['description'] ?? r['reference']}',
+                            subtitle: '${r['type']} · ${niceDate(r['date'] as String?)}',
+                            trailing: Column(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
+                              Text(r['amount'] == null ? '—' : (st.hideAmounts ? '••••' : money(r['amount'] as num, r['currency'] as String?)),
+                                  style: TextStyle(fontSize: 14.5, color: c.inkStrong, fontWeight: FontWeight.w600)),
+                              const SizedBox(height: 4),
+                              statusPill(context, r['status'] as String?),
+                            ]),
+                            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                                r['type'] == 'Expense' ? const ExpensesScreen() : RequestsScreen(kind: r['type'] == 'Petty cash' ? 'petty_cash' : 'general'))),
+                          ),
+                        ],
+                      ]),
+                    ),
+                ]),
+              ),
+            ]),
+          ),
+        ),
+      );
+    });
+  }
+}
+
+/// White rounded card on the Home sheet.
+class _Panel extends StatelessWidget {
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final VoidCallback? onTap;
+  const _Panel({required this.child, this.padding = const EdgeInsets.all(16), this.onTap});
+  @override
+  Widget build(BuildContext context) => Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        shadowColor: const Color(0x221E2D46),
+        elevation: 1.5,
+        child: InkWell(borderRadius: BorderRadius.circular(20), onTap: onTap, child: Padding(padding: padding, child: child)),
+      );
+}
+
+/// Small figure with its icon in a navy circle (top right), as in the dashboard design.
+class _StatTile extends StatelessWidget {
+  final String label, value;
+  final IconData icon;
+  final VoidCallback? onTap;
+  const _StatTile({required this.label, required this.value, required this.icon, this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    final c = C.of(context);
+    return _Panel(
+      onTap: onTap,
+      padding: const EdgeInsets.fromLTRB(14, 12, 12, 14),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: c.ink2)),
+          const SizedBox(height: 6),
+          FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
+              child: Text(value, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.inkStrong))),
+        ])),
+        Container(width: 26, height: 26, decoration: BoxDecoration(color: c.primary, shape: BoxShape.circle), child: Icon(icon, size: 15, color: Colors.white)),
+      ]),
+    );
+  }
+}
+
+/// Spending by month as soft rounded bars, the latest month highlighted.
+class _SpendCard extends StatelessWidget {
+  final List byMonth;
+  final num? awaiting;
+  final bool hidden;
+  const _SpendCard({required this.byMonth, required this.awaiting, required this.hidden});
+  @override
+  Widget build(BuildContext context) {
+    final c = C.of(context);
+    const names = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
+    final values = [for (final m in byMonth) ((m['value'] as num?) ?? 0).toDouble()];
+    final labels = [for (final m in byMonth) names[(int.tryParse('${m['name']}'.split('-').last) ?? 1) - 1]];
+    final top = values.fold<double>(0, (a, v) => v > a ? v : a);
+    final total = values.fold<double>(0, (a, v) => a + v);
+    return _Panel(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text('Spending', style: TextStyle(fontSize: 13, color: c.ink2))),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(color: c.primary.withValues(alpha: .07), borderRadius: BorderRadius.circular(99)),
+            child: Text('Monthly', style: TextStyle(fontSize: 11.5, color: c.inkBody, fontWeight: FontWeight.w500)),
+          ),
+        ]),
+        const SizedBox(height: 8),
+        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(hidden ? '••••' : money(total), style: TextStyle(fontSize: 26, fontWeight: FontWeight.w600, color: c.inkStrong, letterSpacing: -.5)),
+            Text(values.isEmpty ? 'No claims yet' : 'last ${values.length} month${values.length == 1 ? '' : 's'}', style: TextStyle(fontSize: 11.5, color: c.ink3)),
+            if ((awaiting ?? 0) > 0) Padding(padding: const EdgeInsets.only(top: 6), child: Pill('To be paid · ${hidden ? '••••' : money(awaiting)}', color: c.success)),
+          ])),
+          SizedBox(
+            height: 96,
+            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              for (final (i, v) in values.indexed)
+                Padding(
+                  padding: const EdgeInsets.only(left: 6),
+                  child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 500),
+                      curve: Curves.easeOutCubic,
+                      width: 20,
+                      height: top == 0 ? 8 : 10 + 62 * (v / top),
+                      decoration: BoxDecoration(
+                        color: i == values.length - 1 ? c.primary : c.primary.withValues(alpha: .22),
+                        borderRadius: BorderRadius.circular(8),
                       ),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(labels[i], style: TextStyle(fontSize: 10.5, color: c.ink2, fontWeight: FontWeight.w500)),
                   ]),
                 ),
             ]),
-          );
-        }),
+          ),
+        ]),
+      ]),
+    );
+  }
+}
+
+class _SeeMore extends StatelessWidget {
+  final VoidCallback onTap;
+  const _SeeMore({required this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    final c = C.of(context);
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(99),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(99),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Text('See more', style: TextStyle(fontSize: 12.5, color: c.inkBody, fontWeight: FontWeight.w500)),
+            Icon(Icons.chevron_right_rounded, size: 18, color: c.ink2),
+          ]),
+        ),
       ),
     );
   }
+}
+
+/// Round translucent button on the navy header.
+class _HeaderButton extends StatelessWidget {
+  final IconData icon;
+  final bool dot;
+  final VoidCallback onTap;
+  const _HeaderButton({required this.icon, required this.onTap, this.dot = false});
+  @override
+  Widget build(BuildContext context) => Material(
+        color: Colors.white.withValues(alpha: .16),
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: SizedBox(width: 40, height: 40, child: Badge(
+            isLabelVisible: dot, smallSize: 9, backgroundColor: const Color(0xFFFF6B6B), alignment: const AlignmentDirectional(.45, -.45),
+            child: Icon(icon, color: Colors.white, size: 21),
+          )),
+        ),
+      );
 }
 
 /// Activity: the person's notifications.

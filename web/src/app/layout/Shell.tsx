@@ -445,7 +445,7 @@ export default function Shell({ me }: { me: Me }) {
 
         <div className="flex min-h-0 flex-1 gap-4 px-3 pb-3 md:px-5 md:pb-5">
           <div className="hidden md:flex"><Rail me={me} path={pathname} expanded={expanded} onToggle={() => setExpanded(!expanded)} /></div>
-          <main id="main" ref={mainRef} className="flex min-w-0 flex-1 flex-col overflow-y-auto pb-24 md:pb-2 [scrollbar-width:thin]">
+          <main id="main" ref={mainRef} className="flex min-w-0 flex-1 flex-col overflow-y-auto pb-24 md:pb-2">
             <nav aria-label="Breadcrumb" className="mb-3 shrink-0 px-1">
               <ol className="flex flex-wrap items-center gap-2 text-xs text-ink-3">
                 <li><Link to={home ?? '/'} aria-label="Home" className="text-ink-3 hover:text-primary"><House aria-hidden className="h-3.5 w-3.5" /></Link></li>
