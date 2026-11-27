@@ -87,9 +87,9 @@ async fn home(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>>
     }
     let recent = all(sqlx::query(
         "SELECT * FROM (
-           SELECT 'Expense' AS type, reference, merchant AS description, amount/100.0 AS amount, currency, status, updated_at AS date FROM expenses WHERE tenant_id = ?1 AND user_id = ?2 AND ?3
+           SELECT 'Expense' AS type, id, reference, merchant AS description, amount/100.0 AS amount, currency, status, updated_at AS date FROM expenses WHERE tenant_id = ?1 AND user_id = ?2 AND ?3
            UNION ALL
-           SELECT CASE kind WHEN 'petty_cash' THEN 'Petty cash' ELSE 'Request' END, reference, title, amount/100.0, currency, status, updated_at FROM requests WHERE tenant_id = ?1 AND user_id = ?2 AND ?4
+           SELECT CASE kind WHEN 'petty_cash' THEN 'Petty cash' ELSE 'Request' END, id, reference, title, amount/100.0, currency, status, updated_at FROM requests WHERE tenant_id = ?1 AND user_id = ?2 AND ?4
          ) ORDER BY date DESC LIMIT 10").bind(t).bind(&u.id).bind(can_exp).bind(can_req), &st.db).await?;
     Ok(Json(json!({"cards": cards, "by_month": by_month, "by_category": by_cat, "recent": recent})))
 }

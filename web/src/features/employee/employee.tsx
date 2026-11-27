@@ -23,6 +23,7 @@ export function Home() {
   const can = useCan()
   const { data, isLoading } = useApi<any>('/api/home')
   const nav = useNavigate()
+  const [openActivity, setOpenActivity] = useState<{ type: string; id: string } | null>(null)
   const c = data?.cards ?? {}
   // Monthly spend history drives the activity-card sparkline.
   const months: number[] = (data?.by_month ?? []).map((m: any) => Number(m.value) || 0)
@@ -61,6 +62,7 @@ export function Home() {
         loading={isLoading}
         rows={data?.recent}
         rowKey="reference"
+        onRowClick={(r: any) => setOpenActivity({ type: r.type, id: r.id })}
         emptyTitle="No activity yet"
         emptyText="Your expenses and requests will appear here."
         columns={[
@@ -72,6 +74,9 @@ export function Home() {
           { key: 'date', header: 'Updated', render: (r) => <span title={dateTime(r.date)}>{relative(r.date)}</span> },
         ]}
       />
+      {/* A row opens the claim (with its receipt) or the request / petty cash, in a side panel. */}
+      <ExpenseDrawer id={openActivity?.type === 'Expense' ? openActivity.id : null} onClose={() => setOpenActivity(null)} />
+      <RequestDrawer id={openActivity && openActivity.type !== 'Expense' ? openActivity.id : null} onClose={() => setOpenActivity(null)} />
     </>
   )
 }

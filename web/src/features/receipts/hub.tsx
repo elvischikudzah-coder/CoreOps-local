@@ -77,30 +77,38 @@ function ReadProgress({ r, compact }: { r: any; compact?: boolean }) {
   )
 }
 
-function Thumb({ r, onOpen, who }: { r: any; onOpen: () => void; who?: boolean }) {
+/**
+ * One receipt in its frame: the same bordered card for every receipt. The whole receipt is shown
+ * inside a fixed photo area (scaled to fit, never cropped or spilling out), whatever its size or
+ * shape; name and amount sit on one line each underneath.
+ */
+function Thumb({ r, onOpen, who, selected }: { r: any; onOpen: () => void; who?: boolean; selected?: boolean }) {
   const pdf = r.mime === 'application/pdf'
   const amount = r.amount ?? r.read_total
   const cur = r.currency ?? r.read_currency
   return (
-    <button type="button" onClick={onOpen} className="group block w-full min-w-0 text-left">
-      <span className="relative block aspect-[3/4] w-full overflow-hidden rounded-xl border border-line bg-surface">
+    <button type="button" onClick={onOpen} aria-current={selected || undefined}
+      className={`co-receipt-frame group flex w-full min-w-0 flex-col overflow-hidden rounded-2xl border bg-surface p-2 text-left transition ${selected ? 'border-primary ring-2 ring-primary/25' : 'border-line hover:border-primary/40 hover:shadow-pop'}`}>
+      <span className="relative block h-44 w-full shrink-0 overflow-hidden rounded-xl bg-[linear-gradient(160deg,rgb(var(--c-bg)),rgb(var(--c-muted)))]">
         {pdf ? <span className="flex h-full items-center justify-center text-ink-3"><FileText aria-hidden className="h-8 w-8" /></span>
-          : <img src={thumb(r)} alt="" loading="lazy" className="h-full w-full object-cover object-top transition group-hover:scale-[1.03]" />}
+          : <img src={thumb(r)} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-contain p-1.5 drop-shadow-sm transition duration-300 group-hover:scale-[1.03]" />}
         {r.source === 'mobile' && (
-          <span title="Uploaded from the CoreOps mobile app" className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full border border-white/70 bg-surface/90 px-1.5 py-0.5 text-[10.5px] font-medium text-primary shadow backdrop-blur">
+          <span title="Uploaded from the CoreOps mobile app" className="absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-full border border-white/70 bg-surface/90 px-1.5 py-0.5 text-[10.5px] font-medium text-primary shadow backdrop-blur">
             <Smartphone aria-hidden className="h-3 w-3" />Mobile
           </span>
         )}
-        <span className="absolute right-2 top-2">
+        <span className="absolute right-1.5 top-1.5">
           {r.stage === 'done' ? <span title="Reviewed" className="flex h-6 w-6 items-center justify-center rounded-full bg-success text-white shadow"><CheckCircle2 aria-hidden className="h-4 w-4" /></span>
             : r.stage === 'reading' ? <span className="flex h-6 w-6 items-center justify-center rounded-full bg-surface shadow"><Spinner label="Reading" /></span>
               : r.reasons?.length ? <span title="Needs review" className="flex h-6 w-6 items-center justify-center rounded-full bg-warning text-white shadow"><AlertTriangle aria-hidden className="h-3.5 w-3.5" /></span>
                 : <span title="Filled in — confirm" className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-white shadow"><Sparkles aria-hidden className="h-3.5 w-3.5" /></span>}
         </span>
       </span>
-      {r.stage === 'reading' ? <span className="mt-1.5 block"><ReadProgress r={r} compact /></span> : <>
-      <span className="mt-1.5 block truncate text-[13px] font-medium text-ink-strong">{r.merchant ?? r.read_shop ?? r.original_name}</span>
-      <span className="block truncate text-xs text-ink-2">{amount != null ? money(amount, cur ?? 'USD') : '—'}{who && r.employee ? ` · ${r.employee}` : ''}</span></>}
+      <span className="mt-2 block h-[38px] min-w-0 px-0.5">
+        {r.stage === 'reading' ? <ReadProgress r={r} compact /> : <>
+          <span className="block truncate text-[13px] font-medium leading-5 text-ink-strong">{r.merchant ?? r.read_shop ?? r.original_name}</span>
+          <span className="block truncate text-xs leading-[18px] text-ink-2">{amount != null ? money(amount, cur ?? 'USD') : '—'}{who && r.employee ? ` · ${r.employee}` : ''}</span></>}
+      </span>
     </button>
   )
 }
@@ -288,17 +296,16 @@ export function ReceiptHub() {
       <PageHeader title="Review receipts" description="Add receipts — they’re read for you in the background. Check each one against the photo, then confirm it." />
 
       {/* Receipts to check, side by side; the first tile adds more. */}
-      <div className="mb-6 flex gap-3 overflow-x-auto pb-2">
-        <label {...drop} className={`flex h-auto min-h-[13rem] w-36 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-2xl border-2 border-dashed text-center text-xs transition-colors ${drag ? 'border-primary bg-primary-tint' : 'border-line hover:border-primary hover:bg-primary-tint'}`}>
+      <div className="-mx-1 mb-6 flex gap-3 overflow-x-auto px-1 pb-2 pt-1">
+        <label {...drop} className={`flex h-auto w-40 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-2xl border-2 border-dashed text-center text-xs transition-colors ${drag ? 'border-primary bg-primary-tint' : 'border-line hover:border-primary hover:bg-primary-tint'}`}>
           <Upload aria-hidden className="h-5 w-5 text-primary" />
           <span className="font-medium text-ink-strong">{up.busy ? `${up.done} / ${up.total}` : 'Add receipts'}</span>
           {up.busy && <span className="h-1 w-16 overflow-hidden rounded-full bg-muted"><span className="block h-full bg-primary" style={{ width: `${(up.done / Math.max(up.total, 1)) * 100}%` }} /></span>}
           {input}
         </label>
         {queue.map((r) => (
-          // Each receipt in its own card: photo, then the shop and amount (or its reading progress).
-          <div key={r.id} className={`w-36 shrink-0 overflow-hidden rounded-2xl border bg-surface/80 p-2 shadow-sm backdrop-blur transition ${current?.id === r.id ? 'border-primary ring-2 ring-primary/30' : 'border-line hover:border-primary/40'}`}>
-            <Thumb r={r} onOpen={() => setSel(r.id)} />
+          <div key={r.id} className="w-40 shrink-0">
+            <Thumb r={r} selected={current?.id === r.id} onOpen={() => setSel(r.id)} />
           </div>
         ))}
       </div>
