@@ -104,8 +104,22 @@ pub fn app_router(st: AppState) -> Router {
         .layer(tower_http::timeout::TimeoutLayer::with_status_code(axum::http::StatusCode::SERVICE_UNAVAILABLE, std::time::Duration::from_secs(180)))
         .layer(tower::limit::ConcurrencyLimitLayer::new(512))
         .layer(axum::middleware::from_fn_with_state(st.clone(), infra::shield::layer))
+        .layer(axum::middleware::from_fn(log_request))
         .with_state(st);
     security_headers(api.fallback_service(spa), APP_CSP)
+}
+
+/// One line per API call: method, path (no query string or body: nothing personal), status,
+/// time taken and the client (web or the phone app). REQUEST_LOG=off turns it off.
+async fn log_request(req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var("REQUEST_LOG").map(|v| v != "off" && v != "0").unwrap_or(true)) { return next.run(req).await; }
+    let (method, path) = (req.method().clone(), req.uri().path().to_string());
+    let app = req.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()).map(|a| if a.contains("Dart") { "phone app" } else { "web" }).unwrap_or("-");
+    let t = std::time::Instant::now();
+    let res = next.run(req).await;
+    tracing::info!("{method} {path} → {} in {} ms ({app})", res.status().as_u16(), t.elapsed().as_millis());
+    res
 }
 
 pub fn console_router(st: AppState) -> Router {

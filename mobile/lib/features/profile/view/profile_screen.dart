@@ -139,7 +139,7 @@ class _MoreTabState extends State<MoreTab> {
     try {
       await _mdm.invokeMethod('enroll', {'server': server.text.trim(), 'code': code.text.trim()});
     } on PlatformException catch (e) {
-      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message ?? 'Enrollment failed.')));
+      if (context.mounted) toast(context, e.message ?? 'Enrollment failed.', tone: ToastTone.error);
     }
     _status();
   }

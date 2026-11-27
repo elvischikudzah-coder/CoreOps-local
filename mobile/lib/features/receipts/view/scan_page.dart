@@ -1,12 +1,20 @@
 // Receipt scanner: line the receipt up in the frame, take the photo. Blurry, dark or glary photos
 // are refused (retake). Next saves it and it's read in the background, even offline.
+// "From device" picks receipts already on the phone instead (gallery photos, or photos and PDFs
+// from files), several at once.
 import 'dart:async';
+import 'dart:io';
 
 import 'package:camera/camera.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+
+import 'package:coreops/core/offline/storage.dart';
 
 import 'package:coreops/features/receipts/data/receipt_store.dart';
+import 'package:coreops/core/ui/glass.dart';
 import 'package:coreops/core/ui/theme.dart';
 
 /// Guide frame as fractions of the photo (portrait): a tall receipt shape in the middle.
@@ -71,7 +79,46 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       final cropped = await compute(cropToFrame, {'bytes': bytes, 'frame': _frame});
       setState(() { shot = cropped; q = quality; });
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not take the photo: $e')));
+      toast(context, 'Could not take the photo: $e');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  /// Receipts already on the phone: gallery photos or files (photos and PDFs), many at once.
+  Future<void> _fromDevice() async {
+    if (busy) return;
+    final from = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        ListTile(leading: const Icon(Icons.photo_library_outlined), title: const Text('Gallery'), subtitle: const Text('Photos of receipts'), onTap: () => Navigator.pop(ctx, 'gallery')),
+        ListTile(leading: const Icon(Icons.folder_open_outlined), title: const Text('Files'), subtitle: const Text('Photos or PDFs saved on the phone'), onTap: () => Navigator.pop(ctx, 'files')),
+        const SizedBox(height: 8),
+      ])),
+    );
+    if (from == null) return;
+    setState(() => busy = true);
+    try {
+      List<File> picked;
+      if (from == 'files') {
+        final r = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['jpg', 'jpeg', 'png', 'webp', 'pdf']);
+        picked = [for (final f in r) if (f.path != null) File(f.path!)];
+      } else {
+        // Sized for reading, not printing: keeps each receipt small on the device.
+        final r = await ImagePicker().pickMultiImage(imageQuality: 85, maxWidth: 2200, maxHeight: 3200);
+        picked = [for (final x in r) File(x.path)];
+      }
+      if (picked.isEmpty) return;
+      final n = await Receipts.i.import(picked);
+      unawaited(DeviceStorage.clearTemp());
+      if (!mounted) return;
+      setState(() => saved += n);
+      toast(context, n == 0
+          ? 'Those files aren’t photos or PDFs.'
+          : '$n receipt${n == 1 ? '' : 's'} added — reading ${n == 1 ? 'it' : 'them'} in the background.');
+    } catch (e) {
+      if (mounted) toast(context, 'Could not add the files: $e');
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -84,7 +131,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     if (!mounted) return;
     if (another) {
       setState(() { shot = null; q = null; });
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Saved. Reading it in the background — take the next one.')));
+      toast(context, 'Saved. Reading it in the background — take the next one.', tone: ToastTone.success);
     } else {
       await Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => AnalyzingPage(scan: scan, image: bytes)));
     }
@@ -103,7 +150,11 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         }),
       ]),
       body: error != null
-          ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(error!, style: const TextStyle(color: Colors.white), textAlign: TextAlign.center)))
+          ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text(error!, style: const TextStyle(color: Colors.white), textAlign: TextAlign.center),
+              const SizedBox(height: 18),
+              FilledButton.icon(onPressed: _fromDevice, icon: const Icon(Icons.photo_library_outlined), label: const Text('Pick from device')),
+            ])))
           : cam == null
               ? const Center(child: CircularProgressIndicator())
               : Column(children: [
@@ -131,14 +182,27 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                   ),
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 22),
-                    child: GestureDetector(
-                      onTap: _take,
-                      child: Semantics(
-                        button: true, label: 'Take photo',
-                        child: Container(width: 76, height: 76, decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 4)),
-                            padding: const EdgeInsets.all(5), child: Container(decoration: BoxDecoration(shape: BoxShape.circle, color: busy ? Colors.white38 : Colors.white))),
+                    child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+                      // From device: receipts already on the phone.
+                      SizedBox(width: 84, child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        Material(
+                          color: Colors.white.withValues(alpha: .16), shape: const CircleBorder(),
+                          child: IconButton(tooltip: 'Pick from device', iconSize: 26, padding: const EdgeInsets.all(13),
+                              icon: const Icon(Icons.photo_library_outlined, color: Colors.white), onPressed: busy ? null : _fromDevice),
+                        ),
+                        const SizedBox(height: 6),
+                        const Text('From device', style: TextStyle(color: Colors.white, fontSize: 12)),
+                      ])),
+                      GestureDetector(
+                        onTap: _take,
+                        child: Semantics(
+                          button: true, label: 'Take photo',
+                          child: Container(width: 76, height: 76, decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 4)),
+                              padding: const EdgeInsets.all(5), child: Container(decoration: BoxDecoration(shape: BoxShape.circle, color: busy ? Colors.white38 : Colors.white))),
+                        ),
                       ),
-                    ),
+                      const SizedBox(width: 84),
+                    ]),
                   ),
                 ]),
     );

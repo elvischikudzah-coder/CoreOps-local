@@ -384,5 +384,89 @@ class EmptyNote extends StatelessWidget {
   }
 }
 
-void toast(BuildContext context, String msg) =>
-    ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(SnackBar(content: Text(msg)));
+enum ToastTone { info, success, warning, error }
+
+/// What a message is about, from its words (most callers just pass the text).
+ToastTone toneOf(String msg) {
+  final s = msg.toLowerCase();
+  if (s.contains('offline') || s.contains('saved on this') || s.contains('waiting') || s.contains('when coreops can be reached')) return ToastTone.warning;
+  if (RegExp(r"could not|couldn.t|can.t|cannot|failed|error|not available|refused|aren.t|isn.t|must |denied|too large|invalid|wrong").hasMatch(s)) return ToastTone.error;
+  if (RegExp(r'saved|added|submitted|approved|sent|done|cancelled|rejected|updated|deleted|removed|copied|enrolled').hasMatch(s)) return ToastTone.success;
+  return ToastTone.info;
+}
+
+/// A snackbar in the glass design: a frosted card tinted with its colour, a stripe on the left
+/// and the icon on a gradient tile. Errors stay a little longer; tap to dismiss.
+void toast(BuildContext context, String msg, {ToastTone? tone, String? title}) {
+  final t = tone ?? toneOf(msg);
+  final messenger = ScaffoldMessenger.of(context);
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      padding: EdgeInsets.zero,
+      margin: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, 18),
+      duration: Duration(seconds: t == ToastTone.error ? 6 : 4),
+      content: GestureDetector(onTap: messenger.hideCurrentSnackBar, child: ToastCard(message: msg, tone: t, title: title)),
+    ));
+}
+
+class ToastCard extends StatelessWidget {
+  final String message;
+  final String? title;
+  final ToastTone tone;
+  const ToastCard({super.key, required this.message, required this.tone, this.title});
+  @override
+  Widget build(BuildContext context) {
+    final c = C.of(context);
+    final (Color col, IconData icon, String? heading) = switch (tone) {
+      ToastTone.success => (c.success, Icons.check_rounded, null),
+      ToastTone.warning => (c.warning, Icons.schedule_rounded, null),
+      ToastTone.error => (c.error, Icons.close_rounded, null),
+      ToastTone.info => (c.primary, Icons.info_outline_rounded, null),
+    };
+    final head = title ?? heading;
+    final r = BorderRadius.circular(18);
+    return ClipRRect(
+      borderRadius: r,
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: r,
+            gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, stops: const [0, .5],
+                colors: [Color.alphaBlend(col.withValues(alpha: .14), Colors.white.withValues(alpha: .93)), Colors.white.withValues(alpha: .93)]),
+            border: Border.all(color: col.withValues(alpha: .22)),
+            boxShadow: [BoxShadow(color: col.withValues(alpha: .28), blurRadius: 28, offset: const Offset(0, 12), spreadRadius: -12),
+              const BoxShadow(color: Color(0x261E2D46), blurRadius: 14, offset: Offset(0, 6), spreadRadius: -8)],
+          ),
+          child: IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Container(width: 4, decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [col, col.withValues(alpha: .5)]))),
+            Expanded(child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 12, 14, 12),
+              child: Row(children: [
+                Container(
+                  width: 34, height: 34,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(11),
+                    gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [col, col.withValues(alpha: .72)]),
+                    boxShadow: [BoxShadow(color: col.withValues(alpha: .45), blurRadius: 12, offset: const Offset(0, 5), spreadRadius: -5)],
+                  ),
+                  child: Icon(icon, color: Colors.white, size: 19),
+                ),
+                const SizedBox(width: 12),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  if (head != null) Text(head, style: TextStyle(color: c.inkStrong, fontSize: 14, fontWeight: FontWeight.w600)),
+                  Text(message, style: TextStyle(color: head != null ? c.ink2 : c.inkStrong, fontSize: 13.5, height: 1.3)),
+                ])),
+              ]),
+            )),
+          ])),
+        ),
+      ),
+    );
+  }
+}
+

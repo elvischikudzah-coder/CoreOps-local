@@ -398,30 +398,50 @@ export function EmptyState({ title, text, action }: { title: string; text?: stri
   )
 }
 
-export function ErrorState({ error, onRetry }: { error?: Error | null; onRetry?: () => void }) {
+type AlertTone = 'blue' | 'warning' | 'error' | 'success'
+const TONE_ICON = { blue: Info, warning: AlertTriangle, error: XCircle, success: CheckCircle2 }
+const TONE_VAR = { blue: 'var(--c-primary)', warning: 'var(--c-warning)', error: 'var(--c-error)', success: 'var(--c-success)' }
+
+/** CoreOps couldn't be reached (offline, or the server is stopped) — not a refusal from the server. */
+export const isOffline = (e: unknown) => (e as any)?.status === 0 || (e as any)?.code === 'network'
+
+/**
+ * Alert card used by notices and load errors: frosted glass tinted with the tone, a coloured
+ * stripe on the left, the icon on a gradient tile, an optional bold title and an action.
+ */
+function AlertCard({ tone, title, children, action, live }: { tone: AlertTone; title?: ReactNode; children?: ReactNode; action?: ReactNode; live?: boolean }) {
+  const Icon = TONE_ICON[tone]
   return (
-    <div role="alert" className="flex items-center justify-between gap-3 rounded-xl bg-error-bg px-4 py-3 text-error-ink">
-      <span className="flex items-center gap-2"><XCircle aria-hidden className="h-4 w-4" />{error?.message ?? 'Could not load this section.'}</span>
-      {onRetry && <button className="btn-secondary btn-sm" onClick={onRetry}><RefreshCw aria-hidden className="h-3.5 w-3.5" />Retry</button>}
+    <div role={tone === 'error' ? 'alert' : live ? 'status' : undefined} style={{ ['--n' as any]: TONE_VAR[tone] }}
+      className="co-alert relative flex items-start gap-3 overflow-hidden rounded-2xl border py-3 pl-4 pr-3">
+      <span aria-hidden className="co-alert-bar absolute inset-y-0 left-0 w-[3px]" />
+      <span className="co-alert-icon flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px]"><Icon aria-hidden className="h-[17px] w-[17px]" strokeWidth={2.2} /></span>
+      <div className="min-w-0 flex-1 pt-[1px]">
+        {title && <p className="text-[13.5px] font-semibold leading-snug text-ink-strong">{title}</p>}
+        {children && <div className={`text-[13px] leading-relaxed ${title ? 'mt-0.5 text-ink-2' : 'pt-[5px] text-ink-body'}`}>{children}</div>}
+      </div>
+      {action && <div className="shrink-0 self-center">{action}</div>}
     </div>
   )
 }
 
-export function Notice({ tone = 'blue', children }: { tone?: 'blue' | 'warning' | 'error' | 'success'; children: ReactNode }) {
-  // Frosted, tinted glass with a soft edge in the tone's colour and the icon in a small bubble.
-  const cls = {
-    blue: 'border-primary/20 bg-primary-tint/70 text-ink-strong [--n:var(--c-primary)]',
-    warning: 'border-warning/25 bg-warning-bg/80 text-warning-ink [--n:var(--c-warning)]',
-    error: 'border-error/25 bg-error-bg/80 text-error-ink [--n:var(--c-error)]',
-    success: 'border-success/25 bg-success-bg/80 text-success-ink [--n:var(--c-success)]',
-  }[tone]
-  const Icon = { blue: Info, warning: AlertTriangle, error: XCircle, success: CheckCircle2 }[tone]
+export function ErrorState({ error, onRetry }: { error?: Error | null; onRetry?: () => void }) {
+  const offline = isOffline(error)
   return (
-    <div role={tone === 'error' ? 'alert' : 'status'} className={`co-notice flex items-start gap-3 rounded-2xl border px-3.5 py-3 text-[13px] leading-relaxed ${cls}`}>
-      <span className="co-notice-icon flex h-7 w-7 shrink-0 items-center justify-center rounded-full"><Icon aria-hidden className="h-4 w-4" /></span>
-      <div className="min-w-0 pt-[3px]">{children}</div>
-    </div>
+    <AlertCard tone="error" live
+      title={offline ? 'Can’t reach CoreOps' : 'Couldn’t load this'}
+      action={onRetry && <button className="btn-secondary btn-sm" onClick={onRetry}><RefreshCw aria-hidden className="h-3.5 w-3.5" />Try again</button>}>
+      {offline ? 'Check your connection, or that the CoreOps server is running.' : error?.message ?? 'Something went wrong while loading this section.'}
+    </AlertCard>
   )
+}
+
+export function Notice({ tone = 'blue', title, action, children }: { tone?: AlertTone; title?: ReactNode; action?: ReactNode; children?: ReactNode }) {
+  // "Cannot reach CoreOps…" (from api.ts) gets a clear title and a calmer line.
+  if (tone === 'error' && typeof children === 'string' && children.startsWith('Cannot reach CoreOps') && !title) {
+    return <AlertCard tone="error" live title="Can’t reach CoreOps" action={action ?? <button className="btn-secondary btn-sm" onClick={() => location.reload()}><RefreshCw aria-hidden className="h-3.5 w-3.5" />Try again</button>}>Check your connection, or that the CoreOps server is running.</AlertCard>
+  }
+  return <AlertCard tone={tone} title={title} action={action} live>{children}</AlertCard>
 }
 
 // ------------------------------------------------------------------ forms
@@ -551,7 +571,7 @@ export function Timeline({ events }: { events: { event: string; actor_name?: str
 
 // ------------------------------------------------------------------ snackbars
 
-type Snack = { id: number; tone: 'success' | 'error' | 'warning' | 'info'; message: string; action?: { label: string; onClick: () => void } }
+type Snack = { id: number; tone: 'success' | 'error' | 'warning' | 'info'; title?: string; message: string; action?: { label: string; onClick: () => void } }
 const SnackCtx = createContext<(s: Omit<Snack, 'id'>) => void>(() => {})
 export const useSnack = () => useContext(SnackCtx)
 
@@ -568,16 +588,21 @@ export function SnackbarProvider({ children }: { children: ReactNode }) {
       <div className="pointer-events-none fixed inset-x-0 bottom-20 z-[80] flex flex-col items-center gap-2 px-4 md:bottom-6">
         {items.map((s) => {
           const Icon = { success: CheckCircle2, error: XCircle, warning: AlertTriangle, info: Info }[s.tone]
-          const tone = { success: 'var(--c-success)', error: 'var(--c-error)', warning: 'var(--c-warning)', info: 'var(--c-ink-strong)' }[s.tone]
+          const tone = { success: 'var(--c-success)', error: 'var(--c-error)', warning: 'var(--c-warning)', info: 'var(--c-primary)' }[s.tone]
+          const offline = s.tone === 'error' && s.message.startsWith('Cannot reach CoreOps')
+          const title = s.title ?? (offline ? 'Can’t reach CoreOps' : undefined)
+          const message = offline ? 'Check your connection, or that the CoreOps server is running.' : s.message
           // Errors stay until dismissed; others close when the timer bar runs out (paused on hover / focus).
           const ms = s.tone === 'error' ? 0 : s.tone === 'warning' ? 8000 : 5000
           return (
-            <div key={s.id} role={s.tone === 'error' ? 'alert' : 'status'} aria-live={s.tone === 'error' ? 'assertive' : 'polite'}
-              className="co-snack co-rise pointer-events-auto relative flex w-full max-w-[460px] items-center gap-3 overflow-hidden rounded-2xl border border-line bg-surface py-3 pl-3 pr-2 text-ink-body shadow-pop [animation-duration:.22s]">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full" style={{ background: `rgb(${tone} / .14)`, color: `rgb(${tone})` }}>
-                <Icon aria-hidden className="h-[18px] w-[18px]" />
+            <div key={s.id} role={s.tone === 'error' ? 'alert' : 'status'} aria-live={s.tone === 'error' ? 'assertive' : 'polite'} style={{ ['--n' as any]: tone }}
+              className="co-snack co-alert co-rise pointer-events-auto relative flex w-full max-w-[460px] items-center gap-3 overflow-hidden rounded-2xl border py-3 pl-4 pr-2 [animation-duration:.22s]">
+              <span aria-hidden className="co-alert-bar absolute inset-y-0 left-0 w-[3px]" />
+              <span className="co-alert-icon flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px]"><Icon aria-hidden className="h-[18px] w-[18px]" strokeWidth={2.2} /></span>
+              <span className="min-w-0 flex-1">
+                {title && <span className="block text-[13.5px] font-semibold leading-snug text-ink-strong">{title}</span>}
+                <span className={`block text-[13px] leading-snug ${title ? 'mt-0.5 text-ink-2' : 'text-ink-strong'}`}>{message}</span>
               </span>
-              <span className="min-w-0 flex-1 text-[13px] leading-snug text-ink-strong">{s.message}</span>
               {s.action && <button className="btn-secondary btn-sm shrink-0" onClick={() => { s.action!.onClick(); close(s.id) }}>{s.action.label}</button>}
               <button aria-label="Dismiss" title="Dismiss" className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-ink-3 transition hover:bg-muted hover:text-ink-strong" onClick={() => close(s.id)}><X aria-hidden className="h-4 w-4" /></button>
               {ms > 0 && <span aria-hidden className="co-snack-timer absolute bottom-0 left-0 h-[2px] w-full origin-left" style={{ background: `rgb(${tone})`, animationDuration: `${ms}ms` }} onAnimationEnd={() => close(s.id)} />}

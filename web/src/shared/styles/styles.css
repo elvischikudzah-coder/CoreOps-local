@@ -411,11 +411,21 @@ h1 { font-weight: 400 !important; letter-spacing: -0.02em; }
 
 
 /* ------------------------------------------------------------------ notices */
-.co-notice { backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 8px 22px -16px rgb(var(--n) / .55); animation: co-notice-in .28s ease both; }
-.co-notice-icon { background: rgb(var(--n) / .12); box-shadow: inset 0 0 0 1px rgb(var(--n) / .18); color: rgb(var(--n)); }
-:root[data-theme='dark'] .co-notice { box-shadow: inset 0 1px 0 rgba(255,255,255,.05), 0 8px 22px -16px rgb(var(--n) / .7); }
-@keyframes co-notice-in { from { opacity: 0; transform: translateY(-3px) scale(.99); } to { opacity: 1; transform: none; } }
-.co-reduce-motion .co-notice { animation: none; }
+/* Alerts (notices, load errors, snackbars): frosted glass tinted with the tone (--n), a coloured
+   stripe on the left and the icon on a gradient tile. */
+.co-alert {
+  background: linear-gradient(120deg, rgb(var(--n) / .11), rgb(var(--glass) / .92) 46%);
+  border-color: rgb(var(--n) / .2);
+  backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  box-shadow: inset 0 1px 0 var(--glass-hi), 0 10px 28px -18px rgb(var(--n) / .6), 0 2px 6px -3px rgba(30, 45, 70, .12);
+  animation: co-alert-in .3s cubic-bezier(.2, .8, .2, 1) both;
+}
+.co-snack.co-alert { box-shadow: inset 0 1px 0 var(--glass-hi), 0 18px 40px -16px rgb(var(--n) / .45), 0 8px 18px -10px rgba(30, 45, 70, .3); }
+.co-alert-bar { background: linear-gradient(180deg, rgb(var(--n)), rgb(var(--n) / .55)); }
+.co-alert-icon { color: #fff; background: linear-gradient(145deg, rgb(var(--n)), rgb(var(--n) / .72)); box-shadow: 0 6px 14px -6px rgb(var(--n) / .7), inset 0 1px 0 rgba(255, 255, 255, .35); }
+:root[data-theme='dark'] .co-alert { background: linear-gradient(120deg, rgb(var(--n) / .18), rgb(var(--glass) / .9) 50%); box-shadow: inset 0 1px 0 var(--glass-hi), 0 12px 30px -18px rgb(var(--n) / .8); }
+@keyframes co-alert-in { from { opacity: 0; transform: translateY(-4px) scale(.985); } to { opacity: 1; transform: none; } }
+.co-reduce-motion .co-alert { animation: none; }
 
 /* ------------------------------------------------------------------ styles (Settings → Appearance)
    Glass is the default above. The others "morph" the same surfaces: switching animates
