@@ -221,6 +221,36 @@ class Receipts extends ChangeNotifier {
     await _save();
   }
 
+  /// Deletes a receipt from this phone and, once sent, from CoreOps too (queued while offline).
+  /// Throws [ApiError] when CoreOps refuses — e.g. it's on a claim that was already submitted.
+  Future<void> deleteEverywhere(Scan s) async {
+    if (s.serverId != null) {
+      try {
+        await Api.delete('/api/receipts/${s.serverId}');
+      } on ApiError catch (e) {
+        if (e.status != 404) rethrow; // already gone from CoreOps
+      }
+    }
+    await remove(s);
+  }
+
+  /// Corrects what was read. A receipt already sent updates its draft claim on CoreOps (queued
+  /// while offline); one still on the phone is sent with the corrected details.
+  Future<void> edit(Scan s, {required String shop, required String date, required String total, required String currency, required String category, String description = ''}) async {
+    if (s.serverId != null) {
+      await Api.post('/api/receipts/${s.serverId}/review', {
+        'merchant': shop, 'expense_date': date, 'category': category, 'amount': double.tryParse(total.replaceAll(',', '')),
+        'currency': currency, 'description': description,
+      });
+    }
+    s
+      ..shop = shop
+      ..date = date
+      ..total = total
+      ..currency = currency;
+    await _save();
+  }
+
   /// On-device text recognition (offline) and a light parse of shop, date and total.
   Future<void> _read(Scan s) async {
     final rec = TextRecognizer(script: TextRecognitionScript.latin);

@@ -105,7 +105,10 @@ pub async fn connect(path: &std::path::Path) -> anyhow::Result<SqlitePool> {
         .execute(&pool).await?;
     // Receipts: the app's own reading (JSON), its OpenCV-enhanced copy (the original is kept
     // unchanged), and when / by whom a receipt was checked ('auto' = filled in by CoreOps).
-    add_columns(&pool, "receipts", &[("device_reading", "TEXT"), ("enhanced_key", "TEXT"), ("reviewed_at", "TEXT"), ("reviewed_by", "TEXT")]).await?;
+    add_columns(&pool, "receipts", &[("device_reading", "TEXT"), ("enhanced_key", "TEXT"), ("reviewed_at", "TEXT"), ("reviewed_by", "TEXT"), ("source", "TEXT")]).await?;
+    // Where each receipt came from (web or the mobile app). Older ones: the app always sent the
+    // phone's own reading with a photo, so those are from the app.
+    sqlx::query("UPDATE receipts SET source = CASE WHEN device_reading IS NOT NULL THEN 'mobile' ELSE 'web' END WHERE source IS NULL").execute(&pool).await?;
     // Street view (Mapillary) client key, set by the Company Admin.
     add_columns(&pool, "tenants", &[("street_view_token", "TEXT")]).await?;
     // Fuel fill-ups: odometer reading + photo and the fuel receipt (also in the driver's Receipts).

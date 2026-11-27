@@ -1,6 +1,6 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useIsFetching, useIsMutating, useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import {
   AlertTriangle, ArrowDown, ArrowUp, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Columns3, Download, Eye, EyeOff, GripVertical, Info, Inbox, RefreshCw, RotateCcw, Search, X, XCircle,
@@ -381,6 +381,31 @@ export function ScoreBadge({ score }: { score?: number | null }) {
 
 export function Spinner({ label = 'Loading' }: { label?: string }) {
   return <LogoSpin label={label} className="h-4 w-4 text-primary" />
+}
+
+/**
+ * Anything taking a moment: a thin navy bar runs along the top while data loads, and a small
+ * "Saving…" pill with the spinning logo shows while a change is being sent. Both appear only
+ * after a short delay, so quick requests don't flicker.
+ */
+export function ActivityIndicator() {
+  const fetching = useIsFetching() > 0
+  const saving = useIsMutating() > 0
+  const [show, setShow] = useState({ bar: false, pill: false })
+  useEffect(() => {
+    const t = setTimeout(() => setShow({ bar: fetching || saving, pill: saving }), fetching || saving ? 350 : 0)
+    return () => clearTimeout(t)
+  }, [fetching, saving])
+  return (
+    <>
+      {show.bar && <div role="progressbar" aria-label="Loading" className="co-activity-bar pointer-events-none fixed inset-x-0 top-0 z-[90] h-[3px] overflow-hidden"><span /></div>}
+      {show.pill && (
+        <div role="status" className="co-rise pointer-events-none fixed left-1/2 top-3 z-[90] flex -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-surface/90 px-3.5 py-1.5 text-[12.5px] font-medium text-ink-strong shadow-pop backdrop-blur [animation-duration:.2s]">
+          <LogoSpin label="Saving" className="h-4 w-4 text-primary" />Saving…
+        </div>
+      )}
+    </>
+  )
 }
 
 export function Skeleton({ className = 'h-4 w-full' }: { className?: string }) {

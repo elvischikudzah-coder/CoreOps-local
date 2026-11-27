@@ -29,7 +29,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
-use super::fields::{self, Hand, Pass, PageEvidence};
+use super::fields::{self, Pass, PageEvidence};
 use super::reader::{Line, Receipt, merge_passes, parse_tsv, receipts_from_pages};
 use super::worker;
 use crate::{
@@ -544,8 +544,6 @@ struct Prepared {
     rotate: u32,
     /// Stronger copy for very faded print.
     strong: Option<PathBuf>,
-    /// Straightened grey copy (TrOCR reads this: it prefers natural images).
-    base: PathBuf,
     /// OpenCV variants chosen for this photo by the worker: (name, path).
     variants: Vec<(String, PathBuf)>,
     quality: Option<Value>,
@@ -591,22 +589,21 @@ async fn read_document(tools: &OcrTools, src: &FsPath, mime: &str, work: &FsPath
     } else {
         images.push(src.to_path_buf());
     }
-    // The OCR worker (OpenCV + TrOCR) is optional: without it, reading works as before.
-    let worker = match worker::url() { Some(u) => worker::health(&u).await.map(|ready| (u, ready)), None => None };
+    // The OCR worker (OpenCV) is optional: without it, reading works as before.
+    let worker = match worker::url() { Some(u) if worker::health(&u).await => Some(u), _ => None };
     let mut pages: Vec<Vec<Line>> = vec![];
     let mut evidence: Vec<PageEvidence> = vec![];
     let mut read_paths: Vec<(PathBuf, bool)> = vec![]; // (image the receipts are cut from, turned before reading)
-    let mut bases: Vec<PathBuf> = vec![];
     let n = images.len();
     for (i, img) in images.iter().enumerate() {
         set_progress(work, i, n, 5, "Straightening and enhancing");
-        let prepared = prepare_image(tools, img, &work.join(format!("prep-{i}.png")), worker.as_ref().map(|w| w.0.as_str())).await;
+        let prepared = prepare_image(tools, img, &work.join(format!("prep-{i}.png")), worker.as_deref()).await;
         let (path, rotated) = match &prepared { Some(p) => (p.path.clone(), p.rotate != 0), None => (img.clone(), false) };
         // Different layouts read best in different modes: 6 (one block) suits till slips,
         // 4 (columns) and 11 (sparse) catch large headings and totals on invoices. Read every
         // copy and keep every word any pass saw (the most confident copy of duplicates).
         // Fast first: the enhanced and strong copies, all modes at once (in parallel). Only when
-        // that read is unsure are the extra OpenCV copies and TrOCR (slow on a CPU) used.
+        // that read is unsure are the extra OpenCV copies used.
         let mut copies: Vec<(String, PathBuf, &[&str])> = vec![("enhanced".into(), path.clone(), &["6", "4", "11"])];
         if let Some(p) = &prepared {
             if let Some(s) = &p.strong { copies.push(("strong".into(), s.clone(), &["6", "4"])); }
@@ -642,34 +639,10 @@ async fn read_document(tools: &OcrTools, src: &FsPath, mime: &str, work: &FsPath
             .or_else(|| best.as_ref().and_then(|b| copies.iter().find(|c| &c.0 == b)).map(|c| c.1.clone()))
             .unwrap_or(path.clone());
         read_paths.push((cut_from, rotated));
-        let mut words = merge_passes(passes.iter().map(|p| p.words.clone()).collect());
-        // Handwriting: the worker classifies every text line. Handwritten lines are read by
-        // TrOCR and replace whatever Tesseract made of them; printed lines stay with Tesseract.
-        // Printed lines Tesseract couldn't read are tried with TrOCR only when the read is unsure.
-        let base = prepared.as_ref().map(|p| p.base.clone()).unwrap_or(path.clone());
-        let mut hand: Vec<Hand> = vec![];
-        if let Some((url, true)) = &worker {
-            let known: Vec<[i32; 4]> = words.iter().filter(|w| w.conf >= 60.0).map(|w| [w.x0, w.y0, w.x1, w.y1]).collect();
-            let unsure = !(quick || sure(&passes));
-            set_progress(work, i, n, 65, "Looking for handwriting");
-            hand = worker::handwriting(url, &base, &known, &[], true).await;
-            hand.retain(|h| h.why == "handwritten" || unsure);
-            for h in hand.iter().filter(|h| h.score >= 0.45) {
-                if h.why == "handwritten" {
-                    let [x0, y0, x1, y1] = h.bx;
-                    words.retain(|w| {
-                        let ix = (w.x1.min(x1) - w.x0.max(x0)).max(0);
-                        let iy = (w.y1.min(y1) - w.y0.max(y0)).max(0);
-                        ix * iy * 2 < ((w.x1 - w.x0) * (w.y1 - w.y0)).max(1)
-                    });
-                }
-                words.push(Line { text: h.text.clone(), x0: h.bx[0], y0: h.bx[1], x1: h.bx[2], y1: h.bx[3], conf: fields::cal_trocr(h.score) });
-            }
-        }
-        bases.push(base);
+        let words = merge_passes(passes.iter().map(|p| p.words.clone()).collect());
         pages.push(words);
         evidence.push(PageEvidence {
-            passes, hand,
+            passes,
             quality: prepared.as_ref().and_then(|p| p.quality.clone()),
             ops: prepared.as_ref().map(|p| p.ops.clone()).unwrap_or_default(),
             best_variant: best,
@@ -679,25 +652,6 @@ async fn read_document(tools: &OcrTools, src: &FsPath, mime: &str, work: &FsPath
     let mut receipts = receipts_from_pages(&pages);
     for r in receipts.iter_mut() {
         if let Some(ev) = evidence.get(r.page.saturating_sub(1)) { r.fields = fields::report(r, ev); }
-    }
-    // Second opinion: printed totals and dates Tesseract wasn't sure of are also read by TrOCR;
-    // if the two engines disagree, the field is flagged for review.
-    if let Some((url, true)) = &worker {
-        for (pi, ev) in evidence.iter_mut().enumerate() {
-            let mut extra: Vec<[i32; 4]> = vec![];
-            for r in receipts.iter().filter(|r| r.page == pi + 1) {
-                for k in ["total", "date"] {
-                    let f = &r.fields[k];
-                    if f["engine"] != "tesseract" || f["confidence"].as_f64().unwrap_or(100.0) >= 85.0 { continue; }
-                    let v: Vec<i32> = f["box"].as_array().map(|b| b.iter().filter_map(|x| x.as_i64().map(|x| x as i32)).collect()).unwrap_or_default();
-                    if v.len() == 4 { extra.push([v[0], v[1], v[2], v[3]]); }
-                }
-            }
-            if extra.is_empty() { continue; }
-            let more = worker::handwriting(url, &bases[pi], &[], &extra, false).await;
-            ev.hand.extend(more);
-            for r in receipts.iter_mut().filter(|r| r.page == pi + 1) { r.fields = fields::report(r, ev); }
-        }
     }
     // Cut each receipt out of the copy that read best (shown as the enhanced receipt), and keep
     // small previews of PDF pages (the uploaded file, page by page).
@@ -803,7 +757,7 @@ async fn prepare_image(tools: &OcrTools, src: &FsPath, out: &FsPath, worker_url:
         let strong = out2.with_file_name(format!("{}-strong.png", out2.file_stem().and_then(|s| s.to_str()).unwrap_or("prep")));
         Some(enhance_with(&grey, 28.0).save(&strong).ok().map(|_| strong))
     }).await.ok().flatten()?;
-    Some(Prepared { path: out.to_path_buf(), rotate, strong, base: base_used, variants, quality, ops, view })
+    Some(Prepared { path: out.to_path_buf(), rotate, strong, variants, quality, ops, view })
 }
 
 /// Faint-text enhancement: flattens uneven light (shadows, glare, a screen's glow) by dividing

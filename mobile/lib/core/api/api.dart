@@ -131,6 +131,7 @@ class Session extends ChangeNotifier {
 class Api {
   static Map<String, String> _headers() => {
         'Content-Type': 'application/json',
+        'X-CoreOps-Client': 'mobile',
         if (Session.i.token != null) 'Authorization': 'Bearer ${Session.i.token}',
       };
 
@@ -205,6 +206,7 @@ class Api {
   static Future<dynamic> upload(String path, List<File> files, {String field = 'file', Map<String, String> fields = const {}, Map<String, File> extra = const {}}) async {
     final req = http.MultipartRequest('POST', Uri.parse('${Session.i.server}$path'));
     req.fields.addAll(fields);
+    req.headers['X-CoreOps-Client'] = 'mobile'; // the server marks receipts as uploaded from the app
     if (Session.i.token != null) req.headers['Authorization'] = 'Bearer ${Session.i.token}';
     for (final f in files) {
       req.files.add(await http.MultipartFile.fromPath(field, f.path, filename: f.uri.pathSegments.last));

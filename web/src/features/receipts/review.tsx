@@ -417,15 +417,15 @@ export function ReviewPerson({ id, from = 'review' }: { id: string; from?: 'revi
 
 // ================================================================== gallery viewer
 
-// Per-field evidence from the hybrid reader (Tesseract for print, TrOCR for handwriting, the
-// phone's ML Kit, or a rule like subtotal + VAT): confidence, engine, status and where it was read.
+// Per-field evidence (Tesseract, the phone's ML Kit, or a rule like subtotal + VAT): confidence,
+// engine, status and where it was read.
 const FIELD_KEY: Record<string, string> = { shop_name: 'shop', receipt_date: 'date', receipt_time: 'time', currency: 'currency', total: 'total', receipt_number: 'number' }
-const ENGINE: Record<string, string> = { tesseract: 'Printed text', trocr: 'Handwriting', 'tesseract+trocr': 'Print + handwriting agree', phone: 'Phone (ML Kit)', rules: 'Worked out', person: 'Typed in' }
+const ENGINE: Record<string, string> = { tesseract: 'Printed text', phone: 'Phone (ML Kit)', rules: 'Worked out', person: 'Typed in' }
 const STATUS_TONE: Record<string, string> = {
   read: 'bg-success-bg text-success-ink', check: 'bg-warning-bg text-warning-ink', conflict: 'bg-error-bg text-error-ink',
   verified: 'bg-primary-tint text-primary-deep', corrected: 'bg-primary-tint text-primary-deep',
 }
-const STATUS_TEXT: Record<string, string> = { read: 'Read', check: 'Check', conflict: 'Engines disagree', verified: 'Verified', corrected: 'Corrected' }
+const STATUS_TEXT: Record<string, string> = { read: 'Read', check: 'Check', conflict: 'Readings differ', verified: 'Verified', corrected: 'Corrected' }
 function FieldEvidence({ f, onFocus }: { f: any; onFocus?: () => void }) {
   if (!f) return null
   const lvl = f.level === 'high' ? 'text-success-ink' : f.level === 'medium' ? 'text-warning-ink' : 'text-error-ink'
@@ -577,7 +577,6 @@ export function ReviewViewer({ items: initial, start, person, canReview: canRevi
   const fx: any = (() => { try { return JSON.parse(r.fields ?? 'null') ?? {} } catch { return {} } })()
   const regions: any[] = Array.isArray(fx._regions) ? fx._regions : []
   const img = fx._image ?? {}
-  const hasHand = regions.some((g) => g.engine === 'trocr')
   const reread = async () => {
     setRereading(true)
     try { await api(`/api/ocr/documents/${r.document_id}/retry`, { method: 'POST' }); snack({ tone: 'success', message: 'Reading the file again — it appears here when done.' }); onDecided() }
@@ -644,7 +643,7 @@ export function ReviewViewer({ items: initial, start, person, canReview: canRevi
                 <div className="relative inline-block" style={{ width: zoom > 1 ? `${zoom * 100}%` : undefined }}>
                   <img src={`/api/ocr/receipts/${r.id}/crop`} alt="Receipt as straightened and enhanced for reading" className="block w-full max-w-none rounded-lg bg-white" style={{ maxWidth: zoom > 1 ? 'none' : '100%' }} />
                   {showRegions && regions.map((g, k) => Array.isArray(g.box) && (
-                    <span key={k} aria-hidden title={g.text} className={`pointer-events-none absolute rounded-sm border ${g.engine === 'trocr' ? 'border-2 border-[#F59E0B] bg-[#F59E0B]/15' : 'border-[#3B82F6]/70 bg-[#3B82F6]/10'}`}
+                    <span key={k} aria-hidden title={g.text} className="pointer-events-none absolute rounded-sm border border-[#3B82F6]/70 bg-[#3B82F6]/10"
                       style={{ left: `${g.box[0] * 100}%`, top: `${g.box[1] * 100}%`, width: `${(g.box[2] - g.box[0]) * 100}%`, height: `${(g.box[3] - g.box[1]) * 100}%` }} />
                   ))}
                   {focusBox && <span aria-hidden className="pointer-events-none absolute rounded-md border-2 border-secondary shadow-[0_0_0_9999px_rgba(11,29,33,.35)] transition-all"
@@ -654,8 +653,7 @@ export function ReviewViewer({ items: initial, start, person, canReview: canRevi
             </div>
             {(showRegions || (img.ops?.length ?? 0) > 0) && (
               <div className="flex flex-wrap items-center gap-1.5 border-t border-white/10 px-4 py-2 text-[11px] text-white/60">
-                {showRegions && <><span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border border-[#3B82F6] bg-[#3B82F6]/30" />Printed</span>
-                  <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border-2 border-[#F59E0B] bg-[#F59E0B]/30" />Handwritten{hasHand ? '' : ' (none found)'}</span></>}
+                {showRegions && <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border border-[#3B82F6] bg-[#3B82F6]/30" />Text read</span>}
                 {(img.ops ?? []).map((o: string) => <span key={o} className="rounded-full bg-white/10 px-2 py-0.5">{o}</span>)}
               </div>
             )}
@@ -721,7 +719,7 @@ export function ReviewViewer({ items: initial, start, person, canReview: canRevi
               {edited && <p className="flex items-center gap-1.5 text-xs text-primary-deep"><Pencil aria-hidden className="h-3 w-3" />{self ? 'Not saved yet — Save keeps it to check; Confirm saves and moves on.' : 'Not saved yet — Save keeps it waiting; Approve saves and approves.'}</p>}
               {canReview && waiting && !edited && (r.confidence === 'low' || r.total == null) && <p className="flex items-center gap-1.5 text-xs text-ink-2"><Pencil aria-hidden className="h-3 w-3" />Correct any value from the receipt image, then Save or Approve.</p>}
               {Object.values(fx).some((f: any) => f?.status === 'conflict') && (
-                <p className="flex items-start gap-2 rounded-xl bg-error-bg px-3 py-2 text-xs text-error-ink"><PenLine aria-hidden className="mt-0.5 h-3.5 w-3.5 shrink-0" />The printed-text and handwriting readers (or the phone) disagree on a value. Check it against the receipt.</p>
+                <p className="flex items-start gap-2 rounded-xl bg-error-bg px-3 py-2 text-xs text-error-ink"><PenLine aria-hidden className="mt-0.5 h-3.5 w-3.5 shrink-0" />The server and the phone read a value differently. Check it against the receipt.</p>
               )}
               <FieldHistory id={r.id} />
               {items_.length > 0 && (

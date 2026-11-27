@@ -49,6 +49,7 @@ class ReceiptsCubit extends Cubit<ReceiptsState> {
   }
 
   Future<void> remove(Scan s) => store.remove(s);
+  Future<void> deleteEverywhere(Scan s) => store.deleteEverywhere(s);
   Future<void> sync() => store.sync();
 
   @override

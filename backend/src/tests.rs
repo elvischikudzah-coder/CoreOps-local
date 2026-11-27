@@ -916,4 +916,24 @@ async fn fuel_fill_up_records_odometer_and_receipt() {
     assert_eq!(mileage, reading);
     let (_, receipts) = t.req("GET", "/api/receipts", None).await;
     assert_eq!(receipts["items"].as_array().unwrap().len(), 1);
+    // Uploaded from a browser (no app header): marked as web.
+    assert_eq!(receipts["items"][0]["source"], "web");
+
+    // A receipt on a submitted claim can't be deleted; a draft one can (the fill-up stays).
+    let rid = receipts["items"][0]["id"].as_str().unwrap().to_string();
+    sqlx::query("INSERT INTO expenses (id, tenant_id, user_id, reference, merchant, expense_date, category, amount, currency, status, receipt_id, created_at, updated_at)
+                 SELECT 'exp-del-test', tenant_id, user_id, 'EXP-DEL', 'Fuel', '2026-11-26', 'Fuel', 6250, 'USD', 'Submitted', id, created_at, created_at FROM receipts WHERE id = ?")
+        .bind(&rid).execute(&st.db).await.unwrap();
+    let (s, _) = t.req("DELETE", &format!("/api/receipts/{rid}"), None).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    sqlx::query("UPDATE expenses SET status = 'Draft' WHERE id = 'exp-del-test'").execute(&st.db).await.unwrap();
+    let (s, _) = t.req("DELETE", &format!("/api/receipts/{rid}"), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, receipts) = t.req("GET", "/api/receipts", None).await;
+    assert_eq!(receipts["items"].as_array().unwrap().len(), 0);
+    let (_, fuel) = t.req("GET", &format!("/api/my-vehicle/{id}/fuel"), None).await;
+    assert_eq!(fuel["items"].as_array().unwrap().len(), 1);
+    // Someone else's receipt is never found.
+    let (s, _) = t.req("DELETE", "/api/receipts/not-mine", None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
 }

@@ -20,7 +20,7 @@ use crate::{
 
 /// Receipts with their linked expense and the background reading (first receipt in the file).
 pub const HUB_SELECT: &str =
-    "SELECT r.id, r.user_id, r.original_name, r.mime, r.size, r.status, r.created_at, r.reviewed_at, r.reviewed_by,
+    "SELECT r.id, r.user_id, r.original_name, r.mime, r.size, r.status, r.created_at, r.reviewed_at, r.reviewed_by, r.source,
             (r.enhanced_key IS NOT NULL) AS has_enhanced,
             e.id AS expense_id, e.reference AS expense, e.status AS expense_status, e.merchant, e.expense_date, e.category,
             e.amount/100.0 AS amount, e.currency, e.tax/100.0 AS tax, e.description,
@@ -206,4 +206,37 @@ pub async fn review(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
     u.audit(&st, "receipt.reviewed", Some(&id), None).await;
     crate::realtime::publish_company(&u.tenant_id, "ocr");
     Ok(Json(json!({"ok": true, "expense_id": expense_id, "message": message})))
+}
+
+/// DELETE /api/receipts/{id}: removes one of my receipts, with its draft claim and readings.
+/// Not once its claim has been submitted (Finance relies on it) — withdraw the claim first.
+pub async fn delete(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
+    u.require("emp.receipts", "create")?;
+    let row: Option<(String, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT r.file_key, r.enhanced_key,
+                (SELECT e.reference FROM expenses e WHERE e.receipt_id = r.id AND e.status != 'Draft' LIMIT 1),
+                (SELECT e.status FROM expenses e WHERE e.receipt_id = r.id AND e.status != 'Draft' LIMIT 1)
+         FROM receipts r WHERE r.id = ? AND r.tenant_id = ? AND r.user_id = ?")
+        .bind(&id).bind(&u.tenant_id).bind(&u.id).fetch_optional(&st.db).await?;
+    let (key, enhanced, claim, status) = row.ok_or(AppError::NotFound)?;
+    if let (Some(claim), Some(status)) = (claim, status) {
+        return Err(AppError::Conflict(format!("This receipt is on claim {claim}, which was already submitted ({status}). Withdraw the claim first.")));
+    }
+    let docs: Vec<(String, String)> = sqlx::query_as("SELECT id, file_key FROM ocr_documents WHERE source_receipt_id = ?").bind(&id).fetch_all(&st.db).await?;
+    let mut tx = st.db.begin().await?;
+    sqlx::query("DELETE FROM entity_events WHERE entity_type = 'expense' AND entity_id IN (SELECT id FROM expenses WHERE receipt_id = ? AND status = 'Draft')").bind(&id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM expenses WHERE receipt_id = ? AND status = 'Draft'").bind(&id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM ocr_documents WHERE source_receipt_id = ?").bind(&id).execute(&mut *tx).await?;
+    // A fuel fill-up keeps its record; it just no longer has the receipt attached.
+    sqlx::query("UPDATE vehicle_fuel_logs SET receipt_id = NULL WHERE receipt_id = ?").bind(&id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM receipts WHERE id = ?").bind(&id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    let dir = &st.cfg.data_dir;
+    for k in std::iter::once(key).chain(enhanced) { let _ = tokio::fs::remove_file(dir.join(k)).await; }
+    for (doc, k) in docs {
+        let _ = tokio::fs::remove_file(dir.join(k)).await;
+        let _ = tokio::fs::remove_dir_all(dir.join(format!("ocr/{}/{}", u.tenant_id, doc))).await;
+    }
+    u.audit(&st, "receipt.deleted", Some(&id), None).await;
+    Ok(Json(json!({"ok": true})))
 }

@@ -1,12 +1,12 @@
 // Receipt hub (employee) and receipt gallery (Finance).
 //
-// Every receipt uploaded is kept on the server and read in the background (handwriting → TrOCR,
-// print → Tesseract, OpenCV enhancement). Clear receipts get their draft claim filled in; unclear
+// Every receipt uploaded is kept on the server and read in the background (OpenCV enhancement,
+// then Tesseract). Clear receipts get their draft claim filled in; unclear
 // ones say why. Only a person's confirmation gives the green tick. Reviewed receipts are listed
 // side by side (or by date) and can be opened and edited. Uploads continue while you browse.
 import { FormEvent, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, CalendarDays, CheckCircle2, ChevronLeft, ExternalLink, FileText, ImageIcon, LayoutGrid, List, ScanText, Search, ShieldCheck, Sparkles, Upload, UserCheck } from 'lucide-react'
+import { AlertTriangle, CalendarDays, CheckCircle2, ChevronLeft, ExternalLink, FileText, ImageIcon, LayoutGrid, List, ScanText, Search, ShieldCheck, Smartphone, Sparkles, Upload, UserCheck } from 'lucide-react'
 import { api } from '@/shared/lib/api'
 import { Badge, Card, DataTable, Drawer, EmptyState, Field, Notice, PageHeader, Spinner, StatusBadge, useApi, useSnack } from '@/shared/components/ui'
 import { DateInput, Select } from '@/shared/components/pickers'
@@ -82,10 +82,15 @@ function Thumb({ r, onOpen, who }: { r: any; onOpen: () => void; who?: boolean }
   const amount = r.amount ?? r.read_total
   const cur = r.currency ?? r.read_currency
   return (
-    <button type="button" onClick={onOpen} className="group text-left">
-      <span className="relative block aspect-[3/4] overflow-hidden rounded-2xl border border-line bg-surface">
+    <button type="button" onClick={onOpen} className="group block w-full min-w-0 text-left">
+      <span className="relative block aspect-[3/4] w-full overflow-hidden rounded-xl border border-line bg-surface">
         {pdf ? <span className="flex h-full items-center justify-center text-ink-3"><FileText aria-hidden className="h-8 w-8" /></span>
           : <img src={thumb(r)} alt="" loading="lazy" className="h-full w-full object-cover object-top transition group-hover:scale-[1.03]" />}
+        {r.source === 'mobile' && (
+          <span title="Uploaded from the CoreOps mobile app" className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full border border-white/70 bg-surface/90 px-1.5 py-0.5 text-[10.5px] font-medium text-primary shadow backdrop-blur">
+            <Smartphone aria-hidden className="h-3 w-3" />Mobile
+          </span>
+        )}
         <span className="absolute right-2 top-2">
           {r.stage === 'done' ? <span title="Reviewed" className="flex h-6 w-6 items-center justify-center rounded-full bg-success text-white shadow"><CheckCircle2 aria-hidden className="h-4 w-4" /></span>
             : r.stage === 'reading' ? <span className="flex h-6 w-6 items-center justify-center rounded-full bg-surface shadow"><Spinner label="Reading" /></span>
@@ -284,14 +289,15 @@ export function ReceiptHub() {
 
       {/* Receipts to check, side by side; the first tile adds more. */}
       <div className="mb-6 flex gap-3 overflow-x-auto pb-2">
-        <label {...drop} className={`flex h-36 w-28 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-2xl border-2 border-dashed text-center text-xs transition-colors ${drag ? 'border-primary bg-primary-tint' : 'border-line hover:border-primary hover:bg-primary-tint'}`}>
+        <label {...drop} className={`flex h-auto min-h-[13rem] w-36 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-2xl border-2 border-dashed text-center text-xs transition-colors ${drag ? 'border-primary bg-primary-tint' : 'border-line hover:border-primary hover:bg-primary-tint'}`}>
           <Upload aria-hidden className="h-5 w-5 text-primary" />
           <span className="font-medium text-ink-strong">{up.busy ? `${up.done} / ${up.total}` : 'Add receipts'}</span>
           {up.busy && <span className="h-1 w-16 overflow-hidden rounded-full bg-muted"><span className="block h-full bg-primary" style={{ width: `${(up.done / Math.max(up.total, 1)) * 100}%` }} /></span>}
           {input}
         </label>
         {queue.map((r) => (
-          <div key={r.id} className={`w-28 shrink-0 rounded-2xl ${current?.id === r.id ? 'ring-2 ring-primary ring-offset-2 ring-offset-bg' : ''}`}>
+          // Each receipt in its own card: photo, then the shop and amount (or its reading progress).
+          <div key={r.id} className={`w-36 shrink-0 overflow-hidden rounded-2xl border bg-surface/80 p-2 shadow-sm backdrop-blur transition ${current?.id === r.id ? 'border-primary ring-2 ring-primary/30' : 'border-line hover:border-primary/40'}`}>
             <Thumb r={r} onOpen={() => setSel(r.id)} />
           </div>
         ))}

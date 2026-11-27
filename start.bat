@@ -32,7 +32,7 @@ echo  Local email inbox: http://localhost:8090/mailbox
 echo.
 echo  The first start compiles CoreOps and can take a few minutes.
 echo.
-rem Hybrid OCR (OpenCV + TrOCR handwriting), if set up with ocr-worker\setup.bat.
+rem OCR worker (OpenCV image enhancement), if set up with ocr-worker\setup.bat.
 if exist "ocr-worker\.venv\Scripts\python.exe" start "CoreOps OCR worker" /min ocr-worker\.venv\Scripts\python.exe ocr-worker\worker.py
 start "" cmd /c "timeout /t 8 >nul & start http://localhost:8090/mailbox & start http://localhost:8080"
 pushd backend

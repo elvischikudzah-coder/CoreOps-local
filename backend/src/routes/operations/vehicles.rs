@@ -351,7 +351,7 @@ async fn record_mileage(st: &AppState, u: &AuthUser, id: &str, reading: i64, rec
 /// Fuel fill-up: the odometer reading with a photo of the odometer, and the fuel receipt (which
 /// also goes to the driver's Receipts, is read there and can be claimed). Litres, amount and
 /// station are optional — the receipt's reading fills them in for the fleet view.
-async fn add_fuel(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, mut mp: Multipart) -> AppResult<Json<Value>> {
+async fn add_fuel(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, headers: axum::http::HeaderMap, mut mp: Multipart) -> AppResult<Json<Value>> {
     require_driver(&st, &u, &id).await?;
     u.require("emp.vehicle", "create")?;
     let (mut fields, mut odometer, mut receipt) = (std::collections::HashMap::<String, String>::new(), None, None);
@@ -381,7 +381,7 @@ async fn add_fuel(State(st): State<AppState>, u: AuthUser, Path(id): Path<String
         .bind(&doc).bind(&u.tenant_id).bind(&id).bind(format!("Odometer {reading} km")).bind(&key).bind(mime).bind(odo.len() as i64).bind(&u.id).bind(now())
         .execute(&st.db).await?;
     let (rname, rdata) = receipt.unwrap();
-    let (rid, _, dup) = crate::routes::employee::store_receipt(&st, &u, &rname, &rdata, None).await?;
+    let (rid, _, dup) = crate::routes::employee::store_receipt(&st, &u, &rname, &rdata, None, crate::routes::employee::client_of(&headers)).await?;
     let fid = new_id();
     sqlx::query("INSERT INTO vehicle_fuel_logs (id, tenant_id, vehicle_id, user_id, mileage_log_id, odometer_doc_id, receipt_id, reading, litres, amount, currency, station, filled_on, created_at)
                  SELECT ?,?,?,?,?,?,?,?,?,?,?,?, recorded_on, ? FROM vehicle_mileage_logs WHERE id = ?")

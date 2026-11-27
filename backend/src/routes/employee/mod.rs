@@ -320,7 +320,7 @@ async fn withdraw_expense(State(st): State<AppState>, u: AuthUser, Path(id): Pat
 
 // ------------------------------------------------------------------ receipts
 
-async fn upload_receipt(State(st): State<AppState>, u: AuthUser, mut mp: Multipart) -> AppResult<Json<Value>> {
+async fn upload_receipt(State(st): State<AppState>, u: AuthUser, headers: axum::http::HeaderMap, mut mp: Multipart) -> AppResult<Json<Value>> {
     u.require("emp.receipts", "create")?;
     let mut out = vec![];
     // Files, plus an optional "reading" field from the CoreOps app (what the phone read).
@@ -343,8 +343,9 @@ async fn upload_receipt(State(st): State<AppState>, u: AuthUser, mut mp: Multipa
         files.push((name, data));
     }
     let single = files.len() == 1;
+    let source = if reading.is_some() { "mobile" } else { client_of(&headers) };
     for (name, data) in files {
-        let (id, status, dup) = store_receipt(&st, &u, &name, &data, reading.clone()).await?;
+        let (id, status, dup) = store_receipt(&st, &u, &name, &data, reading.clone(), source).await?;
         if let (true, Some(e)) = (single, &enhanced) {
             let ekey = format!("receipts/{}/{}-enhanced.{}", u.tenant_id, id, sniff(e).map(|x| x.1).unwrap_or("jpg"));
             if tokio::fs::write(st.cfg.data_dir.join(&ekey), e).await.is_ok() {
@@ -357,10 +358,18 @@ async fn upload_receipt(State(st): State<AppState>, u: AuthUser, mut mp: Multipa
     Ok(Json(json!({"items": out})))
 }
 
+/// "mobile" when the request came from the CoreOps app (it says so; older versions are known by
+/// their HTTP client), else "web".
+pub(crate) fn client_of(h: &axum::http::HeaderMap) -> &'static str {
+    let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).unwrap_or("");
+    if get("x-coreops-client").eq_ignore_ascii_case("mobile") || get("user-agent").starts_with("Dart/") { "mobile" } else { "web" }
+}
+
 /// Keeps one receipt file for the signed-in person and reads it in the background (it then shows
 /// in their Receipts and, once claimed, to Finance). The original is never changed.
 /// Returns (receipt id, status, looks like a duplicate). Used by receipt uploads and fuel fill-ups.
-pub(crate) async fn store_receipt(st: &AppState, u: &AuthUser, name: &str, data: &[u8], reading: Option<String>) -> AppResult<(String, &'static str, bool)> {
+/// `source`: where it was uploaded from ("web" or "mobile").
+pub(crate) async fn store_receipt(st: &AppState, u: &AuthUser, name: &str, data: &[u8], reading: Option<String>, source: &str) -> AppResult<(String, &'static str, bool)> {
     let (mime, ext) = sniff(data).ok_or_else(|| bad(format!("{name}: only JPEG, PNG or PDF files are accepted.")))?;
     if data.len() > 10 * 1024 * 1024 { return Err(bad(format!("{name} is larger than 10 MB."))); }
     let hash = sha256_hex(data);
@@ -372,8 +381,8 @@ pub(crate) async fn store_receipt(st: &AppState, u: &AuthUser, name: &str, data:
     tokio::fs::create_dir_all(path.parent().unwrap()).await.map_err(anyhow::Error::from)?;
     tokio::fs::write(&path, data).await.map_err(anyhow::Error::from)?;
     let status = if dup > 0 { "Flagged" } else { "Needs your review" };
-    sqlx::query("INSERT INTO receipts (id, tenant_id, user_id, file_key, original_name, mime, size, sha256, status, created_at, device_reading) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(&key).bind(name).bind(mime).bind(data.len() as i64).bind(&hash).bind(status).bind(now()).bind(&reading)
+    sqlx::query("INSERT INTO receipts (id, tenant_id, user_id, file_key, original_name, mime, size, sha256, status, created_at, device_reading, source) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(&key).bind(name).bind(mime).bind(data.len() as i64).bind(&hash).bind(status).bind(now()).bind(&reading).bind(source)
         .execute(&st.db).await?;
     u.audit(st, "receipt.uploaded", Some(&id), Some(name)).await;
     crate::routes::receipts::ocr::queue_claim_receipt(st, &id).await;
@@ -722,6 +731,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/expenses/{id}/withdraw", post(withdraw_expense))
         .route("/api/expenses/{id}/receipt", post(attach_receipt))
         .route("/api/receipts", get(hub::my_receipts).post(upload_receipt))
+        .route("/api/receipts/{id}", axum::routing::delete(hub::delete))
         .route("/api/receipts/{id}/review", post(hub::review))
         .route("/api/receipts/{id}/file", get(receipt_file))
         .route("/api/receipts/{id}/read", post(read_receipt))

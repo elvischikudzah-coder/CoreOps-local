@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Building2, Check, ChevronDown, ChevronsLeft, ChevronsRight, House, LayoutGrid, LogOut, Menu, Moon, Receipt as ReceiptIcon, ScanText, Search, Sun, User as UserIcon, X } from 'lucide-react'
 import { api } from '@/shared/lib/api'
 import { NavIcon, childIcon } from '@/shared/lib/icons'
-import { Badge, Skeleton, useApi } from '@/shared/components/ui'
+import { ActivityIndicator, Badge, Skeleton, useApi } from '@/shared/components/ui'
 import { roleLabel } from '@/shared/lib/format'
 import { setAppearance, setTheme, useTheme } from '@/shared/lib/theme'
 import { UserAvatar } from '@/shared/components/avatar'
@@ -21,7 +21,7 @@ const initials = (n: string) => n.split(' ').map((s) => s[0]).slice(0, 2).join('
 
 /** CoreOps mark: violet tile with the white CoreOps arcs. */
 export { CoreOpsMark as Mark } from '@/shared/components/logo'
-import { CoreOpsMark as Mark } from '@/shared/components/logo'
+import { CoreOpsMark as Mark, PageLoader } from '@/shared/components/logo'
 
 function useSignOut() {
   const qc = useQueryClient()
@@ -454,13 +454,14 @@ export default function Shell({ me }: { me: Me }) {
                 ))}
               </ol>
             </nav>
-            <div key={pathname} className="co-page flex-1"><Suspense fallback={<div className="space-y-4"><Skeleton className="h-8 w-64" /><Skeleton className="h-28 w-full" /><Skeleton className="h-64 w-full" /></div>}>{content}</Suspense></div>
+            <div key={pathname} className="co-page flex-1"><Suspense fallback={<PageLoader />}>{content}</Suspense></div>
           </main>
         </div>
       </div>
       {mobileOpen && <Drawer me={me} path={pathname} onClose={() => setMobileOpen(false)} />}
       {searchOpen && <SearchDialog me={me} onClose={() => setSearchOpen(false)} />}
       <BottomBar me={me} path={pathname} onMenu={() => setMobileOpen(true)} />
+      <ActivityIndicator />
     </div>
   )
 }

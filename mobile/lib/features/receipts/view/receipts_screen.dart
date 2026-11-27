@@ -11,6 +11,7 @@ import 'package:coreops/core/ui/theme.dart';
 import 'package:coreops/features/home/view/home_shell.dart' show importReceipts;
 import 'package:coreops/features/receipts/bloc/receipts_cubit.dart';
 import 'package:coreops/features/receipts/data/receipt_store.dart';
+import 'package:coreops/features/receipts/view/receipt_edit.dart';
 import 'package:coreops/features/receipts/view/scan_page.dart';
 
 const _months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -93,6 +94,7 @@ class _Thumb extends StatelessWidget {
     final c = C.of(context);
     return GestureDetector(
       onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ReceiptView(s: s))),
+      onLongPress: () => receiptActions(context, s),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         AspectRatio(
           aspectRatio: 3 / 4,
@@ -139,10 +141,16 @@ class _ReceiptViewState extends State<ReceiptView> {
     final hasEnhanced = (s.enhancedPath != null && File(s.enhancedPath!).existsSync()) || (!File(s.path).existsSync() && s.serverId != null);
     return GlassPage(
       title: s.shop ?? 'Receipt',
-      trailing: RoundButton(icon: Icons.delete_outline, tooltip: 'Remove from this phone', onTap: s.status != 'Synced' ? null : () async {
-        await context.read<ReceiptsCubit>().remove(s);
-        if (context.mounted) Navigator.pop(context);
-      }),
+      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+        RoundButton(icon: Icons.edit_outlined, tooltip: 'Edit', size: 42, onTap: () async {
+          await Navigator.push(context, MaterialPageRoute(builder: (_) => ReceiptEditScreen(s: s)));
+          if (mounted) setState(() {});
+        }),
+        const SizedBox(width: 8),
+        RoundButton(icon: Icons.delete_outline, tooltip: 'Delete', size: 42, onTap: s.status == 'Uploading' ? null : () async {
+          if (await confirmDeleteReceipt(context, s) && context.mounted) Navigator.pop(context);
+        }),
+      ]),
       children: [
         if (hasEnhanced)
           Padding(

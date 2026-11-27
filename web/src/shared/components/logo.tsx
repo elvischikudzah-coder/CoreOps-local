@@ -27,6 +27,23 @@ export function LogoSpin({ className = 'h-4 w-4', label = 'Loading' }: { classNa
   )
 }
 
+/** In a page: the navy mark with the diamond spinning, while the next page (or its data) loads. */
+export function PageLoader({ label = 'Loading' }: { label?: string }) {
+  return (
+    <div role="status" aria-label={label} className="co-page-loader flex min-h-[50vh] flex-col items-center justify-center gap-3">
+      <div className="co-logo-loader relative">
+        <span aria-hidden className="co-logo-pulse absolute inset-0 rounded-[16px]" />
+        <svg aria-hidden viewBox="0 0 48 48" className="relative h-12 w-12">
+          <rect width="48" height="48" rx="14" fill="rgb(var(--c-primary))" />
+          <path fill="rgb(var(--c-on-primary))" fillRule="evenodd" d={MARK_C} />
+          <g className="co-logo-o"><path fill="rgb(var(--c-on-primary))" fillRule="evenodd" d={MARK_O} /></g>
+        </svg>
+      </div>
+      <span className="text-[12.5px] font-medium text-ink-3">{label}…</span>
+    </div>
+  )
+}
+
 /** Loading screen: the mark with the "C" still and the diamond spinning, and a soft pulse. */
 export function LogoLoader({ label = 'Loading CoreOps' }: { label?: string }) {
   return (
