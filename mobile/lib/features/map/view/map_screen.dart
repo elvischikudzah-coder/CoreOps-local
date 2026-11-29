@@ -7,23 +7,24 @@
 //   timeline of inspections; Directions and New inspection at the bottom.
 // Your position is used only on these screens, on the phone; routes come from the OSRM service
 // (start and end coordinates only).
-import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:http/http.dart' as http;
 import 'package:maplibre_gl/maplibre_gl.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import 'package:coreops/core/api/api.dart';
 import 'package:coreops/core/ui/glass.dart';
 import 'package:coreops/core/ui/logo.dart';
 import 'package:coreops/core/ui/theme.dart';
 import 'package:coreops/features/map/data/mapstyle.dart';
+import 'package:coreops/features/map/data/offline_maps.dart';
+import 'package:coreops/features/map/data/routing.dart';
+import 'package:coreops/features/map/view/navigate_page.dart';
 
-const _ink = Color(0xFF14181F);
-const _soft = Color(0xFFF3F5F9);
+// The app's own colours (core/ui/theme.dart), so these screens look like every other one.
+const _ink = Color(0xFF162033); // inkStrong
+const _soft = Color(0xFFE6EAF0); // bg: icon tiles and fields on cards
 
 (String, Color) _band(num? s) {
   if (s == null) return ('Not inspected', const Color(0xFF8D98A9));
@@ -55,12 +56,9 @@ double _distance(LatLng a, double lat, double lng) {
 
 String _eta(double minutes) => minutes < 60 ? '${minutes.round()} min' : '${minutes ~/ 60} h ${(minutes % 60).round()} min';
 
-Future<void> _directions(Map l) async {
-  final u = Uri.parse('https://www.google.com/maps/dir/?api=1&destination=${l['lat']},${l['lng']}&travelmode=driving');
-  if (!await launchUrl(u, mode: LaunchMode.externalApplication)) {
-    await launchUrl(Uri.parse('geo:${l['lat']},${l['lng']}?q=${l['lat']},${l['lng']}(${Uri.encodeComponent('${l['name']}')})'));
-  }
-}
+/// Directions inside CoreOps: turn-by-turn on the CoreOps map (no other maps app).
+Future<void> _directions(BuildContext context, Map l, {NavRoute? route}) => Navigator.push(context, MaterialPageRoute(
+      builder: (_) => NavigatePage(to: LatLng((l['lat'] as num).toDouble(), (l['lng'] as num).toDouble()), name: '${l['name']}', route: route)));
 
 // ================================================================== overview
 
@@ -92,6 +90,7 @@ class _MapTabState extends State<MapTab> {
   }
 
   Future<void> _load() async {
+    await LocalMap.check();
     try {
       final r = await Api.get('/api/compliance/locations');
       locs = (r['items'] as List).cast<Map<String, dynamic>>();
@@ -103,6 +102,7 @@ class _MapTabState extends State<MapTab> {
       try { inspections = ((await Api.get('/api/compliance/inspections'))['items'] as List?) ?? const []; } catch (_) {}
     }
     if (mounted) setState(() => loading = false);
+    OfflineMaps.keep(locs); // maps of these locations kept on the phone (Wi-Fi, in the background)
     final p = await _myPosition(ask: false);
     if (p != null && mounted) setState(() => me = p);
   }
@@ -131,7 +131,7 @@ class _MapTabState extends State<MapTab> {
     final compliant = scored.where((l) => (l['score'] as num) >= 80).length;
     final shown = _shown;
     return Scaffold(
-      backgroundColor: const Color(0xFFEEF0F3),
+      backgroundColor: Colors.transparent, // the app's glass backdrop
       body: SafeArea(
         bottom: false,
         child: RefreshIndicator(
@@ -163,7 +163,7 @@ class _MapTabState extends State<MapTab> {
             Row(children: [
               Expanded(child: Container(
                 height: 54,
-                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(99)),
+                decoration: BoxDecoration(color: const Color(0xB8FFFFFF), borderRadius: BorderRadius.circular(99), border: Border.all(color: const Color(0xCCFFFFFF))),
                 child: TextField(
                   controller: search,
                   onChanged: (v) => setState(() => q = v),
@@ -390,6 +390,7 @@ class _LocationPageState extends State<LocationPage> {
   MapLibreMapController? ctl;
   LatLng? me;
   double? km, minutes;
+  NavRoute? planned;
   bool changed = false;
 
   Map get l => (data?['location'] as Map?) ?? widget.summary;
@@ -416,21 +417,16 @@ class _LocationPageState extends State<LocationPage> {
     if (me == null) return;
     km = _distance(me!, at.latitude, at.longitude);
     if (mounted) setState(() {});
-    try {
-      final u = Uri.parse('https://router.project-osrm.org/route/v1/driving/${me!.longitude},${me!.latitude};${at.longitude},${at.latitude}?overview=full&geometries=geojson');
-      final r = jsonDecode((await http.get(u).timeout(const Duration(seconds: 12))).body) as Map<String, dynamic>;
-      final rt = (r['routes'] as List).first as Map<String, dynamic>;
-      final pts = ((rt['geometry'] as Map)['coordinates'] as List).map((p) => LatLng((p[1] as num).toDouble(), (p[0] as num).toDouble())).toList();
-      if (!mounted) return;
-      setState(() { km = (rt['distance'] as num) / 1000; minutes = (rt['duration'] as num) / 60; });
-      await c.addLine(LineOptions(geometry: pts, lineColor: '#3B5583', lineWidth: 5, lineJoin: 'round'));
-      await c.addCircle(CircleOptions(geometry: me!, circleRadius: 7, circleColor: '#3B5583', circleStrokeColor: '#ffffff', circleStrokeWidth: 3));
-      final la = [...pts.map((p) => p.latitude)], lo = [...pts.map((p) => p.longitude)];
-      c.animateCamera(CameraUpdate.newLatLngBounds(LatLngBounds(southwest: LatLng(la.reduce(math.min), lo.reduce(math.min)), northeast: LatLng(la.reduce(math.max), lo.reduce(math.max))),
-          left: 50, top: 110, right: 50, bottom: 40));
-    } catch (_) {
-      // Offline or routing unavailable: the straight-line distance is shown.
-    }
+    // Road route (same routing as the web; kept on the phone so it's there offline too).
+    final r = await fetchRoute(me!, at);
+    if (r == null || !mounted) return; // offline and not planned before: the straight-line distance is shown
+    planned = r;
+    setState(() { km = r.km; minutes = r.min; });
+    await c.addLine(LineOptions(geometry: r.coords, lineColor: '#3B5583', lineWidth: 5, lineJoin: 'round'));
+    await c.addCircle(CircleOptions(geometry: me!, circleRadius: 7, circleColor: '#3B5583', circleStrokeColor: '#ffffff', circleStrokeWidth: 3));
+    final la = [...r.coords.map((p) => p.latitude)], lo = [...r.coords.map((p) => p.longitude)];
+    c.animateCamera(CameraUpdate.newLatLngBounds(LatLngBounds(southwest: LatLng(la.reduce(math.min), lo.reduce(math.min)), northeast: LatLng(la.reduce(math.max), lo.reduce(math.max))),
+        left: 50, top: 110, right: 50, bottom: 40));
   }
 
   @override
@@ -445,7 +441,7 @@ class _LocationPageState extends State<LocationPage> {
       canPop: false,
       onPopInvokedWithResult: (didPop, _) { if (!didPop) Navigator.pop(context, changed); },
       child: Scaffold(
-        backgroundColor: Colors.white,
+        backgroundColor: C.light.sheet,
         body: Stack(children: [
           SizedBox(
             height: h * .42,
@@ -470,7 +466,7 @@ class _LocationPageState extends State<LocationPage> {
           DraggableScrollableSheet(
             initialChildSize: .6, minChildSize: .6, maxChildSize: .92,
             builder: (context, scroll) => Container(
-              decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
+              decoration: BoxDecoration(color: C.light.sheet, borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
                   boxShadow: [BoxShadow(color: Color(0x1A1E2D46), blurRadius: 20, offset: Offset(0, -4))]),
               child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(22, 10, 22, 120), children: [
                 Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: const Color(0x331E2D46), borderRadius: BorderRadius.circular(99)))),
@@ -513,12 +509,12 @@ class _LocationPageState extends State<LocationPage> {
           Positioned(
             left: 0, right: 0, bottom: 0,
             child: Container(
-              color: Colors.white,
+              color: C.light.sheet,
               padding: EdgeInsets.fromLTRB(20, 10, 20, 12 + MediaQuery.paddingOf(context).bottom),
               child: Row(children: [
                 Expanded(child: SizedBox(height: 54, child: FilledButton.icon(
                   style: FilledButton.styleFrom(backgroundColor: c.primary, shape: const StadiumBorder()),
-                  onPressed: () => _directions(l), icon: const Icon(Icons.navigation_outlined, size: 19), label: const Text('Directions')))),
+                  onPressed: () => _directions(context, l, route: planned), icon: const Icon(Icons.navigation_outlined, size: 19), label: const Text('Directions')))),
                 if (canInspect) ...[
                   const SizedBox(width: 12),
                   Expanded(child: SizedBox(height: 54, child: OutlinedButton.icon(
@@ -661,7 +657,7 @@ class _InspectionFormState extends State<InspectionForm> {
     final cats = (tpl?['categories'] as List?) ?? const [];
     final done = answers.length, total = items.length;
     return Scaffold(
-      backgroundColor: const Color(0xFFEEF0F3),
+      backgroundColor: Colors.transparent, // the app's glass backdrop
       body: SafeArea(
         child: Column(children: [
           Padding(
@@ -745,7 +741,7 @@ class _InspectionFormState extends State<InspectionForm> {
           // ------------------------------------------------ bottom bar: score + save
           Container(
             padding: const EdgeInsets.fromLTRB(22, 14, 16, 14),
-            decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+            decoration: BoxDecoration(color: C.light.sheet, borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
                 boxShadow: [BoxShadow(color: Color(0x1A1E2D46), blurRadius: 18, offset: Offset(0, -4))]),
             child: Row(children: [
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
@@ -775,12 +771,7 @@ class _Card extends StatelessWidget {
   final EdgeInsetsGeometry padding;
   const _Card({required this.child, this.padding = const EdgeInsets.all(16)});
   @override
-  Widget build(BuildContext context) => Container(
-        width: double.infinity,
-        padding: padding,
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(22)),
-        child: child,
-      );
+  Widget build(BuildContext context) => SizedBox(width: double.infinity, child: Glass(padding: padding, radius: 22, child: child));
 }
 
 class _StatCard extends StatelessWidget {

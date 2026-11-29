@@ -32,6 +32,9 @@ class C {
   static const dark = light;
 
   static C of(BuildContext context) => light;
+
+  /// Solid panels over busy content (sheets over maps, the navigation bar): the sheet colour.
+  Color get sheet => const Color(0xFFF4F6F9);
 }
 
 /// Backdrop: soft grey at the top fading into slate blue, as in the design.
@@ -41,6 +44,10 @@ const kBackdrop = LinearGradient(
   colors: [Color(0xFFF2F4F7), Color(0xFFE7EBF1), Color(0xFFC9D2DF), Color(0xFF93A3BB)],
   stops: [0, .42, .78, 1],
 );
+
+/// Coloured headers (Home, Lunch…): the same navy gradient everywhere.
+const kHeroColors = [Color(0xFF2B4167), Color(0xFF3B5583), Color(0xFF5A73A0)];
+const kHero = LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: kHeroColors);
 
 ThemeData buildTheme(Brightness _) {
   const c = C.light;

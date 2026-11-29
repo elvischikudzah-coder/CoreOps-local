@@ -12,7 +12,9 @@ export function registerAppWorker() {
   startOutbox()
 }
 
-async function clearData() {
+/** The session ended (signed out elsewhere, expired, or the data was reset): drop saved copies.
+ *  Changes still waiting to be sent are kept for when the same person signs in again. */
+export async function clearData() {
   try { await Promise.all(DATA_CACHES.map((c) => caches.delete(c))) } catch { /* no Cache Storage */ }
 }
 

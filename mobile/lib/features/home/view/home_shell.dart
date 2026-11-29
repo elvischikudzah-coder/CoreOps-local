@@ -390,7 +390,7 @@ class HomeTab extends StatelessWidget {
       final cards = st.cards;
       void openProfile() => Navigator.push(context, MaterialPageRoute(builder: (_) => const MoreTab()));
       return Container(
-        decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [c.primaryDeep, c.primary, const Color(0xFF5A73A0)])),
+        decoration: const BoxDecoration(gradient: kHero),
         child: SafeArea(
           bottom: false,
           child: RefreshIndicator(

@@ -12,7 +12,6 @@ import 'package:coreops/core/ui/logo.dart';
 import 'package:coreops/core/ui/theme.dart';
 import 'package:coreops/features/food/view/lunch_calendar.dart';
 
-const _sky = [Color(0xFF3E7BE6), Color(0xFF5B9BF0), Color(0xFF8DB9F5)];
 const _days = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -73,7 +72,7 @@ class _FoodTabState extends State<FoodTab> {
     final today = DateTime.tryParse('${d?['today']}') ?? DateTime.now();
     final canOrder = d != null && closed == null && d['can_order'] != false;
     return Container(
-      decoration: const BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: _sky)),
+      decoration: const BoxDecoration(gradient: kHero),
       child: SafeArea(
         bottom: false,
         child: RefreshIndicator(
@@ -115,7 +114,7 @@ class _FoodTabState extends State<FoodTab> {
                         color: on ? Colors.white : Colors.white.withValues(alpha: .14),
                         border: Border.all(color: Colors.white.withValues(alpha: on ? 1 : .35)),
                       ),
-                      child: Text(_days[i], style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: on ? _sky.first : Colors.white.withValues(alpha: .85))),
+                      child: Text(_days[i], style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: on ? kHeroColors[1] : Colors.white.withValues(alpha: .85))),
                     );
                   }),
               ]),
@@ -124,7 +123,7 @@ class _FoodTabState extends State<FoodTab> {
             // ------------------------------------------------ today's sheet
             Container(
               constraints: BoxConstraints(minHeight: MediaQuery.sizeOf(context).height * .5),
-              decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(30))),
+              decoration: BoxDecoration(color: C.light.sheet, borderRadius: const BorderRadius.vertical(top: Radius.circular(30))),
               padding: const EdgeInsets.fromLTRB(Space.page, 20, Space.page, Space.bottom),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Row(children: [
@@ -134,7 +133,7 @@ class _FoodTabState extends State<FoodTab> {
                     Text('${todays.length} lunch${todays.length == 1 ? '' : 'es'} ordered', style: TextStyle(fontSize: 12, color: c.ink3)),
                   ])),
                   Material(
-                    color: const Color(0xFFF1F4F9),
+                    color: C.light.bg,
                     borderRadius: BorderRadius.circular(12),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(12),
@@ -262,7 +261,7 @@ class _SheetRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = C.of(context);
     return Material(
-      color: const Color(0xFFF3F5F9),
+      color: C.light.bg,
       borderRadius: BorderRadius.circular(18),
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
@@ -368,7 +367,7 @@ class _OrderFlowState extends State<OrderFlow> {
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: Container(
-        decoration: const BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: _sky)),
+        decoration: const BoxDecoration(gradient: kHero),
         child: SafeArea(
           child: Column(children: [
             const SizedBox(height: 18),
@@ -398,7 +397,7 @@ class _OrderFlowState extends State<OrderFlow> {
                   child: InkWell(
                     customBorder: const CircleBorder(),
                     onTap: () => step == 0 ? Navigator.pop(context) : setState(() => step = step == 2 && who != 'self' ? 1 : 0),
-                    child: SizedBox(width: 54, height: 54, child: Icon(step == 0 ? Icons.close_rounded : Icons.arrow_back_rounded, color: _sky.first)),
+                    child: SizedBox(width: 54, height: 54, child: Icon(step == 0 ? Icons.close_rounded : Icons.arrow_back_rounded, color: kHeroColors[1])),
                   ),
                 ),
                 const SizedBox(height: 6),
@@ -455,7 +454,7 @@ class _OrderFlowState extends State<OrderFlow> {
               SizedBox(
                 width: double.infinity, height: 52,
                 child: FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: const Color(0xFF14181F), foregroundColor: Colors.white, shape: const StadiumBorder()),
+                  style: FilledButton.styleFrom(backgroundColor: kHeroColors[1], foregroundColor: Colors.white, shape: const StadiumBorder()),
                   onPressed: busy ? null : _order,
                   child: Text(busy ? 'Ordering…' : who == 'self' ? 'Order my lunch' : who == 'colleague' ? 'Order for ${colleagueName ?? 'colleague'}' : 'Order for ${guest.text.trim()}'),
                 ),
@@ -500,9 +499,9 @@ class _DashedPill extends StatelessWidget {
             borderRadius: BorderRadius.circular(26),
           ),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(icon, size: 18, color: filled ? _sky.first : Colors.white),
+            Icon(icon, size: 18, color: filled ? kHeroColors[1] : Colors.white),
             const SizedBox(width: 10),
-            Text(label, style: TextStyle(color: filled ? _sky.first : Colors.white, fontSize: 15, fontWeight: FontWeight.w500)),
+            Text(label, style: TextStyle(color: filled ? kHeroColors[1] : Colors.white, fontSize: 15, fontWeight: FontWeight.w500)),
           ]),
         ),
       ),

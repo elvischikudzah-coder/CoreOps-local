@@ -3,7 +3,7 @@ import '@/shared/lib/theme'
 import '@/shared/styles/styles.css'
 import { useEffect, useRef } from 'react'
 import { loadLocalMap } from '@/shared/lib/localmap'
-import { offlineFor, registerAppWorker } from '@/shared/lib/offline-app'
+import { clearData, offlineFor, registerAppWorker } from '@/shared/lib/offline-app'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -71,7 +71,7 @@ function Authed() {
   }, [])
 
   useEffect(() => onAuthError((e) => {
-    if (e.status === 401) { qc.clear(); nav('/login', { replace: true }) }
+    if (e.status === 401) { qc.clear(); clearData(); nav('/login', { replace: true }) }
     else qc.invalidateQueries({ queryKey: ['me'] })
   }), [nav])
 
