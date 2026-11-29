@@ -531,7 +531,7 @@ export function Modal({ open, onClose, title, children, footer, wide }: { open: 
   const ref = useFocusTrap(open)
   if (!open) return null
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-[rgba(28,29,34,0.35)] p-0 backdrop-blur-[2px] sm:items-center sm:p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="fixed inset-0 z-50 flex items-end justify-center co-scrim p-0 sm:items-center sm:p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} className={`flex max-h-[92vh] w-full flex-col rounded-t-card bg-white sm:rounded-card ${wide ? 'sm:max-w-3xl' : 'sm:max-w-md'}`}>
         <div className="flex items-center justify-between px-6 pb-2 pt-6">
           <h2 className="font-display text-xl font-medium text-ink-strong">{title}</h2>
@@ -551,9 +551,9 @@ export function Drawer({ open, onClose, title, subtitle, children, footer, aside
   const ref = useFocusTrap(open)
   if (!open) return null
   return createPortal(
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/30" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="fixed inset-0 z-50 flex justify-end co-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} className="flex h-full shadow-xl">
-      {aside && <div className="hidden h-full w-[min(560px,42vw)] flex-col border-r border-line bg-bg lg:flex">{aside}</div>}
+      {aside && <div className="co-panel hidden h-full w-[min(560px,42vw)] flex-col border-r border-line lg:flex">{aside}</div>}
       <div className="flex h-full w-screen max-w-xl flex-col bg-white">
         <div className="flex items-start justify-between gap-3 border-b border-line px-6 py-4">
           <div className="min-w-0"><h2 className="truncate text-lg font-semibold">{title}</h2>{subtitle && <div className="mt-1">{subtitle}</div>}</div>

@@ -62,7 +62,7 @@ export function Flyout({ open, onClose, wide, children, label }: { open: boolean
   }, [open])
   if (!open) return null
   return createPortal(
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/30 backdrop-blur-[1px]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="fixed inset-0 z-50 flex justify-end co-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div role="dialog" aria-modal="true" aria-label={label} className={`co-flyout flex h-full w-full flex-col border-l border-line bg-surface shadow-2xl ${wide ? 'max-w-[880px]' : 'max-w-[720px]'}`}>{children}</div>
     </div>, document.body)
 }

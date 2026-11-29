@@ -374,11 +374,17 @@ body, .bg-page { background-color: transparent !important; }
 .card { backdrop-filter: blur(var(--glass-blur, 18px)); -webkit-backdrop-filter: blur(var(--glass-blur, 18px)); border-radius: 24px; }
 .bg-bg { background-color: rgb(var(--glass) / .42) !important; }
 .bg-muted { background-color: rgb(var(--glass) / .55) !important; }
+/* Behind every drawer, dialog and overlay menu: the page dims and blurs, so the panel in front is
+   the only thing to read. Panels beside a drawer (the receipt next to a claim) are solid glass. */
+.co-scrim { background-color: rgb(20 28 44 / .34); backdrop-filter: blur(10px) saturate(1.1); -webkit-backdrop-filter: blur(10px) saturate(1.1); animation: co-scrim-in .2s ease both; }
+:root[data-theme='dark'] .co-scrim { background-color: rgb(0 0 0 / .5); }
+@keyframes co-scrim-in { from { background-color: transparent; backdrop-filter: blur(0); -webkit-backdrop-filter: blur(0); } }
+.co-panel { background-color: rgb(var(--glass)) !important; backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px); }
 /* Things that float over content stay readable: dialogs, drawers, menus, popovers, the top bar's menus. */
 [role='dialog'] .bg-white, [role='dialog'].bg-white, [role='dialog'] > .bg-surface, [data-co-popover], [role='menu'], [role='listbox'], .shadow-pop.bg-surface {
-  background-color: rgb(var(--glass) / .94) !important; backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
+  background-color: rgb(var(--glass) / .99) !important; backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
 }
-:root[data-theme='dark'] [role='dialog'] .bg-white { background-color: rgb(var(--glass) / .96) !important; }
+:root[data-theme='dark'] [role='dialog'] .bg-white { background-color: rgb(var(--glass)) !important; }
 /* Table headers and stat cards: lighter glass inside cards. */
 thead { background-color: rgb(var(--glass) / .35); }
 

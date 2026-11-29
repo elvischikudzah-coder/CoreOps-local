@@ -123,7 +123,7 @@ function Drawer({ me, path, onClose }: { me: Me; path: string; onClose: () => vo
   }, [portal])
   const activePath = loc?.child?.path ?? loc?.item.path
   return (
-    <div className="fixed inset-0 z-50 flex bg-black/50 md:hidden" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="fixed inset-0 z-50 flex co-scrim md:hidden" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <nav aria-label="All pages" className="relative flex h-full w-[280px] flex-col overflow-y-auto bg-frame p-4 shadow-pop">
         <div className="mb-4 flex items-center justify-between">
           <span className="flex items-center gap-2"><Mark className="h-8 w-8" /><span className="font-semibold text-ink-strong">CoreOps</span></span>
@@ -257,7 +257,7 @@ function SearchDialog({ me, onClose }: { me: Me; onClose: () => void }) {
   const go = (h: Hit) => { nav(h.path); onClose() }
   const keys = useSearchKeys(hits, go, onClose)
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 px-3 pt-[12vh]" onMouseDown={(e) => e.target === e.currentTarget && onClose()} role="dialog" aria-modal="true" aria-label="Search">
+    <div className="fixed inset-0 z-50 flex items-start justify-center co-scrim px-3 pt-[12vh]" onMouseDown={(e) => e.target === e.currentTarget && onClose()} role="dialog" aria-modal="true" aria-label="Search">
       <div className="co-rise w-full max-w-lg rounded-[22px] border border-line bg-surface p-2 shadow-pop [animation-duration:.2s]">
         <div className="relative">
           <Search aria-hidden className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-3" />

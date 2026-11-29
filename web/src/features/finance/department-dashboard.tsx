@@ -575,7 +575,7 @@ function AllocationsDialog({ d, onClose, onSaved }: { d: any; onClose: () => voi
   }
   const input = 'h-9 w-28 rounded-lg border bg-transparent px-2 text-right text-[13px] tabular-nums text-ink-strong outline-none focus:border-primary'
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3" role="dialog" aria-modal="true" aria-label="Allocations" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center co-scrim p-3" role="dialog" aria-modal="true" aria-label="Allocations" onClick={onClose}>
       <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-[22px] border p-5 text-ink-strong" style={{ background: C.card, borderColor: C.line }} onClick={(e) => e.stopPropagation()}>
         <div className="mb-1 flex items-center justify-between"><h2 className="text-[16px] font-semibold">Monthly allocations · {d.department.name}</h2><button onClick={onClose} className={roundBtn} style={{ borderColor: C.line }} aria-label="Close"><X aria-hidden className="h-3.5 w-3.5" /></button></div>
         <p className="mb-4 text-[12px] text-ink-2">Amounts per month in {d.currency}. People without their own allocation use their expense policy’s monthly limit.{!d.can_manage ? ' You can view these; changing them needs “Department budgets” access.' : ''}</p>
