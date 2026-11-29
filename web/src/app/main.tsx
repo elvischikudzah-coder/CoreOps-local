@@ -3,6 +3,7 @@ import '@/shared/lib/theme'
 import '@/shared/styles/styles.css'
 import { useEffect, useRef } from 'react'
 import { loadLocalMap } from '@/shared/lib/localmap'
+import { offlineFor, registerAppWorker } from '@/shared/lib/offline-app'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -58,6 +59,17 @@ function Authed() {
   useLiveUpdates(qc, '/api/live', !!me)
   const lastVersion = useRef<number | null>(null)
 
+  useEffect(() => { if (me?.user.id) offlineFor(me.user.id) }, [me?.user.id])
+
+  // Changes kept offline: say so when one is kept, and refresh everything once they're sent.
+  useEffect(() => {
+    // (Receipt uploads say it themselves, with the number of receipts.)
+    const queued = (e: Event) => (e as CustomEvent).detail?.path === '/api/receipts' || snack({ tone: 'info', title: 'Saved on this device', message: 'It will be sent when CoreOps can be reached again.' })
+    const synced = (e: Event) => { qc.invalidateQueries(); const n = (e as CustomEvent).detail; snack({ tone: 'success', title: 'Back online', message: `${n} change${n === 1 ? '' : 's'} made offline ${n === 1 ? 'was' : 'were'} sent.` }) }
+    window.addEventListener('coreops:queued', queued); window.addEventListener('coreops:synced', synced)
+    return () => { window.removeEventListener('coreops:queued', queued); window.removeEventListener('coreops:synced', synced) }
+  }, [])
+
   useEffect(() => onAuthError((e) => {
     if (e.status === 401) { qc.clear(); nav('/login', { replace: true }) }
     else qc.invalidateQueries({ queryKey: ['me'] })
@@ -93,6 +105,9 @@ function App() {
     </Routes>
   )
 }
+
+// The app and the data last seen stay usable offline; changes made offline are sent later.
+registerAppWorker()
 
 // Use this server's offline map if it has one (decided before any map is drawn).
 loadLocalMap().finally(() => createRoot(document.getElementById('root')!).render(

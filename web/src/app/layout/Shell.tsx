@@ -22,11 +22,17 @@ const initials = (n: string) => n.split(' ').map((s) => s[0]).slice(0, 2).join('
 /** CoreOps mark: violet tile with the white CoreOps arcs. */
 export { CoreOpsMark as Mark } from '@/shared/components/logo'
 import { CoreOpsMark as Mark, PageLoader } from '@/shared/components/logo'
+import { OfflineBar } from '@/shared/components/offline-bar'
+import { outboxItems } from '@/shared/lib/outbox'
+import { forgetOffline } from '@/shared/lib/offline-app'
 
 function useSignOut() {
   const qc = useQueryClient()
   return async () => {
+    const waiting = outboxItems().filter((i) => !i.error).length
+    if (waiting && !confirm(`${waiting} change${waiting === 1 ? ' hasn’t' : 's haven’t'} been sent yet (no connection). Signing out removes ${waiting === 1 ? 'it' : 'them'} from this device. Sign out anyway?`)) return
     await api('/api/auth/logout', { method: 'POST' }).catch(() => {})
+    await forgetOffline()
     qc.clear()
     window.location.href = '/login'
   }
@@ -446,6 +452,7 @@ export default function Shell({ me }: { me: Me }) {
         <div className="flex min-h-0 flex-1 gap-4 px-3 pb-3 md:px-5 md:pb-5">
           <div className="hidden md:flex"><Rail me={me} path={pathname} expanded={expanded} onToggle={() => setExpanded(!expanded)} /></div>
           <main id="main" ref={mainRef} className="flex min-w-0 flex-1 flex-col overflow-y-auto pb-24 md:pb-2">
+            <OfflineBar />
             <nav aria-label="Breadcrumb" className="mb-3 shrink-0 px-1">
               <ol className="flex flex-wrap items-center gap-2 text-xs text-ink-3">
                 <li><Link to={home ?? '/'} aria-label="Home" className="text-ink-3 hover:text-primary"><House aria-hidden className="h-3.5 w-3.5" /></Link></li>

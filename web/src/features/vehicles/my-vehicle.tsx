@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, CalendarClock, Camera, CarFront, ChevronDown, FileText, Fuel, Gauge, MessageSquare, Phone, Plus, Receipt, Send, ShieldAlert, Wrench, X } from 'lucide-react'
-import { api } from '@/shared/lib/api'
+import { api, isQueued } from '@/shared/lib/api'
 import {
   Badge, Card, DataTable, DetailList, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, Spinner, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate, useSnack,
 } from '@/shared/components/ui'
@@ -285,6 +285,7 @@ function FuelModal({ open, onClose, vehicle }: { open: boolean; onClose: () => v
     if (!r) return
     qc.invalidateQueries()
     onClose()
+    if (isQueued(r)) return // kept offline: sent (and checked) when CoreOps can be reached
     snack(r.status === 'Flagged'
       ? { tone: 'error', message: `Saved. The reading was sent to your fleet manager to check: ${r.flag_reason}` }
       : { tone: 'success', message: 'Fill-up saved. The receipt is in your Receipts, where it’s read for you.' })
@@ -351,6 +352,7 @@ function MileageModal({ open, onClose, vehicle }: { open: boolean; onClose: () =
     if (!r) return
     qc.invalidateQueries()
     onClose()
+    if (isQueued(r)) return // kept offline: sent (and checked) when CoreOps can be reached
     snack(r.status === 'Flagged' ? { tone: 'error', message: `Saved and sent to your fleet manager to check: ${r.flag_reason}` } : { tone: 'success', message: 'Mileage saved.' })
   }
   return (

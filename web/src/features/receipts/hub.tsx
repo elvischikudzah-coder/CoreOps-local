@@ -6,8 +6,9 @@
 // side by side (or by date) and can be opened and edited. Uploads continue while you browse.
 import { FormEvent, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, CalendarDays, CheckCircle2, ChevronLeft, ExternalLink, FileText, ImageIcon, LayoutGrid, List, ScanText, Search, ShieldCheck, Smartphone, Sparkles, Upload, UserCheck } from 'lucide-react'
-import { api } from '@/shared/lib/api'
+import { AlertTriangle, CalendarDays, CheckCircle2, ChevronLeft, CloudOff, ExternalLink, FileText, ImageIcon, LayoutGrid, List, ScanText, Search, ShieldCheck, Smartphone, Sparkles, Upload, UserCheck } from 'lucide-react'
+import { api, isQueued } from '@/shared/lib/api'
+import { useOutbox } from '@/shared/lib/outbox'
 import { Badge, Card, DataTable, Drawer, EmptyState, Field, Notice, PageHeader, Spinner, StatusBadge, useApi, useSnack } from '@/shared/components/ui'
 import { DateInput, Select } from '@/shared/components/pickers'
 import { CategoryPicker } from '@/shared/components/category'
@@ -28,7 +29,7 @@ const setUpload = (s: Partial<UploadState>) => { uploadState = { ...uploadState,
 const useUploads = () => useSyncExternalStore((cb) => { subs.add(cb); return () => subs.delete(cb) }, () => uploadState)
 
 /** Sends files in small batches (≤5 files, ≤35 MB); a failed batch is retried file by file. */
-async function uploadAll(files: File[], onDone: (added: any[], failed: string[]) => void) {
+async function uploadAll(files: File[], onDone: (added: any[], failed: string[], kept: number) => void) {
   if (!files.length || uploadState.busy) return
   const batches: File[][] = []
   let cur: File[] = [], size = 0
@@ -37,7 +38,14 @@ async function uploadAll(files: File[], onDone: (added: any[], failed: string[])
     cur.push(f); size += f.size
   }
   if (cur.length) batches.push(cur)
-  const send = async (b: File[]) => { const fd = new FormData(); b.forEach((f) => fd.append('file', f)); return (await api<any>('/api/receipts', { form: fd })).items as any[] }
+  // Offline, a batch is kept on this device (outbox) and sent later: counted as kept, not failed.
+  let kept = 0
+  const send = async (b: File[]) => {
+    const fd = new FormData(); b.forEach((f) => fd.append('file', f))
+    const r = await api<any>('/api/receipts', { form: fd })
+    if (isQueued(r)) { kept += b.length; return [] }
+    return r.items as any[]
+  }
   setUpload({ busy: true, done: 0, total: files.length, failed: [] })
   const added: any[] = [], failed: string[] = []
   let done = 0
@@ -48,7 +56,7 @@ async function uploadAll(files: File[], onDone: (added: any[], failed: string[])
     setUpload({ done })
   }
   setUpload({ busy: false, failed })
-  onDone(added, failed)
+  onDone(added, failed, kept)
 }
 
 // ------------------------------------------------------------------ pieces
@@ -110,6 +118,34 @@ function Thumb({ r, onOpen, who, selected }: { r: any; onOpen: () => void; who?:
           <span className="block truncate text-xs leading-[18px] text-ink-2">{amount != null ? money(amount, cur ?? 'USD') : '—'}{who && r.employee ? ` · ${r.employee}` : ''}</span></>}
       </span>
     </button>
+  )
+}
+
+/** Receipts added offline, kept on this device until they can be sent. */
+function useWaitingReceipts() {
+  const out = useOutbox()
+  return useMemo(() => out.filter((i) => i.method === 'POST' && i.path === '/api/receipts' && i.form).flatMap((i) =>
+    i.form!.filter((p) => typeof p.value !== 'string').map((p, n) => ({ id: `${i.key}-${n}`, file: p.value as Blob, name: p.filename ?? 'Receipt', error: i.error }))), [out])
+}
+
+function WaitingThumb({ file, name, refused }: { file: Blob; name: string; refused?: string }) {
+  const [url, setUrl] = useState<string | null>(null)
+  useEffect(() => { const u = URL.createObjectURL(file); setUrl(u); return () => URL.revokeObjectURL(u) }, [file])
+  const pdf = file.type === 'application/pdf'
+  return (
+    <div className="co-receipt-frame flex w-full min-w-0 flex-col overflow-hidden rounded-2xl border border-dashed border-warning/60 bg-surface p-2" title={refused ? `Not accepted: ${refused}` : 'Kept on this device — sent when CoreOps can be reached'}>
+      <span className="relative block h-44 w-full shrink-0 overflow-hidden rounded-xl bg-[linear-gradient(160deg,rgb(var(--c-bg)),rgb(var(--c-muted)))]">
+        {pdf || !url ? <span className="flex h-full items-center justify-center text-ink-3"><FileText aria-hidden className="h-8 w-8" /></span>
+          : <img src={url} alt="" className="absolute inset-0 h-full w-full object-contain p-1.5 opacity-80" />}
+        <span className="absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-full border border-white/70 bg-surface/90 px-1.5 py-0.5 text-[10.5px] font-medium text-warning shadow backdrop-blur">
+          <CloudOff aria-hidden className="h-3 w-3" />{refused ? 'Not accepted' : 'Waiting to send'}
+        </span>
+      </span>
+      <span className="mt-2 block h-[38px] min-w-0 px-0.5">
+        <span className="block truncate text-[13px] font-medium leading-5 text-ink-strong">{name}</span>
+        <span className="block truncate text-xs leading-[18px] text-ink-2">{refused ?? 'Read once it’s sent'}</span>
+      </span>
+    </div>
   )
 }
 
@@ -273,14 +309,16 @@ export function ReceiptHub() {
   const { data, isLoading } = useApi<any>('/api/receipts', { refetchInterval: 2000 })
   const items: any[] = data?.items ?? []
   const queue = items.filter((r) => r.stage !== 'done')
+  const waiting = useWaitingReceipts()
   const current = queue.find((r) => r.id === sel) ?? queue.find((r) => r.stage === 'review') ?? queue[0] ?? null
   const next = () => {
     const rest = queue.filter((r) => r.id !== current?.id && r.stage === 'review')
     setSel(rest[0]?.id ?? null)
   }
   const form = useReceiptForm(current?.stage === 'review' ? current : null, next)
-  const pick = (files: FileList | File[]) => uploadAll(Array.from(files), (added, failed) => {
+  const pick = (files: FileList | File[]) => uploadAll(Array.from(files), (added, failed, kept) => {
     qc.invalidateQueries({ queryKey: ['/api/receipts'] })
+    if (kept) snack({ tone: 'info', title: 'Saved on this device', message: `${kept} receipt${kept > 1 ? 's' : ''} will be sent and read when CoreOps can be reached again.` })
     if (added.length) snack({ tone: 'success', message: `${added.length} receipt${added.length > 1 ? 's' : ''} uploaded — reading them now.` })
     if (failed.length) snack({ tone: 'error', message: `${failed.length} file${failed.length > 1 ? 's' : ''} could not be uploaded — ${failed[0]}` })
   })
@@ -303,6 +341,9 @@ export function ReceiptHub() {
           {up.busy && <span className="h-1 w-16 overflow-hidden rounded-full bg-muted"><span className="block h-full bg-primary" style={{ width: `${(up.done / Math.max(up.total, 1)) * 100}%` }} /></span>}
           {input}
         </label>
+        {waiting.map((w) => (
+          <div key={w.id} className="w-40 shrink-0"><WaitingThumb file={w.file} name={w.name} refused={w.error} /></div>
+        ))}
         {queue.map((r) => (
           <div key={r.id} className="w-40 shrink-0">
             <Thumb r={r} selected={current?.id === r.id} onOpen={() => setSel(r.id)} />

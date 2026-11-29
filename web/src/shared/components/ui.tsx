@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom'
 import {
   AlertTriangle, ArrowDown, ArrowUp, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Columns3, Download, Eye, EyeOff, GripVertical, Info, Inbox, RefreshCw, RotateCcw, Search, X, XCircle,
 } from 'lucide-react'
-import { api, ApiError } from '@/shared/lib/api'
+import { api, ApiError, isQueued } from '@/shared/lib/api'
 import { LogoSpin } from '@/shared/components/logo'
 import { DateFilter, DateRange, FilterBanner, FilterMenu, SortMenu, dateBounds, dateLabel } from '@/shared/components/filters'
 import { Select } from '@/shared/components/pickers'
@@ -900,7 +900,7 @@ export function useMutate() {
     setBusy(true)
     try {
       const r = await fn()
-      if (success) snack({ tone: 'success', message: success })
+      if (success && !isQueued(r)) snack({ tone: 'success', message: success }) // kept offline: the outbox says so
       return r
     } catch (e) {
       snack({ tone: 'error', message: (e as Error).message })

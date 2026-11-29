@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { FileText, ExternalLink, Upload } from 'lucide-react'
-import { api } from '@/shared/lib/api'
+import { api, isQueued } from '@/shared/lib/api'
 import { Badge, DetailList, Drawer, Field, Notice, Skeleton, StatusBadge, Timeline, useApi, useMutate, useSnack } from '@/shared/components/ui'
 import { date, dateTime, money, num, todayISO } from '@/shared/lib/format'
 import { Wrench } from 'lucide-react'
@@ -72,6 +72,7 @@ function AttachReceipt({ expenseId, onDone }: { expenseId: string; onDone: () =>
       const fd = new FormData()
       fd.append('file', file)
       const r = await api<any>('/api/receipts', { form: fd })
+      if (isQueued(r)) { snack({ tone: 'info', title: 'Receipt saved on this device', message: 'It will be sent to Receipts when CoreOps can be reached; attach it then.' }); return }
       await attach(r.items[0].id)
     } catch (e) {
       snack({ tone: 'error', message: (e as Error).message })

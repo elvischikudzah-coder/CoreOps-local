@@ -16,14 +16,16 @@ class ShellState extends Equatable {
   final bool loaded;
   /// Bumped each time the server comes back, so the page reloads.
   final int reconnects;
-  const ShellState({this.title = 'CoreOps', this.progress = 0, this.zoom = 1, this.canBack = false, this.canForward = false, this.offline = false, this.loaded = false, this.reconnects = 0});
+  /// The page is open but CoreOps isn't answering: it works from what it saved (toolbar shows it).
+  final bool serverDown;
+  const ShellState({this.serverDown = false, this.title = 'CoreOps', this.progress = 0, this.zoom = 1, this.canBack = false, this.canForward = false, this.offline = false, this.loaded = false, this.reconnects = 0});
 
-  ShellState copyWith({String? title, double? progress, double? zoom, bool? canBack, bool? canForward, bool? offline, bool? loaded, int? reconnects}) => ShellState(
-        title: title ?? this.title, progress: progress ?? this.progress, zoom: zoom ?? this.zoom, canBack: canBack ?? this.canBack,
+  ShellState copyWith({String? title, double? progress, double? zoom, bool? canBack, bool? canForward, bool? offline, bool? loaded,  int? reconnects, bool? serverDown}) => ShellState(
+        serverDown: serverDown ?? this.serverDown, title: title ?? this.title, progress: progress ?? this.progress, zoom: zoom ?? this.zoom, canBack: canBack ?? this.canBack,
         canForward: canForward ?? this.canForward, offline: offline ?? this.offline, loaded: loaded ?? this.loaded, reconnects: reconnects ?? this.reconnects);
 
   @override
-  List<Object?> get props => [title, progress, zoom, canBack, canForward, offline, loaded, reconnects];
+  List<Object?> get props => [title, progress, zoom, canBack, canForward, offline, loaded, reconnects, serverDown];
 }
 
 class ShellCubit extends Cubit<ShellState> {
@@ -42,6 +44,8 @@ class ShellCubit extends Cubit<ShellState> {
     emit(state.copyWith(zoom: zoom));
     return zoom;
   }
+
+  void serverReachable(bool up) { if (state.serverDown == up) emit(state.copyWith(serverDown: !up)); }
 
   void wentOffline() {
     emit(state.copyWith(offline: true, loaded: true));

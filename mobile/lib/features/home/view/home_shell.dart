@@ -154,26 +154,42 @@ class _TabBar extends StatelessWidget {
       );
     }
 
-    // Home and the first half of the modules on the left; the rest and Activity on the right.
+    // Two tabs on each side of the "+". With more than four, the last slot is "More", which lists
+    // the rest in a sheet (the slot lights up while one of those tabs is open).
+    final entries = <(String, IconData, String, bool)>[
+      ('home', Icons.home_rounded, 'Home', false),
+      for (final m in modules) (m.id, m.iconData, m.short, false),
+      ('activity', Icons.notifications_rounded, 'Activity', unread > 0),
+    ];
+    final shown = entries.length <= 4 ? entries : entries.sublist(0, 3);
+    final extra = entries.length <= 4 ? const <(String, IconData, String, bool)>[] : entries.sublist(3);
     final all = <Widget>[
-      item('home', Icons.home_rounded, 'Home'),
-      for (final m in modules) item(m.id, m.iconData, m.short),
-      item('activity', Icons.notifications_rounded, 'Activity', dot: unread > 0),
+      for (final e in shown) item(e.$1, e.$2, e.$3, dot: e.$4),
+      if (extra.isNotEmpty)
+        InkWell(
+          onTap: () => _more(context, extra),
+          borderRadius: BorderRadius.circular(999),
+          child: Builder(builder: (_) {
+            final on = !creating && extra.any((e) => e.$1 == tab);
+            final current = extra.where((e) => e.$1 == tab).firstOrNull;
+            return AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              width: 60,
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              decoration: BoxDecoration(color: on ? c.primary.withValues(alpha: .1) : Colors.transparent, borderRadius: BorderRadius.circular(999)),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Badge(isLabelVisible: extra.any((e) => e.$4), smallSize: 8, backgroundColor: c.error,
+                    child: Icon(on ? current!.$2 : Icons.grid_view_rounded, size: 22, color: on ? c.primary : c.ink2)),
+                const SizedBox(height: 3),
+                Text(on ? current!.$3 : 'More', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: on ? c.primary : c.ink2, fontWeight: on ? FontWeight.w600 : FontWeight.w400)),
+              ]),
+            );
+          }),
+        ),
     ];
     final half = (all.length / 2).ceil();
     Widget side(List<Widget> items) => Expanded(
-      child: LayoutBuilder(builder: (context, box) {
-        final fits = items.length * 60.0 <= box.maxWidth;
-        // Spread out when they fit; scroll sideways when there are many modules.
-        return ListView(
-          scrollDirection: Axis.horizontal,
-          padding: EdgeInsets.zero,
-          children: [
-            if (fits) SizedBox(width: box.maxWidth, child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: items))
-            else ...items,
-          ],
-        );
-      }),
+      child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: items),
     );
 
     return ClipRRect(
@@ -209,6 +225,37 @@ class _TabBar extends StatelessWidget {
           ]),
         ),
       ),
+    );
+  }
+
+  void _more(BuildContext context, List<(String, IconData, String, bool)> extra) {
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (ctx) {
+        final c = C.of(ctx);
+        return SafeArea(child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Padding(padding: const EdgeInsets.fromLTRB(8, 0, 8, 8), child: Text('More', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: c.inkStrong))),
+            for (final e in extra)
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                selected: tab == e.$1,
+                selectedTileColor: c.primary.withValues(alpha: .08),
+                leading: Container(
+                  width: 42, height: 42,
+                  decoration: BoxDecoration(color: c.primary.withValues(alpha: .1), shape: BoxShape.circle),
+                  child: Badge(isLabelVisible: e.$4, smallSize: 8, backgroundColor: c.error, child: Icon(e.$2, color: c.primary, size: 22)),
+                ),
+                title: Text(e.$3, style: TextStyle(fontWeight: FontWeight.w600, color: c.inkStrong)),
+                trailing: Icon(Icons.chevron_right_rounded, color: c.ink3),
+                onTap: () { Navigator.pop(ctx); onTap(e.$1); },
+              ),
+          ]),
+        ));
+      },
     );
   }
 }

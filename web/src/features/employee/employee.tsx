@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { CalendarDays, CheckCircle2, ChevronRight, Clock, FilePlus2, Laptop, Plus, Printer, Receipt, ScanLine, Search, ShieldCheck, Upload, Users, Utensils, Wallet, XCircle } from 'lucide-react'
-import { api } from '@/shared/lib/api'
+import { api, isQueued } from '@/shared/lib/api'
 import { ChartCard, Progress } from '@/shared/components/charts'
 import { Card, Column, DataTable, DetailList, Drawer, EmptyState, Field, Notice, PageHeader, Skeleton, Spinner, StatCard, StatGrid, StatusBadge, Tabs, useApi, useSnack } from '@/shared/components/ui'
 import { UserAvatar } from '@/shared/components/avatar'
@@ -209,6 +209,7 @@ export function NewExpense() {
     fd.append('file', file)
     try {
       const r = await api<any>('/api/receipts', { form: fd })
+      if (isQueued(r)) { snack({ tone: 'info', title: 'Receipt saved on this device', message: 'It will be sent to Receipts when CoreOps can be reached; attach it to this claim then.' }); return }
       const it = r.items[0]
       setReceipt({ id: it.id, name: it.name, mime: file.type || 'image/jpeg' })
       if (it.possible_duplicate) snack({ tone: 'warning', message: 'This file looks like a receipt that was already uploaded. Finance will be able to see this.' })

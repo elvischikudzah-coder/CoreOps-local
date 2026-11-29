@@ -46,9 +46,32 @@ class _ShellState extends State<_ShellView> {
   Uri get _origin => Uri.parse(widget.server);
   bool _sameOrigin(Uri? u) => u != null && u.scheme == _origin.scheme && u.host == _origin.host && u.port == _origin.port;
 
+  /// WebView2 settings for a server on a LAN address (plain http): the browser engine is told to
+  /// treat it as secure, so the app's offline worker (which browsers only allow on secure
+  /// addresses) runs and CoreOps keeps working when the server can't be reached. Each such server
+  /// gets its own browser profile folder. localhost is secure already and keeps the default profile.
+  WebViewEnvironment? _env;
+  bool _envReady = false;
+  bool get _needsEnv => Platform.isWindows && _origin.scheme == 'http' && !const {'localhost', '127.0.0.1', '::1'}.contains(_origin.host);
+
+  Future<void> _makeEnv() async {
+    if (_needsEnv) {
+      try {
+        final base = (await getApplicationSupportDirectory()).path;
+        final origin = '${_origin.scheme}://${_origin.host}${_origin.hasPort ? ':${_origin.port}' : ''}';
+        _env = await WebViewEnvironment.create(settings: WebViewEnvironmentSettings(
+          userDataFolder: '$base${Platform.pathSeparator}webview-${_origin.host.replaceAll(RegExp(r'[^A-Za-z0-9]'), '_')}-${_origin.port}',
+          additionalBrowserArguments: '--unsafely-treat-insecure-origin-as-secure=$origin',
+        ));
+      } catch (_) {/* default engine settings: works online, just not offline */}
+    }
+    if (mounted) setState(() => _envReady = true);
+  }
+
   @override
   void initState() {
     super.initState();
+    _makeEnv();
     DesktopNotifications.onOpen = (link) {
       if (link != null && link.startsWith('/')) web?.loadUrl(urlRequest: URLRequest(url: WebUri('${widget.server}$link')));
     };
@@ -209,7 +232,7 @@ class _ShellState extends State<_ShellView> {
         listener: (_, _) => web?.reload(),
         child: Column(children: [
         BlocBuilder<ShellCubit, ShellState>(builder: (context, st) => _Toolbar(
-          title: st.title, host: _origin.host + (_origin.hasPort ? ':${_origin.port}' : ''), offline: st.offline, progress: st.progress, zoom: st.zoom,
+          title: st.title, host: _origin.host + (_origin.hasPort ? ':${_origin.port}' : ''), offline: st.offline || st.serverDown, progress: st.progress, zoom: st.zoom,
           canBack: st.canBack, canForward: st.canForward,
           onBack: () => web?.goBack(), onForward: () => web?.goForward(), onReload: () => web?.reload(),
           onHome: () => web?.loadUrl(urlRequest: URLRequest(url: WebUri('${widget.server}/'))),
@@ -225,7 +248,8 @@ class _ShellState extends State<_ShellView> {
               onPointerPanZoomStart: (_) => _panLast = null,
               onPointerPanZoomUpdate: (e) => _pan(e.pan, e.localPosition),
               onPointerPanZoomEnd: (_) => _panLast = null,
-              child: InAppWebView(
+              child: !_envReady ? const SizedBox.expand() : InAppWebView(
+              webViewEnvironment: _env,
               initialUrlRequest: URLRequest(url: WebUri('${widget.server}/')),
               initialUserScripts: UnmodifiableListView([UserScript(source: pageScript, injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START)]),
               initialSettings: InAppWebViewSettings(
@@ -244,6 +268,8 @@ class _ShellState extends State<_ShellView> {
               onWebViewCreated: (ctl) {
                 web = ctl;
                 ctl.addJavaScriptHandler(handlerName: 'desktopKey', callback: (args) { if (args.isNotEmpty) _key(args.first.toString()); return null; });
+                // The page says when CoreOps stops or starts answering (it keeps working from what it saved).
+                ctl.addJavaScriptHandler(handlerName: 'desktopNet', callback: (args) { cubit.serverReachable(args.isNotEmpty && args.first == true); return null; });
               },
               onProgressChanged: (_, p) => cubit.progress(p / 100),
               onTitleChanged: (_, t) { if (t != null) cubit.title(t); },
@@ -334,7 +360,7 @@ class _Toolbar extends StatelessWidget {
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Container(width: 7, height: 7, decoration: BoxDecoration(shape: BoxShape.circle, color: offline ? c.error : c.success)),
                 const SizedBox(width: 6),
-                Text(offline ? 'Offline · $host' : host, style: TextStyle(fontSize: 12, color: c.ink2)),
+                Text(offline ? 'Offline · $host · working from this PC' : host, style: TextStyle(fontSize: 12, color: c.ink2)),
               ]),
             ),
             PopupMenuButton<String>(
