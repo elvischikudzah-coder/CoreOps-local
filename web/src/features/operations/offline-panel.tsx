@@ -68,7 +68,7 @@ export function OfflinePanel({ routeId }: { routeId: string | null }) {
               return (
                 <li key={r.id} className={`flex items-center gap-2 rounded-lg px-1 py-1 text-[12px] ${on ? 'bg-muted' : ''}`}>
                   <button role="checkbox" aria-checked={on} aria-label={`Select saved route to ${r.name}`} onClick={() => toggle(r.id)}
-                    className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${on ? 'border-ink-strong bg-ink-strong text-on-primary' : 'border-ink-4'}`}>{on && <Check className="h-3 w-3" strokeWidth={3} />}</button>
+                    className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${on ? 'border-primary bg-primary text-on-primary' : 'border-ink-4'}`}>{on && <Check className="h-3 w-3" strokeWidth={3} />}</button>
                   <span className="min-w-0 flex-1 cursor-pointer" onClick={() => toggle(r.id)}>
                     <span className="block truncate text-ink-strong">{r.name}{r.id === routeId ? ' · this trip' : ''}</span>
                     <span className="text-ink-3">{r.mode} · {r.route.km.toFixed(1)} km · {fmtBytes(r.bytes)}{r.complete ? '' : ' · partly saved'} · {new Date(r.lastUsed).toLocaleDateString()}</span>

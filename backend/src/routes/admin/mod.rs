@@ -10,6 +10,8 @@ use chrono::Duration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+pub mod delete_users;
+
 use crate::{
     auth::{self, AuthUser},
     error::{AppError, AppResult, bad},
@@ -43,19 +45,19 @@ async fn summary(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Valu
     u.require("adm.users", "view")?;
     let t = &u.tenant_id;
     let (total, active, invited, suspended): (i64, i64, i64, i64) = sqlx::query_as(
-        "SELECT COUNT(*), SUM(status='active'), SUM(status='invited'), SUM(status='suspended') FROM users WHERE tenant_id = ?",
+        "SELECT COUNT(*), SUM(status='active'), SUM(status='invited'), SUM(status='suspended') FROM users WHERE tenant_id = ? AND status <> 'deleted'",
     ).bind(t).fetch_one(&st.db).await?;
     let guests: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE tenant_id = ? AND guest_expires_at IS NOT NULL AND guest_expires_at > ?")
         .bind(t).bind(now()).fetch_one(&st.db).await?;
     let modules: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tenant_modules WHERE tenant_id = ?").bind(t).fetch_one(&st.db).await?;
     let by_dept: Vec<(String, i64)> = sqlx::query_as(
         "SELECT COALESCE(d.name, 'Unassigned'), COUNT(*) FROM users u LEFT JOIN departments d ON d.id = u.department_id
-         WHERE u.tenant_id = ? GROUP BY 1 ORDER BY 2 DESC",
+         WHERE u.tenant_id = ? AND u.status <> 'deleted' GROUP BY 1 ORDER BY 2 DESC",
     ).bind(t).fetch_all(&st.db).await?;
-    let by_role: Vec<(String, i64)> = sqlx::query_as("SELECT role, COUNT(*) FROM users WHERE tenant_id = ? GROUP BY 1")
+    let by_role: Vec<(String, i64)> = sqlx::query_as("SELECT role, COUNT(*) FROM users WHERE tenant_id = ? AND status <> 'deleted' GROUP BY 1")
         .bind(t).fetch_all(&st.db).await?;
     let recent: Vec<(String, Option<String>, String, Option<String>)> = sqlx::query_as(
-        "SELECT created_at, actor_email, action, target FROM audit_log WHERE tenant_id = ? ORDER BY id DESC LIMIT 8",
+        "SELECT created_at, actor_email, action, target FROM audit_log WHERE tenant_id = ? AND actor_type <> 'platform' ORDER BY id DESC LIMIT 8",
     ).bind(t).fetch_all(&st.db).await?;
     let expiring: Vec<(String, String, String)> = sqlx::query_as(
         "SELECT name, email, guest_expires_at FROM users WHERE tenant_id = ? AND guest_expires_at > ? ORDER BY guest_expires_at LIMIT 5",
@@ -106,11 +108,30 @@ const USER_SELECT: &str = "SELECT u.id, u.name, u.email, u.employee_number, u.de
     COALESCE((SELECT MAX(s.last_seen_at) FROM sessions s WHERE s.user_id = u.id), u.last_login) AS last_active
     FROM users u LEFT JOIN departments d ON d.id = u.department_id";
 
+#[derive(Deserialize)]
+struct DeleteStart { ids: Vec<String> }
+#[derive(Deserialize)]
+struct DeleteConfirm { token: String, code: String }
+
+/// Delete users, step 1: check them and show a code to type back.
+async fn delete_start(State(st): State<AppState>, u: AuthUser, Json(b): Json<DeleteStart>) -> AppResult<Json<Value>> {
+    u.require("adm.users", "manage")?;
+    Ok(Json(delete_users::start(&st, &u.tenant_id, &delete_users::Actor::Company { id: &u.id }, &b.ids).await?))
+}
+
+/// Delete users, step 2: the code typed back.
+async fn delete_confirm(State(st): State<AppState>, u: AuthUser, Json(b): Json<DeleteConfirm>) -> AppResult<Json<Value>> {
+    u.require("adm.users", "manage")?;
+    let (ids, removed, kept) = delete_users::confirm(&st, &u.tenant_id, &delete_users::Actor::Company { id: &u.id }, &b.token, &b.code).await?;
+    u.audit(&st, "user.deleted", Some(&format!("{} user(s)", ids.len())), Some(&ids.join(","))).await;
+    Ok(Json(json!({"deleted": ids.len(), "removed": removed, "kept_for_history": kept})))
+}
+
 async fn list_users(State(st): State<AppState>, u: AuthUser, Query(q): Query<UserQuery>) -> AppResult<Json<Value>> {
     u.require("adm.users", "view")?;
     let like = format!("%{}%", q.q.unwrap_or_default().trim());
     let rows: Vec<UserRow> = sqlx::query_as(&format!(
-        "{USER_SELECT} WHERE u.tenant_id = ? AND (u.name LIKE ? OR u.email LIKE ? OR IFNULL(u.employee_number,'') LIKE ?)
+        "{USER_SELECT} WHERE u.tenant_id = ? AND u.status <> 'deleted' AND (u.name LIKE ? OR u.email LIKE ? OR IFNULL(u.employee_number,'') LIKE ?)
          AND (? IS NULL OR u.status = ?) AND (? = 0 OR u.guest_expires_at IS NOT NULL) ORDER BY u.name"
     ))
     .bind(&u.tenant_id).bind(&like).bind(&like).bind(&like)
@@ -233,7 +254,7 @@ async fn get_user(State(st): State<AppState>, u: AuthUser, Path(id): Path<String
     let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE user_id = ? AND expires_at > ?")
         .bind(&id).bind(now()).fetch_one(&st.db).await?;
     let activity: Vec<(String, String, Option<String>)> = sqlx::query_as(
-        "SELECT created_at, action, target FROM audit_log WHERE tenant_id = ? AND (actor_id = ? OR target = ?) ORDER BY id DESC LIMIT 20",
+        "SELECT created_at, action, target FROM audit_log WHERE tenant_id = ? AND actor_type <> 'platform' AND (actor_id = ? OR target = ?) ORDER BY id DESC LIMIT 20",
     ).bind(&u.tenant_id).bind(&id).bind(&user.email).fetch_all(&st.db).await?;
     Ok(Json(json!({
         "user": user,
@@ -594,12 +615,14 @@ async fn switch_module(State(st): State<AppState>, u: AuthUser, Path(key): Path<
 #[derive(Deserialize)]
 struct AuditQuery { q: Option<String> }
 
+/// The company's audit log. Changes made by CoreOps operators (Super Admin console) are kept in
+/// the platform's own log and are not shown to the company.
 async fn audit_log(State(st): State<AppState>, u: AuthUser, Query(q): Query<AuditQuery>) -> AppResult<Json<Value>> {
     u.require("adm.audit", "view")?;
     let like = format!("%{}%", q.q.unwrap_or_default());
     let rows: Vec<(i64, String, String, Option<String>, String, Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT id, created_at, actor_type, actor_email, action, target, detail FROM audit_log
-         WHERE tenant_id = ? AND (action LIKE ? OR IFNULL(actor_email,'') LIKE ? OR IFNULL(target,'') LIKE ?) ORDER BY id DESC LIMIT 300",
+         WHERE tenant_id = ? AND actor_type <> 'platform' AND (action LIKE ? OR IFNULL(actor_email,'') LIKE ? OR IFNULL(target,'') LIKE ?) ORDER BY id DESC LIMIT 300",
     ).bind(&u.tenant_id).bind(&like).bind(&like).bind(&like).fetch_all(&st.db).await?;
     Ok(Json(json!({ "items": rows.into_iter().map(|(i, t, at, ae, a, tg, d)| json!({
         "id": i, "time": t, "actor_type": at, "actor": ae, "action": a, "target": tg, "detail": d
@@ -768,6 +791,8 @@ pub fn routes(st: AppState) -> Router<AppState> {
         .route("/api/admin/summary", get(summary))
         .route("/api/admin/users", get(list_users).post(create_user))
         .route("/api/admin/users/{id}", get(get_user).put(update_user))
+        .route("/api/admin/users/delete/start", post(delete_start))
+        .route("/api/admin/users/delete", post(delete_confirm))
         .route("/api/admin/users/{id}/send-link", post(send_link))
         .route("/api/admin/users/{id}/set-password", post(set_password))
         .route("/api/admin/users/{id}/status", post(set_status))

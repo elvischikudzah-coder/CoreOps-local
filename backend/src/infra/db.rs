@@ -81,6 +81,7 @@ pub async fn connect(path: &std::path::Path) -> anyhow::Result<SqlitePool> {
         for t in tenants { crate::seed::kitchen_roles(&pool, &t).await?; }
         finish(&pool, "kitchen.roles", true).await?;
     }
+    crate::routes::admin::delete_users::ensure_table(&pool).await?;
     sqlx::raw_sql(include_str!("../../migrations/007_devices.sql")).execute(&pool).await?;
     sqlx::raw_sql(include_str!("../../migrations/008_mobile_orders.sql")).execute(&pool).await?;
     sqlx::raw_sql(include_str!("../../migrations/009_kitchen_lunch.sql")).execute(&pool).await?;

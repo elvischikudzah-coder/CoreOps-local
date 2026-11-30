@@ -26,7 +26,7 @@ pub async fn company_id(st: &AppState) -> AppResult<String> {
 async fn overview(State(st): State<AppState>, _p: PlatformUser) -> AppResult<Json<Value>> {
     let tid = company_id(&st).await?;
     let (name, status): (String, String) = sqlx::query_as("SELECT name, status FROM tenants WHERE id = ?").bind(&tid).fetch_one(&st.db).await?;
-    let (users, active): (i64, i64) = sqlx::query_as("SELECT COUNT(*), IFNULL(SUM(status='active'),0) FROM users WHERE tenant_id = ?").bind(&tid).fetch_one(&st.db).await?;
+    let (users, active): (i64, i64) = sqlx::query_as("SELECT COUNT(*), IFNULL(SUM(status='active'),0) FROM users WHERE tenant_id = ? AND status <> 'deleted'").bind(&tid).fetch_one(&st.db).await?;
     let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE tenant_id = ? AND expires_at > ?").bind(&tid).bind(now()).fetch_one(&st.db).await?;
     let modules: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tenant_modules WHERE tenant_id = ?").bind(&tid).fetch_one(&st.db).await?;
     let emails: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM outbox_emails").fetch_one(&st.db).await?;
@@ -57,9 +57,9 @@ async fn get_tenant(State(st): State<AppState>, _p: PlatformUser) -> AppResult<J
     let admins = crate::db::all(sqlx::query(
         "SELECT u.id, u.name, u.email, u.status, u.job_title, u.created_at, u.avatar, EXISTS (SELECT 1 FROM departments hd WHERE hd.head_user_id = u.id) AS is_head,
                 COALESCE((SELECT MAX(s.last_seen_at) FROM sessions s WHERE s.user_id = u.id), u.last_login) AS last_login
-         FROM users u WHERE u.tenant_id = ? AND u.role = 'company_admin' ORDER BY u.name",
+         FROM users u WHERE u.tenant_id = ? AND u.role = 'company_admin' AND u.status <> 'deleted' ORDER BY u.name",
     ).bind(&tid), &st.db).await?;
-    let (users, active): (i64, i64) = sqlx::query_as("SELECT COUNT(*), IFNULL(SUM(status='active'),0) FROM users WHERE tenant_id = ?")
+    let (users, active): (i64, i64) = sqlx::query_as("SELECT COUNT(*), IFNULL(SUM(status='active'),0) FROM users WHERE tenant_id = ? AND status <> 'deleted'")
         .bind(&tid).fetch_one(&st.db).await?;
     Ok(Json(json!({
         "id": tid, "name": name, "email_domain": domain, "plan": plan, "status": status, "currency": currency, "created_at": created,
@@ -104,6 +104,24 @@ async fn tenant_status(State(st): State<AppState>, p: PlatformUser, Json(b): Jso
     }
     p.audit(&st, Some(&id), &format!("tenant.{}", b.status), Some(&id), None).await;
     Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+struct DeleteStart { ids: Vec<String> }
+#[derive(Deserialize)]
+struct DeleteConfirm { token: String, code: String }
+
+/// Delete company admins (one or many), step 1: check them and show a code to type back.
+async fn admins_delete_start(State(st): State<AppState>, p: PlatformUser, Json(b): Json<DeleteStart>) -> AppResult<Json<Value>> {
+    let tid = company_id(&st).await?;
+    Ok(Json(crate::routes::admin::delete_users::start(&st, &tid, &crate::routes::admin::delete_users::Actor::Platform { id: &p.id }, &b.ids).await?))
+}
+
+async fn admins_delete_confirm(State(st): State<AppState>, p: PlatformUser, Json(b): Json<DeleteConfirm>) -> AppResult<Json<Value>> {
+    let tid = company_id(&st).await?;
+    let (ids, removed, kept) = crate::routes::admin::delete_users::confirm(&st, &tid, &crate::routes::admin::delete_users::Actor::Platform { id: &p.id }, &b.token, &b.code).await?;
+    p.audit(&st, Some(&tid), "tenant.admins_deleted", Some(&format!("{} admin(s)", ids.len())), Some(&ids.join(","))).await;
+    Ok(Json(json!({"deleted": ids.len(), "removed": removed, "kept_for_history": kept})))
 }
 
 async fn ensure_company_admin(st: &AppState, tid: &str, uid: &str) -> AppResult<()> {
@@ -226,5 +244,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/console/company/admins/{uid}/status", post(admin_status))
         .route("/api/console/company/admins/{uid}/photo", get(admin_photo))
         .route("/api/console/audit", get(platform_audit))
+        .route("/api/console/company/admins/delete/start", post(admins_delete_start))
+        .route("/api/console/company/admins/delete", post(admins_delete_confirm))
         .route("/api/console/staff", get(staff).post(invite_staff))
 }

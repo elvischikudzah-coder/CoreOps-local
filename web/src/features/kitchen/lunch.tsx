@@ -38,7 +38,7 @@ export function DietaryDialog({ open, onClose, first }: { open: boolean; onClose
         {(data?.options ?? []).map((o: string) => {
           const on = items.includes(o)
           return <button key={o} type="button" aria-pressed={on} onClick={() => setItems(on ? items.filter((x) => x !== o) : [...items, o])}
-            className={`rounded-full border px-3 py-1.5 text-[13px] transition ${on ? 'border-ink-strong bg-ink-strong text-on-primary' : 'border-line bg-surface text-ink-body hover:border-ink-3'}`}>{o}</button>
+            className={`rounded-full border px-3 py-1.5 text-[13px] transition ${on ? 'border-primary bg-primary text-on-primary' : 'border-line bg-surface text-ink-body hover:border-ink-3'}`}>{o}</button>
         })}
       </div>
       <div className="mt-4"><Field label="Anything else (allergies, foods to avoid)">{(id) => <input id={id} className="input" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} placeholder="e.g. allergic to peanuts" />}</Field></div>
@@ -67,7 +67,7 @@ export function RequestsPerDayCard({ className = '' }: { className?: string }) {
           <li key={d.date} className="flex flex-col items-center gap-1" title={`${date(d.date)}: ${d.requests} request(s)${d.guests ? `, ${d.guests} guests` : ''}`}>
             <span className="tabular text-[12px] font-semibold text-ink-strong">{d.requests}</span>
             <span className="flex h-16 w-full items-end overflow-hidden rounded-lg bg-surface">
-              <span className="w-full rounded-lg bg-ink-strong transition-all" style={{ height: `${Math.max(4, (d.requests / max) * 100)}%`, opacity: d.date === today?.date ? 1 : 0.55 }} />
+              <span className="w-full rounded-lg bg-primary transition-all" style={{ height: `${Math.max(4, (d.requests / max) * 100)}%`, opacity: d.date === today?.date ? 1 : 0.55 }} />
             </span>
             <span className="text-[11px] text-ink-3">{new Date(d.date + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short' })}</span>
           </li>
@@ -174,7 +174,7 @@ function SheetDialog({ open, onClose, sheet, suggest }: { open: boolean; onClose
         {[1, 2, 3, 4, 5, 6, 0].map((d) => {
           const on = f.weekdays.includes(d)
           return <button key={d} type="button" aria-pressed={on} onClick={() => setF({ ...f, weekdays: on ? f.weekdays.filter((x) => x !== d) : [...f.weekdays, d] })}
-            className={`h-9 min-w-[52px] rounded-xl border px-3 text-[13px] ${on ? 'border-ink-strong bg-ink-strong text-on-primary' : 'border-line bg-surface text-ink-body hover:border-ink-3'}`}>{WEEKDAYS[d]}</button>
+            className={`h-9 min-w-[52px] rounded-xl border px-3 text-[13px] ${on ? 'border-primary bg-primary text-on-primary' : 'border-line bg-surface text-ink-body hover:border-ink-3'}`}>{WEEKDAYS[d]}</button>
         })}
       </div>
     </Modal>

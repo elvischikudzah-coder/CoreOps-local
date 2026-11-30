@@ -963,3 +963,75 @@ async fn fuel_fill_up_records_odometer_and_receipt() {
     let (s, _) = t.req("DELETE", "/api/receipts/not-mine", None).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn company_admins_dont_see_super_admin_changes() {
+    let (app, _console, st) = setup().await;
+    let (mut adm, _) = Client::login(&app, "admin@demo.co.zw", PW).await;
+    let (_, me) = adm.req("GET", "/api/me", None).await;
+    let tenant = me["user"]["tenant_id"].as_str().map(String::from)
+        .unwrap_or(sqlx::query_scalar::<_, String>("SELECT tenant_id FROM users WHERE email = 'admin@demo.co.zw'").fetch_one(&st.db).await.unwrap());
+    let uid: String = sqlx::query_scalar("SELECT id FROM users WHERE email = 'admin@demo.co.zw'").fetch_one(&st.db).await.unwrap();
+    // A Super Admin change about this company and this admin, and a change the company made itself.
+    crate::infra::audit::log(&st.db, Some(&tenant), "platform", Some("op-1"), Some("operator@coreops.local"), "tenant.admin_temporary_password_set", Some(&uid), None).await;
+    crate::infra::audit::log(&st.db, Some(&tenant), "user", Some(&uid), Some("admin@demo.co.zw"), "group.updated", Some("admin@demo.co.zw"), None).await;
+
+    let (s, log) = adm.req("GET", "/api/admin/audit", None).await;
+    assert_eq!(s, StatusCode::OK);
+    let text = log.to_string();
+    assert!(text.contains("group.updated"), "the company's own changes are listed");
+    assert!(!text.contains("tenant.admin_temporary_password_set") && !text.contains("operator@coreops.local"), "Super Admin changes are not");
+    let (_, sum) = adm.req("GET", "/api/admin/summary", None).await;
+    assert!(!sum.to_string().contains("operator@coreops.local"));
+    let (_, user) = adm.req("GET", &format!("/api/admin/users/{uid}"), None).await;
+    assert!(!user.to_string().contains("tenant.admin_temporary_password_set"));
+    // The platform's own log still has it.
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_log WHERE actor_type = 'platform' AND tenant_id = ?").bind(&tenant).fetch_one(&st.db).await.unwrap();
+    assert!(n >= 1);
+}
+
+#[tokio::test]
+async fn users_are_deleted_only_with_the_code_shown_on_screen() {
+    let (app, _console, st) = setup().await;
+    let (mut adm, _) = Client::login(&app, "admin@demo.co.zw", PW).await;
+    let id = |e: &'static str| { let st = st.clone(); async move { sqlx::query_scalar::<_, String>("SELECT id FROM users WHERE email = ?").bind(e).fetch_one(&st.db).await.unwrap() } };
+    let me = id("admin@demo.co.zw").await;
+    let chipo = id("chipo@demo.co.zw").await;
+    let it = id("it@demo.co.zw").await;
+
+    // Not yourself.
+    let (s, _) = adm.req("POST", "/api/admin/users/delete/start", Some(json!({"ids": [me]}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    // Two at once: a code comes back; a wrong code deletes nothing.
+    let (s, start) = adm.req("POST", "/api/admin/users/delete/start", Some(json!({"ids": [chipo, it]}))).await;
+    assert_eq!(s, StatusCode::OK, "{start}");
+    assert_eq!(start["count"], 2);
+    let code = start["code"].as_str().unwrap().to_string();
+    assert_eq!(code.len(), 6);
+    let token = start["token"].as_str().unwrap().to_string();
+    let (s, _) = adm.req("POST", "/api/admin/users/delete", Some(json!({"token": token, "code": "WRONG1"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE id IN (?, ?) AND status <> 'deleted'").bind(&chipo).bind(&it).fetch_one(&st.db).await.unwrap();
+    assert_eq!(n, 2);
+    // The right code (any case) deletes both.
+    let (s, done) = adm.req("POST", "/api/admin/users/delete", Some(json!({"token": token, "code": code.to_lowercase()}))).await;
+    assert_eq!(s, StatusCode::OK, "{done}");
+    assert_eq!(done["deleted"], 2);
+    // Gone from the list, can't sign in, and the code can't be used twice.
+    let (_, list) = adm.req("GET", "/api/admin/users", None).await;
+    assert!(!list.to_string().contains("chipo@demo.co.zw"));
+    let (_, st2) = Client::login(&app, "chipo@demo.co.zw", PW).await;
+    assert_ne!(st2, StatusCode::OK);
+    let (s, _) = adm.req("POST", "/api/admin/users/delete", Some(json!({"token": token, "code": code}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    // History stays readable: a deleted user with records is kept as "(deleted)", others are removed.
+    let left: Vec<(String,)> = sqlx::query_as("SELECT name FROM users WHERE id IN (?, ?)").bind(&chipo).bind(&it).fetch_all(&st.db).await.unwrap();
+    assert!(left.iter().all(|(n,)| n.ends_with("(deleted)")));
+    // The last active Company Admin can't be deleted (the platform can only target admins).
+    let admins: Vec<String> = sqlx::query_scalar("SELECT id FROM users WHERE role = 'company_admin' AND status = 'active' AND tenant_id = (SELECT tenant_id FROM users WHERE id = ?) AND id <> ?")
+        .bind(&me).bind(&me).fetch_all(&st.db).await.unwrap();
+    if !admins.is_empty() {
+        let (s, _) = adm.req("POST", "/api/admin/users/delete/start", Some(json!({"ids": admins}))).await;
+        assert_eq!(s, StatusCode::OK, "other admins can go while you stay");
+    }
+}

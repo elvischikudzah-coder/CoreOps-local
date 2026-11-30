@@ -49,7 +49,7 @@ async fn activity(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Val
     let items = all(sqlx::query(
         "SELECT * FROM (
            SELECT 'you' AS who, a.action AS action, a.target AS target, a.detail AS detail, NULL AS actor, NULL AS link, a.created_at AS created_at
-             FROM audit_log a WHERE a.tenant_id = ?1 AND a.actor_id = ?2 AND a.action NOT LIKE 'auth.%' AND a.action NOT LIKE 'session.%'
+             FROM audit_log a WHERE a.tenant_id = ?1 AND a.actor_id = ?2 AND a.actor_type <> 'platform' AND a.action NOT LIKE 'auth.%' AND a.action NOT LIKE 'session.%'
            UNION ALL
            SELECT 'others', ev.event, COALESCE(e.reference, r.reference), COALESCE(e.merchant, r.title), ev.actor_name,
                   CASE WHEN e.id IS NOT NULL THEN '/e/expenses/all' WHEN r.kind = 'petty_cash' THEN '/e/petty-cash/mine' ELSE '/e/requests/mine' END, ev.created_at

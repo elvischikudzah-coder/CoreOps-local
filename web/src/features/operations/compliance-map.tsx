@@ -336,7 +336,7 @@ export function ComplianceMap() {
                   <button onClick={() => selecting ? (canRemove(l) && setPicked(picked.includes(l.id) ? picked.filter((x) => x !== l.id) : [...picked, l.id])) : setSelected(l.id)}
                     aria-pressed={selecting ? picked.includes(l.id) : l.id === selected} disabled={selecting && !canRemove(l)} title={selecting && !canRemove(l) ? 'Only its assigned Provincial Managers can remove this location' : undefined}
                     className={`flex w-full cursor-pointer items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-45 ${(selecting ? picked.includes(l.id) : l.id === selected) ? 'bg-muted' : 'hover:bg-muted/60'}`}>
-                    {selecting && <span aria-hidden className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md border ${picked.includes(l.id) ? 'border-ink-strong bg-ink-strong text-on-primary' : 'border-ink-4'}`}>{picked.includes(l.id) && <Check className="h-3 w-3" strokeWidth={3} />}</span>}
+                    {selecting && <span aria-hidden className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md border ${picked.includes(l.id) ? 'border-primary bg-primary text-on-primary' : 'border-ink-4'}`}>{picked.includes(l.id) && <Check className="h-3 w-3" strokeWidth={3} />}</span>}
                     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#111114] ring-1 ring-black/5" style={{ background: "#fff" }}><TypeIcon type={l.loc_type} className="h-[18px] w-[18px]" /></span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[13px] font-medium text-ink-strong">{l.name}</span>

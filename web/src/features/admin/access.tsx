@@ -53,7 +53,7 @@ const textOf = (m: any) => INFO[m.key]?.text ?? `${m.label}.`
 
 function ModuleIcon({ m, size = 36 }: { m: any; size?: number }) {
   const I = INFO[m.key]?.icon ?? Blocks
-  return <span aria-hidden className="flex shrink-0 items-center justify-center rounded-lg bg-ink-strong text-on-primary" style={{ width: size, height: size }}><I style={{ width: size * 0.48, height: size * 0.48 }} /></span>
+  return <span aria-hidden className="flex shrink-0 items-center justify-center rounded-lg bg-primary text-on-primary" style={{ width: size, height: size }}><I style={{ width: size * 0.48, height: size * 0.48 }} /></span>
 }
 
 // ================================================================== list (like Microsoft 365 "Licenses")
@@ -184,7 +184,7 @@ function ModulePanel({ m, people, onClose }: { m: any; people: any[]; onClose: (
                     {m.actions.map((a: string) => {
                       const on = acts.includes(a)
                       return <button key={a} type="button" aria-pressed={on} title={ACTION_HINT[a]} onClick={() => setActs(on ? acts.filter((x) => x !== a) : [...acts, a])}
-                        className={`flex h-8 items-center gap-1 rounded-lg border px-2.5 text-[12px] transition ${on ? 'border-ink-strong bg-ink-strong text-on-primary' : 'border-line bg-surface text-ink-body hover:border-ink-3'}`}>{on && <Check aria-hidden className="h-3 w-3" strokeWidth={3} />}{ACTION_LABEL[a]}</button>
+                        className={`flex h-8 items-center gap-1 rounded-lg border px-2.5 text-[12px] transition ${on ? 'border-primary bg-primary text-on-primary' : 'border-line bg-surface text-ink-body hover:border-ink-3'}`}>{on && <Check aria-hidden className="h-3 w-3" strokeWidth={3} />}{ACTION_LABEL[a]}</button>
                     })}
                   </div>
                 </div>

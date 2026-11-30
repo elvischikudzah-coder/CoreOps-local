@@ -291,7 +291,7 @@ export function PeoplePicker({ people, exclude, onAdd, onCancel }: { people: any
           return (
             <li key={p.id}><button type="button" role="checkbox" aria-checked={on} onClick={() => setPick(on ? pick.filter((x) => x !== p.id) : [...pick, p.id])}
               className={`flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left transition ${on ? 'bg-muted' : 'hover:bg-muted/60'}`}>
-              <span aria-hidden className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md border ${on ? 'border-ink-strong bg-ink-strong text-on-primary' : 'border-ink-4'}`}>{on && <Check className="h-3 w-3" strokeWidth={3} />}</span>
+              <span aria-hidden className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md border ${on ? 'border-primary bg-primary text-on-primary' : 'border-ink-4'}`}>{on && <Check className="h-3 w-3" strokeWidth={3} />}</span>
               <UserAvatar id={p.id} name={p.name} avatar={p.avatar} size={30} />
               <span className="min-w-0"><span className="block truncate text-[13px] font-medium text-ink-strong">{p.name}</span><span className="block truncate text-[12px] text-ink-3">{p.email}</span></span>
             </button></li>
@@ -382,7 +382,7 @@ function AccessEditor({ perms, onChange, catalog }: { perms: Set<string>; onChan
                         {f.actions.map((a: string) => {
                           const on = has(f, a)
                           return <button key={a} type="button" aria-pressed={on} title={ACTION[a]?.hint} onClick={() => set([`${f.key}|${a}`], !on)}
-                            className={`flex h-8 items-center gap-1 rounded-lg border px-2.5 text-[12px] transition ${on ? 'border-ink-strong bg-ink-strong text-on-primary' : 'border-line bg-surface text-ink-body hover:border-ink-3'}`}>
+                            className={`flex h-8 items-center gap-1 rounded-lg border px-2.5 text-[12px] transition ${on ? 'border-primary bg-primary text-on-primary' : 'border-line bg-surface text-ink-body hover:border-ink-3'}`}>
                             {on && <Check aria-hidden className="h-3 w-3" strokeWidth={3} />}{ACTION[a]?.label ?? a}
                           </button>
                         })}
@@ -415,7 +415,7 @@ function PortalToggles({ portals, onChange, catalog }: { portals: string[]; onCh
           <li key={p} className="flex items-center gap-3 px-3 py-3">
             <span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-ink-strong">{PORTAL_LABEL[p] ?? p} site</span><span className="block text-[12px] text-ink-3">{PORTAL_HELP[p] ?? ''}</span></span>
             <button role="switch" aria-checked={on} aria-label={`${PORTAL_LABEL[p] ?? p} site`} onClick={() => onChange(on ? portals.filter((x) => x !== p) : [...portals, p])}
-              className={`relative h-6 w-11 shrink-0 rounded-full transition ${on ? 'bg-ink-strong' : 'bg-line'}`}>
+              className={`relative h-6 w-11 shrink-0 rounded-full transition ${on ? 'bg-primary' : 'bg-line'}`}>
               <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-surface shadow transition-all ${on ? 'left-[22px]' : 'left-0.5'}`} />
             </button>
           </li>
@@ -477,7 +477,7 @@ function AddGroup({ groups, onClose, onCreated }: { groups: any[]; onClose: () =
         <ol className="space-y-4">
           {STEPS.map((s, i) => (
             <li key={s} className="flex items-center gap-3 text-[13px]" aria-current={i === step ? 'step' : undefined}>
-              <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold ${i < step ? 'border-ink-strong bg-ink-strong text-on-primary' : i === step ? 'border-ink-strong text-ink-strong' : 'border-line text-ink-3'}`}>{i < step ? <Check className="h-3 w-3" strokeWidth={3} /> : i + 1}</span>
+              <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold ${i < step ? 'border-primary bg-primary text-on-primary' : i === step ? 'border-ink-strong text-ink-strong' : 'border-line text-ink-3'}`}>{i < step ? <Check className="h-3 w-3" strokeWidth={3} /> : i + 1}</span>
               <span className={i === step ? 'font-semibold text-ink-strong' : i < step ? 'text-ink-body' : 'text-ink-3'}>{s}</span>
             </li>
           ))}
@@ -609,7 +609,7 @@ export function UserGroups({ userId, name, memberOf }: { userId: string; name: s
             <thead className="border-b border-line bg-muted/40 text-left text-[12px] text-ink-3">
               <tr>
                 <th className="w-10 px-4 py-2.5"><button role="checkbox" aria-checked={allOn} aria-label="Select all" onClick={() => setSel(allOn ? [] : mine.map((g) => g.id))}
-                  className={`flex h-[18px] w-[18px] items-center justify-center rounded-md border ${allOn ? 'border-ink-strong bg-ink-strong text-on-primary' : 'border-ink-4'}`}>{allOn && <Check className="h-3 w-3" strokeWidth={3} />}</button></th>
+                  className={`flex h-[18px] w-[18px] items-center justify-center rounded-md border ${allOn ? 'border-primary bg-primary text-on-primary' : 'border-ink-4'}`}>{allOn && <Check className="h-3 w-3" strokeWidth={3} />}</button></th>
                 <th className="px-2 py-2.5 font-medium">Group name</th><th className="hidden px-4 py-2.5 font-medium md:table-cell">Type</th><th className="hidden px-4 py-2.5 font-medium sm:table-cell">Membership</th><th className="hidden px-4 py-2.5 font-medium lg:table-cell">Gives</th><th className="px-4 py-2.5 font-medium">Members</th>
               </tr>
             </thead>
@@ -619,7 +619,7 @@ export function UserGroups({ userId, name, memberOf }: { userId: string; name: s
                 return (
                   <tr key={g.id} className={`border-b border-line last:border-0 ${on ? 'bg-muted/60' : 'hover:bg-muted/40'}`}>
                     <td className="px-4 py-3"><button role="checkbox" aria-checked={on} aria-label={`Select ${g.name}`} onClick={() => setSel(on ? sel.filter((x) => x !== g.id) : [...sel, g.id])}
-                      className={`flex h-[18px] w-[18px] items-center justify-center rounded-md border ${on ? 'border-ink-strong bg-ink-strong text-on-primary' : 'border-ink-4'}`}>{on && <Check className="h-3 w-3" strokeWidth={3} />}</button></td>
+                      className={`flex h-[18px] w-[18px] items-center justify-center rounded-md border ${on ? 'border-primary bg-primary text-on-primary' : 'border-ink-4'}`}>{on && <Check className="h-3 w-3" strokeWidth={3} />}</button></td>
                     <td className="px-2 py-3"><button className="flex items-center gap-3 text-left" onClick={() => nav(`/a/groups/${g.id}`)}>
                       <GroupTile name={g.name} guest={g.is_guest} size={32} />
                       <span className="min-w-0"><span className="block font-medium text-ink-strong hover:underline">{g.name}</span><span className="block max-w-xs truncate text-[12px] text-ink-3">{g.description}</span></span>
@@ -667,7 +667,7 @@ function AddMemberships({ groups, name, busy, onClose, onAdd }: { groups: any[];
               return (
                 <li key={g.id}><button type="button" role="checkbox" aria-checked={on} onClick={() => setPick(on ? pick.filter((x) => x !== g.id) : [...pick, g.id])}
                   className={`flex w-full items-center gap-3 rounded-xl px-2 py-2.5 text-left transition ${on ? 'bg-muted' : 'hover:bg-muted/60'}`}>
-                  <span aria-hidden className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md border ${on ? 'border-ink-strong bg-ink-strong text-on-primary' : 'border-ink-4'}`}>{on && <Check className="h-3 w-3" strokeWidth={3} />}</span>
+                  <span aria-hidden className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md border ${on ? 'border-primary bg-primary text-on-primary' : 'border-ink-4'}`}>{on && <Check className="h-3 w-3" strokeWidth={3} />}</span>
                   <GroupTile name={g.name} guest={g.is_guest} size={32} />
                   <span className="min-w-0 flex-1"><span className="block truncate text-[14px] font-medium text-ink-strong">{g.name}{g.is_guest && <span className="ml-2 text-[11px] font-normal text-warning-ink">Guest</span>}</span><span className="block truncate text-[12px] text-ink-3">{g.description || `${g.features} features`}</span></span>
                   <span className="shrink-0 text-[12px] text-ink-3">{g.members} member{g.members === 1 ? '' : 's'}</span>
