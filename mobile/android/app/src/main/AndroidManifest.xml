@@ -9,6 +9,8 @@
     <!-- Location: the map (your position, directions and ETA, only while you use it) and lost mode
          (only after a company phone is reported lost and IT starts tracking it). -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- Company Wi-Fi: read the network name to recognise the office network -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

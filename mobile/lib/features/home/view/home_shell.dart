@@ -12,6 +12,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'package:coreops/core/offline/storage.dart';
+import 'package:coreops/core/offline/company_wifi.dart';
+import 'package:coreops/features/auth/view/choose_department.dart';
 import 'package:coreops/core/api/api.dart';
 import 'package:coreops/core/ui/glass.dart';
 import 'package:coreops/core/ui/logo.dart';
@@ -41,7 +43,6 @@ class _HomeShellState extends State<HomeShell> {
   /// Tabs opened so far (built lazily, then kept alive).
   final Set<String> opened = {'home'};
   /// The "+" panel (things to start) is open; the "+" shows as "×".
-  bool creating = false;
 
   @override
   void initState() {
@@ -51,13 +52,41 @@ class _HomeShellState extends State<HomeShell> {
     context.read<ReceiptsCubit>().sync();
     // Main pages fetched once, so they open offline even if not visited yet.
     Api.warm();
+    // On a company Wi-Fi network: CoreOps may request lunch etc. (set by the Company Admin).
+    CompanyWifi.i.start(onDone: (m) { if (mounted) toast(context, m, tone: ToastTone.success, title: 'Company Wi-Fi'); });
   }
 
-  void go(String id) => setState(() { tab = id; opened.add(id); creating = false; });
+  /// The sheet that rises from the tab bar: null (closed), 'more' (all modules) or 'create' (the + list).
+  String? sheet;
+  bool get creating => sheet == 'create';
+  void go(String id) => setState(() { tab = id; opened.add(id); sheet = null; });
+
+  /// The tab bar, in place at the bottom, and the same one inside the sheet when it's up (attached).
+  Widget _bar(BuildContext context, List<Module> tabs, {bool attached = false}) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(Space.page - 4, 0, Space.page - 4, 10),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            if (!attached) const _Grabber(),
+            BlocSelector<HomeCubit, HomeState, int>(
+              selector: (s) => s.unread,
+              builder: (context, unread) => _TabBar(tab: tab, modules: tabs, unread: unread, creating: creating, attached: attached,
+                onTap: (id) {
+                  go(id);
+                  if (id == 'activity') context.read<HomeCubit>().loadNotifications();
+                },
+                onPlus: () => setState(() => sheet = sheet == 'create' ? null : 'create'),
+                onMore: () => setState(() => sheet = sheet == 'more' ? null : 'more')),
+            ),
+          ]),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
     return BlocBuilder<ModulesCubit, ModulesState>(builder: (context, ms) {
+      // First sign-in: choose a department before anything else.
+      if (Session.i.me?['needs_department'] == true) return const ChooseDepartmentScreen();
       final tabs = ms.tabs;
       final ids = ['home', ...tabs.map((m) => m.id), 'activity'];
       if (!ids.contains(tab)) tab = 'home';
@@ -68,8 +97,8 @@ class _HomeShellState extends State<HomeShell> {
         return tabs.firstWhere((m) => m.id == id).open();
       }
       return PopScope(
-        canPop: !creating,
-        onPopInvokedWithResult: (didPop, _) { if (!didPop && creating) setState(() => creating = false); },
+        canPop: sheet == null,
+        onPopInvokedWithResult: (didPop, _) { if (!didPop && sheet != null) setState(() => sheet = null); },
         child: Scaffold(
           backgroundColor: Colors.transparent,
           extendBody: true,
@@ -80,44 +109,47 @@ class _HomeShellState extends State<HomeShell> {
               if (tab != 'home') const SafeArea(bottom: false, child: SyncBanner()),
               Expanded(child: IndexedStack(index: ids.indexOf(tab), children: [for (final id in ids) KeyedSubtree(key: ValueKey(id), child: page(id))])),
             ]),
-            // The "+" panel: dims the page and rises above the tab bar.
+            // The pull-up sheet: dims the page; the tab bar (with its "+") stays attached at its foot.
             Positioned.fill(child: IgnorePointer(
-              ignoring: !creating,
+              ignoring: sheet == null,
               child: AnimatedOpacity(
-                opacity: creating ? 1 : 0,
+                opacity: sheet == null ? 0 : 1,
                 duration: const Duration(milliseconds: 220),
-                child: GestureDetector(onTap: () => setState(() => creating = false), child: Container(color: const Color(0x661E2D46))),
+                child: GestureDetector(onTap: () => setState(() => sheet = null), child: Container(color: const Color(0x661E2D46))),
               ),
             )),
             Positioned(
               left: 0, right: 0, bottom: 0,
-              child: SafeArea(top: false, child: Padding(
-                padding: const EdgeInsets.only(bottom: 92),
+              child: IgnorePointer(
+                ignoring: sheet == null,
                 child: AnimatedSlide(
-                  offset: creating ? Offset.zero : const Offset(0, .08),
+                  offset: sheet == null ? const Offset(0, .15) : Offset.zero,
                   duration: const Duration(milliseconds: 260),
                   curve: Curves.easeOutCubic,
                   child: AnimatedOpacity(
-                    opacity: creating ? 1 : 0,
-                    duration: const Duration(milliseconds: 200),
-                    child: IgnorePointer(ignoring: !creating, child: CreatePanel(onPicked: (run) { setState(() => creating = false); run(context); })),
+                    opacity: sheet == null ? 0 : 1,
+                    duration: const Duration(milliseconds: 180),
+                    child: _Dock(
+                      body: sheet == 'create'
+                          ? CreateList(onPicked: (run) { setState(() => sheet = null); run(context); })
+                          : _AllModules(tab: tab, modules: tabs, unread: context.select<HomeCubit, int>((b) => b.state.unread), onTap: (id) {
+                              go(id);
+                              if (id == 'activity') context.read<HomeCubit>().loadNotifications();
+                            }),
+                      title: sheet == 'create' ? 'Start something' : 'All modules',
+                      subtitle: sheet == 'create' ? 'Receipts, claims, requests and lunch: pick one.' : 'Everything you can open. Swipe down to close.',
+                      onClose: () => setState(() => sheet = null),
+                      bar: _bar(context, tabs, attached: true),
+                    ),
                   ),
                 ),
-              )),
-            ),
-          ]),
-          bottomNavigationBar: SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(Space.page - 4, 0, Space.page - 4, 10),
-              child: BlocSelector<HomeCubit, HomeState, int>(
-                selector: (s) => s.unread,
-                builder: (context, unread) => _TabBar(tab: tab, modules: tabs, unread: unread, creating: creating, onTap: (id) {
-                  go(id);
-                  if (id == 'activity') context.read<HomeCubit>().loadNotifications();
-                }, onPlus: () => setState(() => creating = !creating)),
               ),
             ),
+          ]),
+          // The tab bar; swipe it up (or tap More) for every module.
+          bottomNavigationBar: GestureDetector(
+            onVerticalDragEnd: (d) { if ((d.primaryVelocity ?? 0) < -150) setState(() => sheet = 'more'); },
+            child: _bar(context, tabs),
           ),
         ),
       );
@@ -132,8 +164,10 @@ class _TabBar extends StatelessWidget {
   final int unread;
   final bool creating;
   final void Function(String) onTap;
-  final VoidCallback onPlus;
-  const _TabBar({required this.tab, required this.modules, required this.unread, required this.creating, required this.onTap, required this.onPlus});
+  final VoidCallback onPlus, onMore;
+  /// Drawn inside the pull-up sheet (no pill of its own).
+  final bool attached;
+  const _TabBar({required this.tab, required this.modules, required this.unread, required this.creating, required this.onTap, required this.onPlus, required this.onMore, this.attached = false});
 
   @override
   Widget build(BuildContext context) {
@@ -170,7 +204,7 @@ class _TabBar extends StatelessWidget {
       for (final e in shown) item(e.$1, e.$2, e.$3, dot: e.$4),
       if (extra.isNotEmpty)
         InkWell(
-          onTap: () => _more(context, extra),
+          onTap: onMore,
           borderRadius: BorderRadius.circular(999),
           child: Builder(builder: (_) {
             final on = !creating && extra.any((e) => e.$1 == tab);
@@ -202,7 +236,9 @@ class _TabBar extends StatelessWidget {
         child: Container(
           height: 72,
           padding: const EdgeInsets.symmetric(horizontal: 6),
-          decoration: BoxDecoration(color: C.of(context).glass.withValues(alpha: .82), borderRadius: BorderRadius.circular(999), border: Border.all(color: C.of(context).edge)),
+          decoration: attached
+              ? BoxDecoration(color: c.bg.withValues(alpha: .7), borderRadius: BorderRadius.circular(999))
+              : BoxDecoration(color: C.of(context).glass.withValues(alpha: .82), borderRadius: BorderRadius.circular(999), border: Border.all(color: C.of(context).edge)),
           child: Row(children: [
             side(all.sublist(0, half)),
             Padding(
@@ -231,36 +267,7 @@ class _TabBar extends StatelessWidget {
     );
   }
 
-  void _more(BuildContext context, List<(String, IconData, String, bool)> extra) {
-    showModalBottomSheet(
-      context: context,
-      showDragHandle: true,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-      builder: (ctx) {
-        final c = C.of(ctx);
-        return SafeArea(child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Padding(padding: const EdgeInsets.fromLTRB(8, 0, 8, 8), child: Text('More', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: c.inkStrong))),
-            for (final e in extra)
-              ListTile(
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                selected: tab == e.$1,
-                selectedTileColor: c.primary.withValues(alpha: .08),
-                leading: Container(
-                  width: 42, height: 42,
-                  decoration: BoxDecoration(color: c.primary.withValues(alpha: .1), shape: BoxShape.circle),
-                  child: Badge(isLabelVisible: e.$4, smallSize: 8, backgroundColor: c.error, child: Icon(e.$2, color: c.primary, size: 22)),
-                ),
-                title: Text(e.$3, style: TextStyle(fontWeight: FontWeight.w600, color: c.inkStrong)),
-                trailing: Icon(Icons.chevron_right_rounded, color: c.ink3),
-                onTap: () { Navigator.pop(ctx); onTap(e.$1); },
-              ),
-          ]),
-        ));
-      },
-    );
-  }
+
 }
 
 /// Picks receipt photos / PDFs from the gallery or files (many at once) and adds them.
@@ -302,79 +309,128 @@ List<(IconData, String, String, void Function(BuildContext))> createActions() {
 
 /// The "+" panel: everything the person can start, each with a short line on what it's for.
 /// Rounded at the top, it rises above the tab bar; rows are separated by thin lines.
-class CreatePanel extends StatelessWidget {
+/// The "+" list: everything the person can start, each with a short line on what it's for.
+class CreateList extends StatelessWidget {
   final void Function(void Function(BuildContext)) onPicked;
-  const CreatePanel({super.key, required this.onPicked});
+  const CreateList({super.key, required this.onPicked});
 
   @override
   Widget build(BuildContext context) {
     final c = C.of(context);
     final items = createActions();
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: Space.page - 4),
-      child: ClipRRect(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(30), bottom: Radius.circular(22)),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-          child: Container(
-            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .62),
-            decoration: BoxDecoration(
-              color: C.of(context).sheet.withValues(alpha: .96),
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(30), bottom: Radius.circular(22)),
-              border: Border.all(color: C.of(context).edge),
-              boxShadow: const [BoxShadow(color: Color(0x331E2D46), blurRadius: 30, offset: Offset(0, 12))],
-            ),
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Center(child: Container(margin: const EdgeInsets.only(top: 10), width: 38, height: 4, decoration: BoxDecoration(color: c.line.withValues(alpha: 1), borderRadius: BorderRadius.circular(99), border: Border.all(color: c.ink3.withValues(alpha: .25))))),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(22, 14, 22, 6),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('Start something', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w500, color: c.inkStrong, letterSpacing: -.2)),
-                  const SizedBox(height: 2),
-                  Text('Receipts, claims, requests and lunch — pick one.', style: TextStyle(fontSize: 12.5, color: c.ink2)),
-                ]),
+    if (items.isEmpty) return Padding(padding: const EdgeInsets.fromLTRB(22, 8, 22, 22), child: Text('Nothing to start with your access.', style: TextStyle(color: c.ink2)));
+    return ListView.separated(
+      shrinkWrap: true,
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+      itemCount: items.length,
+      separatorBuilder: (_, _) => Divider(height: 1, indent: 66, color: c.ink3.withValues(alpha: .18)),
+      itemBuilder: (context, i) {
+        final it = items[i];
+        return InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () => onPicked(it.$4),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+            child: Row(children: [
+              Container(
+                width: 46, height: 46,
+                decoration: BoxDecoration(color: c.primary.withValues(alpha: .08), borderRadius: BorderRadius.circular(14), border: Border.all(color: c.primary.withValues(alpha: .12))),
+                child: Icon(it.$1, color: c.primary, size: 23),
               ),
-              if (items.isEmpty)
-                Padding(padding: const EdgeInsets.fromLTRB(22, 8, 22, 22), child: Text('Nothing to start with your access.', style: TextStyle(color: c.ink2)))
-              else
-                Flexible(child: ListView.separated(
-                  shrinkWrap: true,
-                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
-                  itemCount: items.length,
-                  separatorBuilder: (_, _) => Divider(height: 1, indent: 66, color: c.ink3.withValues(alpha: .18)),
-                  itemBuilder: (context, i) {
-                    final it = items[i];
-                    return InkWell(
-                      borderRadius: BorderRadius.circular(16),
-                      onTap: () => onPicked(it.$4),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-                        child: Row(children: [
-                          Container(
-                            width: 46, height: 46,
-                            decoration: BoxDecoration(
-                              color: c.primary.withValues(alpha: .08),
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: c.primary.withValues(alpha: .12)),
-                            ),
-                            child: Icon(it.$1, color: c.primary, size: 23),
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            Text(it.$2, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.inkStrong)),
-                            const SizedBox(height: 2),
-                            Text(it.$3, maxLines: 2, style: TextStyle(fontSize: 12, color: c.ink2, height: 1.3)),
-                          ])),
-                          Icon(Icons.chevron_right_rounded, color: c.ink3),
-                        ]),
-                      ),
-                    );
-                  },
-                )),
+              const SizedBox(width: 14),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(it.$2, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.inkStrong)),
+                const SizedBox(height: 2),
+                Text(it.$3, maxLines: 2, style: TextStyle(fontSize: 12, color: c.ink2, height: 1.3)),
+              ])),
+              Icon(Icons.chevron_right_rounded, color: c.ink3),
             ]),
           ),
+        );
+      },
+    );
+  }
+}
+
+/// The pull-up sheet: a handle and a title, the content, and the tab bar attached at the bottom.
+class _Dock extends StatelessWidget {
+  final Widget body, bar;
+  final String title, subtitle;
+  final VoidCallback onClose;
+  const _Dock({required this.body, required this.bar, required this.title, required this.subtitle, required this.onClose});
+  @override
+  Widget build(BuildContext context) {
+    final c = C.of(context);
+    return GestureDetector(
+      onVerticalDragEnd: (d) { if ((d.primaryVelocity ?? 0) > 150) onClose(); },
+      child: Container(
+        decoration: BoxDecoration(
+          color: c.sheet,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
+          boxShadow: const [BoxShadow(color: Color(0x331E2D46), blurRadius: 30, offset: Offset(0, -8))],
         ),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Center(child: _Grabber()),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(22, 6, 22, 8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w500, color: c.inkStrong, letterSpacing: -.2)),
+              const SizedBox(height: 2),
+              Text(subtitle, style: TextStyle(fontSize: 12.5, color: c.ink2)),
+            ]),
+          ),
+          ConstrainedBox(constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .55), child: body),
+          bar,
+        ]),
       ),
+    );
+  }
+}
+
+class _Grabber extends StatelessWidget {
+  const _Grabber();
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.only(top: 8, bottom: 6), width: 38, height: 4,
+        decoration: BoxDecoration(color: C.of(context).ink3.withValues(alpha: .45), borderRadius: BorderRadius.circular(99)),
+      );
+}
+
+/// Every module as a tile (the "More" side of the sheet).
+class _AllModules extends StatelessWidget {
+  final String tab;
+  final List<Module> modules;
+  final int unread;
+  final void Function(String) onTap;
+  const _AllModules({required this.tab, required this.modules, required this.unread, required this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    final c = C.of(context);
+    final entries = <(String, IconData, String, bool)>[
+      ('home', Icons.home_rounded, 'Home', false),
+      for (final m in modules) (m.id, m.iconData, m.label, false),
+      ('activity', Icons.notifications_rounded, 'Activity', unread > 0),
+    ];
+    return GridView.count(
+      crossAxisCount: 4, shrinkWrap: true, padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
+      mainAxisSpacing: 6, crossAxisSpacing: 6, childAspectRatio: .82,
+      children: [
+        for (final e in entries)
+          InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: () => onTap(e.$1),
+            child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Container(
+                width: 52, height: 52,
+                decoration: BoxDecoration(color: tab == e.$1 ? c.primary : c.primary.withValues(alpha: .1), borderRadius: BorderRadius.circular(16)),
+                child: Badge(isLabelVisible: e.$4, smallSize: 8, backgroundColor: c.error, child: Icon(e.$2, color: tab == e.$1 ? c.onPrimary : c.primary, size: 24)),
+              ),
+              const SizedBox(height: 6),
+              Text(e.$3, maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, height: 1.15, color: tab == e.$1 ? c.primary : c.inkBody, fontWeight: tab == e.$1 ? FontWeight.w600 : FontWeight.w400)),
+            ]),
+          ),
+      ],
     );
   }
 }

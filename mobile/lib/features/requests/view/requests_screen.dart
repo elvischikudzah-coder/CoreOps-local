@@ -265,14 +265,14 @@ class _NewRequestScreenState extends State<NewRequestScreen> {
               style: TextStyle(fontSize: 32, color: c.inkStrong),
               decoration: const InputDecoration(hintText: '0.00', filled: false, border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, contentPadding: EdgeInsets.zero),
             )),
-            DropdownButton<String>(value: currency, underline: const SizedBox(), borderRadius: BorderRadius.circular(16),
+            DropdownButton<String>(dropdownColor: C.of(context).sheet, menuMaxHeight: 380, elevation: 6, value: currency, underline: const SizedBox(), borderRadius: BorderRadius.circular(16),
                 items: [for (final cur in currencies) DropdownMenuItem(value: cur, child: Text(cur))], onChanged: (v) => setState(() => currency = v ?? currency)),
           ]),
         ])),
         const SizedBox(height: 14),
         Glass(child: Column(children: [
           if (!petty) ...[
-            DropdownButtonFormField<String>(initialValue: type, decoration: const InputDecoration(labelText: 'Type', prefixIcon: Icon(Icons.category_outlined)), borderRadius: BorderRadius.circular(16),
+            DropdownButtonFormField<String>(dropdownColor: C.of(context).sheet, menuMaxHeight: 380, elevation: 6, initialValue: type, decoration: const InputDecoration(labelText: 'Type', prefixIcon: Icon(Icons.category_outlined)), borderRadius: BorderRadius.circular(16),
                 items: [for (final t in types) DropdownMenuItem(value: t, child: Text(t))], onChanged: (v) => setState(() => type = v)),
             const SizedBox(height: 12),
           ],
@@ -292,7 +292,7 @@ class _NewRequestScreenState extends State<NewRequestScreen> {
         ])),
         if (petty) ...[
           const SectionTitle('Approver'),
-          Glass(child: DropdownButtonFormField<String>(
+          Glass(child: DropdownButtonFormField<String>(dropdownColor: C.of(context).sheet, menuMaxHeight: 380, elevation: 6, 
             initialValue: approver, isExpanded: true, borderRadius: BorderRadius.circular(16),
             decoration: const InputDecoration(labelText: 'Who approves this first?', prefixIcon: Icon(Icons.person_outline)),
             items: [for (final a in approvers) DropdownMenuItem(value: a['id'] as String, child: Text('${a['name']}${a['is_head'] == true || a['is_head'] == 1 ? ' · Head' : ''}${a['job_title'] != null ? ' · ${a['job_title']}' : ''}', overflow: TextOverflow.ellipsis))],

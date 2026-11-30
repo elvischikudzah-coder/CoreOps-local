@@ -889,7 +889,7 @@ class _Dropdown extends StatelessWidget {
   final ValueChanged<String?> onChanged;
   const _Dropdown({required this.value, required this.hint, required this.items, required this.onChanged});
   @override
-  Widget build(BuildContext context) => DropdownButtonFormField<String>(
+  Widget build(BuildContext context) => DropdownButtonFormField<String>(dropdownColor: C.of(context).sheet, menuMaxHeight: 380, elevation: 6, 
         initialValue: value,
         isExpanded: true,
         borderRadius: BorderRadius.circular(16),

@@ -157,7 +157,7 @@ class _ReceiptEditScreenState extends State<ReceiptEditScreen> {
               style: TextStyle(fontSize: 32, color: c.inkStrong),
               decoration: const InputDecoration(hintText: '0.00', filled: false, border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, contentPadding: EdgeInsets.zero),
             )),
-            DropdownButton<String>(value: currency, underline: const SizedBox(), borderRadius: BorderRadius.circular(16),
+            DropdownButton<String>(dropdownColor: C.of(context).sheet, menuMaxHeight: 380, elevation: 6, value: currency, underline: const SizedBox(), borderRadius: BorderRadius.circular(16),
                 items: [for (final cur in currencies) DropdownMenuItem(value: cur, child: Text(cur))], onChanged: (v) => setState(() => currency = v ?? currency)),
           ]),
         ])),
@@ -176,7 +176,7 @@ class _ReceiptEditScreenState extends State<ReceiptEditScreen> {
           ),
           if (sent) ...[
             const SizedBox(height: 12),
-            DropdownButtonFormField<String>(initialValue: category, isExpanded: true, borderRadius: BorderRadius.circular(16),
+            DropdownButtonFormField<String>(dropdownColor: C.of(context).sheet, menuMaxHeight: 380, elevation: 6, initialValue: category, isExpanded: true, borderRadius: BorderRadius.circular(16),
                 decoration: const InputDecoration(labelText: 'Category', prefixIcon: Icon(Icons.category_outlined)),
                 items: [for (final x in categories) DropdownMenuItem(value: x, child: Text(x))], onChanged: (v) => setState(() => category = v)),
             const SizedBox(height: 12),

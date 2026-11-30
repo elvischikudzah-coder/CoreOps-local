@@ -93,7 +93,8 @@ ThemeData buildTheme(Brightness brightness) {
   final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(999));
   return base.copyWith(
     scaffoldBackgroundColor: Colors.transparent,
-    canvasColor: Colors.transparent,
+    // Menus and dropdown lists draw on the canvas: solid, so their items read clearly.
+    canvasColor: c.sheet,
     colorScheme: base.colorScheme.copyWith(primary: c.primary, onPrimary: c.onPrimary, surface: c.sheet, onSurface: c.ink, error: c.error, secondary: c.secondary,
         onSecondary: c.onPrimary, surfaceTint: Colors.transparent),
     textTheme: base.textTheme.apply(bodyColor: c.ink, displayColor: c.inkStrong),

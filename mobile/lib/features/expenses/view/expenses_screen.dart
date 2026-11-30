@@ -251,7 +251,7 @@ class _NewExpenseScreenState extends State<NewExpenseScreen> {
               style: TextStyle(fontSize: 32, color: c.inkStrong, fontWeight: FontWeight.w400),
               decoration: const InputDecoration(hintText: '0.00', filled: false, border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, contentPadding: EdgeInsets.zero),
             )),
-            DropdownButton<String>(value: currency, underline: const SizedBox(), borderRadius: BorderRadius.circular(16),
+            DropdownButton<String>(dropdownColor: C.of(context).sheet, menuMaxHeight: 380, elevation: 6, value: currency, underline: const SizedBox(), borderRadius: BorderRadius.circular(16),
                 items: [for (final cur in currencies) DropdownMenuItem(value: cur, child: Text(cur))], onChanged: (v) => setState(() => currency = v ?? currency)),
           ]),
         ])),
@@ -259,7 +259,7 @@ class _NewExpenseScreenState extends State<NewExpenseScreen> {
         Glass(child: Column(children: [
           TextField(controller: merchant, decoration: const InputDecoration(labelText: 'Merchant', prefixIcon: Icon(Icons.storefront_outlined))),
           const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
+          DropdownButtonFormField<String>(dropdownColor: C.of(context).sheet, menuMaxHeight: 380, elevation: 6, 
             initialValue: category, decoration: const InputDecoration(labelText: 'Category', prefixIcon: Icon(Icons.category_outlined)), borderRadius: BorderRadius.circular(16),
             items: [for (final cat in categories) DropdownMenuItem(value: cat, child: Text(cat))], onChanged: (v) => setState(() => category = v),
           ),

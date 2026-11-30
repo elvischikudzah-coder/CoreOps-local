@@ -299,7 +299,7 @@ class _FuelScreenState extends State<FuelScreen> {
           Row(children: [
             Expanded(child: TextField(controller: amount, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Amount (optional)', prefixIcon: Icon(Icons.payments_outlined)))),
             const SizedBox(width: 10),
-            DropdownButton<String>(value: currency, underline: const SizedBox(), borderRadius: BorderRadius.circular(16),
+            DropdownButton<String>(dropdownColor: C.of(context).sheet, menuMaxHeight: 380, elevation: 6, value: currency, underline: const SizedBox(), borderRadius: BorderRadius.circular(16),
                 items: [for (final cur in _currencies) DropdownMenuItem(value: cur, child: Text(cur))], onChanged: (x) => setState(() => currency = x ?? currency)),
           ]),
           const SizedBox(height: 12),
