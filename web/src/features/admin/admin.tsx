@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Ban, Building2, CheckCircle2, Clock, KeyRound, Mail, Plus, Puzzle, ShieldCheck, Trash2, UserCheck, UserPlus, Users as UsersIcon } from 'lucide-react'
 import { api } from '@/shared/lib/api'
 import { ChartCard, ChartGrid } from '@/shared/components/charts'
+import { DeleteUsersDialog } from '@/shared/components/delete-users'
 import { Badge, Card, DataTable, DetailList, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate, useSnack } from '@/shared/components/ui'
 import { PasswordRules, pwRules } from '@/shared/components/auth-pages'
 import { date, dateTime, num, relative, roleLabel } from '@/shared/lib/format'
@@ -72,6 +73,7 @@ export function Users({ guests }: { guests: boolean }) {
     sub: [u.job_title, u.department].filter(Boolean).join(' · ') || null, created_at: u.created_at, last_active: u.last_active,
     avatar: u.avatar, is_head: u.is_head, guest_expires_at: u.guest_expires_at,
   }))
+  const [deleting, setDeleting] = useState<string[] | null>(null)
   const access = async (r: UserRowT, on: boolean) => {
     try {
       await api(`/api/admin/users/${r.id}/status`, { body: { status: on ? 'active' : 'suspended' } })
@@ -85,9 +87,12 @@ export function Users({ guests }: { guests: boolean }) {
       <UserTable title={guests ? 'Guest details' : 'User details'} rows={rows} loading={isLoading} error={error} onRetry={refetch}
         onView={(r) => nav(`/a/users/${r.id}`)} onEdit={(r) => nav(`/a/users/${r.id}`)}
         onAccess={canManage ? access : undefined} canAccess={(r) => r.id !== me.user.id}
+        onDelete={canManage ? (rs) => setDeleting(rs.map((r) => r.id)) : undefined}
         extra={guests ? { header: 'Access ends', render: (r: any) => <span className={new Date(r.guest_expires_at) < new Date() ? 'text-error' : ''}>{date(r.guest_expires_at)}</span> } : undefined}
         actions={<Link to="/a/users/invite" className="btn-primary btn-sm"><UserPlus aria-hidden className="h-4 w-4" />{guests ? 'Add guest' : 'Add user'}</Link>}
         emptyText={guests ? 'No guests yet.' : 'Invite your first colleague.'} />
+      <DeleteUsersDialog ids={deleting} base="/api/admin/users" onClose={() => setDeleting(null)}
+        onDone={(n) => { setDeleting(null); snack({ tone: 'success', message: `${n} user${n === 1 ? '' : 's'} deleted.` }); qc.invalidateQueries() }} />
     </>
   )
 }

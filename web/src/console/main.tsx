@@ -9,6 +9,7 @@ import { Activity, ArrowLeft, Ban, Building2, CheckCircle2, ExternalLink, Histor
 import { useTheme } from '@/shared/lib/theme'
 import { TooltipLayer } from '@/shared/components/tooltip'
 import { UserTable } from '@/shared/components/user-table'
+import { DeleteUsersDialog } from '@/shared/components/delete-users'
 import { api, ApiError, onAuthError } from '@/shared/lib/api'
 import { isLive, useLiveUpdates } from '@/shared/lib/realtime'
 import { ChangePasswordForm, ForgotPage, LoginPage, Logo, PasswordRules, pwRules, SetPasswordPage } from '@/shared/components/auth-pages'
@@ -93,6 +94,8 @@ function Company() {
   const [pwFor, setPwFor] = useState<any>(null)
   const [pw, setPw] = useState('')
   const [addOpen, setAddOpen] = useState(false)
+  const [deleting, setDeleting] = useState<string[] | null>(null)
+  const snack = useSnack()
   const [na, setNa] = useState({ name: '', email: '' })
   useEffect(() => { if (data) setMods(data.modules) }, [data])
   if (isLoading || !data || !mods) return <Skeleton className="h-64" />
@@ -121,8 +124,11 @@ function Company() {
               { label: 'Email set-password link', icon: Mail, onClick: () => run(() => api(`${base}/admins/${r.id}/send-link`, { method: 'POST' }), `Password link emailed to ${r.email}.`) },
               { label: 'Set temporary password', icon: KeyRound, onClick: () => { setPwFor(r); setPw('') } },
             ]}
+            onDelete={(rs) => setDeleting(rs.map((r) => r.id))}
             actions={<button className="btn-primary btn-sm" onClick={() => setAddOpen(true)}><Plus aria-hidden className="h-4 w-4" />Add admin</button>}
             emptyText="The company has no admins yet." />
+          <DeleteUsersDialog ids={deleting} base={`${base}/admins`} onClose={() => setDeleting(null)}
+            onDone={(n) => { setDeleting(null); snack({ tone: 'success', message: `${n} admin${n === 1 ? '' : 's'} deleted.` }); refresh() }} />
           <p className="mt-2 text-xs text-ink-3">The console only manages the company’s admins. Employee records stay in the company app.</p>
         </div>
       </div>

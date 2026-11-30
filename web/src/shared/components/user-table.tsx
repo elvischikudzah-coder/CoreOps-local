@@ -3,7 +3,7 @@
 // "Showing 1-10 from 56" with Previous / Next. Used by Company Admin → Users and the console.
 import { ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Eye, MoreVertical, Pencil, Search, ShieldOff, ShieldCheck } from 'lucide-react'
+import { Eye, MoreVertical, Pencil, Search, ShieldOff, ShieldCheck, Trash2 } from 'lucide-react'
 import { UserAvatar } from '@/shared/components/avatar'
 import { DateFilter, DateRange, FilterBanner, FilterMenu, Tick, dateBounds, dateLabel } from '@/shared/components/filters'
 import { EmptyState, ErrorState, Skeleton } from '@/shared/components/ui'
@@ -58,11 +58,13 @@ function RowMenu({ items }: { items: MenuItem[] }) {
   )
 }
 
-export function UserTable({ title = 'User details', rows, loading, error, onRetry, onView, onEdit, onAccess, canAccess, menu, actions, extra, emptyText, pageSize = 10 }: {
+export function UserTable({ title = 'User details', rows, loading, error, onRetry, onView, onEdit, onAccess, canAccess, onDelete, menu, actions, extra, emptyText, pageSize = 10 }: {
   title?: string; rows?: UserRowT[]; loading?: boolean; error?: Error | null; onRetry?: () => void
   onView?: (r: UserRowT) => void; onEdit?: (r: UserRowT) => void
   /** Turn a person's access on (true) or off (false). */
   onAccess?: (r: UserRowT, on: boolean) => Promise<unknown>
+  /** Delete one or many (opens the confirmation with a code). */
+  onDelete?: (rows: UserRowT[]) => void
   canAccess?: (r: UserRowT) => boolean
   /** Replace the ⋮ menu. */
   menu?: (r: UserRowT) => MenuItem[]
@@ -116,6 +118,7 @@ export function UserTable({ title = 'User details', rows, loading, error, onRetr
     ...(onAccess && (canAccess?.(r) ?? true) ? [r.status === 'suspended'
       ? { label: 'Restore access', icon: ShieldCheck, onClick: () => onAccess(r, true) }
       : { label: 'Suspend user', icon: ShieldOff, danger: true, onClick: () => { if (confirm(`Suspend ${r.name}? They are signed out at once.`)) onAccess(r, false) } }] : []),
+    ...(onDelete && (canAccess?.(r) ?? true) ? [{ label: 'Delete user', icon: Trash2, danger: true, onClick: () => onDelete([r]) }] : []),
   ]
   const head = 'whitespace-nowrap bg-bg px-3 py-3 text-left text-[12px] font-normal text-ink-2 first:rounded-l-xl last:rounded-r-xl'
 
@@ -133,11 +136,12 @@ export function UserTable({ title = 'User details', rows, loading, error, onRetr
           <input aria-label="Search people" type="search" className="input h-9 rounded-xl border-line bg-surface pl-9" placeholder="Search people" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         <div className="flex flex-1 flex-wrap items-center justify-end gap-2">
-          {sel.size > 0 && onAccess && (
+          {sel.size > 0 && (onAccess || onDelete) && (
             <div className="mr-2 flex items-center gap-2 text-[12px] text-ink-2">
               <span>{sel.size} selected</span>
-              <button className="btn-secondary btn-sm" disabled={busy} onClick={() => bulk(true)}><ShieldCheck aria-hidden className="h-3.5 w-3.5" />Restore access</button>
-              <button className="btn btn-sm border border-error/40 text-error hover:bg-error-bg" disabled={busy} onClick={() => bulk(false)}><ShieldOff aria-hidden className="h-3.5 w-3.5" />Suspend</button>
+              {onAccess && <button className="btn-secondary btn-sm" disabled={busy} onClick={() => bulk(true)}><ShieldCheck aria-hidden className="h-3.5 w-3.5" />Restore access</button>}
+              {onAccess && <button className="btn btn-sm border border-error/40 text-error hover:bg-error-bg" disabled={busy} onClick={() => bulk(false)}><ShieldOff aria-hidden className="h-3.5 w-3.5" />Suspend</button>}
+              {onDelete && <button className="btn-danger btn-sm" disabled={busy} onClick={() => { const rows = all.filter((r) => sel.has(r.id) && (canAccess?.(r) ?? true)); if (rows.length) onDelete(rows) }}><Trash2 aria-hidden className="h-3.5 w-3.5" />Delete</button>}
             </div>
           )}
           {facets.map((f) => <FilterMenu key={f.key} label={f.label} options={f.options} selected={picked[f.key] ?? []} onChange={(v) => setPicked((p) => ({ ...p, [f.key]: v }))} />)}
