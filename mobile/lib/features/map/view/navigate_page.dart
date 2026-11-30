@@ -12,6 +12,7 @@ import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:coreops/core/ui/theme.dart';
 import 'package:coreops/features/map/data/mapstyle.dart';
 import 'package:coreops/features/map/data/routing.dart';
+import 'package:coreops/features/map/data/voice.dart';
 
 const _navy = '#3B5583';
 
@@ -54,17 +55,21 @@ class _NavigatePageState extends State<NavigatePage> {
   bool following = true, rerouting = false, arrived = false, noRoute = false;
   int offCount = 0;
   DateTime lastReroute = DateTime.fromMillisecondsSinceEpoch(0);
+  final voice = VoiceGuide();
+  bool spoke = false, saidArrived = false;
 
   @override
   void initState() {
     super.initState();
     route = widget.route;
+    voice.init().then((_) { if (mounted) setState(() {}); if (route != null) { voice.start(route!); spoke = true; } });
     _start();
   }
 
   @override
   void dispose() {
     sub?.cancel();
+    voice.dispose();
     super.dispose();
   }
 
@@ -80,6 +85,7 @@ class _NavigatePageState extends State<NavigatePage> {
   }
 
   Future<void> _plan(LatLng from) async {
+    if (route != null) voice.rerouting();
     rerouting = true;
     if (mounted) setState(() {});
     final r = await fetchRoute(from, widget.to);
@@ -89,6 +95,7 @@ class _NavigatePageState extends State<NavigatePage> {
     if (r != null) {
       route = r;
       noRoute = false;
+      if (!spoke) { voice.start(r); spoke = true; }
       await _draw();
     } else if (route == null) {
       noRoute = true;
@@ -105,6 +112,11 @@ class _NavigatePageState extends State<NavigatePage> {
     final l = locate(route!, me!);
     at = l;
     if (route!.km - l.alongKm < 0.03 || distKm(me!, widget.to) < 0.03) arrived = true;
+    if (arrived && !saidArrived) { saidArrived = true; voice.arrived(widget.name); }
+    if (!arrived) {
+      final ni = nextStep(route!, l.alongKm);
+      voice.progress(route!, ni, (route!.steps[ni].startKm - l.alongKm) * 1000);
+    }
     // Off the road route for a few fixes: plan again (not more than every 15 s).
     offCount = l.offKm > 0.06 ? offCount + 1 : 0;
     if (offCount >= 3 && !rerouting && !arrived && DateTime.now().difference(lastReroute).inSeconds > 15) {
@@ -231,37 +243,52 @@ class _NavigatePageState extends State<NavigatePage> {
         )),
         // ------------------------------------------------ map buttons
         Positioned(
-          right: 14, bottom: 150 + MediaQuery.paddingOf(context).bottom,
+          right: 14, bottom: MediaQuery.sizeOf(context).height * .2 + 14,
           child: Column(children: [
             _MapButton(icon: Icons.alt_route_rounded, tooltip: 'Whole route', onTap: _overview),
             const SizedBox(height: 10),
             if (!following) _MapButton(icon: Icons.my_location_rounded, tooltip: 'Follow me', onTap: _recentre),
           ]),
         ),
-        // ------------------------------------------------ trip
-        Positioned(
-          left: 0, right: 0, bottom: 0,
-          child: Container(
-            padding: EdgeInsets.fromLTRB(22, 18, 16, 16 + MediaQuery.paddingOf(context).bottom),
+        // ------------------------------------------------ trip + timeline of turns (pull up)
+        DraggableScrollableSheet(
+          initialChildSize: .2, minChildSize: .2, maxChildSize: .75, snap: true,
+          builder: (context, scroll) => Container(
             decoration: BoxDecoration(color: c.sheet, borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
                 boxShadow: const [BoxShadow(color: Color(0x261E2D46), blurRadius: 24, offset: Offset(0, -6))]),
-            child: Row(children: [
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                Text(leftMin == null ? widget.name : arrived ? 'Arrived' : fmtMin(leftMin),
-                    maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: arrived ? c.success : c.inkStrong)),
-                const SizedBox(height: 2),
-                Text(
-                  leftKm == null ? 'Planning the route' : '${fmtKm(leftKm)} · arrive ${TimeOfDay.fromDateTime(eta!).format(context)}${r!.saved ? ' · saved route' : ''}',
-                  style: TextStyle(fontSize: 13.5, color: c.ink2),
-                ),
-                Text(widget.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: c.ink3)),
-              ])),
-              Tooltip(message: 'End navigation', child: Material(
-                color: c.error, shape: const CircleBorder(),
-                child: InkWell(customBorder: const CircleBorder(), onTap: () => Navigator.pop(context, arrived),
-                    child: const SizedBox(width: 58, height: 58, child: Icon(Icons.close_rounded, color: Colors.white, size: 28))),
-              )),
+            child: ListView(controller: scroll, padding: EdgeInsets.fromLTRB(20, 8, 14, 16 + MediaQuery.paddingOf(context).bottom), children: [
+              Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: c.ink3.withValues(alpha: .4), borderRadius: BorderRadius.circular(99)))),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Text(leftMin == null ? widget.name : arrived ? 'Arrived' : fmtMin(leftMin),
+                      maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: arrived ? c.success : c.inkStrong)),
+                  const SizedBox(height: 2),
+                  Text(
+                    leftKm == null ? 'Planning the route' : '${fmtKm(leftKm)} · arrive ${TimeOfDay.fromDateTime(eta!).format(context)}${r!.saved ? ' · saved route' : ''}',
+                    style: TextStyle(fontSize: 13.5, color: c.ink2),
+                  ),
+                  Text(widget.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: c.ink3)),
+                ])),
+                Tooltip(message: voice.on ? 'Mute directions' : 'Speak directions', child: IconButton.filledTonal(
+                  onPressed: () async { await voice.setOn(!voice.on); setState(() {}); if (voice.on && next != null) voice.say(next.text); },
+                  icon: Icon(voice.on ? Icons.volume_up_rounded : Icons.volume_off_rounded))),
+                const SizedBox(width: 8),
+                Tooltip(message: 'End navigation', child: Material(
+                  color: c.error, shape: const CircleBorder(),
+                  child: InkWell(customBorder: const CircleBorder(), onTap: () => Navigator.pop(context, arrived),
+                      child: const SizedBox(width: 54, height: 54, child: Icon(Icons.close_rounded, color: Colors.white, size: 26))),
+                )),
+              ]),
+              if (r != null && r.steps.isNotEmpty) ...[
+                const SizedBox(height: 18),
+                Text('Turns', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.inkStrong)),
+                const SizedBox(height: 10),
+                for (final (i, st) in r.steps.indexed)
+                  _TurnRow(step: st, done: i < (ni ?? 0) || arrived, current: i == ni && !arrived, last: i == r.steps.length - 1,
+                      away: i >= (ni ?? 0) ? (st.startKm - along).clamp(0, 9999).toDouble() : null),
+              ],
             ]),
           ),
         ),
@@ -282,5 +309,38 @@ class _MapButton extends StatelessWidget {
       color: c.sheet, shape: const CircleBorder(), elevation: 4, shadowColor: const Color(0x401E2D46),
       child: InkWell(customBorder: const CircleBorder(), onTap: onTap, child: SizedBox(width: 50, height: 50, child: Icon(icon, color: c.primary))),
     ));
+  }
+}
+
+/// One turn in the timeline: passed (ticked, greyed), the next one (highlighted) or to come.
+class _TurnRow extends StatelessWidget {
+  final RouteStep step;
+  final bool done, current, last;
+  final double? away;
+  const _TurnRow({required this.step, required this.done, required this.current, required this.last, this.away});
+  @override
+  Widget build(BuildContext context) {
+    final c = C.of(context);
+    final col = done ? c.ink3 : current ? c.primary : c.inkBody;
+    return IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SizedBox(width: 40, child: Column(children: [
+        Container(
+          width: 34, height: 34,
+          decoration: BoxDecoration(shape: BoxShape.circle, color: current ? c.primary : done ? c.bg : c.primaryTint),
+          child: Icon(done ? Icons.check_rounded : maneuverIcon(step.man), size: 19, color: current ? c.onPrimary : col),
+        ),
+        if (!last) Expanded(child: Container(width: 2.5, margin: const EdgeInsets.symmetric(vertical: 3), color: done ? c.ink3.withValues(alpha: .35) : c.primary.withValues(alpha: .35))),
+      ])),
+      const SizedBox(width: 10),
+      Expanded(child: Padding(
+        padding: const EdgeInsets.only(bottom: 14, top: 6),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: Text(step.text, style: TextStyle(fontSize: 14, fontWeight: current ? FontWeight.w700 : FontWeight.w500, color: col,
+              decoration: done ? TextDecoration.lineThrough : null, decorationColor: c.ink3))),
+          const SizedBox(width: 8),
+          Text(away != null ? fmtKm(away!) : fmtKm(step.km), style: TextStyle(fontSize: 12.5, color: c.ink2)),
+        ]),
+      )),
+    ]));
   }
 }
