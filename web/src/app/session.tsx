@@ -12,6 +12,8 @@ export type Me = {
   nav: PortalNav[]
   /** Appearance settings saved on the account (Settings → Appearance). */
   prefs?: Record<string, any> | null
+  /** First sign-in: choose a department before anything else. */
+  needs_department?: boolean
 }
 
 export const MeCtx = createContext<Me | null>(null)

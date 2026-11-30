@@ -5,6 +5,7 @@ import { ArrowLeft, Ban, Building2, CheckCircle2, Clock, KeyRound, Mail, Plus, P
 import { api } from '@/shared/lib/api'
 import { ChartCard, ChartGrid } from '@/shared/components/charts'
 import { DeleteUsersDialog } from '@/shared/components/delete-users'
+import { DepartmentSettings, WifiCard } from '@/features/admin/dept-wifi'
 import { Badge, Card, DataTable, DetailList, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate, useSnack } from '@/shared/components/ui'
 import { PasswordRules, pwRules } from '@/shared/components/auth-pages'
 import { date, dateTime, num, relative, roleLabel } from '@/shared/lib/format'
@@ -297,6 +298,7 @@ export function Departments() {
   const [open, setOpen] = useState(false)
   const [f, setF] = useState({ name: '', code: '' })
   const [headFor, setHeadFor] = useState<any>(null)
+  const [setFor, setSetFor] = useState<any>(null)
   const [head, setHead] = useState('')
   const people = useApi<any>(headFor ? '/api/admin/users' : null)
   const me = useMe()
@@ -311,6 +313,18 @@ export function Departments() {
         <StatCard label="Departments" value={num(items.length)} icon={Building2} />
         <StatCard label="Employees assigned" to="/a/users" value={num(items.reduce((s: number, d: any) => s + d.employees, 0))} icon={UsersIcon} />
       </StatGrid>
+      <DataTable loading={isLoading} rows={items} rowKey="id" emptyTitle="No departments yet" columns={[
+        { key: 'name', header: 'Department', render: (d: any) => <span className="font-medium text-ink-strong">{d.name}</span> },
+        { key: 'code', header: 'Code' },
+        { key: 'employees', header: 'People', render: (d: any) => num(d.employees) },
+        { key: 'head_name', header: 'Head', render: (d: any) => d.head_name ?? '—' },
+        { key: 'actions', header: '', render: (d: any) => canManage ? (
+          <span className="flex justify-end gap-2" onClick={(e) => e.stopPropagation()}>
+            <button className="btn-secondary btn-sm" onClick={() => { setHead(d.head_user_id ?? ''); setHeadFor(d) }}>Head</button>
+            <button className="btn-secondary btn-sm" onClick={() => setSetFor(d)}>Groups & sign-in</button>
+          </span>) : null },
+      ]} />
+      <DepartmentSettings dept={setFor} onClose={() => setSetFor(null)} />
       <Modal open={!!headFor} onClose={() => setHeadFor(null)} title={`Head of ${headFor?.name ?? ''}`} footer={<><button className="btn-secondary" onClick={() => setHeadFor(null)}>Cancel</button><button className="btn-primary" disabled={busy} onClick={saveHead}>Save</button></>}>
         <p className="mb-4 text-[13px] text-ink-2">The head of department gets a gold ring around their profile picture everywhere in CoreOps.</p>
         <Field label="Head of department" optional={false}>{(id) => (
@@ -468,6 +482,7 @@ export function Settings() {
           </div>
         </Card>
         <MapsSettings on={!!f.street_view} settings={f} />
+        <WifiCard />
         <Card title="Security">
           <ul className="space-y-2 text-ink-2">
             <li className="flex items-center gap-2"><ShieldCheck aria-hidden className="h-4 w-4 text-primary" />Passwords: at least 10 characters with letters and numbers.</li>

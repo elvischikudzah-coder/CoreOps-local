@@ -75,13 +75,30 @@ class _ShellState extends State<_ShellView> {
     DesktopNotifications.onOpen = (link) {
       if (link != null && link.startsWith('/')) web?.loadUrl(urlRequest: URLRequest(url: WebUri('${widget.server}$link')));
     };
-    _poll = Timer.periodic(const Duration(seconds: 60), (_) => _checkNotifications());
+    _poll = Timer.periodic(const Duration(seconds: 60), (_) { _checkNotifications(); _checkWifi(); });
   }
 
   @override
   void dispose() {
     _poll?.cancel();
     super.dispose();
+  }
+
+  // ---------------------------------------------------------------- company Wi-Fi
+
+  /// The Wi-Fi name (SSID) this PC is on, handed to the page: on a company network the server
+  /// does what the admin chose (e.g. request today's lunch). Only the name is read.
+  Future<void> _checkWifi() async {
+    if (!Platform.isWindows || web == null) return;
+    try {
+      final r = await Process.run('netsh', ['wlan', 'show', 'interfaces'], runInShell: false).timeout(const Duration(seconds: 5));
+      final line = '${r.stdout}'.split('\n').map((l) => l.trim()).firstWhere((l) => l.startsWith('SSID') && !l.startsWith('BSSID'), orElse: () => '');
+      final i = line.indexOf(':');
+      if (i < 0) return;
+      final ssid = line.substring(i + 1).trim();
+      if (ssid.isEmpty) return;
+      await web?.evaluateJavascript(source: 'window.__coWifi && window.__coWifi(${jsonEncode(ssid)})');
+    } catch (_) {/* no Wi-Fi adapter, or netsh unavailable */}
   }
 
   // ---------------------------------------------------------------- navigation & zoom
@@ -273,7 +290,7 @@ class _ShellState extends State<_ShellView> {
               },
               onProgressChanged: (_, p) => cubit.progress(p / 100),
               onTitleChanged: (_, t) { if (t != null) cubit.title(t); },
-              onLoadStop: (_, _) { cubit.pageLoaded(); _applyZoom(); _refreshNav(); _checkNotifications(); },
+              onLoadStop: (_, _) { cubit.pageLoaded(); _applyZoom(); _refreshNav(); _checkNotifications(); Future.delayed(const Duration(seconds: 4), _checkWifi); },
               onUpdateVisitedHistory: (_, _, _) => _refreshNav(),
               onReceivedError: (_, req, err) { if (req.isForMainFrame ?? true) cubit.wentOffline(); },
               shouldOverrideUrlLoading: (_, nav) async {

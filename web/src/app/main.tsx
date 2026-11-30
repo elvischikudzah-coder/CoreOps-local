@@ -17,6 +17,8 @@ import { TooltipLayer } from '@/shared/components/tooltip'
 import { allowedPaths, Me, MeCtx } from '@/app/session'
 import { resolvePage } from '@/app/routes'
 import Shell from '@/app/layout/Shell'
+import { ChooseDepartment } from '@/shared/components/choose-department'
+import { listenForWifi } from '@/shared/lib/wifi'
 
 // Data is refreshed by live updates (WebSocket) when it changes, not on a timer. Only if live updates
 // are disconnected do we refresh on returning to the tab.
@@ -61,6 +63,8 @@ function Authed() {
   const lastVersion = useRef<number | null>(null)
 
   useEffect(() => { if (me?.user.id) offlineFor(me.user.id) }, [me?.user.id])
+  // The desktop app reports the Wi-Fi it's on (company networks can request lunch etc.).
+  useEffect(() => { if (me?.user.id) return listenForWifi((msg) => snack({ tone: 'success', title: 'Company Wi-Fi', message: msg })) }, [me?.user.id])
 
   // Changes kept offline: say so when one is kept, and refresh everything once they're sent.
   useEffect(() => {
@@ -92,6 +96,7 @@ function Authed() {
   if (isLoading) return <LogoLoader />
   if (error || !me) return <Navigate to="/login" replace />
   if (me.user.must_change_password) return <ForcedPasswordChange me={me} />
+  if (me.needs_department) return <ChooseDepartment name={me.user.name} v={variant} />
   return <MeCtx.Provider value={me}><Shell me={me} /></MeCtx.Provider>
 }
 

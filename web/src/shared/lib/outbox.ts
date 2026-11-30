@@ -74,7 +74,7 @@ export function labelFor(method: string, path: string): string {
 export function canWait(method: string, path: string) {
   if (method === 'GET' || method === 'HEAD') return false
   // Background bookkeeping (daily stat snapshots) isn't a change of yours: dropped when offline.
-  return !(path.startsWith('/api/auth/') || path.startsWith('/api/stats/') || path.startsWith('/api/me/password') || path.endsWith('/read') || path.startsWith('/api/admin/'))
+  return !(path.startsWith('/api/auth/') || path.startsWith('/api/stats/') || path.startsWith('/api/wifi/') || path.startsWith('/api/me/password') || path.endsWith('/read') || path.startsWith('/api/admin/'))
 }
 
 export async function enqueue(it: Omit<OutboxItem, 'created' | 'attempts' | 'label'> & { label?: string }) {
