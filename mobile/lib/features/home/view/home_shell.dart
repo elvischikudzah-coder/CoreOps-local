@@ -48,6 +48,8 @@ class _HomeShellState extends State<HomeShell> {
     context.read<HomeCubit>().load();
     // Signed in on this device: bring in receipts sent from other phones and the web.
     context.read<ReceiptsCubit>().sync();
+    // Main pages fetched once, so they open offline even if not visited yet.
+    Api.warm();
   }
 
   void go(String id) => setState(() { tab = id; opened.add(id); creating = false; });

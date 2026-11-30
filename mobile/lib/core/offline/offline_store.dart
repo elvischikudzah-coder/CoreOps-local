@@ -56,15 +56,17 @@ class ReadCache {
 class OutboxItem {
   final String key, method, path, label;
   final Map<String, dynamic> body;
+  /// Photos/files sent with the change (form field → copy kept in the app's own storage).
+  final Map<String, String> files;
   final DateTime created;
   int attempts;
   String? error;
-  OutboxItem({required this.key, required this.method, required this.path, required this.body, required this.label, required this.created, this.attempts = 0, this.error});
+  OutboxItem({required this.key, required this.method, required this.path, required this.body, required this.label, required this.created, this.files = const {}, this.attempts = 0, this.error});
 
-  Map<String, dynamic> toJson() => {'key': key, 'method': method, 'path': path, 'body': body, 'label': label, 'created': created.toIso8601String(), 'attempts': attempts, 'error': error};
+  Map<String, dynamic> toJson() => {'key': key, 'method': method, 'path': path, 'body': body, 'files': files, 'label': label, 'created': created.toIso8601String(), 'attempts': attempts, 'error': error};
   static OutboxItem fromJson(Map m) => OutboxItem(
         key: m['key'] as String, method: m['method'] as String, path: m['path'] as String, label: m['label'] as String? ?? 'Change',
-        body: Map<String, dynamic>.from(m['body'] as Map? ?? {}), created: DateTime.parse(m['created'] as String),
+        body: Map<String, dynamic>.from(m['body'] as Map? ?? {}), files: Map<String, String>.from(m['files'] as Map? ?? {}), created: DateTime.parse(m['created'] as String),
         attempts: (m['attempts'] as num?)?.toInt() ?? 0, error: m['error'] as String?);
 }
 
@@ -107,6 +109,21 @@ class Outbox extends ChangeNotifier {
     try { await (await _file).writeAsString(jsonEncode(items.map((x) => x.toJson()).toList())); } catch (_) {}
   }
 
+  /// Keeps copies of files for a waiting change (the originals may be temporary photos).
+  static Future<Map<String, String>> keepFiles(String key, Map<String, File> files) async {
+    final dir = await _dir('outbox');
+    final out = <String, String>{};
+    for (final e in files.entries) {
+      final name = e.value.uri.pathSegments.last;
+      out[e.key] = (await e.value.copy('${dir.path}${Platform.pathSeparator}$key-${e.key}-$name')).path;
+    }
+    return out;
+  }
+
+  Future<void> _dropFiles(OutboxItem item) async {
+    for (final f in item.files.values) { try { await File(f).delete(); } catch (_) {} }
+  }
+
   Future<void> add(OutboxItem item) async {
     await load();
     items.add(item);
@@ -119,6 +136,7 @@ class Outbox extends ChangeNotifier {
 
   Future<void> discard(OutboxItem item) async {
     items.remove(item);
+    await _dropFiles(item);
     await _save();
     notifyListeners();
   }
@@ -137,6 +155,7 @@ class Outbox extends ChangeNotifier {
         try {
           await sender!(item);
           items.remove(item);
+          await _dropFiles(item);
           sent++;
         } on OfflineError {
           break;
@@ -154,6 +173,7 @@ class Outbox extends ChangeNotifier {
   }
 
   Future<void> clear() async {
+    for (final i in items) { await _dropFiles(i); }
     items.clear();
     await _save();
     notifyListeners();

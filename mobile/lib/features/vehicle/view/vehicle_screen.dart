@@ -227,14 +227,16 @@ class _FuelScreenState extends State<FuelScreen> {
         if (station.text.trim().isNotEmpty) 'station': station.text.trim(),
         for (final e in details.entries) if (e.value.text.trim().isNotEmpty) e.key: e.value.text.trim(),
       };
-      final r = await Api.upload('/api/my-vehicle/$vid/fuel', const [], fields: fields, extra: {'odometer': odo!, 'receipt': rec!}) as Map;
+      final r = await Api.uploadOrQueue('/api/my-vehicle/$vid/fuel', fields: fields, files: {'odometer': odo!, 'receipt': rec!}) as Map;
       if (!mounted) return;
-      toast(context, r['status'] == 'Flagged'
+      toast(context, r['queued'] == true
+          ? 'Saved on this phone. The fill-up and its photos are sent when you’re back online.'
+          : r['status'] == 'Flagged'
           ? 'Saved. The reading was sent to your fleet manager to check: ${r['flag_reason']}'
           : 'Fill-up saved. The receipt is in your Receipts too.');
       Navigator.pop(context, true);
     } on ApiError catch (e) {
-      if (mounted) toast(context, e.status == 0 ? 'You’re offline. Fill-ups with photos are saved when CoreOps can be reached — try again then.' : e.message);
+      if (mounted) toast(context, e.message);
     } finally {
       if (mounted) setState(() => busy = false);
     }

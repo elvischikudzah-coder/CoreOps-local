@@ -154,6 +154,16 @@ class Api {
     }
   }
 
+  /// Fetches the main pages in the background (kept on the device for offline use). Pages the
+  /// person isn't allowed to see are simply skipped.
+  static Future<void> warm() async {
+    const pages = ['/api/home', '/api/receipts', '/api/expenses', '/api/requests', '/api/options', '/api/notifications', '/api/meals/orders',
+      '/api/my-vehicle', '/api/compliance/locations', '/api/compliance/template', '/api/requests/approvers', '/api/requests/to-approve'];
+    for (final p in pages) {
+      try { await get(p); } catch (_) {}
+    }
+  }
+
   static Future<dynamic> post(String path, Map<String, dynamic> body) => change('POST', path, body);
   static Future<dynamic> delete(String path) => change('DELETE', path, const {});
 
@@ -177,13 +187,17 @@ class Api {
     if (path.startsWith('/api/requests')) return path.contains('decision') ? 'Approval' : path.endsWith('/cancel') ? 'Cancel request' : 'Request';
     if (path.startsWith('/api/meals')) return 'Food order';
     if (path.startsWith('/api/notifications')) return 'Mark notifications read';
-    if (path.startsWith('/api/my-vehicle')) return 'Vehicle';
+    if (path.startsWith('/api/my-vehicle')) return path.contains('/fuel') ? 'Fuel fill-up' : 'Vehicle';
     return 'Change';
   }
 
   /// Sends one waiting change (with the key it was given when it was made).
   static Future<dynamic> sendQueued(OutboxItem item) async {
     try {
+      if (item.files.isNotEmpty) {
+        return await upload(item.path, const [], fields: item.body.map((k, v) => MapEntry(k, '$v')),
+            extra: item.files.map((k, v) => MapEntry(k, File(v))), key: item.key);
+      }
       return await raw(item.method, '${Session.i.server}${item.path}', body: item.method == 'DELETE' ? null : item.body, key: item.key);
     } on ApiError catch (e) {
       if (e.status == 0 || e.status == 409 || e.status == 429 || e.status >= 500) throw OfflineError();
@@ -205,8 +219,23 @@ class Api {
   }
 
   /// Uploads files (multipart), e.g. receipt photos.
-  static Future<dynamic> upload(String path, List<File> files, {String field = 'file', Map<String, String> fields = const {}, Map<String, File> extra = const {}}) async {
+  /// An upload that, offline, waits on the phone (with copies of its files) and is sent later.
+  /// The answer is then `{'queued': true, 'message': …}`.
+  static Future<dynamic> uploadOrQueue(String path, {Map<String, String> fields = const {}, required Map<String, File> files}) async {
+    final key = Outbox.newKey();
+    try {
+      return await upload(path, const [], fields: fields, extra: files, key: key);
+    } on ApiError catch (e) {
+      if (e.status != 0) rethrow;
+      final kept = await Outbox.keepFiles(key, files);
+      await Outbox.i.add(OutboxItem(key: key, method: 'POST', path: path, body: Map<String, dynamic>.from(fields), files: kept, label: labelFor(path), created: DateTime.now()));
+      return {'queued': true, 'message': 'Saved on this device. It will be sent when you’re back online.'};
+    }
+  }
+
+  static Future<dynamic> upload(String path, List<File> files, {String field = 'file', Map<String, String> fields = const {}, Map<String, File> extra = const {}, String? key}) async {
     final req = http.MultipartRequest('POST', Uri.parse('${Session.i.server}$path'));
+    if (key != null) req.headers['Idempotency-Key'] = key;
     req.fields.addAll(fields);
     req.headers['X-CoreOps-Client'] = 'mobile'; // the server marks receipts as uploaded from the app
     if (Session.i.token != null) req.headers['Authorization'] = 'Bearer ${Session.i.token}';
