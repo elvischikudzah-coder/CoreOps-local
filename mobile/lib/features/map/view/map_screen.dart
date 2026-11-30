@@ -23,8 +23,6 @@ import 'package:coreops/features/map/data/routing.dart';
 import 'package:coreops/features/map/view/navigate_page.dart';
 
 // The app's own colours (core/ui/theme.dart), so these screens look like every other one.
-const _ink = Color(0xFF162033); // inkStrong
-const _soft = Color(0xFFE6EAF0); // bg: icon tiles and fields on cards
 
 (String, Color) _band(num? s) {
   if (s == null) return ('Not inspected', const Color(0xFF8D98A9));
@@ -147,7 +145,7 @@ class _MapTabState extends State<MapTab> {
                   const SizedBox(width: 4),
                   Text(greet, style: TextStyle(fontSize: 12.5, color: c.ink2)),
                 ]),
-                Text(s.name.split(' ').first, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600, color: _ink)),
+                Text(s.name.split(' ').first, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600, color: C.of(context).inkStrong)),
               ])),
               _Pill(label: 'Map', onTap: () => _open(LocationsMap(locs: locs, me: me))),
               if (s.can('ops.loc_add', 'create')) ...[
@@ -156,19 +154,19 @@ class _MapTabState extends State<MapTab> {
               ],
             ]),
             const SizedBox(height: 22),
-            const Text('Today’s compliance', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w500, color: _ink, height: 1.15, letterSpacing: -.4)),
+            Text('Today’s compliance', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w500, color: C.of(context).inkStrong, height: 1.15, letterSpacing: -.4)),
             Text('Status update.', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w400, color: c.ink2, height: 1.15, letterSpacing: -.4)),
             const SizedBox(height: 18),
             // ------------------------------------------------ search + nearest
             Row(children: [
               Expanded(child: Container(
                 height: 54,
-                decoration: BoxDecoration(color: const Color(0xB8FFFFFF), borderRadius: BorderRadius.circular(99), border: Border.all(color: const Color(0xCCFFFFFF))),
+                decoration: BoxDecoration(color: C.of(context).glass.withValues(alpha: .72), borderRadius: BorderRadius.circular(99), border: Border.all(color: C.of(context).edge)),
                 child: TextField(
                   controller: search,
                   onChanged: (v) => setState(() => q = v),
                   decoration: InputDecoration(
-                    hintText: 'Find a location', prefixIcon: const Icon(Icons.search_rounded, color: _ink),
+                    hintText: 'Find a location', prefixIcon: Icon(Icons.search_rounded, color: C.of(context).inkStrong),
                     suffixIcon: q.isEmpty ? null : IconButton(icon: const Icon(Icons.close_rounded), onPressed: () { search.clear(); setState(() => q = ''); }),
                     filled: false, border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none,
                     contentPadding: const EdgeInsets.symmetric(vertical: 17),
@@ -183,6 +181,13 @@ class _MapTabState extends State<MapTab> {
                 setState(() => me = p);
               }),
             ]),
+            // ------------------------------------------------ add a location (clearly, not only the + up top)
+            if (s.can('ops.loc_add', 'create')) ...[
+              const SizedBox(height: 12),
+              SizedBox(width: double.infinity, height: 54, child: FilledButton.icon(
+                onPressed: () => _open(const InspectionForm()),
+                icon: const Icon(Icons.add_location_alt_outlined), label: const Text('Add a location'))),
+            ],
             const SizedBox(height: 24),
             // ------------------------------------------------ overview cards
             _Heading(title: 'Compliance overview', action: 'See all', onAction: () => _open(LocationsMap(locs: locs, me: me))),
@@ -210,12 +215,12 @@ class _MapTabState extends State<MapTab> {
             const SizedBox(height: 10),
             if (!loading && error == null)
               shown.isEmpty
-                  ? _Card(child: Text(q.isEmpty ? 'No locations yet.' : 'No location matches “$q”.', style: TextStyle(color: c.ink2)))
+                  ? _Card(child: Text(q.isEmpty ? (s.can('ops.loc_add', 'create') ? 'No locations yet. Stand at a booth or branch and tap “Add a location”.' : 'No locations yet.') : 'No location matches “$q”.', style: TextStyle(color: c.ink2)))
                   : _Card(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
                       child: Column(children: [
                         for (final (i, l) in shown.take(40).indexed) ...[
-                          if (i > 0) const Divider(height: 1, color: Color(0x141E2D46)),
+                          if (i > 0) Divider(height: 1, color: C.of(context).line),
                           _LocationRow(l: l, km: _km(l), onTap: () => _open(LocationPage(id: '${l['id']}', summary: l, me: me))),
                         ],
                       ]),
@@ -241,11 +246,11 @@ class _LocationRow extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 12),
         child: Row(children: [
-          Container(width: 44, height: 44, decoration: BoxDecoration(color: _soft, borderRadius: BorderRadius.circular(14)),
-              child: Icon(_typeIcon('${l['loc_type']}'), color: _ink, size: 22)),
+          Container(width: 44, height: 44, decoration: BoxDecoration(color: C.of(context).bg, borderRadius: BorderRadius.circular(14)),
+              child: Icon(_typeIcon('${l['loc_type']}'), color: C.of(context).inkStrong, size: 22)),
           const SizedBox(width: 12),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('${l['name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: _ink)),
+            Text('${l['name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: C.of(context).inkStrong)),
             const SizedBox(height: 2),
             Text([if (km != null) '${km!.toStringAsFixed(1)} km', '${l['loc_type']}', '${l['province']}'].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 12, color: c.ink2)),
@@ -279,7 +284,7 @@ class _WeekChart extends StatelessWidget {
     return _Card(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          const Expanded(child: Text('Weekly inspections', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: _ink))),
+          Expanded(child: Text('Weekly inspections', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: C.of(context).inkStrong))),
           _Pill(label: 'This week', small: true, onTap: null),
         ]),
         const SizedBox(height: 14),
@@ -294,20 +299,20 @@ class _WeekChart extends StatelessWidget {
                     Container(
                       margin: const EdgeInsets.only(bottom: 6),
                       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), boxShadow: const [BoxShadow(color: Color(0x221E2D46), blurRadius: 8)]),
-                      child: Text('${counts[i]}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: _ink)),
+                      decoration: BoxDecoration(color: C.of(context).sheet, borderRadius: BorderRadius.circular(8), boxShadow: const [BoxShadow(color: Color(0x221E2D46), blurRadius: 8)]),
+                      child: Text('${counts[i]}', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: C.of(context).inkStrong)),
                     ),
                   AnimatedContainer(
                     duration: const Duration(milliseconds: 500),
                     curve: Curves.easeOutCubic,
                     height: 14 + 86 * counts[i] / top,
                     decoration: BoxDecoration(
-                      color: i == today ? _ink : c.primary.withValues(alpha: .18),
+                      color: i == today ? c.primary : c.primary.withValues(alpha: .18),
                       borderRadius: BorderRadius.circular(10),
                     ),
                   ),
                   const SizedBox(height: 6),
-                  Text(['M', 'T', 'W', 'T', 'F', 'S', 'S'][i], style: TextStyle(fontSize: 11, color: i == today ? _ink : c.ink2, fontWeight: i == today ? FontWeight.w700 : FontWeight.w500)),
+                  Text(['M', 'T', 'W', 'T', 'F', 'S', 'S'][i], style: TextStyle(fontSize: 11, color: i == today ? C.of(context).inkStrong : c.ink2, fontWeight: i == today ? FontWeight.w700 : FontWeight.w500)),
                 ]),
               )),
           ]),
@@ -441,7 +446,7 @@ class _LocationPageState extends State<LocationPage> {
       canPop: false,
       onPopInvokedWithResult: (didPop, _) { if (!didPop) Navigator.pop(context, changed); },
       child: Scaffold(
-        backgroundColor: C.light.sheet,
+        backgroundColor: C.of(context).sheet,
         body: Stack(children: [
           SizedBox(
             height: h * .42,
@@ -466,14 +471,14 @@ class _LocationPageState extends State<LocationPage> {
           DraggableScrollableSheet(
             initialChildSize: .6, minChildSize: .6, maxChildSize: .92,
             builder: (context, scroll) => Container(
-              decoration: BoxDecoration(color: C.light.sheet, borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
+              decoration: BoxDecoration(color: C.of(context).sheet, borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
                   boxShadow: [BoxShadow(color: Color(0x1A1E2D46), blurRadius: 20, offset: Offset(0, -4))]),
               child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(22, 10, 22, 120), children: [
-                Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: const Color(0x331E2D46), borderRadius: BorderRadius.circular(99)))),
+                Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: C.of(context).ink3.withValues(alpha: .4), borderRadius: BorderRadius.circular(99)))),
                 const SizedBox(height: 16),
                 Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('${l['name']}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: _ink, letterSpacing: -.3)),
+                    Text('${l['name']}', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: C.of(context).inkStrong, letterSpacing: -.3)),
                     const SizedBox(height: 4),
                     Row(children: [
                       Icon(_typeIcon('${l['loc_type']}'), size: 14, color: c.ink2),
@@ -494,7 +499,7 @@ class _LocationPageState extends State<LocationPage> {
                   ('Managers', ((data?['managers'] as List?) ?? const []).map((m) => m['name']).join(', ')),
                 ]),
                 const SizedBox(height: 20),
-                const Text('Inspections', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: _ink)),
+                Text('Inspections', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: C.of(context).inkStrong)),
                 const SizedBox(height: 12),
                 if (data == null)
                   const Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Center(child: LogoLoader(size: 40)))
@@ -509,7 +514,7 @@ class _LocationPageState extends State<LocationPage> {
           Positioned(
             left: 0, right: 0, bottom: 0,
             child: Container(
-              color: C.light.sheet,
+              color: C.of(context).sheet,
               padding: EdgeInsets.fromLTRB(20, 10, 20, 12 + MediaQuery.paddingOf(context).bottom),
               child: Row(children: [
                 Expanded(child: SizedBox(height: 54, child: FilledButton.icon(
@@ -518,7 +523,7 @@ class _LocationPageState extends State<LocationPage> {
                 if (canInspect) ...[
                   const SizedBox(width: 12),
                   Expanded(child: SizedBox(height: 54, child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(foregroundColor: _ink, side: const BorderSide(color: Color(0x331E2D46)), shape: const StadiumBorder()),
+                    style: OutlinedButton.styleFrom(foregroundColor: C.of(context).inkStrong, side: BorderSide(color: C.of(context).line), shape: StadiumBorder()),
                     onPressed: () async {
                       final done = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => InspectionForm(location: l)));
                       if (done == true) { changed = true; _load(); }
@@ -549,18 +554,18 @@ class _TimelineStep extends StatelessWidget {
             width: 16, height: 16, margin: const EdgeInsets.only(top: 2),
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: first ? Colors.white : _ink,
-              border: Border.all(color: _ink, width: first ? 4 : 0),
+              color: first ? C.of(context).sheet : C.of(context).inkStrong,
+              border: Border.all(color: C.of(context).inkStrong, width: first ? 4 : 0),
             ),
           ),
-          if (!last) Expanded(child: Container(width: 3, color: _ink.withValues(alpha: first ? 1 : .85))),
+          if (!last) Expanded(child: Container(width: 3, color: C.of(context).inkStrong.withValues(alpha: first ? 1 : .85))),
         ])),
         const SizedBox(width: 10),
         Expanded(child: Padding(
           padding: const EdgeInsets.only(bottom: 18),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(x['score'] == null ? 'Inspected' : '${x['score']}% · $label', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: _ink)),
+              Text(x['score'] == null ? 'Inspected' : '${x['score']}% · $label', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: C.of(context).inkStrong)),
               const SizedBox(height: 3),
               Text(niceDate(x['created_at'] as String?), style: TextStyle(fontSize: 12.5, color: c.ink2)),
             ])),
@@ -706,11 +711,11 @@ class _InspectionFormState extends State<InspectionForm> {
                     ])),
                   ] else
                     _Card(child: Row(children: [
-                      Container(width: 46, height: 46, decoration: BoxDecoration(color: _soft, borderRadius: BorderRadius.circular(14)),
-                          child: Icon(_typeIcon('${widget.location!['loc_type']}'), color: _ink)),
+                      Container(width: 46, height: 46, decoration: BoxDecoration(color: C.of(context).bg, borderRadius: BorderRadius.circular(14)),
+                          child: Icon(_typeIcon('${widget.location!['loc_type']}'), color: C.of(context).inkStrong)),
                       const SizedBox(width: 12),
                       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text('${widget.location!['name']}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: _ink)),
+                        Text('${widget.location!['name']}', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: C.of(context).inkStrong)),
                         Text('${widget.location!['loc_type']} · ${widget.location!['province']}', style: TextStyle(fontSize: 12.5, color: c.ink2)),
                       ])),
                     ])),
@@ -722,7 +727,7 @@ class _InspectionFormState extends State<InspectionForm> {
                   const SizedBox(height: 10),
                   for (final cat in cats) ...[
                     _Card(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text('${cat['name']}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: _ink)),
+                      Text('${cat['name']}', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: C.of(context).inkStrong)),
                       for (final it in cat['items'] as List) ...[
                         const SizedBox(height: 12),
                         Text('${it['label']}', style: TextStyle(fontSize: 13, color: c.inkBody)),
@@ -741,13 +746,13 @@ class _InspectionFormState extends State<InspectionForm> {
           // ------------------------------------------------ bottom bar: score + save
           Container(
             padding: const EdgeInsets.fromLTRB(22, 14, 16, 14),
-            decoration: BoxDecoration(color: C.light.sheet, borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+            decoration: BoxDecoration(color: C.of(context).sheet, borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
                 boxShadow: [BoxShadow(color: Color(0x1A1E2D46), blurRadius: 18, offset: Offset(0, -4))]),
             child: Row(children: [
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                 Text('Score so far', style: TextStyle(fontSize: 12, color: c.ink2)),
                 Text.rich(TextSpan(children: [
-                  TextSpan(text: score == null ? '—' : '$score%', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: _ink)),
+                  TextSpan(text: score == null ? '—' : '$score%', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: C.of(context).inkStrong)),
                   if (score != null) TextSpan(text: '  ${_band(score).$1}', style: TextStyle(fontSize: 12.5, color: _band(score).$2, fontWeight: FontWeight.w600)),
                 ])),
               ])),
@@ -786,17 +791,17 @@ class _StatCard extends StatelessWidget {
       padding: const EdgeInsets.all(12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          Container(width: 40, height: 40, decoration: const BoxDecoration(color: _soft, shape: BoxShape.circle), child: Icon(icon, size: 20, color: _ink)),
+          Container(width: 40, height: 40, decoration: BoxDecoration(color: C.of(context).bg, shape: BoxShape.circle), child: Icon(icon, size: 20, color: C.of(context).inkStrong)),
           const Spacer(),
           _Pill(label: chip, small: true, onTap: null),
         ]),
         const SizedBox(height: 14),
-        Text(value, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w600, color: _ink, letterSpacing: -.5)),
+        Text(value, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w600, color: C.of(context).inkStrong, letterSpacing: -.5)),
         Text(label, style: TextStyle(fontSize: 12, color: c.ink2)),
         const SizedBox(height: 12),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          decoration: BoxDecoration(color: _soft, borderRadius: BorderRadius.circular(12)),
+          decoration: BoxDecoration(color: C.of(context).bg, borderRadius: BorderRadius.circular(12)),
           child: Row(children: [
             if (up != null) Icon(up! ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded, size: 13, color: up! ? c.success : c.error),
             if (up != null) const SizedBox(width: 3),
@@ -814,7 +819,7 @@ class _Heading extends StatelessWidget {
   const _Heading({required this.title, required this.action, required this.onAction});
   @override
   Widget build(BuildContext context) => Row(children: [
-        Expanded(child: Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w500, color: _ink))),
+        Expanded(child: Text(title, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w500, color: C.of(context).inkStrong))),
         GestureDetector(onTap: onAction, child: Text(action, style: TextStyle(fontSize: 13, color: C.of(context).ink2))),
       ]);
 }
@@ -823,14 +828,14 @@ class _Section extends StatelessWidget {
   final String text;
   const _Section(this.text);
   @override
-  Widget build(BuildContext context) => Text(text, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w500, color: _ink));
+  Widget build(BuildContext context) => Text(text, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w500, color: C.of(context).inkStrong));
 }
 
 class _Title extends StatelessWidget {
   final String text;
   const _Title(this.text);
   @override
-  Widget build(BuildContext context) => Text(text, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w500, color: _ink));
+  Widget build(BuildContext context) => Text(text, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w500, color: C.of(context).inkStrong));
 }
 
 class _Label extends StatelessWidget {
@@ -849,11 +854,11 @@ class _FieldBox extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
         constraints: const BoxConstraints(minHeight: 52),
-        decoration: BoxDecoration(color: _soft, borderRadius: BorderRadius.circular(16)),
+        decoration: BoxDecoration(color: C.of(context).bg, borderRadius: BorderRadius.circular(16)),
         child: Row(children: [
-          Icon(icon, size: 20, color: _ink),
+          Icon(icon, size: 20, color: C.of(context).inkStrong),
           const SizedBox(width: 10),
-          Expanded(child: Text(text, style: const TextStyle(fontSize: 14, color: _ink))),
+          Expanded(child: Text(text, style: TextStyle(fontSize: 14, color: C.of(context).inkStrong))),
           ?trailing,
         ]),
       );
@@ -868,7 +873,7 @@ class _Input extends StatelessWidget {
         controller: controller,
         textCapitalization: TextCapitalization.words,
         decoration: InputDecoration(
-          hintText: hint, filled: true, fillColor: _soft,
+          hintText: hint, filled: true, fillColor: C.of(context).bg,
           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
           enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
@@ -891,7 +896,7 @@ class _Dropdown extends StatelessWidget {
         icon: const Icon(Icons.keyboard_arrow_down_rounded),
         hint: Text(hint),
         decoration: InputDecoration(
-          filled: true, fillColor: _soft,
+          filled: true, fillColor: C.of(context).bg,
           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
           enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
@@ -916,7 +921,7 @@ class _Answer extends StatelessWidget {
         duration: const Duration(milliseconds: 160),
         height: 40,
         alignment: Alignment.center,
-        decoration: BoxDecoration(color: on ? col : _soft, borderRadius: BorderRadius.circular(99)),
+        decoration: BoxDecoration(color: on ? col : C.of(context).bg, borderRadius: BorderRadius.circular(99)),
         child: Text(label, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: on ? Colors.white : c.inkBody)),
       ),
     );
@@ -943,16 +948,16 @@ class _Pill extends StatelessWidget {
   const _Pill({required this.label, this.small = false, required this.onTap});
   @override
   Widget build(BuildContext context) => Material(
-        color: Colors.white,
-        shape: StadiumBorder(side: BorderSide(color: small ? const Color(0x1F1E2D46) : Colors.transparent)),
+        color: C.of(context).sheet,
+        shape: StadiumBorder(side: BorderSide(color: small ? C.of(context).line : Colors.transparent)),
         child: InkWell(
           customBorder: const StadiumBorder(),
           onTap: onTap,
           child: Padding(
             padding: EdgeInsets.symmetric(horizontal: small ? 10 : 18, vertical: small ? 5 : 13),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Text(label, style: TextStyle(fontSize: small ? 11.5 : 14, fontWeight: FontWeight.w500, color: _ink)),
-              if (small) const Icon(Icons.keyboard_arrow_down_rounded, size: 15, color: _ink),
+              Text(label, style: TextStyle(fontSize: small ? 11.5 : 14, fontWeight: FontWeight.w500, color: C.of(context).inkStrong)),
+              if (small) Icon(Icons.keyboard_arrow_down_rounded, size: 15, color: C.of(context).inkStrong),
             ]),
           ),
         ),
@@ -969,12 +974,12 @@ class _Circle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final b = Material(
-      color: dark ? _ink : Colors.white,
+      color: dark ? C.of(context).inkStrong : C.of(context).sheet,
       shape: const CircleBorder(),
       elevation: dark ? 0 : 2,
       shadowColor: const Color(0x221E2D46),
       child: InkWell(customBorder: const CircleBorder(), onTap: onTap,
-          child: SizedBox(width: size, height: size, child: Icon(icon, color: dark ? Colors.white : _ink, size: size * .44))),
+          child: SizedBox(width: size, height: size, child: Icon(icon, color: dark ? C.of(context).sheet : C.of(context).inkStrong, size: size * .44))),
     );
     return tooltip == null ? b : Tooltip(message: tooltip!, child: b);
   }
@@ -988,13 +993,13 @@ class _Facts extends StatelessWidget {
     final c = C.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-      decoration: BoxDecoration(color: _soft, borderRadius: BorderRadius.circular(18)),
+      decoration: BoxDecoration(color: C.of(context).bg, borderRadius: BorderRadius.circular(18)),
       child: Column(children: [
         for (final r in rows)
           if (r.$2.isNotEmpty)
             Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               SizedBox(width: 90, child: Text(r.$1, style: TextStyle(fontSize: 12.5, color: c.ink2))),
-              Expanded(child: Text(r.$2, textAlign: TextAlign.right, style: const TextStyle(fontSize: 13.5, color: _ink))),
+              Expanded(child: Text(r.$2, textAlign: TextAlign.right, style: TextStyle(fontSize: 13.5, color: C.of(context).inkStrong))),
             ])),
       ]),
     );

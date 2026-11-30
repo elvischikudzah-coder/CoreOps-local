@@ -100,7 +100,7 @@ class _LunchCalendarState extends State<LunchCalendar> {
       children: [
         // Month picker, as the design's year pill.
         Center(child: Material(
-          color: Colors.white.withValues(alpha: .85),
+          color: C.of(context).glass.withValues(alpha: .85),
           borderRadius: BorderRadius.circular(99),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             IconButton(tooltip: 'Previous month', icon: Icon(Icons.chevron_left_rounded, color: c.inkStrong), onPressed: () => _shift(-1)),

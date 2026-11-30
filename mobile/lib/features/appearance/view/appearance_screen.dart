@@ -16,6 +16,18 @@ class AppearanceScreen extends StatelessWidget {
       return GlassPage(
         title: 'Appearance',
         children: [
+          const SectionTitle('Theme'),
+          SegmentedButton<ThemeMode>(
+            segments: const [
+              ButtonSegment(value: ThemeMode.system, icon: Icon(Icons.brightness_auto_outlined), label: Text('System')),
+              ButtonSegment(value: ThemeMode.light, icon: Icon(Icons.light_mode_outlined), label: Text('Light')),
+              ButtonSegment(value: ThemeMode.dark, icon: Icon(Icons.dark_mode_outlined), label: Text('Dark')),
+            ],
+            selected: {st.mode},
+            showSelectedIcon: false,
+            onSelectionChanged: (v) => cubit.setMode(v.first),
+          ),
+          Padding(padding: const EdgeInsets.only(top: 6, bottom: 4), child: Text('System follows your phone’s light or dark setting.', style: TextStyle(fontSize: 12, color: c.ink2))),
           const SectionTitle('Style'),
           GridView.count(
             crossAxisCount: 3,
@@ -102,7 +114,7 @@ class _Preview extends StatelessWidget {
         gradient: s == UiStyle.glass ? const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFFE7EBF1), Color(0xFF93A3BB)]) : null,
       ),
       alignment: Alignment.center,
-      child: FractionallySizedBox(widthFactor: .66, heightFactor: .5, child: Container(decoration: surfaceDecoration(s, 8, 50))),
+      child: FractionallySizedBox(widthFactor: .66, heightFactor: .5, child: Container(decoration: surfaceDecoration(s, 8, 50, C.of(context)))),
     );
   }
 }

@@ -111,7 +111,7 @@ class _FoodTabState extends State<FoodTab> {
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: on ? Colors.white : Colors.white.withValues(alpha: .14),
+                        color: on ? C.of(context).sheet : Colors.white.withValues(alpha: .14),
                         border: Border.all(color: Colors.white.withValues(alpha: on ? 1 : .35)),
                       ),
                       child: Text(_days[i], style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: on ? kHeroColors[1] : Colors.white.withValues(alpha: .85))),
@@ -123,7 +123,7 @@ class _FoodTabState extends State<FoodTab> {
             // ------------------------------------------------ today's sheet
             Container(
               constraints: BoxConstraints(minHeight: MediaQuery.sizeOf(context).height * .5),
-              decoration: BoxDecoration(color: C.light.sheet, borderRadius: const BorderRadius.vertical(top: Radius.circular(30))),
+              decoration: BoxDecoration(color: C.of(context).sheet, borderRadius: const BorderRadius.vertical(top: Radius.circular(30))),
               padding: const EdgeInsets.fromLTRB(Space.page, 20, Space.page, Space.bottom),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Row(children: [
@@ -133,7 +133,7 @@ class _FoodTabState extends State<FoodTab> {
                     Text('${todays.length} lunch${todays.length == 1 ? '' : 'es'} ordered', style: TextStyle(fontSize: 12, color: c.ink3)),
                   ])),
                   Material(
-                    color: C.light.bg,
+                    color: C.of(context).bg,
                     borderRadius: BorderRadius.circular(12),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(12),
@@ -261,7 +261,7 @@ class _SheetRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = C.of(context);
     return Material(
-      color: C.light.bg,
+      color: C.of(context).bg,
       borderRadius: BorderRadius.circular(18),
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
@@ -391,7 +391,7 @@ class _OrderFlowState extends State<OrderFlow> {
               padding: const EdgeInsets.only(bottom: 18),
               child: Column(children: [
                 Material(
-                  color: Colors.white,
+                  color: C.of(context).sheet,
                   shape: const CircleBorder(),
                   elevation: 3,
                   child: InkWell(
@@ -495,7 +495,7 @@ class _DashedPill extends StatelessWidget {
           duration: const Duration(milliseconds: 180),
           padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 14),
           decoration: BoxDecoration(
-            color: filled ? Colors.white : Colors.white.withValues(alpha: .1),
+            color: filled ? C.of(context).sheet : Colors.white.withValues(alpha: .1),
             borderRadius: BorderRadius.circular(26),
           ),
           child: Row(mainAxisSize: MainAxisSize.min, children: [

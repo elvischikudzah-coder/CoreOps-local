@@ -23,6 +23,7 @@ const initials = (n: string) => n.split(' ').map((s) => s[0]).slice(0, 2).join('
 export { CoreOpsMark as Mark } from '@/shared/components/logo'
 import { CoreOpsMark as Mark, PageLoader } from '@/shared/components/logo'
 import { OfflineBar } from '@/shared/components/offline-bar'
+import { EMBED } from '@/shared/lib/embed'
 import { outboxItems } from '@/shared/lib/outbox'
 import { forgetOffline } from '@/shared/lib/offline-app'
 
@@ -394,7 +395,7 @@ export default function Shell({ me }: { me: Me }) {
   useEffect(() => {
     const p = me.prefs
     if (!p) return
-    if (p.theme) setTheme(p.theme)
+    if (p.theme && !EMBED) setTheme(p.theme) // inside the phone app, the phone decides
     if (p.appearance) setAppearance(p.appearance)
   }, [me.prefs ? JSON.stringify(me.prefs) : ''])
   useEffect(() => { mainRef.current?.scrollTo(0, 0) }, [pathname])
@@ -414,6 +415,20 @@ export default function Shell({ me }: { me: Me }) {
   if (!me.nav.length) content = <NotFound text="Your account has no features yet. Ask your Company Admin to add you to a module." />
   else if (!page) content = <NotFound />
   else content = <page.Component {...page.params} />
+
+  // Inside the CoreOps phone app: the page only, in the app's look (the app draws its own header).
+  if (EMBED) return (
+    <div className="co-embed min-h-[100dvh] px-3 pb-10 pt-2">
+      {tabs.length > 0 && (
+        <nav aria-label="Section pages" className="-mx-3 mb-3 flex gap-1.5 overflow-x-auto px-3 [scrollbar-width:none]">
+          {tabs.map((c) => <Link key={c.path} to={c.path} aria-current={c.path === activeTab ? 'page' : undefined} className={`flex h-9 shrink-0 items-center rounded-full px-4 text-[13px] ${c.path === activeTab ? 'bg-primary text-on-primary' : 'bg-surface text-ink-body'}`}>{c.label}</Link>)}
+        </nav>
+      )}
+      <OfflineBar />
+      <div key={pathname} className="co-page"><Suspense fallback={<PageLoader />}>{content}</Suspense></div>
+      <ActivityIndicator />
+    </div>
+  )
 
   return (
     <div className="h-[100dvh] overflow-hidden bg-page md:p-3 lg:p-4">

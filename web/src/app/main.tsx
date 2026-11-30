@@ -1,5 +1,6 @@
 import { LogoLoader } from '@/shared/components/logo'
 import '@/shared/lib/theme'
+import '@/shared/lib/embed'
 import '@/shared/styles/styles.css'
 import { useEffect, useRef } from 'react'
 import { loadLocalMap } from '@/shared/lib/localmap'

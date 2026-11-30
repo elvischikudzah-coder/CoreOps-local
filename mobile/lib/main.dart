@@ -53,15 +53,18 @@ Future<void> main() async {
 class CoreOpsApp extends StatelessWidget {
   const CoreOpsApp({super.key});
   @override
-  Widget build(BuildContext context) => MaterialApp(
+  Widget build(BuildContext context) => BlocBuilder<AppearanceCubit, AppearanceState>(
+      buildWhen: (a, b) => a.mode != b.mode,
+      builder: (context, look) => MaterialApp(
         title: 'CoreOps',
         debugShowCheckedModeBanner: false,
         theme: buildTheme(Brightness.light),
-        themeMode: ThemeMode.light, // the glass design is light
+        darkTheme: buildTheme(Brightness.dark),
+        themeMode: look.mode, // follows the phone unless set in Profile → Appearance
         // The soft grey-blue backdrop sits behind every screen.
         builder: (context, child) => Backdrop(child: child ?? const SizedBox()),
         home: const Root(),
-      );
+      ));
 }
 
 /// Splash (spinning logo) → onboarding → sign in → new password → fingerprint/face → the app.

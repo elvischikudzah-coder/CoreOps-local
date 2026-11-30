@@ -489,3 +489,14 @@ h1 { font-weight: 400 !important; letter-spacing: -0.02em; }
 @supports not selector(::-webkit-scrollbar) {
   * { scrollbar-width: thin; scrollbar-color: rgb(var(--c-primary) / .38) transparent; }
 }
+
+/* ------------------------------------------------------------------ inside the phone app
+   Pages opened from the CoreOps phone app (?app=1): the app's font, sizes and rounder cards, so a
+   module without a native screen looks like the rest of the app. */
+[data-embed='app'] body { font-family: Roboto, 'Segoe UI', system-ui, sans-serif; font-size: 14px; }
+[data-embed='app'] h1 { font-size: 22px !important; font-weight: 500 !important; letter-spacing: -.01em; }
+[data-embed='app'] h2 { font-size: 16px !important; }
+[data-embed='app'] .card { border-radius: 22px; }
+[data-embed='app'] table { font-size: 13px; }
+[data-embed='app'] .co-page { overflow-x: hidden; }
+[data-embed='app'] .co-page table { display: block; overflow-x: auto; }

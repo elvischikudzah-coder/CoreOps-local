@@ -22,6 +22,7 @@ import 'package:coreops/features/food/view/food_screen.dart';
 import 'package:coreops/features/home/bloc/home_cubit.dart';
 import 'package:coreops/features/modules/bloc/modules_cubit.dart';
 import 'package:coreops/features/modules/data/modules.dart';
+import 'package:coreops/features/map/view/map_screen.dart';
 import 'package:coreops/features/profile/view/profile_screen.dart';
 import 'package:coreops/features/receipts/bloc/receipts_cubit.dart';
 import 'package:coreops/features/receipts/view/receipts_screen.dart';
@@ -201,7 +202,7 @@ class _TabBar extends StatelessWidget {
         child: Container(
           height: 72,
           padding: const EdgeInsets.symmetric(horizontal: 6),
-          decoration: BoxDecoration(color: Colors.white.withValues(alpha: .78), borderRadius: BorderRadius.circular(999), border: Border.all(color: const Color(0xE6FFFFFF))),
+          decoration: BoxDecoration(color: C.of(context).glass.withValues(alpha: .82), borderRadius: BorderRadius.circular(999), border: Border.all(color: C.of(context).edge)),
           child: Row(children: [
             side(all.sublist(0, half)),
             Padding(
@@ -294,6 +295,7 @@ List<(IconData, String, String, void Function(BuildContext))> createActions() {
     if (s.can('emp.expenses', 'create')) (Icons.receipt_long_outlined, 'New expense', 'Claim back money you spent', (c) => push(c, const NewExpenseScreen())),
     if (s.can('emp.petty_cash', 'create')) (Icons.account_balance_wallet_outlined, 'Petty cash', 'Choose an approver; Finance gives final approval', (c) => push(c, const NewRequestScreen(kind: 'petty_cash'))),
     if (s.can('emp.requests', 'create')) (Icons.description_outlined, 'New request', 'Purchase, travel and other requests', (c) => push(c, const NewRequestScreen(kind: 'general'))),
+    if (s.can('ops.loc_add', 'create')) (Icons.add_location_alt_outlined, 'Add a location', 'Stand at a booth or branch: its place is taken by GPS', (c) => push(c, const InspectionForm())),
     if (s.can('emp.meals', 'create')) (Icons.restaurant_outlined, 'Order lunch', 'For you, a colleague or a guest — today', (c) => push(c, const FoodTab())),
   ];
 }
@@ -317,9 +319,9 @@ class CreatePanel extends StatelessWidget {
           child: Container(
             constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .62),
             decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: .9),
+              color: C.of(context).sheet.withValues(alpha: .96),
               borderRadius: const BorderRadius.vertical(top: Radius.circular(30), bottom: Radius.circular(22)),
-              border: Border.all(color: const Color(0xE6FFFFFF)),
+              border: Border.all(color: C.of(context).edge),
               boxShadow: const [BoxShadow(color: Color(0x331E2D46), blurRadius: 30, offset: Offset(0, 12))],
             ),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -505,7 +507,7 @@ class _Panel extends StatelessWidget {
   const _Panel({required this.child, this.padding = const EdgeInsets.all(16), this.onTap});
   @override
   Widget build(BuildContext context) => Material(
-        color: Colors.white,
+        color: C.of(context).sheet,
         borderRadius: BorderRadius.circular(20),
         shadowColor: const Color(0x221E2D46),
         elevation: 1.5,
@@ -605,7 +607,7 @@ class _SeeMore extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = C.of(context);
     return Material(
-      color: Colors.white,
+      color: C.of(context).sheet,
       borderRadius: BorderRadius.circular(99),
       child: InkWell(
         borderRadius: BorderRadius.circular(99),

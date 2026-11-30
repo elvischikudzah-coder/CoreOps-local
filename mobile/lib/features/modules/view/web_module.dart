@@ -27,7 +27,7 @@ class _WebModuleState extends State<WebModule> {
     final server = Uri.parse(Session.i.server!);
     web = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setBackgroundColor(const Color(0xFFEEF1F5))
+      ..setBackgroundColor(Colors.transparent)
       ..setNavigationDelegate(NavigationDelegate(
         onPageFinished: (_) { if (mounted) setState(() => loading = false); },
         onWebResourceError: (e) { if (e.isForMainFrame ?? true) { if (mounted) setState(() { loading = false; error = e.description; }); } },
@@ -44,7 +44,10 @@ class _WebModuleState extends State<WebModule> {
   Future<void> _open(Uri server) async {
     final token = (Session.i.token ?? '').replaceFirst('app_', '');
     await WebViewCookieManager().setCookie(WebViewCookie(name: 'coreops_session', value: token, domain: server.host, path: '/'));
-    await web.loadRequest(Uri.parse('${Session.i.server}${widget.path}'));
+    // ?app=1: the page is drawn in the app's look (no web sidebar/top bar), light or dark as the phone is.
+    final dark = WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark;
+    final sep = widget.path.contains('?') ? '&' : '?';
+    await web.loadRequest(Uri.parse('${Session.i.server}${widget.path}${sep}app=1&theme=${dark ? 'dark' : 'light'}'));
   }
 
   @override
@@ -63,8 +66,8 @@ class _WebModuleState extends State<WebModule> {
                 borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
                 child: Stack(children: [
                   WebViewWidget(controller: web),
-                  if (loading) const ColoredBox(color: Color(0xFFEEF1F5), child: Center(child: LogoLoader(size: 48))),
-                  if (error != null) ColoredBox(color: const Color(0xFFEEF1F5), child: Center(child: Padding(padding: const EdgeInsets.all(24),
+                  if (loading) ColoredBox(color: C.of(context).page, child: Center(child: LogoLoader(size: 48))),
+                  if (error != null) ColoredBox(color: c.page, child: Center(child: Padding(padding: const EdgeInsets.all(24),
                       child: Text('This page couldn’t be opened. Check your connection and try again.\n\n$error', textAlign: TextAlign.center, style: TextStyle(color: c.ink2))))),
                 ]),
               ),
