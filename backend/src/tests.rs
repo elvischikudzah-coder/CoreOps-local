@@ -1035,3 +1035,55 @@ async fn users_are_deleted_only_with_the_code_shown_on_screen() {
         assert_eq!(s, StatusCode::OK, "other admins can go while you stay");
     }
 }
+
+#[tokio::test]
+async fn first_sign_in_asks_for_a_department_and_gives_its_groups() {
+    let (app, _console, st) = setup().await;
+    let (mut adm, _) = Client::login(&app, "admin@demo.co.zw", PW).await;
+    let (_, depts) = adm.req("GET", "/api/admin/departments", None).await;
+    let dept = depts["items"][0]["id"].as_str().unwrap().to_string();
+    let (_, groups) = adm.req("GET", "/api/admin/groups", None).await;
+    let group = groups["items"].as_array().unwrap().iter().find(|g| g["is_guest"] != json!(true) && g["is_guest"] != json!(1)).unwrap()["id"].as_str().unwrap().to_string();
+    let (s, _) = adm.req("PUT", &format!("/api/admin/departments/{dept}/settings"), Some(json!({"self_select": true, "group_ids": [group]}))).await;
+    assert_eq!(s, StatusCode::OK);
+    // A new person without a department.
+    sqlx::query("UPDATE users SET department_id = NULL WHERE email = 'chipo@demo.co.zw'").execute(&st.db).await.unwrap();
+    sqlx::query("DELETE FROM group_members WHERE user_id = (SELECT id FROM users WHERE email = 'chipo@demo.co.zw')").execute(&st.db).await.unwrap();
+    let (mut c, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
+    let (_, me) = c.req("GET", "/api/me", None).await;
+    assert_eq!(me["needs_department"], true);
+    let (s, _) = c.req("POST", "/api/me/department", Some(json!({"department_id": "nope"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = c.req("POST", "/api/me/department", Some(json!({"department_id": dept}))).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, me) = c.req("GET", "/api/me", None).await;
+    assert_eq!(me["needs_department"], false);
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM group_members WHERE group_id = ? AND user_id = (SELECT id FROM users WHERE email = 'chipo@demo.co.zw')").bind(&group).fetch_one(&st.db).await.unwrap();
+    assert_eq!(n, 1, "the department's group was given");
+    // Only once: afterwards only an admin can change it.
+    let (s, _) = c.req("POST", "/api/me/department", Some(json!({"department_id": dept}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn company_wifi_is_recognised_and_runs_once_a_day() {
+    let (app, _console, _st) = setup().await;
+    let (mut adm, _) = Client::login(&app, "admin@demo.co.zw", PW).await;
+    let (s, _) = adm.req("POST", "/api/admin/wifi", Some(json!({"ssid": "CoreOps-HQ", "label": "Head office", "auto_lunch": true}))).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, list) = adm.req("GET", "/api/admin/wifi", None).await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 1);
+    let (mut c, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
+    let (s, r) = c.req("POST", "/api/wifi/here", Some(json!({"ssid": "Cafe Free WiFi"}))).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(r["company"], false);
+    let (_, r) = c.req("POST", "/api/wifi/here", Some(json!({"ssid": "\"CoreOps-HQ\""}))).await;
+    assert_eq!(r["company"], true);
+    assert_eq!(r["name"], "Head office");
+    // Second time today: nothing runs again.
+    let (_, r2) = c.req("POST", "/api/wifi/here", Some(json!({"ssid": "CoreOps-HQ"}))).await;
+    assert!(r2["done"].as_array().unwrap().is_empty());
+    // Employees can't change the list.
+    let (s, _) = c.req("POST", "/api/admin/wifi", Some(json!({"ssid": "X"}))).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+}

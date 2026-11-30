@@ -75,6 +75,8 @@ pub fn app_router(st: AppState) -> Router {
     let api = Router::new()
         .merge(auth::user_routes())
         .merge(routes::account::me::routes())
+        .merge(routes::account::department::routes())
+        .merge(routes::account::wifi::routes())
         .merge(routes::admin::routes(st.clone()))
         .merge(routes::employee::routes())
         .merge(routes::finance::routes())

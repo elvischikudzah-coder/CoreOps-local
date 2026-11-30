@@ -81,6 +81,15 @@ pub async fn connect(path: &std::path::Path) -> anyhow::Result<SqlitePool> {
         for t in tenants { crate::seed::kitchen_roles(&pool, &t).await?; }
         finish(&pool, "kitchen.roles", true).await?;
     }
+    // Departments: groups their people get, and whether people may choose it at first sign-in.
+    add_columns(&pool, "departments", &[("self_select", "INTEGER NOT NULL DEFAULT 1")]).await?;
+    sqlx::query("CREATE TABLE IF NOT EXISTS department_groups (department_id TEXT NOT NULL, group_id TEXT NOT NULL, tenant_id TEXT NOT NULL,
+        PRIMARY KEY (department_id, group_id))").execute(&pool).await?;
+    // Company Wi-Fi: networks that trigger things on the phone/desktop (e.g. request lunch).
+    sqlx::query("CREATE TABLE IF NOT EXISTS company_wifi (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, ssid TEXT NOT NULL, label TEXT,
+        auto_lunch INTEGER NOT NULL DEFAULT 1, auto_sync INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, UNIQUE (tenant_id, ssid))").execute(&pool).await?;
+    sqlx::query("CREATE TABLE IF NOT EXISTS wifi_runs (user_id TEXT NOT NULL, day TEXT NOT NULL, action TEXT NOT NULL, at TEXT NOT NULL,
+        PRIMARY KEY (user_id, day, action))").execute(&pool).await?;
     crate::routes::admin::delete_users::ensure_table(&pool).await?;
     sqlx::raw_sql(include_str!("../../migrations/007_devices.sql")).execute(&pool).await?;
     sqlx::raw_sql(include_str!("../../migrations/008_mobile_orders.sql")).execute(&pool).await?;

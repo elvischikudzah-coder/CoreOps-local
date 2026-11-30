@@ -114,9 +114,15 @@ async fn options(State(st): State<AppState>, u: AuthUser, Query(q): Query<DayQ>)
 }
 
 #[derive(Deserialize)]
-struct OrderBody { date: Option<String>, r#for: Option<String>, user_id: Option<String>, guest_name: Option<String>, guest_company: Option<String>, note: Option<String>, dish_id: Option<String> }
+#[derive(Default)]
+pub(crate) struct OrderBody { date: Option<String>, r#for: Option<String>, user_id: Option<String>, guest_name: Option<String>, guest_company: Option<String>, note: Option<String>, dish_id: Option<String> }
 
-async fn place(State(st): State<AppState>, u: AuthUser, Json(b): Json<OrderBody>) -> AppResult<Json<Value>> {
+impl OrderBody {
+    /// Lunch for yourself today (used by the company Wi-Fi automation).
+    pub(crate) fn for_me_today() -> Self { OrderBody { r#for: Some("self".into()), note: Some("Requested automatically on the company Wi-Fi".into()), ..Default::default() } }
+}
+
+pub(crate) async fn place(State(st): State<AppState>, u: AuthUser, Json(b): Json<OrderBody>) -> AppResult<Json<Value>> {
     let kitchen = is_kitchen(&u);
     if !kitchen { u.require("emp.meals", "create")?; }
     let p = policy(&st, &u.tenant_id).await?;

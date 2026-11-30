@@ -24,6 +24,8 @@ async fn me(State(st): State<AppState>, u: AuthUser) -> Json<Value> {
         "portals": u.perms.portals,
         "modules": u.perms.modules,
         "nav": nav,
+        // First sign-in: choose your department before anything else.
+        "needs_department": super::department::needs_department(&st, &u).await,
     }))
 }
 

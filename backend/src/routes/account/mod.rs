@@ -1,6 +1,8 @@
 //! The signed-in person.
 
+pub mod department;
 pub mod me;
+pub mod wifi;
 /// CoreOps mobile app: one-time sign-in codes.
 pub mod mobile;
 pub mod notifications;
