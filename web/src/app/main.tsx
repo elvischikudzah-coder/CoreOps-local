@@ -2,7 +2,7 @@ import { LogoLoader } from '@/shared/components/logo'
 import '@/shared/lib/theme'
 import '@/shared/lib/embed'
 import '@/shared/styles/styles.css'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { loadLocalMap } from '@/shared/lib/localmap'
 import { clearData, offlineFor, registerAppWorker } from '@/shared/lib/offline-app'
 import { createRoot } from 'react-dom/client'
@@ -18,7 +18,6 @@ import { allowedPaths, Me, MeCtx } from '@/app/session'
 import { resolvePage } from '@/app/routes'
 import Shell from '@/app/layout/Shell'
 import { ChooseDepartment } from '@/shared/components/choose-department'
-import { ChooseWorkspace, resetWorkspaceChoice, workspaceChosen } from '@/shared/components/choose-workspace'
 import { listenForWifi } from '@/shared/lib/wifi'
 
 // Data is refreshed by live updates (WebSocket) when it changes, not on a timer. Only if live updates
@@ -62,7 +61,6 @@ function Authed() {
   const { data: me, error, isLoading } = useQuery<Me, ApiError>({ queryKey: ['me'], queryFn: () => api<Me>('/api/me'), retry: false })
   useLiveUpdates(qc, '/api/live', !!me)
   const lastVersion = useRef<number | null>(null)
-  const [picked, setPicked] = useState(false)
 
   useEffect(() => { if (me?.user.id) offlineFor(me.user.id) }, [me?.user.id])
   // The desktop app reports the Wi-Fi it's on (company networks can request lunch etc.).
@@ -99,8 +97,6 @@ function Authed() {
   if (error || !me) return <Navigate to="/login" replace />
   if (me.user.must_change_password) return <ForcedPasswordChange me={me} />
   if (me.needs_department) return <ChooseDepartment name={me.user.name} v={variant} />
-  // Several workspaces: choose where to work (once per sign-in; the account menu switches later).
-  if (me.nav.length > 1 && !picked && !workspaceChosen()) return <ChooseWorkspace me={me} v={variant} onPick={(home) => { setPicked(true); nav(home, { replace: true }) }} />
   return <MeCtx.Provider value={me}><Shell me={me} /></MeCtx.Provider>
 }
 
@@ -108,7 +104,7 @@ function App() {
   const nav = useNavigate()
   return (
     <Routes>
-      <Route path="/login" element={<LoginPage v={variant} onSuccess={() => { qc.clear(); resetWorkspaceChoice(); nav('/', { replace: true }) }} />} />
+      <Route path="/login" element={<LoginPage v={variant} onSuccess={() => { qc.clear(); nav('/', { replace: true }) }} />} />
       <Route path="/forgot" element={<ForgotPage v={variant} inboxHint={inboxHint} />} />
       <Route path="/set-password" element={<SetPasswordPage v={variant} />} />
       <Route path="*" element={<Authed />} />
