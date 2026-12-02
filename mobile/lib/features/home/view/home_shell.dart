@@ -14,7 +14,6 @@ import 'package:image_picker/image_picker.dart';
 import 'package:coreops/core/offline/storage.dart';
 import 'package:coreops/core/offline/company_wifi.dart';
 import 'package:coreops/features/auth/view/choose_department.dart';
-import 'package:coreops/features/modules/view/workspace.dart';
 import 'package:coreops/core/api/api.dart';
 import 'package:coreops/core/ui/glass.dart';
 import 'package:coreops/core/ui/logo.dart';
@@ -87,14 +86,12 @@ class _HomeShellState extends State<HomeShell> {
     return BlocBuilder<ModulesCubit, ModulesState>(builder: (context, ms) {
       // First sign-in: choose a department before anything else.
       if (Session.i.me?['needs_department'] == true) return const ChooseDepartmentScreen();
-      // Several workspaces (Employee, Finance, Admin…): choose where to work first.
-      if (ms.needsChoice) return const WorkspaceChooser();
       final tabs = ms.tabs;
       final ids = ['home', ...tabs.map((m) => m.id), 'activity'];
       if (!ids.contains(tab)) tab = 'home';
       Widget page(String id) {
         if (!opened.contains(id)) return const SizedBox.shrink();
-        if (id == 'home') return ms.current == 'employee' ? HomeTab(onTab: go) : WorkspaceHome(workspace: ms.current, modules: tabs);
+        if (id == 'home') return HomeTab(onTab: go);
         if (id == 'activity') return const ActivityTab();
         return tabs.firstWhere((m) => m.id == id).open();
       }

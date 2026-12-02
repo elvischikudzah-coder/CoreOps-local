@@ -29,7 +29,8 @@ class ModulesState extends Equatable {
 
   /// The tab bar: the current workspace's modules the person hasn't hidden, pinned ones first.
   List<Module> get tabs {
-    final v = all.where((m) => !hidden.contains(m.id) && m.portal == current).toList();
+    // On the phone every module is shown together (no workspace choice); employee modules first.
+    final v = all.where((m) => !hidden.contains(m.id)).toList();
     final pins = [for (final p in pinned) ...v.where((m) => m.id == p)];
     final rest = v.where((m) => !pins.contains(m)).toList()
       ..sort((a, b) => (a.portal == 'employee' ? 0 : 1).compareTo(b.portal == 'employee' ? 0 : 1));
