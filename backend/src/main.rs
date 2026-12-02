@@ -180,6 +180,13 @@ async fn main() -> anyhow::Result<()> {
         ocr: routes::receipts::ocr::detect_tools(),
     };
     let pool = db::connect(&data_dir.join("coreops.db")).await?;
+    // Maintenance: `coreops-api --restore-access` gives every account its matching groups and
+    // department again (after data was cleared), then exits.
+    if std::env::args().any(|a| a == "--restore-access") {
+        seed::restore_access(&pool).await?;
+        tracing::info!("Access restored: groups, departments and memberships match each account.");
+        return Ok(());
+    }
     let st = AppState { db: pool, cfg };
 
     if env("SEED_DEMO", "true") == "true" {

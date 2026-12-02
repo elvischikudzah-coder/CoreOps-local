@@ -495,3 +495,94 @@ async fn ev(db: &SqlitePool, t: &str, et: &str, id: &str, event: &str, actor: &s
         .bind(t).bind(et).bind(id).bind(event).bind(actor).bind(comment).bind(at).execute(db).await?;
     Ok(())
 }
+
+/// Gives every existing account the access that matches it again — after data was cleared:
+/// the standard groups (and kitchen roles), the departments, and for each person their department,
+/// job title and groups, by their account (email). Nothing else is created; existing groups,
+/// memberships and settings are kept; safe to run more than once.
+pub async fn restore_access(db: &SqlitePool) -> anyhow::Result<()> {
+    // (email, department code, title, groups)
+    const ACCOUNTS: &[(&str, &str, &str, &[&str])] = &[
+        ("admin@demo.co.zw", "HR", "HR & Systems Administrator", &["General Employees"]),
+        ("tariro@demo.co.zw", "SAL", "Sales Representative", &["General Employees"]),
+        ("finance@demo.co.zw", "FIN", "Finance Officer", &["Finance Team", "General Employees"]),
+        ("finance2@demo.co.zw", "FIN", "Accounts Clerk", &["Finance Team", "General Employees"]),
+        ("fleet@demo.co.zw", "OPS", "Fleet Manager", &["General Employees", "Fleet Managers"]),
+        ("compliance@demo.co.zw", "OPS", "Provincial Manager — Manicaland", &["General Employees", "Compliance Officers"]),
+        ("compliance2@demo.co.zw", "OPS", "Provincial Manager — Harare", &["General Employees", "Compliance Officers"]),
+        ("kitchen@demo.co.zw", "OPS", "Head Cook", &["General Employees", "Kitchen Manager"]),
+        ("garage@demo.co.zw", "OPS", "Workshop Technician", &["Garage Staff"]),
+        ("it@demo.co.zw", "IT", "IT Support", &["General Employees", "IT Asset Managers"]),
+        ("chipo@demo.co.zw", "SAL", "Sales Representative", &["General Employees"]),
+        ("new.starter@demo.co.zw", "SAL", "Sales Trainee", &["General Employees"]),
+        ("auditor@demo.co.zw", "FIN", "Visiting auditor", &["Guests"]),
+    ];
+    const DEPTS: &[(&str, &str, &str)] = &[
+        ("Finance", "FIN", "finance@demo.co.zw"), ("Operations", "OPS", "fleet@demo.co.zw"), ("Sales", "SAL", "tariro@demo.co.zw"),
+        ("Information Technology", "IT", "it@demo.co.zw"), ("Human Resources", "HR", "admin@demo.co.zw"),
+    ];
+    // Groups each department gives to people who choose it (Finance and IT are assigned by an admin).
+    const DEPT_GROUPS: &[(&str, &[&str], bool)] = &[
+        ("FIN", &["General Employees", "Finance Team"], false), ("OPS", &["General Employees"], true), ("SAL", &["General Employees"], true),
+        ("IT", &["General Employees", "IT Asset Managers"], false), ("HR", &["General Employees"], true),
+    ];
+    let tenants: Vec<String> = sqlx::query_scalar("SELECT id FROM tenants WHERE status = 'active'").fetch_all(db).await?;
+    for t in tenants {
+        // Standard groups that are missing (by name), with their permissions and portals.
+        for (name, desc, perms, portals, guest) in DEFAULT_GROUPS {
+            let have: Option<String> = sqlx::query_scalar("SELECT id FROM groups WHERE tenant_id = ? AND name = ?").bind(&t).bind(name).fetch_optional(db).await?;
+            if have.is_some() { continue; }
+            let gid = new_id();
+            sqlx::query("INSERT INTO groups (id, tenant_id, name, description, is_guest, guest_days, created_at) VALUES (?,?,?,?,?,?,?)")
+                .bind(&gid).bind(&t).bind(name).bind(desc).bind(*guest as i64).bind(guest.then_some(14)).bind(now()).execute(db).await?;
+            for (f, acts) in *perms {
+                for a in *acts {
+                    sqlx::query("INSERT OR IGNORE INTO group_permissions (group_id, tenant_id, feature, action) VALUES (?,?,?,?)").bind(&gid).bind(&t).bind(f).bind(a).execute(db).await?;
+                }
+            }
+            for p in *portals {
+                sqlx::query("INSERT OR IGNORE INTO group_portals (group_id, tenant_id, portal) VALUES (?,?,?)").bind(&gid).bind(&t).bind(p).execute(db).await?;
+            }
+            if *name == "General Employees" {
+                sqlx::query("INSERT OR IGNORE INTO group_policies (group_id, tenant_id, limit_per_claim, monthly_limit, auto_approve_up_to, receipt_required_above) VALUES (?,?,?,?,?,?)")
+                    .bind(&gid).bind(&t).bind(50000).bind(150000).bind(5000).bind(2000).execute(db).await?;
+            }
+        }
+        kitchen_roles(db, &t).await?;
+        // Departments that are missing (by code).
+        for (name, code, _) in DEPTS {
+            sqlx::query("INSERT INTO departments (id, tenant_id, name, code, created_at) SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM departments WHERE tenant_id = ? AND code = ?)")
+                .bind(new_id()).bind(&t).bind(name).bind(code).bind(now()).bind(&t).bind(code).execute(db).await?;
+        }
+        // Each account: department (if none), job title (if none) and its groups.
+        for (email, code, title, groups) in ACCOUNTS {
+            let uid: Option<String> = sqlx::query_scalar("SELECT id FROM users WHERE tenant_id = ? AND email = ? AND status <> 'deleted'").bind(&t).bind(email).fetch_optional(db).await?;
+            let Some(uid) = uid else { continue };
+            sqlx::query("UPDATE users SET department_id = COALESCE(department_id, (SELECT id FROM departments WHERE tenant_id = ? AND code = ?)), job_title = COALESCE(job_title, ?) WHERE id = ?")
+                .bind(&t).bind(code).bind(title).bind(&uid).execute(db).await?;
+            for g in *groups {
+                sqlx::query("INSERT OR IGNORE INTO group_members (group_id, user_id, tenant_id) SELECT id, ?, tenant_id FROM groups WHERE tenant_id = ? AND name = ?")
+                    .bind(&uid).bind(&t).bind(g).execute(db).await?;
+            }
+        }
+        // Anyone else with no group at all gets the everyday employee group.
+        sqlx::query("INSERT OR IGNORE INTO group_members (group_id, user_id, tenant_id)
+                     SELECT g.id, u.id, u.tenant_id FROM users u JOIN groups g ON g.tenant_id = u.tenant_id AND g.name = 'General Employees'
+                     WHERE u.tenant_id = ? AND u.status <> 'deleted' AND u.role IN ('employee', 'finance', 'company_admin')
+                       AND NOT EXISTS (SELECT 1 FROM group_members m WHERE m.user_id = u.id)").bind(&t).execute(db).await?;
+        for (code, groups, choosable) in DEPT_GROUPS {
+            for g in *groups {
+                sqlx::query("INSERT OR IGNORE INTO department_groups (department_id, group_id, tenant_id)
+                             SELECT d.id, g.id, d.tenant_id FROM departments d JOIN groups g ON g.tenant_id = d.tenant_id AND g.name = ? WHERE d.tenant_id = ? AND d.code = ?")
+                    .bind(g).bind(&t).bind(code).execute(db).await?;
+            }
+            sqlx::query("UPDATE departments SET self_select = ? WHERE tenant_id = ? AND code = ?").bind(*choosable as i64).bind(&t).bind(code).execute(db).await?;
+        }
+        for (_, code, head) in DEPTS {
+            sqlx::query("UPDATE departments SET head_user_id = COALESCE(head_user_id, (SELECT id FROM users WHERE tenant_id = ? AND email = ? AND status <> 'deleted')) WHERE tenant_id = ? AND code = ?")
+                .bind(&t).bind(head).bind(&t).bind(code).execute(db).await?;
+        }
+        sqlx::query("UPDATE tenants SET perm_version = perm_version + 1 WHERE id = ?").bind(&t).execute(db).await?;
+    }
+    Ok(())
+}
