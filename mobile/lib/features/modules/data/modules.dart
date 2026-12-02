@@ -13,7 +13,9 @@ import 'package:coreops/features/map/view/map_screen.dart';
 import 'package:coreops/features/receipts/view/receipts_screen.dart';
 import 'package:coreops/features/requests/view/requests_screen.dart';
 import 'package:coreops/features/vehicle/view/vehicle_screen.dart';
-import 'package:coreops/features/modules/view/web_module.dart';
+import 'package:coreops/features/modules/native/records.dart';
+import 'package:coreops/features/modules/native/specs.dart';
+import 'package:coreops/features/modules/view/desktop_only.dart';
 
 class Module {
   final String key, label, icon, path, portal, portalName, group;
@@ -23,8 +25,14 @@ class Module {
   String get id => '$portal/$key';
   /// Short name for the tab bar.
   String get short => label.length <= 10 ? label : label.split(' ').first;
-  bool get native => _native.containsKey(key);
-  Widget open() => _native[key]?.call(this) ?? WebModule(title: label, path: path);
+  bool get native => _native.containsKey(key) || nativeSpecs.containsKey(id);
+  /// Every module opens a native screen in the app's design (no web pages on the phone).
+  Widget open() {
+    if (portal == 'employee' && _native.containsKey(key)) return _native[key]!(this);
+    final spec = nativeSpecs[id];
+    if (spec != null) return NativeModuleScreen(title: spec.$1, pages: spec.$2);
+    return _native[key]?.call(this) ?? DesktopOnly(title: label);
+  }
 }
 
 /// Modules with a native screen in the app.

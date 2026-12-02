@@ -1,4 +1,7 @@
 // Profile, this device (company device management) and sign out.
+import 'package:coreops/features/modules/view/workspace.dart';
+import 'package:coreops/features/modules/bloc/modules_cubit.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter/material.dart';
 
 import 'package:coreops/core/offline/offline_store.dart';
@@ -70,6 +73,10 @@ class _MoreTabState extends State<MoreTab> {
             ),
             GlassRow(leading: const IconBubble(Icons.password, size: 40), title: 'Change password', trailing: Icon(Icons.chevron_right, color: c.ink3),
                 onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const _ChangePassword()))),
+            if (context.read<ModulesCubit>().state.workspaces.length > 1)
+              GlassRow(leading: const IconBubble(Icons.swap_horiz_rounded, size: 40), title: 'Switch workspace',
+                  subtitle: 'Now: ${workspaceOf(context.read<ModulesCubit>().state.current).$1}', trailing: Icon(Icons.chevron_right, color: c.ink3),
+                  onTap: () { context.read<ModulesCubit>().clearWorkspace(); Navigator.of(context).popUntil((r) => r.isFirst); }),
             GlassRow(leading: const IconBubble(Icons.view_carousel_outlined, size: 40), title: 'Tab bar', subtitle: 'Order and hide modules', trailing: Icon(Icons.chevron_right, color: c.ink3),
                 onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CustomiseTabsScreen()))),
             GlassRow(leading: const IconBubble(Icons.palette_outlined, size: 40), title: 'Appearance', subtitle: 'Style, glass and transparency', trailing: Icon(Icons.chevron_right, color: c.ink3),

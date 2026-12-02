@@ -10,22 +10,37 @@ import 'package:coreops/features/modules/data/modules.dart';
 class ModulesState extends Equatable {
   final List<Module> all;
   final List<String> pinned, hidden;
-  const ModulesState({this.all = const [], this.pinned = const [], this.hidden = const []});
+  /// The workspace chosen at sign-in (employee, finance, admin, kitchen, garage); null = not chosen.
+  final String? workspace;
+  const ModulesState({this.all = const [], this.pinned = const [], this.hidden = const [], this.workspace});
 
-  /// The tab bar: every module the person can use and hasn't hidden, pinned ones first.
+  /// The workspaces this person has, in a fixed order.
+  List<String> get workspaces {
+    const order = ['employee', 'finance', 'admin', 'kitchen', 'garage'];
+    final have = {for (final m in all) m.portal};
+    return [...order.where(have.contains), ...have.where((p) => !order.contains(p))];
+  }
+
+  /// The workspace in use: the chosen one, or the only one there is.
+  String get current => workspace != null && workspaces.contains(workspace) ? workspace! : (workspaces.isEmpty ? 'employee' : workspaces.first);
+
+  /// Several workspaces and none chosen yet: ask first.
+  bool get needsChoice => workspaces.length > 1 && (workspace == null || !workspaces.contains(workspace));
+
+  /// The tab bar: the current workspace's modules the person hasn't hidden, pinned ones first.
   List<Module> get tabs {
-    final v = all.where((m) => !hidden.contains(m.id)).toList();
+    final v = all.where((m) => !hidden.contains(m.id) && m.portal == current).toList();
     final pins = [for (final p in pinned) ...v.where((m) => m.id == p)];
     final rest = v.where((m) => !pins.contains(m)).toList()
       ..sort((a, b) => (a.portal == 'employee' ? 0 : 1).compareTo(b.portal == 'employee' ? 0 : 1));
     return [...pins, ...rest];
   }
 
-  ModulesState copyWith({List<Module>? all, List<String>? pinned, List<String>? hidden}) =>
-      ModulesState(all: all ?? this.all, pinned: pinned ?? this.pinned, hidden: hidden ?? this.hidden);
+  ModulesState copyWith({List<Module>? all, List<String>? pinned, List<String>? hidden, String? workspace}) =>
+      ModulesState(all: all ?? this.all, pinned: pinned ?? this.pinned, hidden: hidden ?? this.hidden, workspace: workspace ?? this.workspace);
 
   @override
-  List<Object?> get props => [all.map((m) => m.id).join(','), pinned, hidden];
+  List<Object?> get props => [all.map((m) => m.id).join(','), pinned, hidden, workspace];
 }
 
 class ModulesCubit extends Cubit<ModulesState> {
@@ -36,11 +51,30 @@ class ModulesCubit extends Cubit<ModulesState> {
 
   Future<void> load() async {
     final p = await SharedPreferences.getInstance();
-    emit(state.copyWith(all: modulesFrom(session.me), pinned: p.getStringList('pinned_modules') ?? [], hidden: p.getStringList('hidden_modules') ?? []));
+    emit(ModulesState(all: modulesFrom(session.me), pinned: p.getStringList('pinned_modules') ?? [], hidden: p.getStringList('hidden_modules') ?? [],
+        workspace: p.getString(_wsKey)));
+  }
+
+  String get _wsKey => 'workspace_${session.me?['user']?['id'] ?? ''}';
+
+  /// Choose the workspace (kept on this phone for this person until they switch).
+  Future<void> setWorkspace(String w) async {
+    (await SharedPreferences.getInstance()).setString(_wsKey, w);
+    emit(state.copyWith(workspace: w));
+  }
+
+  /// Ask again (Profile → Switch workspace).
+  Future<void> clearWorkspace() async {
+    (await SharedPreferences.getInstance()).remove(_wsKey);
+    emit(ModulesState(all: state.all, pinned: state.pinned, hidden: state.hidden));
   }
 
   /// The profile changed (Company Admin turned modules on or off): follow it.
-  void refresh() { if (!isClosed) emit(state.copyWith(all: modulesFrom(session.me))); }
+  void refresh() {
+    if (isClosed) return;
+    // Signed in as someone else (or signed out): their own saved workspace applies.
+    SharedPreferences.getInstance().then((p) { if (!isClosed) emit(ModulesState(all: modulesFrom(session.me), pinned: state.pinned, hidden: state.hidden, workspace: p.getString(_wsKey))); });
+  }
 
   Future<void> _save(List<String> pinned, List<String> hidden) async {
     final p = await SharedPreferences.getInstance();
