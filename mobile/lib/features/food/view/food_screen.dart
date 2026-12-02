@@ -326,7 +326,9 @@ class OrderFlow extends StatefulWidget {
 class _OrderFlowState extends State<OrderFlow> {
   int step = 0; // 0 who, 1 details (colleague / guest), 2 dish
   String who = 'self';
-  String? colleague, colleagueName, dish;
+  String? dish;
+  /// Colleagues chosen (several at once); ordered one by one with the same dish and note.
+  final Set<String> picked = {};
   final guest = TextEditingController(), guestCo = TextEditingController(), note = TextEditingController();
   bool busy = false;
 
@@ -341,14 +343,29 @@ class _OrderFlowState extends State<OrderFlow> {
 
   void _pickWho(String w) => setState(() { who = w; step = w == 'self' ? 2 : 1; });
 
+  String _name(String id) => '${colleagues.firstWhere((p) => p['id'] == id, orElse: () => {'name': 'Colleague'})['name']}';
+
   Future<void> _order() async {
     setState(() => busy = true);
+    final base = {'date': widget.data['today'], 'dish_id': dish, 'note': note.text.trim()};
     try {
-      await Api.post('/api/meals/orders', {
-        'date': widget.data['today'], 'for': who, 'user_id': colleague, 'guest_name': guest.text.trim(), 'guest_company': guestCo.text.trim(), 'dish_id': dish, 'note': note.text.trim(),
-      });
+      if (who == 'colleague') {
+        // One order per colleague; ones that can't be ordered (already have lunch…) are reported.
+        var ok = 0;
+        final failed = <String>[];
+        for (final id in picked) {
+          try { await Api.post('/api/meals/orders', {...base, 'for': 'colleague', 'user_id': id}); ok++; }
+          on ApiError catch (e) { failed.add('${_name(id)}: ${e.message}'); }
+        }
+        if (!mounted) return;
+        if (ok > 0) toast(context, ok == 1 ? 'Lunch ordered for ${_name(picked.first)}. They’ve been told.' : 'Lunch ordered for $ok colleagues. They’ve been told.', tone: ToastTone.success);
+        if (failed.isNotEmpty) toast(context, failed.join('\n'), tone: ToastTone.warning, title: failed.length == 1 ? 'One wasn’t ordered' : '${failed.length} weren’t ordered');
+        if (ok > 0) Navigator.pop(context, true);
+        return;
+      }
+      await Api.post('/api/meals/orders', {...base, 'for': who, 'guest_name': guest.text.trim(), 'guest_company': guestCo.text.trim()});
       if (!mounted) return;
-      toast(context, who == 'self' ? 'Lunch ordered. You’re marked for today.' : who == 'colleague' ? 'Lunch ordered. ${colleagueName ?? 'They'} has been told.' : 'Guest lunch ordered.', tone: ToastTone.success);
+      toast(context, who == 'self' ? 'Lunch ordered. You’re marked for today.' : 'Guest lunch ordered.', tone: ToastTone.success);
       Navigator.pop(context, true);
     } on ApiError catch (e) {
       if (mounted) toast(context, e.message, tone: ToastTone.error);
@@ -361,7 +378,9 @@ class _OrderFlowState extends State<OrderFlow> {
   Widget build(BuildContext context) {
     final (String title, String sub) = switch (step) {
       0 => ('Who is lunch for?', 'Order in the way that suits you'),
-      1 => (who == 'colleague' ? 'Select a colleague' : 'Who is the guest?', who == 'colleague' ? 'Someone in your department' : 'Their name, and where they’re from'),
+      1 => (who == 'colleague' ? 'Select colleagues' : 'Who is the guest?', who == 'colleague'
+          ? (widget.data['department'] != null ? 'People in ${widget.data['department']} · choose one or more' : 'People in your department')
+          : 'Their name, and where they’re from'),
       _ => ('Select a dish', 'From today’s menu — or no preference'),
     };
     return Scaffold(
@@ -415,15 +434,45 @@ class _OrderFlowState extends State<OrderFlow> {
       case 0:
         return _Choices(children: [
           _DashedPill(label: 'For me', icon: Icons.person_outline_rounded, onTap: () => _pickWho('self')),
-          if (colleagues.isNotEmpty) _DashedPill(label: 'For a colleague', icon: Icons.group_outlined, onTap: () => _pickWho('colleague')),
+          _DashedPill(label: 'For colleagues', icon: Icons.group_outlined, onTap: () => _pickWho('colleague')),
           _DashedPill(label: 'For a guest', icon: Icons.badge_outlined, onTap: () => _pickWho('guest')),
         ]);
       case 1:
         if (who == 'colleague') {
-          return _Choices(scroll: true, children: [
-            for (final p in colleagues)
-              _DashedPill(label: '${p['name']}', icon: Icons.person_outline_rounded,
-                  onTap: () => setState(() { colleague = p['id'] as String; colleagueName = '${p['name']}'; step = 2; })),
+          if (colleagues.isEmpty) {
+            // Say why there's nobody to choose.
+            return Center(child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 36),
+              child: Text(
+                widget.data['department'] == null
+                    ? 'You’re not in a department yet, so there are no colleagues to order for. Ask your Company Admin to add you to your department.'
+                    : 'Nobody else in ${widget.data['department']} can be ordered for right now.',
+                textAlign: TextAlign.center, style: TextStyle(color: Colors.white.withValues(alpha: .9), fontSize: 15, height: 1.4)),
+            ));
+          }
+          return Column(children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(32, 6, 32, 0),
+              child: Row(children: [
+                Text('${picked.length} selected', style: TextStyle(color: Colors.white.withValues(alpha: .85), fontSize: 13)),
+                const Spacer(),
+                TextButton(
+                  style: TextButton.styleFrom(foregroundColor: Colors.white),
+                  onPressed: () => setState(() => picked.length == colleagues.length ? picked.clear() : picked.addAll(colleagues.map((p) => p['id'] as String))),
+                  child: Text(picked.length == colleagues.length ? 'Clear' : 'Select all'),
+                ),
+              ]),
+            ),
+            Expanded(child: _Choices(scroll: true, children: [
+              for (final p in colleagues)
+                _DashedPill(label: '${p['name']}', icon: Icons.person_outline_rounded, selected: picked.contains(p['id']),
+                    onTap: () => setState(() => picked.contains(p['id']) ? picked.remove(p['id']) : picked.add(p['id'] as String))),
+            ])),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(32, 0, 32, 14),
+              child: _DashedPill(label: picked.isEmpty ? 'Choose at least one' : 'Next · ${picked.length}', icon: Icons.arrow_forward_rounded, solid: true,
+                  onTap: () { if (picked.isNotEmpty) setState(() => step = 2); }),
+            ),
           ]);
         }
         return Center(child: SingleChildScrollView(
@@ -456,7 +505,8 @@ class _OrderFlowState extends State<OrderFlow> {
                 child: FilledButton(
                   style: FilledButton.styleFrom(backgroundColor: kHeroColors[1], foregroundColor: Colors.white, shape: const StadiumBorder()),
                   onPressed: busy ? null : _order,
-                  child: Text(busy ? 'Ordering…' : who == 'self' ? 'Order my lunch' : who == 'colleague' ? 'Order for ${colleagueName ?? 'colleague'}' : 'Order for ${guest.text.trim()}'),
+                  child: Text(busy ? 'Ordering…' : who == 'self' ? 'Order my lunch' : who == 'colleague'
+                      ? (picked.length == 1 ? 'Order for ${_name(picked.first)}' : 'Order for ${picked.length} colleagues') : 'Order for ${guest.text.trim()}'),
                 ),
               ),
             ]),

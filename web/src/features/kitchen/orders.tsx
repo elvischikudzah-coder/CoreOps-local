@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Check, ChefHat, Clock, Plus, Salad, UserRound, Users, UtensilsCrossed, X } from 'lucide-react'
 import { api } from '@/shared/lib/api'
-import { Badge, Card, EmptyState, Field, Notice, PageHeader, Skeleton, StatCard, StatGrid, StatusBadge, useApi, useMutate } from '@/shared/components/ui'
+import { Badge, Card, EmptyState, Field, Notice, PageHeader, Skeleton, StatCard, StatGrid, StatusBadge, useApi, useMutate, useSnack } from '@/shared/components/ui'
 import { UserAvatar } from '@/shared/components/avatar'
 import { date, num, relative, todayISO } from '@/shared/lib/format'
 import { useMe } from '@/app/session'
@@ -18,8 +18,9 @@ export function OrderFood() {
   const { data: diet } = useApi<any>('/api/meals/dietary')
   const qc = useQueryClient()
   const { busy, run } = useMutate()
+  const snack = useSnack()
   const [who, setWho] = useState<'self' | 'colleague' | 'guest'>('self')
-  const [colleague, setColleague] = useState('')
+  const [picked, setPicked] = useState<string[]>([])
   const [guest, setGuest] = useState({ name: '', company: '' })
   const [dish, setDish] = useState('')
   const [note, setNote] = useState('')
@@ -28,32 +29,55 @@ export function OrderFood() {
   useEffect(() => { if (data && data.dietary_set === false) setDietOpen(true) }, [data?.dietary_set])
   if (isLoading || !data) return <Skeleton className="h-64" />
   const today = data.today
+  const nameOf = (id: string) => data.colleagues.find((c: any) => c.id === id)?.name ?? 'Colleague'
   const place = async () => {
-    const ok = await run(() => api('/api/meals/orders', { body: { date: today, for: who, user_id: colleague, guest_name: guest.name, guest_company: guest.company, dish_id: dish || null, note } }),
-      who === 'self' ? 'Lunch ordered. You’re marked for today.' : who === 'colleague' ? 'Lunch ordered. They have been told.' : 'Guest lunch ordered.')
+    if (who === 'colleague') {
+      // One order per colleague chosen; any that can't be ordered are reported by name.
+      let ok = 0
+      const failed: string[] = []
+      for (const id of picked) {
+        try { await api('/api/meals/orders', { body: { date: today, for: 'colleague', user_id: id, dish_id: dish || null, note } }); ok++ }
+        catch (e: any) { failed.push(`${nameOf(id)}: ${e.message}`) }
+      }
+      if (ok) snack({ tone: 'success', message: ok === 1 ? `Lunch ordered for ${nameOf(picked[0])}. They’ve been told.` : `Lunch ordered for ${ok} colleagues. They’ve been told.` })
+      if (failed.length) snack({ tone: 'warning', title: failed.length === 1 ? 'One wasn’t ordered' : `${failed.length} weren’t ordered`, message: failed.join(' · ') })
+      if (ok) { setPicked([]); setNote(''); setDish(''); qc.invalidateQueries() }
+      return
+    }
+    const ok = await run(() => api('/api/meals/orders', { body: { date: today, for: who, guest_name: guest.name, guest_company: guest.company, dish_id: dish || null, note } }),
+      who === 'self' ? 'Lunch ordered. You’re marked for today.' : 'Guest lunch ordered.')
     if (ok) { setNote(''); setGuest({ name: '', company: '' }); setDish(''); qc.invalidateQueries() }
   }
   const cancel = async (id: string) => { if (await run(() => api(`/api/meals/orders/${id}`, { method: 'DELETE' }), 'Order cancelled.')) qc.invalidateQueries() }
-  const ready = data.can_order && !data.open && (who !== 'colleague' || colleague) && (who !== 'guest' || guest.name.trim())
+  const ready = data.can_order && !data.open && (who !== 'colleague' || picked.length > 0) && (who !== 'guest' || guest.name.trim())
   const choice = (on: boolean) => `flex cursor-pointer items-center gap-2 rounded-xl border px-4 py-3 text-[13px] transition ${on ? 'border-ink-strong bg-muted font-medium text-ink-strong' : 'border-line bg-surface hover:border-ink-3'}`
   const todays = data.orders.filter((o: any) => o.order_date === today)
   const myDiet = dietLabel(diet ? JSON.stringify(diet.items ?? []) : null, diet?.note)
   return (
     <>
-      <PageHeader title="Order lunch" description={`Lunch for today, ${date(today)}. Orders close at ${data.cutoff}. You can order for yourself, a colleague in your department, or a guest.`} />
+      <PageHeader title="Order lunch" description={`Lunch for today, ${date(today)}. Orders close at ${data.cutoff}. You can order for yourself, colleagues in your department (several at once), or a guest.`} />
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(300px,380px)]">
         <Card title="Today’s lunch" className="min-w-0" actions={<button className="link text-[13px]" onClick={() => setDietOpen(true)}>Dietary needs{myDiet ? `: ${myDiet}` : ''}</button>}>
           {data.open && <div className="mb-4"><Notice tone="warning">{data.open}</Notice></div>}
           <p className="mb-2 text-[13px] font-medium text-ink-strong">Who is it for?</p>
           <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
             <button type="button" aria-pressed={who === 'self'} className={choice(who === 'self')} onClick={() => setWho('self')}><UserRound aria-hidden className="h-4 w-4" />Me</button>
-            <button type="button" aria-pressed={who === 'colleague'} className={choice(who === 'colleague')} disabled={!data.colleagues.length} onClick={() => setWho('colleague')}><Users aria-hidden className="h-4 w-4" />A colleague</button>
+            <button type="button" aria-pressed={who === 'colleague'} className={choice(who === 'colleague')} onClick={() => setWho('colleague')}><Users aria-hidden className="h-4 w-4" />Colleagues</button>
             <button type="button" aria-pressed={who === 'guest'} className={choice(who === 'guest')} onClick={() => setWho('guest')}><UtensilsCrossed aria-hidden className="h-4 w-4" />A guest</button>
           </div>
-          {who === 'colleague' && (
+          {who === 'colleague' && !data.colleagues.length && (
+            <div className="mb-4"><Notice tone="blue">{data.department ? `Nobody else in ${data.department} can be ordered for right now.` : 'You’re not in a department yet, so there are no colleagues to order for. Ask your Company Admin to add you to your department.'}</Notice></div>
+          )}
+          {who === 'colleague' && data.colleagues.length > 0 && (
+            <div className="mb-2 flex items-center justify-between text-[12.5px] text-ink-2">
+              <span>{data.department ? `${data.department} · ` : ''}{picked.length} selected</span>
+              <button type="button" className="link" onClick={() => setPicked(picked.length === data.colleagues.length ? [] : data.colleagues.map((c: any) => c.id))}>{picked.length === data.colleagues.length ? 'Clear' : 'Select all'}</button>
+            </div>
+          )}
+          {who === 'colleague' && data.colleagues.length > 0 && (
             <div className="mb-4 grid max-h-64 grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2">
               {data.colleagues.map((c: any) => (
-                <button key={c.id} type="button" aria-pressed={colleague === c.id} className={choice(colleague === c.id)} onClick={() => setColleague(c.id)}>
+                <button key={c.id} type="button" aria-pressed={picked.includes(c.id)} className={choice(picked.includes(c.id))} onClick={() => setPicked(picked.includes(c.id) ? picked.filter((x) => x !== c.id) : [...picked, c.id])}>
                   <UserAvatar id={c.id} name={c.name} avatar={c.avatar} size={28} /><span className="text-left">{c.name}<span className="block text-[11px] font-normal text-ink-3">{c.job_title ?? ''}</span></span>
                 </button>
               ))}

@@ -95,6 +95,10 @@ async fn options(State(st): State<AppState>, u: AuthUser, Query(q): Query<DayQ>)
     let dept: Option<String> = sqlx::query_scalar("SELECT department_id FROM users WHERE id = ?").bind(&u.id).fetch_one(&st.db).await?;
     let dishes = all(sqlx::query("SELECT id, name, description FROM kitchen_dishes WHERE tenant_id = ? AND dish_date = ? ORDER BY created_at").bind(&u.tenant_id).bind(p.today.to_string()), &st.db).await?;
     let diet_set: Option<String> = sqlx::query_scalar("SELECT dietary_set_at FROM users WHERE id = ?").bind(&u.id).fetch_one(&st.db).await?;
+    let dept_name: Option<String> = match &dept {
+        Some(d) => sqlx::query_scalar("SELECT name FROM departments WHERE id = ?").bind(d).fetch_optional(&st.db).await?,
+        None => None,
+    };
     let colleagues = match &dept {
         Some(d) => all(sqlx::query("SELECT id, name, avatar, job_title FROM users WHERE tenant_id = ? AND department_id = ? AND status = 'active' AND role != 'garage' AND id != ? ORDER BY name")
             .bind(&u.tenant_id).bind(d).bind(&u.id), &st.db).await?,
@@ -109,7 +113,7 @@ async fn options(State(st): State<AppState>, u: AuthUser, Query(q): Query<DayQ>)
     Ok(Json(json!({
         "date": day.to_string(), "today": p.today.to_string(), "cutoff": p.cutoff, "open": open_for(day, p.today, &p.now_hhmm, &p.cutoff, is_kitchen(&u)).err(),
         "max_guests": MAX_GUESTS, "meal": "Lunch", "dishes": dishes, "dietary_set": diet_set.is_some(),
-        "colleagues": colleagues, "orders": mine, "can_order": u.perms.can("emp.meals", "create") || is_kitchen(&u), "kitchen": is_kitchen(&u),
+        "colleagues": colleagues, "department": dept_name, "orders": mine, "can_order": u.perms.can("emp.meals", "create") || is_kitchen(&u), "kitchen": is_kitchen(&u),
     })))
 }
 

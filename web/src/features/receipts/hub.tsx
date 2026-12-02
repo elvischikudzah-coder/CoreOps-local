@@ -4,9 +4,9 @@
 // then Tesseract). Clear receipts get their draft claim filled in; unclear
 // ones say why. Only a person's confirmation gives the green tick. Reviewed receipts are listed
 // side by side (or by date) and can be opened and edited. Uploads continue while you browse.
-import { FormEvent, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { FormEvent, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, CalendarDays, CheckCircle2, ChevronLeft, CloudOff, ExternalLink, FileText, ImageIcon, LayoutGrid, List, ScanText, Search, ShieldCheck, Smartphone, Sparkles, Upload, UserCheck } from 'lucide-react'
+import { AlertTriangle, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, CloudOff, ExternalLink, FileText, ImageIcon, LayoutGrid, List, ScanText, Search, ShieldCheck, Smartphone, Sparkles, Upload, UserCheck } from 'lucide-react'
 import { api, isQueued } from '@/shared/lib/api'
 import { useOutbox } from '@/shared/lib/outbox'
 import { Badge, Card, DataTable, Drawer, EmptyState, Field, Notice, PageHeader, Spinner, StatusBadge, useApi, useSnack } from '@/shared/components/ui'
@@ -193,14 +193,15 @@ function Gallery({ items, onOpen, who }: { items: any[]; onOpen: (r: any) => voi
 }
 
 /** Open one reviewed receipt: see it beside its details and change them until the claim is submitted. */
-function ReviewDrawer({ r, onClose }: { r: any | null; onClose: () => void }) {
+function ReviewDrawer({ r, onClose, list = [], go }: { r: any | null; onClose: () => void; list?: any[]; go?: (r: any) => void }) {
   const can = useCan()
   const form = useReceiptForm(r, onClose)
+  const step = useStep(go ? list : [], r, go ?? (() => {}))
   if (!r) return null
   const locked = !!r.expense_status && r.expense_status !== 'Draft'
   return (
-    <Drawer open onClose={onClose} title={r.merchant ?? r.read_shop ?? r.original_name} subtitle={<div className="flex flex-wrap items-center gap-2"><CheckedBadge r={r} />{r.expense && <Badge>{r.expense}</Badge>}</div>}
-      aside={<ReceiptImage r={r} />}
+    <Drawer open onClose={onClose} title={r.merchant ?? r.read_shop ?? r.original_name} subtitle={<div className="flex flex-wrap items-center gap-2"><CheckedBadge r={r} />{r.expense && <Badge>{r.expense}</Badge>}<span className="ml-auto"><StepNav step={step} go={go ?? (() => {})} /></span></div>}
+      aside={<div key={r.id} className="co-flyout flex h-full flex-col" {...step.swipe}><ReceiptImage r={r} /></div>}
       footer={locked ? <button className="btn-primary" onClick={onClose}>Done</button> : <>
         <button className="btn-secondary" disabled={form.busy} onClick={() => form.save(false)}>Save changes</button>
         <button className="btn-primary" disabled={form.busy || !can('emp.expenses', 'submit')} onClick={() => form.save(true)}>Save and submit claim</button>
@@ -410,8 +411,53 @@ export function ExtractedReceipts() {
         : !items.length ? <div className="card"><EmptyState title={q ? 'Nothing matches' : 'No reviewed receipts yet'} text="Receipts appear here once you confirm them in Review receipts." /></div>
           : byDate ? <Gallery items={items} onOpen={setOpen} />
             : <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">{items.map((r) => <Thumb key={r.id} r={r} onOpen={() => setOpen(r)} />)}</div>}
-      <ReviewDrawer r={current} onClose={() => setOpen(null)} />
+      <ReviewDrawer r={current} onClose={() => setOpen(null)} list={items} go={setOpen} />
     </>
+  )
+}
+
+
+// ------------------------------------------------------------------ previous / next receipt
+
+/** Step through the receipts in view from an open receipt: buttons, ← → keys, or a sideways swipe. */
+function useStep(list: any[], current: any | null, go: (r: any) => void) {
+  const i = current ? list.findIndex((r) => r.id === current.id) : -1
+  const prev = i > 0 ? list[i - 1] : null
+  const next = i >= 0 && i < list.length - 1 ? list[i + 1] : null
+  useEffect(() => {
+    if (!current) return
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement
+      if (el && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable)) return
+      if (e.key === 'ArrowLeft' && prev) { e.preventDefault(); go(prev) }
+      if (e.key === 'ArrowRight' && next) { e.preventDefault(); go(next) }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [current?.id, prev?.id, next?.id])
+  // Swipe (touch or touchpad drag) anywhere in the drawer.
+  const start = useRef<{ x: number; y: number } | null>(null)
+  const swipe = {
+    onPointerDown: (e: React.PointerEvent) => { if (e.pointerType !== 'mouse') start.current = { x: e.clientX, y: e.clientY } },
+    onPointerUp: (e: React.PointerEvent) => {
+      const s0 = start.current; start.current = null
+      if (!s0) return
+      const dx = e.clientX - s0.x, dy = e.clientY - s0.y
+      if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5) { if (dx < 0 && next) go(next); if (dx > 0 && prev) go(prev) }
+    },
+  }
+  return { i, total: list.length, prev, next, swipe }
+}
+
+function StepNav({ step, go }: { step: ReturnType<typeof useStep>; go: (r: any) => void }) {
+  if (step.total < 2 || step.i < 0) return null
+  const btn = 'flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-line bg-surface text-ink-body transition hover:border-primary hover:text-primary disabled:cursor-not-allowed disabled:opacity-40'
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <button type="button" className={btn} disabled={!step.prev} onClick={() => step.prev && go(step.prev)} aria-label="Previous receipt" title="Previous receipt (←)"><ChevronLeft aria-hidden className="h-4 w-4" /></button>
+      <span className="tabular min-w-[54px] text-center text-xs text-ink-2">{step.i + 1} of {step.total}</span>
+      <button type="button" className={btn} disabled={!step.next} onClick={() => step.next && go(step.next)} aria-label="Next receipt" title="Next receipt (→)"><ChevronRight aria-hidden className="h-4 w-4" /></button>
+    </span>
   )
 }
 
@@ -436,6 +482,7 @@ export function FinanceReceiptGallery() {
   const sel = people.find((p) => p.id === person) ?? null
   const shown = sel ? sel.items : items
   const current = open ? items.find((r) => r.id === open.id) ?? open : null
+  const step = useStep(view === 'table' ? items : shown, current, setOpen)
 
   return (
     <>
@@ -474,8 +521,8 @@ export function FinanceReceiptGallery() {
       )}
       {current && !expense && (
         <Drawer open onClose={() => setOpen(null)} title={current.merchant ?? current.read_shop ?? current.original_name}
-          subtitle={<div className="flex flex-wrap items-center gap-2"><CheckedBadge r={current} />{current.expense && <Badge>{current.expense}</Badge>}<span className="text-xs text-ink-2">{current.employee}</span></div>}
-          aside={<ReceiptPanel receipt={current} />}
+          subtitle={<div className="flex flex-wrap items-center gap-2"><CheckedBadge r={current} />{current.expense && <Badge>{current.expense}</Badge>}<span className="text-xs text-ink-2">{current.employee}</span><span className="ml-auto"><StepNav step={step} go={setOpen} /></span></div>}
+          aside={<div key={current.id} className="co-flyout flex h-full flex-col" {...step.swipe}><ReceiptPanel receipt={current} /></div>}
           footer={<>
             <a href={`/api/receipts/${current.id}/file`} target="_blank" rel="noreferrer" className="btn-secondary"><ExternalLink aria-hidden className="h-4 w-4" />Open original</a>
             {current.expense_id ? <button className="btn-primary" onClick={() => setExpense(current.expense_id)}>Open claim {current.expense}</button> : <button className="btn-primary" onClick={() => setOpen(null)}>Done</button>}
