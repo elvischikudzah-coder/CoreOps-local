@@ -67,7 +67,7 @@ class _HomeShellState extends State<HomeShell> {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(Space.page - 4, 0, Space.page - 4, 10),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            if (!attached) const _Grabber(),
+            if (!attached) const _Grabber() else const SizedBox(height: 18),
             BlocSelector<HomeCubit, HomeState, int>(
               selector: (s) => s.unread,
               builder: (context, unread) => _TabBar(tab: tab, modules: tabs, unread: unread, creating: creating, attached: attached,
@@ -75,8 +75,7 @@ class _HomeShellState extends State<HomeShell> {
                   go(id);
                   if (id == 'activity') context.read<HomeCubit>().loadNotifications();
                 },
-                onPlus: () => setState(() => sheet = sheet == 'create' ? null : 'create'),
-                onMore: () => setState(() => sheet = sheet == 'more' ? null : 'more')),
+                onPlus: () => setState(() => sheet = sheet == 'create' ? null : 'create')),
             ),
           ]),
         ),
@@ -107,7 +106,28 @@ class _HomeShellState extends State<HomeShell> {
               // Offline / waiting to send (hidden when everything is sent). Home shows it inside its
               // navy header instead, so the header runs up under the status bar.
               if (tab != 'home') const SafeArea(bottom: false, child: SyncBanner()),
-              Expanded(child: IndexedStack(index: ids.indexOf(tab), children: [for (final id in ids) KeyedSubtree(key: ValueKey(id), child: page(id))])),
+              // Tabs cross-fade (each keeps its place); only the visible one takes touches and ticks.
+              Expanded(child: Stack(fit: StackFit.expand, children: [
+                for (final id in ids)
+                  IgnorePointer(
+                    key: ValueKey(id),
+                    ignoring: id != tab,
+                    child: TickerMode(
+                      enabled: id == tab,
+                      child: AnimatedOpacity(
+                        opacity: id == tab ? 1 : 0,
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOut,
+                        child: AnimatedSlide(
+                          offset: id == tab ? Offset.zero : const Offset(0, .015),
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOut,
+                          child: id == tab || opened.contains(id) ? page(id) : const SizedBox.shrink(),
+                        ),
+                      ),
+                    ),
+                  ),
+              ])),
             ]),
             // The pull-up sheet: dims the page; the tab bar (with its "+") stays attached at its foot.
             Positioned.fill(child: IgnorePointer(
@@ -139,7 +159,6 @@ class _HomeShellState extends State<HomeShell> {
                       title: sheet == 'create' ? 'Start something' : 'All modules',
                       subtitle: sheet == 'create' ? 'Receipts, claims, requests and lunch: pick one.' : 'Everything you can open. Swipe down to close.',
                       onClose: () => setState(() => sheet = null),
-                      bar: _bar(context, tabs, attached: true),
                     ),
                   ),
                 ),
@@ -149,7 +168,7 @@ class _HomeShellState extends State<HomeShell> {
           // The tab bar; swipe it up (or tap More) for every module.
           bottomNavigationBar: GestureDetector(
             onVerticalDragEnd: (d) { if ((d.primaryVelocity ?? 0) < -150) setState(() => sheet = 'more'); },
-            child: _bar(context, tabs),
+            child: _bar(context, tabs, attached: sheet != null),
           ),
         ),
       );
@@ -164,10 +183,10 @@ class _TabBar extends StatelessWidget {
   final int unread;
   final bool creating;
   final void Function(String) onTap;
-  final VoidCallback onPlus, onMore;
+  final VoidCallback onPlus;
   /// Drawn inside the pull-up sheet (no pill of its own).
   final bool attached;
-  const _TabBar({required this.tab, required this.modules, required this.unread, required this.creating, required this.onTap, required this.onPlus, required this.onMore, this.attached = false});
+  const _TabBar({required this.tab, required this.modules, required this.unread, required this.creating, required this.onTap, required this.onPlus, this.attached = false});
 
   @override
   Widget build(BuildContext context) {
@@ -191,39 +210,17 @@ class _TabBar extends StatelessWidget {
       );
     }
 
-    // Two tabs on each side of the "+". With more than four, the last slot is "More", which lists
-    // the rest in a sheet (the slot lights up while one of those tabs is open).
+    // Home and your first module | + | Map and Activity. Everything else: swipe the bar up.
+    final mapModule = modules.where((m) => m.key == 'compliance').firstOrNull;
+    final others = modules.where((m) => m.key != 'compliance').toList();
     final entries = <(String, IconData, String, bool)>[
       ('home', Icons.home_rounded, 'Home', false),
-      for (final m in modules) (m.id, m.iconData, m.short, false),
+      if (others.isNotEmpty) (others.first.id, others.first.iconData, others.first.short, false),
+      if (mapModule != null) (mapModule.id, Icons.map_rounded, 'Map', false)
+      else if (others.length > 1) (others[1].id, others[1].iconData, others[1].short, false),
       ('activity', Icons.notifications_rounded, 'Activity', unread > 0),
     ];
-    final shown = entries.length <= 4 ? entries : entries.sublist(0, 3);
-    final extra = entries.length <= 4 ? const <(String, IconData, String, bool)>[] : entries.sublist(3);
-    final all = <Widget>[
-      for (final e in shown) item(e.$1, e.$2, e.$3, dot: e.$4),
-      if (extra.isNotEmpty)
-        InkWell(
-          onTap: onMore,
-          borderRadius: BorderRadius.circular(999),
-          child: Builder(builder: (_) {
-            final on = !creating && extra.any((e) => e.$1 == tab);
-            final current = extra.where((e) => e.$1 == tab).firstOrNull;
-            return AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              width: 60,
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              decoration: BoxDecoration(color: on ? c.primary.withValues(alpha: .1) : Colors.transparent, borderRadius: BorderRadius.circular(999)),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                Badge(isLabelVisible: extra.any((e) => e.$4), smallSize: 8, backgroundColor: c.error,
-                    child: Icon(on ? current!.$2 : Icons.grid_view_rounded, size: 22, color: on ? c.primary : c.ink2)),
-                const SizedBox(height: 3),
-                Text(on ? current!.$3 : 'More', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: on ? c.primary : c.ink2, fontWeight: on ? FontWeight.w600 : FontWeight.w400)),
-              ]),
-            );
-          }),
-        ),
-    ];
+    final all = <Widget>[for (final e in entries) item(e.$1, e.$2, e.$3, dot: e.$4)];
     final half = (all.length / 2).ceil();
     Widget side(List<Widget> items) => Expanded(
       child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: items),
@@ -237,7 +234,7 @@ class _TabBar extends StatelessWidget {
           height: 72,
           padding: const EdgeInsets.symmetric(horizontal: 6),
           decoration: attached
-              ? BoxDecoration(color: c.bg.withValues(alpha: .7), borderRadius: BorderRadius.circular(999))
+              ? BoxDecoration(color: c.bg, borderRadius: BorderRadius.circular(999), border: Border.all(color: c.line))
               : BoxDecoration(color: C.of(context).glass.withValues(alpha: .82), borderRadius: BorderRadius.circular(999), border: Border.all(color: C.of(context).edge)),
           child: Row(children: [
             side(all.sublist(0, half)),
@@ -292,18 +289,18 @@ Future<void> importReceipts(BuildContext context, {required bool files}) async {
 }
 
 /// What the person can start, for the "+" panel.
-List<(IconData, String, String, void Function(BuildContext))> createActions() {
+List<(IconData, String, String, void Function(BuildContext), String)> createActions() {
   final s = Session.i;
   void push(BuildContext c, Widget w) => Navigator.push(c, MaterialPageRoute(builder: (_) => w));
   return [
-    if (s.can('emp.receipts', 'create')) (Icons.document_scanner_outlined, 'Scan receipt', 'Photograph receipts; read on the phone, sent by themselves', (c) => push(c, const ScanPage())),
-    if (s.can('emp.receipts', 'create')) (Icons.photo_library_outlined, 'From gallery', 'Pick many receipt photos at once', (c) => importReceipts(c, files: false)),
-    if (s.can('emp.receipts', 'create')) (Icons.folder_open_outlined, 'From files', 'Photos or PDFs saved on the phone', (c) => importReceipts(c, files: true)),
-    if (s.can('emp.expenses', 'create')) (Icons.receipt_long_outlined, 'New expense', 'Claim back money you spent', (c) => push(c, const NewExpenseScreen())),
-    if (s.can('emp.petty_cash', 'create')) (Icons.account_balance_wallet_outlined, 'Petty cash', 'Choose an approver; Finance gives final approval', (c) => push(c, const NewRequestScreen(kind: 'petty_cash'))),
-    if (s.can('emp.requests', 'create')) (Icons.description_outlined, 'New request', 'Purchase, travel and other requests', (c) => push(c, const NewRequestScreen(kind: 'general'))),
-    if (s.can('ops.loc_add', 'create')) (Icons.add_location_alt_outlined, 'Add a location', 'Stand at a booth or branch: its place is taken by GPS', (c) => push(c, const InspectionForm())),
-    if (s.can('emp.meals', 'create')) (Icons.restaurant_outlined, 'Order lunch', 'For you, a colleague or a guest — today', (c) => push(c, const FoodTab())),
+    if (s.can('emp.receipts', 'create')) (Icons.document_scanner_outlined, 'Scan receipt', 'Photograph receipts; read on the phone, sent by themselves', (c) => push(c, const ScanPage()), 'Receipts and expenses'),
+    if (s.can('emp.receipts', 'create')) (Icons.photo_library_outlined, 'From gallery', 'Pick many receipt photos at once', (c) => importReceipts(c, files: false), 'Receipts and expenses'),
+    if (s.can('emp.receipts', 'create')) (Icons.folder_open_outlined, 'From files', 'Photos or PDFs saved on the phone', (c) => importReceipts(c, files: true), 'Receipts and expenses'),
+    if (s.can('emp.expenses', 'create')) (Icons.receipt_long_outlined, 'New expense', 'Claim back money you spent', (c) => push(c, const NewExpenseScreen()), 'Receipts and expenses'),
+    if (s.can('emp.petty_cash', 'create')) (Icons.account_balance_wallet_outlined, 'Petty cash', 'Choose an approver; Finance gives final approval', (c) => push(c, const NewRequestScreen(kind: 'petty_cash')), 'Requests and petty cash'),
+    if (s.can('emp.requests', 'create')) (Icons.description_outlined, 'New request', 'Purchase, travel and other requests', (c) => push(c, const NewRequestScreen(kind: 'general')), 'Requests and petty cash'),
+    if (s.can('ops.loc_add', 'create')) (Icons.add_location_alt_outlined, 'Add a location', 'Stand at a booth or branch: its place is taken by GPS', (c) => push(c, const InspectionForm()), 'Booths and branches'),
+    if (s.can('emp.meals', 'create')) (Icons.restaurant_outlined, 'Order lunch', 'For you, a colleague or a guest — today', (c) => push(c, const FoodTab()), 'Food'),
   ];
 }
 
@@ -319,23 +316,21 @@ class CreateList extends StatelessWidget {
     final c = C.of(context);
     final items = createActions();
     if (items.isEmpty) return Padding(padding: const EdgeInsets.fromLTRB(22, 8, 22, 22), child: Text('Nothing to start with your access.', style: TextStyle(color: c.ink2)));
-    return ListView.separated(
-      shrinkWrap: true,
-      padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-      itemCount: items.length,
-      separatorBuilder: (_, _) => Divider(height: 1, indent: 66, color: c.ink3.withValues(alpha: .18)),
-      itemBuilder: (context, i) {
-        final it = items[i];
-        return InkWell(
+    // Grouped by category, in a fixed order.
+    const order = ['Receipts and expenses', 'Requests and petty cash', 'Food', 'Booths and branches'];
+    final groups = <String, List<(IconData, String, String, void Function(BuildContext), String)>>{};
+    for (final it in items) { groups.putIfAbsent(it.$5, () => []).add(it); }
+    final cats = [...order.where(groups.containsKey), ...groups.keys.where((k) => !order.contains(k))];
+    Widget row((IconData, String, String, void Function(BuildContext), String) it) => InkWell(
           borderRadius: BorderRadius.circular(16),
           onTap: () => onPicked(it.$4),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
             child: Row(children: [
               Container(
-                width: 46, height: 46,
+                width: 44, height: 44,
                 decoration: BoxDecoration(color: c.primary.withValues(alpha: .08), borderRadius: BorderRadius.circular(14), border: Border.all(color: c.primary.withValues(alpha: .12))),
-                child: Icon(it.$1, color: c.primary, size: 23),
+                child: Icon(it.$1, color: c.primary, size: 22),
               ),
               const SizedBox(width: 14),
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -347,17 +342,36 @@ class CreateList extends StatelessWidget {
             ]),
           ),
         );
-      },
+    return ListView(
+      shrinkWrap: true,
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+      children: [
+        for (final cat in cats) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 12, 8, 4),
+            child: Text(cat.toUpperCase(), style: TextStyle(fontSize: 11.5, letterSpacing: .8, fontWeight: FontWeight.w700, color: c.ink3)),
+          ),
+          Container(
+            decoration: BoxDecoration(color: c.bg.withValues(alpha: .6), borderRadius: BorderRadius.circular(18)),
+            child: Column(children: [
+              for (final (i, it) in groups[cat]!.indexed) ...[
+                if (i > 0) Divider(height: 1, indent: 66, color: c.ink3.withValues(alpha: .18)),
+                row(it),
+              ],
+            ]),
+          ),
+        ],
+      ],
     );
   }
 }
 
 /// The pull-up sheet: a handle and a title, the content, and the tab bar attached at the bottom.
 class _Dock extends StatelessWidget {
-  final Widget body, bar;
+  final Widget body;
   final String title, subtitle;
   final VoidCallback onClose;
-  const _Dock({required this.body, required this.bar, required this.title, required this.subtitle, required this.onClose});
+  const _Dock({required this.body, required this.title, required this.subtitle, required this.onClose});
   @override
   Widget build(BuildContext context) {
     final c = C.of(context);
@@ -380,7 +394,8 @@ class _Dock extends StatelessWidget {
             ]),
           ),
           ConstrainedBox(constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .55), child: body),
-          bar,
+          // Room for the tab bar, which sits on top of the sheet's foot.
+          SizedBox(height: MediaQuery.paddingOf(context).bottom + 6),
         ]),
       ),
     );

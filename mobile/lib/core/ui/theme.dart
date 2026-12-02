@@ -1,5 +1,6 @@
 // CoreOps mobile look ("glass"): a soft grey-to-slate-blue backdrop, frosted white cards, navy
 // accents and light, airy headings. Colour is kept for status (green / amber / red).
+import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 
 class C {
@@ -120,5 +121,10 @@ ThemeData buildTheme(Brightness brightness) {
     listTileTheme: ListTileThemeData(iconColor: c.inkBody, textColor: c.ink),
     dividerColor: c.line,
     progressIndicatorTheme: ProgressIndicatorThemeData(color: c.primary),
+    // Every page opens and closes the same smooth way (slide with a fade; swipe back on iOS).
+    pageTransitionsTheme: const PageTransitionsTheme(builders: {
+      TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
+      TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+    }),
   );
 }
