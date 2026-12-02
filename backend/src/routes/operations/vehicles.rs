@@ -130,9 +130,38 @@ async fn km_per_day(db: &SqlitePool, vehicle: &str) -> Option<f64> {
 async fn service_of(db: &SqlitePool, v: &Value) -> Value {
     let id = v["id"].as_str().unwrap_or_default();
     let rate = km_per_day(db, id).await;
+    // The latest odometer: from the fuel stop (photo of the odometer) when that's the newest.
+    let fuel: Option<(i64, String, Option<String>)> = sqlx::query_as(
+        "SELECT f.reading, f.filled_on, f.station FROM vehicle_fuel_logs f JOIN vehicle_mileage_logs m ON m.id = f.mileage_log_id
+         WHERE f.vehicle_id = ? AND m.status = 'Accepted' ORDER BY f.reading DESC LIMIT 1").bind(id).fetch_optional(db).await.ok().flatten();
+    let reading: Option<(i64, String)> = sqlx::query_as(
+        "SELECT reading, recorded_on FROM vehicle_mileage_logs WHERE vehicle_id = ? AND status = 'Accepted' ORDER BY reading DESC LIMIT 1")
+        .bind(id).fetch_optional(db).await.ok().flatten();
+    // The last service the garage completed.
+    let job: Option<(String, Option<String>, Option<i64>)> = sqlx::query_as(
+        "SELECT job_number, completed_at, mileage_at_service FROM garage_jobs WHERE vehicle_id = ? AND job_type = 'Service' AND status = 'Completed'
+         ORDER BY completed_at DESC LIMIT 1").bind(id).fetch_optional(db).await.ok().flatten();
+    let mileage = [v["mileage"].as_i64(), fuel.as_ref().map(|f| f.0), reading.as_ref().map(|r| r.0)].into_iter().flatten().max();
+    let odometer = match (&fuel, &reading) {
+        (Some(f), Some(r)) if r.0 > f.0 => json!({"km": r.0, "date": r.1, "source": "reading"}),
+        (Some(f), _) => json!({"km": f.0, "date": f.1, "source": "fuel", "station": f.2}),
+        (None, Some(r)) => json!({"km": r.0, "date": r.1, "source": "reading"}),
+        _ => json!({"km": v["mileage"], "source": "vehicle"}),
+    };
+    let mut out = service_of_inner(v, mileage, rate);
+    out["odometer"] = odometer;
+    out["last_service"] = match &job {
+        Some((n, at, km)) => json!({"job": n, "date": at.as_deref().map(|d| &d[..10.min(d.len())]), "km": km.or(v["last_service_km"].as_i64())}),
+        None => json!({"date": v["last_service_date"], "km": v["last_service_km"]}),
+    };
+    out["interval_km"] = v["service_interval_km"].clone();
+    out
+}
+
+fn service_of_inner(v: &Value, mileage: Option<i64>, rate: Option<f64>) -> Value {
     service_status(&ServiceInput {
         today: Utc::now().date_naive(),
-        mileage: v["mileage"].as_i64(),
+        mileage,
         interval_km: v["service_interval_km"].as_i64(),
         interval_months: v["service_interval_months"].as_i64(),
         last_date: v["last_service_date"].as_str(),

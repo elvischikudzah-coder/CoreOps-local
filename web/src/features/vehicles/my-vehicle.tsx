@@ -33,6 +33,15 @@ export function ServicePanel({ s }: { s: any }) {
         {s?.next_due && <span className="text-[13px] text-ink-2">Next service {s.next_due_estimated ? 'around' : 'by'} <b className="text-ink-strong">{date(s.next_due)}</b>{s.next_due_estimated && <> <Badge tone="neutral">estimate</Badge></>}</span>}
       </div>
       <p className="text-[13px] text-ink-body">{serviceLine(s)}</p>
+      {/* How the km left is worked out: the garage's last service and the latest odometer (fuel stop). */}
+      {(s?.last_service?.km != null || s?.odometer?.km != null) && (
+        <ul className="space-y-1 rounded-xl border border-line bg-bg px-3 py-2 text-[12.5px] text-ink-2">
+          {s?.last_service?.km != null && <li>Last service: <b className="text-ink-strong">{km(s.last_service.km)}</b>{s.last_service.date ? ` on ${date(s.last_service.date)}` : ''}{s.last_service.job ? ` (garage job ${s.last_service.job})` : ''}</li>}
+          {s?.due_km != null && <li>Next service at: <b className="text-ink-strong">{km(s.due_km)}</b>{s.interval_km ? ` (every ${num(s.interval_km)} km)` : ''}</li>}
+          {s?.odometer?.km != null && <li>Odometer now: <b className="text-ink-strong">{km(s.odometer.km)}</b>{s.odometer.date ? ` on ${date(s.odometer.date)}` : ''}{s.odometer.source === 'fuel' ? ` · fuel stop${s.odometer.station ? ` at ${s.odometer.station}` : ''} (odometer photo)` : s.odometer.source === 'reading' ? ' · mileage reading' : ''}</li>}
+          {s?.km_left != null && <li>Left before the service: <b className={s.km_left < 0 ? 'text-error' : 'text-ink-strong'}>{s.km_left < 0 ? `${num(-s.km_left)} km overdue` : km(s.km_left)}</b></li>}
+        </ul>
+      )}
       <DetailList items={[
         ['Service due at', s?.due_km ? km(s.due_km) : '—'],
         ['Service due by date', s?.due_date ? date(s.due_date) : '—'],

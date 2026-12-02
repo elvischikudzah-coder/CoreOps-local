@@ -45,8 +45,12 @@ final _vehicleList = ListSpec(
   path: '/api/fleet/vehicles', icon: Icons.directions_car_outlined, statusKey: 'service_status', empty: 'No vehicles.',
   title: (m) => _s(m, 'registration'),
   subtitle: (m) => _join(['${_s(m, 'make')} ${_s(m, 'model')}'.trim(), _s(m, 'department'), _s(m, 'drivers')]),
-  amount: (m) => m['mileage'] == null ? '' : '${m['mileage']} km',
+  // Km left before the service: garage's last service + interval, against the latest odometer (fuel stops).
+  amount: (m) { final k = pick(m, 'service.km_left'); return k == null ? (m['mileage'] == null ? '' : '${m['mileage']} km') : (k as num) < 0 ? '${-k} km over' : '$k km left'; },
   fields: const [
+    FieldSpec('Km left to service', 'service.km_left', Kind.number), FieldSpec('Service due at (km)', 'service.due_km', Kind.number),
+    FieldSpec('Odometer now', 'service.odometer.km', Kind.number), FieldSpec('Odometer from', 'service.odometer.station'), FieldSpec('Odometer date', 'service.odometer.date', Kind.date),
+    FieldSpec('Last service (km)', 'service.last_service.km', Kind.number), FieldSpec('Last service', 'service.last_service.date', Kind.date), FieldSpec('Garage job', 'service.last_service.job'),
     FieldSpec('Vehicle', 'make'), FieldSpec('Model', 'model'), FieldSpec('Year', 'year', Kind.number), FieldSpec('Type', 'vtype'),
     FieldSpec('Mileage (km)', 'mileage', Kind.number), FieldSpec('Next service', 'next_service', Kind.date), FieldSpec('Service', 'service_status', Kind.status),
     FieldSpec('Licence expires', 'licence_expiry', Kind.date), FieldSpec('Insurance expires', 'insurance_expiry', Kind.date),
@@ -284,10 +288,16 @@ final Map<String, (String, List<PageSpec>)> nativeSpecs = {
       fields: const [FieldSpec('Job', 'job_number'), FieldSpec('Vehicle', 'vehicle'), FieldSpec('Type', 'job_type'), FieldSpec('Work', 'description'), FieldSpec('Technician', 'technician'),
         FieldSpec('Opened', 'opened_at', Kind.dateTime), FieldSpec('Due', 'due_at', Kind.date), FieldSpec('Parts', 'parts', Kind.money), FieldSpec('Labour', 'labour', Kind.money), FieldSpec('Invoice', 'invoice_status', Kind.status)],
       actions: [
-        for (final (st, icon, primary) in [('In progress', Icons.play_arrow_rounded, false), ('Waiting for parts', Icons.inventory_2_outlined, false), ('Completed', Icons.check_rounded, true)])
-          ActionSpec(label: st, icon: icon, primary: primary, path: (m) => '/api/garage/jobs/${m['id']}', note: st == 'Completed' ? NoteRule.optional : NoteRule.none,
-              notePrompt: 'Work done (optional)', when: (m) => m['status'] != st && m['status'] != 'Completed',
-              body: (_, _, n) => {'status': st, if (n != null) 'work_summary': n}),
+        for (final (st, icon) in [('In progress', Icons.play_arrow_rounded), ('Waiting for parts', Icons.inventory_2_outlined)])
+          ActionSpec(label: st, icon: icon, path: (m) => '/api/garage/jobs/${m['id']}', when: (m) => m['status'] != st && m['status'] != 'Completed',
+              body: (_, _, _) => {'status': st}),
+        // A service: the garage says when the next one is due (km), which drives "km left" everywhere.
+        ActionSpec(label: 'Complete service', icon: Icons.check_rounded, primary: true, path: (m) => '/api/garage/jobs/${m['id']}', note: NoteRule.required,
+            notePrompt: 'Next service due at (km), e.g. 155000', when: (m) => m['job_type'] == 'Service' && m['status'] != 'Completed',
+            body: (_, _, n) => {'status': 'Completed', 'next_service_km': int.tryParse((n ?? '').replaceAll(RegExp(r'[^0-9]'), ''))}),
+        ActionSpec(label: 'Completed', icon: Icons.check_rounded, primary: true, path: (m) => '/api/garage/jobs/${m['id']}', note: NoteRule.optional,
+            notePrompt: 'Work done (optional)', when: (m) => m['job_type'] != 'Service' && m['status'] != 'Completed',
+            body: (_, _, n) => {'status': 'Completed', 'work_summary': ?n}),
       ],
     )),
   ]),

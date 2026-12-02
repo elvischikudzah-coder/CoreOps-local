@@ -61,6 +61,8 @@ async fn create_job(State(st): State<AppState>, u: AuthUser, Json(b): Json<JobBo
 struct JobUpdate {
     status: Option<String>, parts: Option<f64>, labour: Option<f64>, technician: Option<String>,
     mileage_at_service: Option<i64>, work_summary: Option<String>, parts_replaced: Option<String>, recommendations: Option<String>,
+    /// Completing a service: the odometer reading the next service is due at (sets the interval).
+    next_service_km: Option<i64>,
 }
 
 async fn update_job(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<JobUpdate>) -> AppResult<Json<Value>> {
@@ -90,6 +92,18 @@ async fn update_job(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
                        next_service = CASE WHEN j.job_type = 'Service' THEN NULL ELSE next_service END
                      FROM (SELECT vehicle_id, job_type, completed_at, mileage_at_service FROM garage_jobs WHERE id = ?) AS j WHERE vehicles.id = j.vehicle_id")
             .bind(&id).execute(&st.db).await?;
+        // The garage says when the next service is due (in km): kept as the vehicle's interval.
+        if let Some(next) = b.next_service_km {
+            let at: Option<(Option<i64>, String)> = sqlx::query_as("SELECT IFNULL(j.mileage_at_service, v.mileage), j.job_type FROM garage_jobs j JOIN vehicles v ON v.id = j.vehicle_id WHERE j.id = ?")
+                .bind(&id).fetch_optional(&st.db).await?;
+            if let Some((Some(km), jt)) = at {
+                if jt == "Service" {
+                    if next <= km || next - km > 100_000 { return Err(bad("The next service must be after the mileage at this service.")); }
+                    sqlx::query("UPDATE vehicles SET service_interval_km = ? WHERE id = (SELECT vehicle_id FROM garage_jobs WHERE id = ?)")
+                        .bind(next - km).bind(&id).execute(&st.db).await?;
+                }
+            }
+        }
     }
     u.audit(&st, "job.updated", Some(&id), Some(&status)).await;
     Ok(Json(json!({"ok": true})))
