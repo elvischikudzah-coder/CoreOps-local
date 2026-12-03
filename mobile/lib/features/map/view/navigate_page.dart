@@ -124,7 +124,14 @@ class _NavigatePageState extends State<NavigatePage> {
       _plan(me!);
     }
     _updateLines(l);
+    if (following) _chase(l.offKm < 0.05 ? l.point : me!, l.heading);
     if (mounted) setState(() {});
+  }
+
+  /// Navigation camera, as on the desktop: close in (zoom 17), tilted 58°, turned to the direction
+  /// of travel, with you in the lower part of the screen so the road ahead shows.
+  void _chase(LatLng at, double heading) {
+    ctl?.animateCamera(CameraUpdate.newCameraPosition(CameraPosition(target: at, zoom: 17, tilt: 58, bearing: heading)), duration: const Duration(milliseconds: 900));
   }
 
   Future<void> _draw() async {
@@ -150,15 +157,15 @@ class _NavigatePageState extends State<NavigatePage> {
 
   void _recentre() {
     setState(() => following = true);
-    ctl?.updateMyLocationTrackingMode(MyLocationTrackingMode.trackingGps);
-    ctl?.animateCamera(CameraUpdate.zoomTo(16.5));
+    ctl?.updateContentInsets(EdgeInsets.only(top: MediaQuery.sizeOf(context).height * .42), true);
+    if (at != null) _chase(at!.point, at!.heading);
   }
 
   void _overview() {
     final r = route;
     if (r == null || ctl == null) return;
     setState(() => following = false);
-    ctl!.updateMyLocationTrackingMode(MyLocationTrackingMode.none);
+    ctl!.updateContentInsets(EdgeInsets.zero, true);
     final la = r.coords.map((p) => p.latitude), lo = r.coords.map((p) => p.longitude);
     ctl!.animateCamera(CameraUpdate.newLatLngBounds(
       LatLngBounds(southwest: LatLng(la.reduce((a, b) => a < b ? a : b), lo.reduce((a, b) => a < b ? a : b)), northeast: LatLng(la.reduce((a, b) => a > b ? a : b), lo.reduce((a, b) => a > b ? a : b))),
@@ -182,14 +189,19 @@ class _NavigatePageState extends State<NavigatePage> {
       body: Stack(children: [
         MapLibreMap(
           styleString: coreOpsStyle(dark: true, look: MapLook.nav),
-          initialCameraPosition: CameraPosition(target: widget.to, zoom: 14, tilt: 45),
+          initialCameraPosition: CameraPosition(target: widget.to, zoom: 15, tilt: 58),
           myLocationEnabled: true,
-          myLocationTrackingMode: MyLocationTrackingMode.trackingGps,
+          myLocationTrackingMode: MyLocationTrackingMode.none, // the camera follows the route (see _chase)
           myLocationRenderMode: MyLocationRenderMode.gps,
           compassEnabled: false,
           attributionButtonPosition: AttributionButtonPosition.bottomLeft,
           onMapCreated: (m) => ctl = m,
-          onStyleLoadedCallback: () { _draw(); ctl?.animateCamera(CameraUpdate.zoomTo(16.5)); },
+          onStyleLoadedCallback: () {
+            _draw();
+            // Keep you low in the view (like the desktop), the road ahead above.
+            ctl?.updateContentInsets(EdgeInsets.only(top: MediaQuery.sizeOf(context).height * .42), false);
+            if (at != null && me != null) _chase(at!.point, at!.heading);
+          },
           onCameraTrackingDismissed: () { if (mounted) setState(() => following = false); },
         ),
         // ------------------------------------------------ next turn
@@ -198,8 +210,9 @@ class _NavigatePageState extends State<NavigatePage> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Container(
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-              decoration: BoxDecoration(color: c.primary, borderRadius: BorderRadius.circular(24),
-                  boxShadow: [BoxShadow(color: c.primary.withValues(alpha: .4), blurRadius: 18, offset: const Offset(0, 8))]),
+              // Always the deep navy, so the white directions read in light and dark mode.
+              decoration: BoxDecoration(color: kHeroColors[1], borderRadius: BorderRadius.circular(24),
+                  boxShadow: [BoxShadow(color: kHeroColors[0].withValues(alpha: .45), blurRadius: 18, offset: const Offset(0, 8))]),
               child: arrived
                   ? Row(children: [
                       const Icon(Icons.flag_rounded, color: Colors.white, size: 36),
@@ -226,7 +239,7 @@ class _NavigatePageState extends State<NavigatePage> {
               Align(alignment: Alignment.centerLeft, child: Container(
                 margin: const EdgeInsets.only(top: 6, left: 10),
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                decoration: BoxDecoration(color: c.primaryDeep, borderRadius: BorderRadius.circular(16)),
+                decoration: BoxDecoration(color: kHeroColors[0], borderRadius: BorderRadius.circular(16)),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   const Text('Then ', style: TextStyle(color: Colors.white70, fontSize: 13)),
                   Icon(maneuverIcon(then.man), color: Colors.white, size: 18),

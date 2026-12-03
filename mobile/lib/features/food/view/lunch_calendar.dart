@@ -163,9 +163,9 @@ class _LunchCalendarState extends State<LunchCalendar> {
                             width: 30, height: 30,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              color: fill ?? Colors.white.withValues(alpha: weekend ? .35 : .8),
+                              color: fill ?? c.glass.withValues(alpha: weekend ? (c.isDark ? .25 : .35) : (c.isDark ? .55 : .8)),
                               border: Border.all(
-                                color: isToday ? c.primary : fill != null ? Colors.transparent : c.ink3.withValues(alpha: weekend ? .25 : .5),
+                                color: isToday ? c.primary : fill != null ? Colors.transparent : c.ink3.withValues(alpha: weekend ? .25 : (c.isDark ? .35 : .5)),
                                 width: isToday ? 2.2 : 1.2,
                               ),
                               boxShadow: fill == null ? null : [BoxShadow(color: fill.withValues(alpha: .35), blurRadius: 8, offset: const Offset(0, 3))],
@@ -202,7 +202,7 @@ class _Key extends StatelessWidget {
     return Row(mainAxisSize: MainAxisSize.min, children: [
       Container(
         width: 16, height: 16,
-        decoration: BoxDecoration(shape: BoxShape.circle, color: color ?? Colors.white, border: Border.all(color: ring ?? (color == null ? c.ink3 : Colors.transparent), width: ring != null ? 2 : 1)),
+        decoration: BoxDecoration(shape: BoxShape.circle, color: color ?? c.glass, border: Border.all(color: ring ?? (color == null ? c.ink3 : Colors.transparent), width: ring != null ? 2 : 1)),
         child: icon == null ? null : Icon(icon, size: 11, color: Colors.white),
       ),
       const SizedBox(width: 6),

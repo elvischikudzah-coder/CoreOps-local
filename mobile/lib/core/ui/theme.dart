@@ -53,14 +53,14 @@ class C {
     Color(0xFF9AA6B8), // ink2
     Color(0xFF6F7C90), // ink3
     Color(0x26FFFFFF), // line
-    Color(0xFF7F9CCF), // primary: navy, lighter for dark backgrounds
+    Color(0xFF4A6699), // primary: the same navy as light mode (a touch brighter so it shows on dark)
     Color(0xFF3B5583), // primaryDeep
-    Color(0xFF26344E), // primaryTint
+    Color(0xFF243453), // primaryTint
     Color(0xFF8A9AB5), // secondary
     Color(0xFF3DBE84), // success
     Color(0xFFE0A63A), // warning
     Color(0xFFF0686C), // error
-    Color(0xFF0F1626), // onPrimary: dark text on the light navy
+    Colors.white, // onPrimary: white on navy, as in light mode
     Color(0xFF1E2A40), // glass
     Color(0x33FFFFFF), // edge
     Color(0xFF172033), // sheet

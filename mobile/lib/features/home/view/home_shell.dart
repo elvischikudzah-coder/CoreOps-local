@@ -285,13 +285,13 @@ Future<void> importReceipts(BuildContext context, {required bool files}) async {
   unawaited(DeviceStorage.clearTemp());
   if (!context.mounted) return;
   toast(context, n == 0 ? 'Those files aren’t photos or PDFs.' : '$n receipt${n == 1 ? '' : 's'} added — reading them now, then they go to Finance.');
-  Navigator.push(context, MaterialPageRoute(builder: (_) => const ReceiptsTab()));
+  Navigator.push(context, MaterialPageRoute(builder: (_) => asPage(const ReceiptsTab())));
 }
 
 /// What the person can start, for the "+" panel.
 List<(IconData, String, String, void Function(BuildContext), String)> createActions() {
   final s = Session.i;
-  void push(BuildContext c, Widget w) => Navigator.push(c, MaterialPageRoute(builder: (_) => w));
+  void push(BuildContext c, Widget w) => Navigator.push(c, MaterialPageRoute(builder: (_) => asPage(w)));
   return [
     if (s.can('emp.receipts', 'create')) (Icons.document_scanner_outlined, 'Scan receipt', 'Photograph receipts; read on the phone, sent by themselves', (c) => push(c, const ScanPage()), 'Receipts and expenses'),
     if (s.can('emp.receipts', 'create')) (Icons.photo_library_outlined, 'From gallery', 'Pick many receipt photos at once', (c) => importReceipts(c, files: false), 'Receipts and expenses'),
@@ -518,7 +518,7 @@ class HomeTab extends StatelessWidget {
                   BlocBuilder<ReceiptsCubit, ReceiptsState>(builder: (context, rs) => rs.pending == 0 ? const SizedBox.shrink() : Padding(
                     padding: const EdgeInsets.only(top: 12),
                     child: _Panel(
-                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ReceiptsTab())),
+                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => asPage(const ReceiptsTab()))),
                       child: Row(children: [
                         Icon(Icons.cloud_upload_outlined, color: c.warning),
                         const SizedBox(width: 12),

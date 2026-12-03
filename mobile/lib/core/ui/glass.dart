@@ -25,6 +25,10 @@ abstract final class Space {
 /// Padding for a card that holds a list of rows.
 const kListCard = EdgeInsets.symmetric(horizontal: Space.card, vertical: 6);
 
+/// A screen opened on its own (from the + list or the module list): tabs are built to sit inside
+/// Home's page, so they get a page (Material) of their own here — otherwise text has no style.
+Widget asPage(Widget w) => Scaffold(backgroundColor: Colors.transparent, body: w);
+
 /// The gradient behind every screen (set once in MaterialApp.builder).
 class Backdrop extends StatelessWidget {
   final Widget child;

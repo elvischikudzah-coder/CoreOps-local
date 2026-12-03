@@ -7,6 +7,8 @@
 // app inside CoreOps (same sign-in), so the whole of CoreOps is available on the phone.
 import 'package:flutter/material.dart';
 
+import 'package:coreops/core/ui/glass.dart';
+
 import 'package:coreops/features/expenses/view/expenses_screen.dart';
 import 'package:coreops/features/food/view/food_screen.dart';
 import 'package:coreops/features/map/view/map_screen.dart';
@@ -109,4 +111,4 @@ List<Module> modulesFrom(Map<String, dynamic>? me) {
   return out;
 }
 
-void openModule(BuildContext context, Module m) => Navigator.push(context, MaterialPageRoute(builder: (_) => m.open()));
+void openModule(BuildContext context, Module m) => Navigator.push(context, MaterialPageRoute(builder: (_) => asPage(m.open())));

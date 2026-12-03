@@ -45,8 +45,8 @@ class AppearanceScreen extends StatelessWidget {
                     padding: const EdgeInsets.all(6),
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: st.style == s ? c.primary : Colors.white.withValues(alpha: .8), width: st.style == s ? 2 : 1),
-                      color: Colors.white.withValues(alpha: .35),
+                      border: Border.all(color: st.style == s ? c.primary : c.edge, width: st.style == s ? 2 : 1),
+                      color: c.glass.withValues(alpha: .35),
                     ),
                     child: Column(children: [
                       Expanded(child: _Preview(s)),
