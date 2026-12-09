@@ -72,6 +72,18 @@ function Overview() {
       </StatGrid>
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
         <section className="min-w-0"><h2 className="mb-3 text-lg font-semibold">Service health</h2><DataTable loading={isLoading} rows={data?.health} rowKey="service" columns={[{ key: 'service', header: 'Service', className: 'font-medium' }, { key: 'status', header: 'Status', render: (r) => <Badge tone={r.status === 'Operational' ? 'success' : 'neutral'}>{r.status}</Badge> }]} /></section>
+        <section className="min-w-0">
+          <h2 className="mb-3 text-lg font-semibold">Reliability</h2>
+          <p className="mb-3 text-[13px] text-ink-2">Circuit breakers stop calling a service that keeps failing (and try again after 30 s); the outbox delivers emails and live updates saved with each change, retrying with backoff.</p>
+          <DataTable loading={isLoading} rows={[
+            ...(data?.reliability?.breakers ?? []).map((b: any) => ({ key: `b-${b.name}`, name: `Circuit · ${b.name}`, state: b.state, detail: `${b.calls} calls · ${b.failures} failed` })),
+            { key: 'outbox', name: 'Outbox (emails, live updates)', state: (data?.reliability?.outbox?.parked ?? 0) > 0 ? 'Parked items' : 'OK', detail: `${data?.reliability?.outbox?.pending ?? 0} waiting · ${data?.reliability?.outbox?.done ?? 0} delivered · ${data?.reliability?.outbox?.parked ?? 0} parked` },
+          ]} rowKey="key" columns={[
+            { key: 'name', header: 'Part', className: 'font-medium' },
+            { key: 'state', header: 'State', render: (r: any) => <Badge tone={r.state === 'Closed' || r.state === 'OK' ? 'success' : r.state === 'HalfOpen' ? 'warning' : 'error'}>{r.state === 'Closed' ? 'Healthy' : r.state === 'HalfOpen' ? 'Trying again' : r.state === 'Open' ? 'Resting (failing)' : r.state}</Badge> },
+            { key: 'detail', header: 'Detail' },
+          ]} />
+        </section>
         <Card title="Company" actions={<Link to="/company" className="link text-[13px]">Open</Link>}>
           {isLoading ? <Skeleton className="h-20" /> : (
             <div className="flex items-center gap-3">
