@@ -340,8 +340,6 @@ function ReceiptReading({ reading, ocr, applied, onUse, onRetry }: { reading: bo
         <dt className="text-ink-2">Date · time</dt><dd className="text-right text-ink">{r.date ?? '—'}{r.time ? ` · ${r.time}` : ''}</dd>
         <dt className="text-ink-2">Total</dt><dd className="tabular text-right font-medium text-ink">{money2(r.total)}</dd>
         {r.tax != null && <><dt className="text-ink-2">VAT</dt><dd className="tabular text-right text-ink">{money2(r.tax)}</dd></>}
-        {r.amount_tendered != null && <><dt className="text-ink-2">Tendered</dt><dd className="tabular text-right text-ink">{money2(r.amount_tendered)}</dd></>}
-        {r.change_given != null && <><dt className="text-ink-2">Change given</dt><dd className="tabular text-right text-success">{money2(r.change_given)}{r.change_calculated ? ' (calculated)' : ''}</dd></>}
         {r.payment_method && <><dt className="text-ink-2">Payment</dt><dd className="text-right text-ink">{r.payment_method}</dd></>}
       </dl>
       {r.notes && <p className="text-xs text-warning-ink">{r.notes}</p>}

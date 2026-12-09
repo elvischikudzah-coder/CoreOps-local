@@ -237,17 +237,13 @@ function ReceiptCard({ r, canEdit, onEdit, onConfirm, busy: b }: { r: any; canEd
           <StatusBadge status={r.status} />
         </div>
       </div>
-      <div className="grid grid-cols-2 gap-px bg-line sm:grid-cols-4">
+      <div className="grid grid-cols-1 gap-px bg-line">
         {[
           ['Total', amount(r.total, r.currency), Banknote, 'text-ink text-xl font-semibold'],
-          ['Tendered', amount(r.amount_tendered, r.currency), Wallet, 'text-ink font-semibold'],
-          ['Change given', amount(r.change_given, r.currency), Coins, r.change_given ? 'text-success-ink font-semibold' : 'text-ink-3'],
-          ['Payment', r.payment_method ?? '—', Receipt, 'text-ink font-medium'],
         ].map(([label, v, I, cls]: any) => (
           <div key={label} className="bg-white px-5 py-3">
             <p className="flex items-center gap-1 text-xs text-ink-2"><I aria-hidden className="h-3.5 w-3.5" />{label}</p>
             <p className={`tabular mt-1 ${cls}`}>{v}</p>
-            {label === 'Change given' && r.change_given !== null && <p className="mt-0.5 text-[11px] text-ink-3">{r.change_calculated ? 'Calculated: tendered − total' : 'Printed on receipt'}</p>}
           </div>
         ))}
       </div>
@@ -292,9 +288,6 @@ function EditReceipt({ value, onClose, onSaved }: { value: any; onClose: () => v
         <Field label="Time">{(id) => <TimeInput id={id} className="input" value={v.receipt_time ?? ''} onChange={(e) => set('receipt_time', e.target.value)} />}</Field>
         <Field label="Currency" hint="USD, ZWG, ZAR…">{(id) => <input id={id} className="input uppercase" maxLength={3} value={v.currency ?? ''} onChange={(e) => set('currency', e.target.value)} />}</Field>
         <Field label="Total">{(id) => <input id={id} type="number" step="0.01" min="0" className="input" value={v.total ?? ''} onChange={numIn('total')} />}</Field>
-        <Field label="Amount tendered">{(id) => <input id={id} type="number" step="0.01" min="0" className="input" value={v.amount_tendered ?? ''} onChange={numIn('amount_tendered')} />}</Field>
-        <Field label="Change given">{(id) => <input id={id} type="number" step="0.01" min="0" className="input" value={v.change_given ?? ''} onChange={numIn('change_given')} />}</Field>
-        <Field label="Payment method">{(id) => <input id={id} className="input" value={v.payment_method ?? ''} onChange={(e) => set('payment_method', e.target.value)} />}</Field>
         <Field label="Receipt number">{(id) => <input id={id} className="input" value={v.receipt_number ?? ''} onChange={(e) => set('receipt_number', e.target.value)} />}</Field>
       </div>
     </Modal>
@@ -326,7 +319,6 @@ export function OcrReceipts({ scope = 'mine' }: { scope?: 'mine' | 'all' }) {
           { key: 'receipt_time', header: 'Time', render: (r) => r.receipt_time ?? '—' },
           { key: 'total', header: 'Total', align: 'right', render: (r) => amount(r.total, r.currency) },
           { key: 'change_given', header: 'Change', align: 'right', render: (r) => r.change_given === null ? '—' : <span title={r.change_calculated ? 'Calculated' : 'Printed'}>{amount(r.change_given, r.currency)}{r.change_calculated ? '*' : ''}</span> },
-          { key: 'payment_method', header: 'Payment' },
           { key: 'confidence', header: 'Confidence', render: (r) => r.confidence ? <Badge tone={CONF_TONE[r.confidence]}>{r.confidence}</Badge> : '—' },
           { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status} /> },
           ...(scope === 'all' ? [{ key: 'uploaded_by', header: 'Uploaded by' }] : []),

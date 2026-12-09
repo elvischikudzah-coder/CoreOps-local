@@ -461,7 +461,7 @@ function FieldHistory({ id }: { id: string }) {
 
 const FIELDS: [string, string, 'text' | 'date' | 'time' | 'money'][] = [
   ['shop_name', 'Shop name', 'text'], ['receipt_date', 'Date', 'date'], ['receipt_time', 'Time', 'time'], ['currency', 'Currency', 'text'],
-  ['total', 'Total', 'money'], ['amount_tendered', 'Tendered', 'money'], ['change_given', 'Change given', 'money'], ['payment_method', 'Payment', 'text'], ['receipt_number', 'Receipt no.', 'text'],
+  ['total', 'Total', 'money'], ['receipt_number', 'Receipt no.', 'text'],
 ]
 
 export function ReviewViewer({ items: initial, start, person, canReview: canReviewIn, lockMsg, onDecided, onClose, mode = 'finance' }: {
