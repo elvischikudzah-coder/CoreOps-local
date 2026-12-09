@@ -43,6 +43,8 @@ async fn overview(State(st): State<AppState>, _p: PlatformUser) -> AppResult<Jso
             }},
             {"service": "Maps", "status": "OpenStreetMap data (OpenFreeMap) · routes OSRM · street view Mapillary when set"},
         ],
+        // Reliability: circuit breakers (OCR worker, mail server) and the transactional outbox backlog.
+        "reliability": {"breakers": crate::infra::resilience::status()["breakers"], "outbox": crate::infra::outbox::status(&st.db).await},
     })))
 }
 

@@ -403,35 +403,76 @@ async fn add_fuel(State(st): State<AppState>, u: AuthUser, Path(id): Path<String
     let amount = num("amount").map(to_cents);
     let currency = get("currency").filter(|c| ["USD", "ZWG", "ZAR", "ZWL"].contains(&c.as_str()));
 
+    // A saga: reading → odometer photo → receipt → fuel log. If a later step fails, the earlier
+    // ones are undone (newest first), so there's never a reading without its fill-up, or files
+    // and rows left half-saved.
+    let mut saga = crate::infra::resilience::Saga::new("fuel fill-up");
+    let before: Option<i64> = sqlx::query_scalar("SELECT mileage FROM vehicles WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
     let (lid, status, flag) = record_mileage(&st, &u, &id, reading, get("recorded_on").as_deref(), get("note").as_deref()).await?;
-    let (key, mime) = store_file(&st, &u.tenant_id, &odo, true, &odo_name).await?;
-    let doc = new_id();
-    sqlx::query("INSERT INTO vehicle_documents (id, tenant_id, vehicle_id, doc_type, title, file_key, mime, size, employee_visible, uploaded_by, created_at) VALUES (?,?,?, 'Odometer photo', ?,?,?,?, 1, ?, ?)")
-        .bind(&doc).bind(&u.tenant_id).bind(&id).bind(format!("Odometer {reading} km")).bind(&key).bind(mime).bind(odo.len() as i64).bind(&u.id).bind(now())
-        .execute(&st.db).await?;
-    let (rname, rdata) = receipt.unwrap();
-    let (rid, _, dup) = crate::routes::employee::store_receipt(&st, &u, &rname, &rdata, None, crate::routes::employee::client_of(&headers)).await?;
-    let fid = new_id();
-    sqlx::query("INSERT INTO vehicle_fuel_logs (id, tenant_id, vehicle_id, user_id, mileage_log_id, odometer_doc_id, receipt_id, reading, litres, amount, currency, station, filled_on, created_at)
-                 SELECT ?,?,?,?,?,?,?,?,?,?,?,?, recorded_on, ? FROM vehicle_mileage_logs WHERE id = ?")
-        .bind(&fid).bind(&u.tenant_id).bind(&id).bind(&u.id).bind(&lid).bind(&doc).bind(&rid).bind(reading).bind(litres).bind(amount).bind(&currency)
-        .bind(get("station")).bind(now()).bind(&lid)
-        .execute(&st.db).await?;
-    // The receipt's other details, as read and checked on the form. A card number is kept as its last 4 digits only.
-    for (col, _) in super::fuel_read::FUEL_DETAILS {
-        let Some(mut v) = get(col) else { continue };
-        if *col == "card_last4" {
-            let digits: String = v.chars().filter(|c| c.is_ascii_digit()).collect();
-            v = digits[digits.len().saturating_sub(4)..].to_string();
-        }
-        v.truncate(60);
-        if *col == "unit_price" {
-            let Ok(p) = v.replace(',', ".").parse::<f64>() else { continue };
-            sqlx::query("UPDATE vehicle_fuel_logs SET unit_price = ? WHERE id = ?").bind(p).bind(&fid).execute(&st.db).await?;
-        } else {
-            sqlx::query(&format!("UPDATE vehicle_fuel_logs SET {col} = ? WHERE id = ?")).bind(v).bind(&fid).execute(&st.db).await?;
-        }
+    {
+        let (db, lid, vid) = (st.db.clone(), lid.clone(), id.clone());
+        saga.done("mileage reading", move || async move {
+            let _ = sqlx::query("DELETE FROM vehicle_mileage_logs WHERE id = ?").bind(&lid).execute(&db).await;
+            let _ = sqlx::query("UPDATE vehicles SET mileage = ? WHERE id = ?").bind(before).bind(&vid).execute(&db).await;
+        });
     }
+    let r = async {
+        let (key, mime) = store_file(&st, &u.tenant_id, &odo, true, &odo_name).await?;
+        {
+            let path = st.cfg.data_dir.join(&key);
+            saga.done("odometer photo file", move || async move { let _ = tokio::fs::remove_file(path).await; });
+        }
+        let doc = new_id();
+        sqlx::query("INSERT INTO vehicle_documents (id, tenant_id, vehicle_id, doc_type, title, file_key, mime, size, employee_visible, uploaded_by, created_at) VALUES (?,?,?, 'Odometer photo', ?,?,?,?, 1, ?, ?)")
+            .bind(&doc).bind(&u.tenant_id).bind(&id).bind(format!("Odometer {reading} km")).bind(&key).bind(mime).bind(odo.len() as i64).bind(&u.id).bind(now())
+            .execute(&st.db).await?;
+        {
+            let (db, doc) = (st.db.clone(), doc.clone());
+            saga.done("odometer photo record", move || async move { let _ = sqlx::query("DELETE FROM vehicle_documents WHERE id = ?").bind(&doc).execute(&db).await; });
+        }
+        let (rname, rdata) = receipt.clone().unwrap();
+        let (rid, _, dup) = crate::routes::employee::store_receipt(&st, &u, &rname, &rdata, None, crate::routes::employee::client_of(&headers)).await?;
+        {
+            let (db, dir, rid) = (st.db.clone(), st.cfg.data_dir.clone(), rid.clone());
+            saga.done("fuel receipt", move || async move {
+                let key: Option<String> = sqlx::query_scalar("SELECT file_key FROM receipts WHERE id = ?").bind(&rid).fetch_optional(&db).await.ok().flatten();
+                let _ = sqlx::query("DELETE FROM ocr_receipts WHERE document_id IN (SELECT id FROM ocr_documents WHERE source_receipt_id = ?)").bind(&rid).execute(&db).await;
+                let _ = sqlx::query("DELETE FROM ocr_documents WHERE source_receipt_id = ?").bind(&rid).execute(&db).await;
+                let _ = sqlx::query("DELETE FROM expenses WHERE receipt_id = ? AND status = 'Draft'").bind(&rid).execute(&db).await;
+                let _ = sqlx::query("DELETE FROM receipts WHERE id = ?").bind(&rid).execute(&db).await;
+                if let Some(k) = key { let _ = tokio::fs::remove_file(dir.join(k)).await; }
+            });
+        }
+        // The fuel log and its details in one transaction (all or nothing).
+        let fid = new_id();
+        let mut tx = st.db.begin().await?;
+        sqlx::query("INSERT INTO vehicle_fuel_logs (id, tenant_id, vehicle_id, user_id, mileage_log_id, odometer_doc_id, receipt_id, reading, litres, amount, currency, station, filled_on, created_at)
+                     SELECT ?,?,?,?,?,?,?,?,?,?,?,?, recorded_on, ? FROM vehicle_mileage_logs WHERE id = ?")
+            .bind(&fid).bind(&u.tenant_id).bind(&id).bind(&u.id).bind(&lid).bind(&doc).bind(&rid).bind(reading).bind(litres).bind(amount).bind(&currency)
+            .bind(get("station")).bind(now()).bind(&lid)
+            .execute(&mut *tx).await?;
+        // The receipt's other details, as read and checked on the form. A card number is kept as its last 4 digits only.
+        for (col, _) in super::fuel_read::FUEL_DETAILS {
+            let Some(mut v) = get(col) else { continue };
+            if *col == "card_last4" {
+                let digits: String = v.chars().filter(|c| c.is_ascii_digit()).collect();
+                v = digits[digits.len().saturating_sub(4)..].to_string();
+            }
+            v.truncate(60);
+            if *col == "unit_price" {
+                let Ok(p) = v.replace(',', ".").parse::<f64>() else { continue };
+                sqlx::query("UPDATE vehicle_fuel_logs SET unit_price = ? WHERE id = ?").bind(p).bind(&fid).execute(&mut *tx).await?;
+            } else {
+                sqlx::query(&format!("UPDATE vehicle_fuel_logs SET {col} = ? WHERE id = ?")).bind(v).bind(&fid).execute(&mut *tx).await?;
+            }
+        }
+        tx.commit().await?;
+        Ok::<_, AppError>((fid, rid, dup))
+    }.await;
+    let (fid, rid, dup) = match r {
+        Ok(v) => { saga.commit(); v }
+        Err(e) => { saga.fail(&format!("{e:?}")).await; return Err(e); }
+    };
     u.audit(&st, "vehicle.fuel_added", Some(&fid), Some(&format!("{reading} km"))).await;
     Ok(Json(json!({"id": fid, "status": status, "flag_reason": flag, "receipt_id": rid, "possible_duplicate": dup})))
 }

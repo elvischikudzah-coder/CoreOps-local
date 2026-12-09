@@ -11,37 +11,44 @@ use crate::{
     util::{new_id, now},
 };
 
+/// Sends an email: it lands in the local inbox at once; real delivery (SMTP, when configured)
+/// goes through the transactional outbox — retried with backoff behind a circuit breaker, so a
+/// slow or down mail server never holds up the request that sent it.
 pub async fn send(st: &AppState, to: &str, subject: &str, body: &str, link: Option<&str>) {
-    let mut via = "local_inbox".to_string();
-    if let Some(s) = &st.cfg.smtp {
-        via = match send_smtp(s, to, subject, body).await {
-            Ok(()) => "smtp".into(),
-            Err(e) => {
-                tracing::warn!("SMTP send failed: {e:#}");
-                "smtp_failed".into()
-            }
-        };
-    }
+    let id = new_id();
+    let via = if st.cfg.smtp.is_some() { "smtp_queued" } else { "local_inbox" };
     let r = sqlx::query(
         "INSERT INTO outbox_emails (id, to_addr, subject, body_text, link, delivered_via, created_at)
          VALUES (?,?,?,?,?,?,?)",
     )
-    .bind(new_id())
-    .bind(to)
-    .bind(subject)
-    .bind(body)
-    .bind(link)
-    .bind(&via)
-    .bind(now())
+    .bind(&id).bind(to).bind(subject).bind(body).bind(link).bind(via).bind(now())
     .execute(&st.db)
     .await;
     if let Err(e) = r {
         tracing::error!("could not store email: {e}");
-    } else {
-        // The console's local inbox updates live.
-        crate::realtime::publish(crate::realtime::Audience::Platform, "mailbox");
+        return;
+    }
+    // The console's local inbox updates live.
+    crate::realtime::publish(crate::realtime::Audience::Platform, "mailbox");
+    if st.cfg.smtp.is_some() {
+        let mut p = super::outbox::email(to, subject, body, link);
+        p["inbox_id"] = serde_json::json!(id);
+        super::outbox::enqueue(&st.db, "email", p).await;
     }
     tracing::info!("email to {}: {subject} (via {via}) — open the local inbox to view it", super::privacy::mask_email(to));
+}
+
+/// Delivery by the outbox dispatcher: SMTP behind the "smtp" circuit breaker, with retries.
+pub async fn deliver(st: &AppState, inbox_id: &str, to: &str, subject: &str, body: &str) -> Result<(), String> {
+    let Some(s) = st.cfg.smtp.clone() else { return Ok(()) };
+    let r = super::resilience::guarded("smtp", super::resilience::RetryPolicy::NETWORK, |_e: &String| true, || {
+        let s = s.clone();
+        let (to, subject, body) = (to.to_string(), subject.to_string(), body.to_string());
+        async move { send_smtp(&s, &to, &subject, &body).await.map_err(|e| format!("{e:#}")) }
+    }).await;
+    let via = if r.is_ok() { "smtp" } else { "smtp_failed" };
+    let _ = sqlx::query("UPDATE outbox_emails SET delivered_via = ? WHERE id = ?").bind(via).bind(inbox_id).execute(&st.db).await;
+    r
 }
 
 async fn send_smtp(

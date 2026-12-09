@@ -92,10 +92,30 @@ async fn decide_expense(State(st): State<AppState>, u: AuthUser, Path(id): Path<
         }
         _ => return Err(bad("Unknown decision.")),
     };
-    sqlx::query("UPDATE expenses SET status = ?, decided_by = ?, decided_at = ?, decision_note = ?, updated_at = ? WHERE id = ? AND tenant_id = ?")
-        .bind(status).bind(&u.id).bind(now()).bind(&note).bind(now()).bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
-    add_event(&st, &u.tenant_id, "expense", &id, label, &u.name, note.as_deref()).await?;
-    if status == "Approved" { schedule_payment(&st, &u.tenant_id, "expense", &id).await?; }
+    // One transaction (all or nothing): the decision, the claim's timeline, the payment, the
+    // employee's notification and — through the transactional outbox — the live updates. Guarded
+    // by the status, so two people deciding at the same moment can't both win.
+    let mut tx = st.db.begin().await?;
+    let changed = sqlx::query("UPDATE expenses SET status = ?, decided_by = ?, decided_at = ?, decision_note = ?, updated_at = ? WHERE id = ? AND tenant_id = ? AND status = 'Pending approval'")
+        .bind(status).bind(&u.id).bind(now()).bind(&note).bind(now()).bind(&id).bind(&u.tenant_id).execute(&mut *tx).await?.rows_affected();
+    if changed == 0 { return Err(AppError::Conflict("Someone else has just decided this claim.".into())); }
+    sqlx::query("INSERT INTO entity_events (tenant_id, entity_type, entity_id, event, actor_name, comment, created_at) VALUES (?,?,?,?,?,?,?)")
+        .bind(&u.tenant_id).bind("expense").bind(&id).bind(label).bind(&u.name).bind(&note).bind(now()).execute(&mut *tx).await?;
+    if status == "Approved" {
+        let (payee, amount, currency): (String, i64, String) = sqlx::query_as("SELECT u.name, e.amount, e.currency FROM expenses e JOIN users u ON u.id = e.user_id WHERE e.id = ? AND e.tenant_id = ?")
+            .bind(&id).bind(&u.tenant_id).fetch_one(&mut *tx).await?;
+        sqlx::query("INSERT INTO payments (id, tenant_id, source_type, source_id, payee, amount, currency, status, created_at) VALUES (?,?,'expense',?,?,?,?, 'Scheduled', ?)")
+            .bind(new_id()).bind(&u.tenant_id).bind(&id).bind(payee).bind(amount).bind(currency).bind(now()).execute(&mut *tx).await?;
+    }
+    sqlx::query("INSERT INTO notifications (id, tenant_id, user_id, kind, title, body, link, created_at) VALUES (?,?,?,?,?,?,?,?)")
+        .bind(new_id()).bind(&u.tenant_id).bind(&owner).bind(if status == "Approved" { "expense.approved" } else { "expense.rejected" })
+        .bind(format!("Claim {reference} {}", if status == "Approved" { "approved — payment scheduled" } else { "rejected" }))
+        .bind(note.clone().unwrap_or_else(|| label.to_string())).bind(format!("/e/expenses?open={id}")).bind(now())
+        .execute(&mut *tx).await?;
+    for area in ["notifications", "expenses", "payments"] {
+        crate::infra::outbox::enqueue_tx(&mut tx, "live.company", json!({"tenant": u.tenant_id, "area": area})).await?;
+    }
+    tx.commit().await?;
     u.audit(&st, &format!("expense.{}", b.decision), Some(&reference), note.as_deref()).await;
     Ok(Json(json!({"ok": true})))
 }

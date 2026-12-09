@@ -1087,3 +1087,32 @@ async fn company_wifi_is_recognised_and_runs_once_a_day() {
     let (s, _) = c.req("POST", "/api/admin/wifi", Some(json!({"ssid": "X"}))).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn finance_decision_is_all_or_nothing_and_its_events_go_through_the_outbox() {
+    let (app, _console, st) = setup().await;
+    let (mut fin, _) = Client::login(&app, "finance@demo.co.zw", PW).await;
+    let pending: (String, String) = sqlx::query_as("SELECT e.id, e.user_id FROM expenses e JOIN users u ON u.id = e.user_id WHERE e.status = 'Pending approval' AND u.email <> 'finance@demo.co.zw' AND e.exception_reason IS NULL LIMIT 1")
+        .fetch_one(&st.db).await.unwrap();
+    let (eid, owner) = pending;
+    let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM event_outbox").fetch_one(&st.db).await.unwrap();
+    let (s, r) = fin.req("POST", &format!("/api/finance/expenses/{eid}/decision"), Some(json!({"decision": "approve"}))).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    // Everything that belongs to the decision is there: payment, notification, outbox events.
+    let pay: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM payments WHERE source_id = ?").bind(&eid).fetch_one(&st.db).await.unwrap();
+    assert_eq!(pay, 1);
+    let note: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'expense.approved'").bind(&owner).fetch_one(&st.db).await.unwrap();
+    assert_eq!(note, 1);
+    let after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM event_outbox").fetch_one(&st.db).await.unwrap();
+    assert_eq!(after - before, 3, "live updates written with the change");
+    // Deciding again is refused (the status guard), and nothing is doubled.
+    let (s, _) = fin.req("POST", &format!("/api/finance/expenses/{eid}/decision"), Some(json!({"decision": "reject", "note": "x"}))).await;
+    assert_ne!(s, StatusCode::OK);
+    let pay: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM payments WHERE source_id = ?").bind(&eid).fetch_one(&st.db).await.unwrap();
+    assert_eq!(pay, 1);
+    // The dispatcher delivers what's due.
+    let n = crate::infra::outbox::dispatch_due(&st).await.unwrap();
+    assert!(n >= 3);
+    let waiting: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM event_outbox WHERE status = 'pending'").fetch_one(&st.db).await.unwrap();
+    assert_eq!(waiting, 0);
+}

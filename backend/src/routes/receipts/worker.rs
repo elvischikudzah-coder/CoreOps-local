@@ -28,12 +28,24 @@ pub async fn health(base: &str) -> bool {
 }
 
 /// Analyses the image and writes the enhanced copies it needs into `out_dir`.
+/// Through the worker's bulkhead and circuit breaker, with quick retries for connection errors
+/// and 5xx answers (a refused request isn't retried). When the worker is down the breaker opens
+/// and receipts are read without the enhancement instead of waiting on it.
 pub async fn enhance(base: &str, src: &Path, out_dir: &Path) -> Option<Value> {
-    let r = auth(client(180).post(format!("{base}/enhance")))
-        .json(&json!({"src": abs(src), "out_dir": abs(out_dir)}))
-        .send().await.ok()?;
-    if !r.status().is_success() { tracing::warn!("OCR worker enhance: {}", r.status()); return None; }
-    r.json().await.ok()
+    use crate::infra::resilience::{RetryPolicy, bulkhead, guarded};
+    let _slot = bulkhead("ocr_worker").acquire().await.ok()?;
+    let body = json!({"src": abs(src), "out_dir": abs(out_dir)});
+    let r = guarded("ocr_worker", RetryPolicy::LOCAL, |e: &String| !e.starts_with("refused"), || {
+        let req = auth(client(180).post(format!("{base}/enhance"))).json(&body);
+        async move {
+            let r = req.send().await.map_err(|e| format!("unreachable: {e}"))?;
+            let s = r.status();
+            if s.is_server_error() { return Err(format!("worker error {s}")); }
+            if !s.is_success() { return Err(format!("refused {s}")); }
+            r.json::<Value>().await.map_err(|e| format!("bad answer: {e}"))
+        }
+    }).await;
+    match r { Ok(v) => Some(v), Err(e) => { tracing::warn!("OCR worker enhance: {e}"); None } }
 }
 
 /// The worker runs in its own folder, so paths are always sent in full (DATA_DIR may be relative).

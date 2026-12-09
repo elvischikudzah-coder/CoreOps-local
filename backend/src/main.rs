@@ -202,6 +202,8 @@ async fn main() -> anyhow::Result<()> {
         tracing::warn!("{off} other company record(s) suspended: this installation runs one company only.");
     }
     // Pick up OCR documents that were queued or mid-processing when Vantora last stopped.
+    // Transactional outbox: delivers emails and live updates saved with each change (retries, breaker).
+    infra::outbox::start(st.clone());
     routes::receipts::ocr::resume(&st).await;
     routes::receipts::ocr::backfill_claim_receipts(&st).await;
     match &st.cfg.ocr {

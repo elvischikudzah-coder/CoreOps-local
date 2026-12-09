@@ -42,11 +42,8 @@ use crate::{
 
 const MAX_BYTES: usize = 20 * 1024 * 1024;
 const MAX_PAGES: usize = 60;
-/// Tesseract is CPU-heavy: read at most this many documents at once.
-fn slots() -> &'static Semaphore {
-    static S: OnceLock<Semaphore> = OnceLock::new();
-    S.get_or_init(|| Semaphore::new(2))
-}
+/// Tesseract is CPU-heavy: its own bulkhead, so reading receipts never starves anything else.
+fn slots() -> &'static Semaphore { crate::infra::resilience::bulkhead("ocr") }
 
 // ------------------------------------------------------------------ tool discovery
 
