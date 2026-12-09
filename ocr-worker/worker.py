@@ -1,6 +1,6 @@
-"""CoreOps OCR worker: OpenCV image enhancement for receipt photos.
+"""Vantora OCR worker: OpenCV image enhancement for receipt photos.
 
-Runs next to the CoreOps server (localhost only). The server reads the text with Tesseract;
+Runs next to the Vantora server (localhost only). The server reads the text with Tesseract;
 this worker makes difficult photos readable first:
 
   POST /enhance      analyse a receipt photo (skew, blur, contrast, shadows, faint print) and
@@ -292,7 +292,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     host, port = BIND.rsplit(":", 1)
-    log(f"CoreOps OCR worker on http://{BIND} (OpenCV {cv2.__version__})")
+    log(f"Vantora OCR worker on http://{BIND} (OpenCV {cv2.__version__})")
     ThreadingHTTPServer((host, int(port)), Handler).serve_forever()
 
 
