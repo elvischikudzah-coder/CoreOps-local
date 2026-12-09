@@ -398,6 +398,9 @@ fn in_flight() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
     S.get_or_init(Default::default)
 }
 
+/// A document is read at most this many times.
+const MAX_READS: i64 = 2;
+
 fn spawn(st: AppState, id: String) {
     if !in_flight().lock().map(|mut s| s.insert(id.clone())).unwrap_or(false) { return; }
     tokio::spawn(async move {
@@ -405,7 +408,14 @@ fn spawn(st: AppState, id: String) {
         impl Drop for Done { fn drop(&mut self) { if let Ok(mut s) = in_flight().lock() { s.remove(&self.0); } } }
         let _done = Done(id.clone());
         let _permit = slots().acquire().await;
-        let _ = sqlx::query("UPDATE ocr_documents SET status = 'Processing' WHERE id = ?").bind(&id).execute(&st.db).await;
+        // Never read a document more than twice (the first read and one retry, restarts included).
+        let tries: i64 = sqlx::query_scalar("SELECT attempts FROM ocr_documents WHERE id = ?").bind(&id).fetch_optional(&st.db).await.ok().flatten().unwrap_or(0);
+        if tries >= MAX_READS {
+            let _ = sqlx::query("UPDATE ocr_documents SET status = 'Failed', error = ?, processed_at = ? WHERE id = ? AND status IN ('Queued','Processing')")
+                .bind("This receipt was already read twice. Fill in the details by hand.").bind(now()).bind(&id).execute(&st.db).await;
+            return;
+        }
+        let _ = sqlx::query("UPDATE ocr_documents SET status = 'Processing', attempts = attempts + 1 WHERE id = ?").bind(&id).execute(&st.db).await;
         // Live updates: the uploader's screen (and Finance's) shows "Reading…", then the receipts.
         let tenant: Option<String> = sqlx::query_scalar("SELECT tenant_id FROM ocr_documents WHERE id = ?").bind(&id).fetch_optional(&st.db).await.ok().flatten();
         if let Some(t) = &tenant { crate::realtime::publish_company(t, "ocr"); }
@@ -437,6 +447,13 @@ pub(crate) async fn run(exe: &FsPath, args: &[&str], secs: u64) -> Result<Vec<u8
 }
 
 async fn process(st: &AppState, id: &str) -> Result<(), String> {
+    // Photos from the CoreOps app were already read on the phone: that reading is kept exactly as
+    // it is (no second reading on the server, nothing overwritten). Each device reads its own.
+    let phone: Option<String> = sqlx::query_scalar("SELECT r.device_reading FROM ocr_documents d JOIN receipts r ON r.id = d.source_receipt_id WHERE d.id = ?")
+        .bind(id).fetch_optional(&st.db).await.ok().flatten().flatten();
+    if let Some(p) = phone.as_deref().and_then(super::phone::PhoneReading::parse) {
+        return save_phone_reading(st, id, &p).await;
+    }
     let tools = st.cfg.ocr.clone().ok_or("Tesseract is not installed.")?;
     let row: Option<(String, String, String, String)> = sqlx::query_as("SELECT tenant_id, user_id, file_key, mime FROM ocr_documents WHERE id = ?")
         .bind(id).fetch_optional(&st.db).await.map_err(|e| e.to_string())?;
@@ -463,21 +480,8 @@ async fn process(st: &AppState, id: &str) -> Result<(), String> {
         }
     }
     if std::env::var("OCR_KEEP_WORK").is_err() { let _ = tokio::fs::remove_dir_all(&work).await; }
-    // Photos from the CoreOps app come with the phone's own reading: merge it in, so a receipt the
-    // server can't read (or reads differently) still reaches review, clearly marked.
-    let phone: Option<String> = sqlx::query_scalar("SELECT r.device_reading FROM ocr_documents d JOIN receipts r ON r.id = d.source_receipt_id WHERE d.id = ?")
-        .bind(id).fetch_optional(&st.db).await.ok().flatten().flatten();
-    let phone = phone.as_deref().and_then(super::phone::PhoneReading::parse);
-    let (pages, mut list) = match (result, &phone) {
-        (Ok(ok), _) => ok,
-        (Err(_), Some(_)) => (1, vec![]),
-        (Err(e), None) => return Err(e),
-    };
-    if let Some(p) = &phone {
-        super::phone::merge(&mut list, p);
-        if list.len() == 1 { let r = list[0].clone(); fields::apply_phone(&mut list[0].fields, &r); }
-        if crop_keys.is_empty() { crop_keys = vec![None; list.len()]; }
-    }
+    let (pages, list) = result?;
+    let crop_keys = crop_keys;
 
     let mut tx = st.db.begin().await.map_err(|e| e.to_string())?;
     sqlx::query("DELETE FROM ocr_receipts WHERE document_id = ?").bind(id).execute(&mut *tx).await.map_err(|e| e.to_string())?;
@@ -499,6 +503,39 @@ async fn process(st: &AppState, id: &str) -> Result<(), String> {
         .execute(&mut *tx).await.map_err(|e| e.to_string())?;
     tx.commit().await.map_err(|e| e.to_string())?;
     if list.is_empty() { return Err("No receipts were found in this file. Try a sharper, well-lit photo taken straight on.".into()); }
+    Ok(())
+}
+
+/// A receipt read on the phone, saved as the phone read it (one receipt per photo).
+async fn save_phone_reading(st: &AppState, id: &str, p: &super::phone::PhoneReading) -> Result<(), String> {
+    let row: Option<(String, String)> = sqlx::query_as("SELECT tenant_id, user_id FROM ocr_documents WHERE id = ?")
+        .bind(id).fetch_optional(&st.db).await.map_err(|e| e.to_string())?;
+    let (tenant, user) = row.ok_or("Document was deleted.")?;
+    let total = p.total.as_deref().and_then(|t| t.parse::<f64>().ok());
+    let field = |v: Option<Value>| v.map(|v| json!({"value": v, "engine": "phone", "confidence": 90.0, "level": "high", "status": "verified", "box": null, "variant": null,
+        "note": "Read on the phone — kept as it is."}));
+    let mut fields = serde_json::Map::new();
+    for (k, v) in [("shop", p.shop.clone().map(Value::from)), ("number", p.number.clone().map(Value::from)), ("date", p.date.clone().map(Value::from)),
+                   ("time", p.time.clone().map(Value::from)), ("currency", p.currency.clone().map(Value::from)), ("total", total.map(|t| json!(t)))] {
+        if let Some(f) = field(v) { fields.insert(k.into(), f); }
+    }
+    let found = p.shop.is_some() || total.is_some() || p.date.is_some() || p.number.is_some();
+    let mut tx = st.db.begin().await.map_err(|e| e.to_string())?;
+    sqlx::query("DELETE FROM ocr_receipts WHERE document_id = ?").bind(id).execute(&mut *tx).await.map_err(|e| e.to_string())?;
+    if found {
+        sqlx::query("INSERT INTO ocr_receipts (id, document_id, tenant_id, user_id, seq, page, shop_name, receipt_date, receipt_time, currency, total, amount_tendered,
+                     change_given, change_calculated, payment_method, receipt_number, confidence, notes, items, raw_text, crop_key, region, category, fields, status, created_at, updated_at)
+                     VALUES (?,?,?,?,1,1,?,?,?,?,?,NULL,NULL,0,NULL,?,?,?,'[]',?,NULL,NULL,NULL,?,'Extracted',?,?)")
+            .bind(new_id()).bind(id).bind(&tenant).bind(&user)
+            .bind(&p.shop).bind(&p.date).bind(&p.time).bind(&p.currency).bind(total.map(to_cents)).bind(&p.number)
+            .bind(if total.is_some() && p.date.is_some() { "high" } else { "medium" }).bind("Read on the phone — kept as it is.")
+            .bind(p.lines.join("\n")).bind(Value::Object(fields).to_string()).bind(now()).bind(now())
+            .execute(&mut *tx).await.map_err(|e| e.to_string())?;
+    }
+    sqlx::query("UPDATE ocr_documents SET pages = 1, receipt_count = ?, model = 'phone' WHERE id = ?").bind(found as i64).bind(id)
+        .execute(&mut *tx).await.map_err(|e| e.to_string())?;
+    tx.commit().await.map_err(|e| e.to_string())?;
+    if !found { return Err("The phone couldn't read this receipt. Fill in the details by hand.".into()); }
     Ok(())
 }
 

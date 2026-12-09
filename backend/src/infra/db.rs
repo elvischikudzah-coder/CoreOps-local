@@ -90,6 +90,8 @@ pub async fn connect(path: &std::path::Path) -> anyhow::Result<SqlitePool> {
         auto_lunch INTEGER NOT NULL DEFAULT 1, auto_sync INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, UNIQUE (tenant_id, ssid))").execute(&pool).await?;
     sqlx::query("CREATE TABLE IF NOT EXISTS wifi_runs (user_id TEXT NOT NULL, day TEXT NOT NULL, action TEXT NOT NULL, at TEXT NOT NULL,
         PRIMARY KEY (user_id, day, action))").execute(&pool).await?;
+    // Each receipt document is read at most twice (first read + one retry).
+    add_columns(&pool, "ocr_documents", &[("attempts", "INTEGER NOT NULL DEFAULT 0")]).await?;
     crate::routes::admin::delete_users::ensure_table(&pool).await?;
     sqlx::raw_sql(include_str!("../../migrations/007_devices.sql")).execute(&pool).await?;
     sqlx::raw_sql(include_str!("../../migrations/008_mobile_orders.sql")).execute(&pool).await?;

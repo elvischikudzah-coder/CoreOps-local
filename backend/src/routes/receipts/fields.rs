@@ -142,30 +142,6 @@ pub fn report(r: &Receipt, ev: &PageEvidence) -> Value {
     Value::Object(out)
 }
 
-/// After the phone's reading was merged in: mark fields that came from the phone, and
-/// conflicts where the two readings differ.
-pub fn apply_phone(fields: &mut Value, r: &Receipt) {
-    let Some(map) = fields.as_object_mut() else { return };
-    let now: [(&str, Option<Value>); 6] = [
-        ("total", r.total.map(|v| json!(v))), ("date", r.date.clone().map(Value::from)), ("time", r.time.clone().map(Value::from)),
-        ("number", r.number.clone().map(Value::from)), ("shop", r.shop.clone().map(Value::from)), ("currency", r.currency.clone().map(Value::from)),
-    ];
-    for (k, v) in now {
-        let Some(v) = v else { continue };
-        match map.get_mut(k) {
-            None => { map.insert(k.into(), json!({"value": v, "engine": "phone", "confidence": 75.0, "level": "low", "status": "check", "box": null, "variant": null, "note": "Read on the phone (ML Kit)."})); }
-            Some(f) if f["value"] != v && !(f["value"].as_f64().zip(v.as_f64()).map(|(a, b)| (a - b).abs() < 0.005).unwrap_or(false)) => {
-                let server = f["value"].clone();
-                f["note"] = json!(format!("Server read {server}, the phone read {v}."));
-                f["value"] = v;
-                f["engine"] = json!("phone");
-                f["status"] = json!("conflict");
-                f["level"] = json!("low");
-            }
-            _ => {}
-        }
-    }
-}
 
 /// Page-pixel boxes → fractions of the cut-out receipt image (what review shows).
 pub fn to_crop_fractions(fields: &mut Value, crop: (i32, i32, i32, i32)) {
@@ -248,12 +224,4 @@ mod tests {
         assert_eq!(f["currency"]["value"], "USD");
     }
 
-    #[test]
-    fn phone_readings_are_marked_and_disagreements_flagged() {
-        let mut f = json!({"total": {"value": 12.5, "status": "read"}});
-        let r = Receipt { total: Some(13.5), shop: Some("Spar".into()), ..Default::default() };
-        apply_phone(&mut f, &r);
-        assert_eq!(f["total"]["status"], "conflict");
-        assert_eq!(f["shop"]["engine"], "phone");
-    }
 }
