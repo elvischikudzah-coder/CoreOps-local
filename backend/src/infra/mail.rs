@@ -41,7 +41,7 @@ pub async fn send(st: &AppState, to: &str, subject: &str, body: &str, link: Opti
         // The console's local inbox updates live.
         crate::realtime::publish(crate::realtime::Audience::Platform, "mailbox");
     }
-    tracing::info!("email to {to}: {subject} (via {via}) — open the local inbox to view it");
+    tracing::info!("email to {}: {subject} (via {via}) — open the local inbox to view it", super::privacy::mask_email(to));
 }
 
 async fn send_smtp(

@@ -191,7 +191,7 @@ pub async fn bootstrap(st: &AppState, email: &str) -> anyhow::Result<()> {
     let link: Option<String> = sqlx::query_scalar("SELECT link FROM outbox_emails WHERE to_addr = ? ORDER BY created_at DESC LIMIT 1")
         .bind(&email).fetch_optional(&st.db).await?.flatten();
     tracing::info!("==========================================================");
-    tracing::info!("Super Admin created: {email}");
+    tracing::info!("Super Admin created: {}", crate::infra::privacy::mask_email(&email));
     tracing::info!("Set the Super Admin password here: {}", link.unwrap_or_default());
     tracing::info!("==========================================================");
     Ok(())

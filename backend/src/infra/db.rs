@@ -92,6 +92,7 @@ pub async fn connect(path: &std::path::Path) -> anyhow::Result<SqlitePool> {
         PRIMARY KEY (user_id, day, action))").execute(&pool).await?;
     // Each receipt document is read at most twice (first read + one retry).
     add_columns(&pool, "ocr_documents", &[("attempts", "INTEGER NOT NULL DEFAULT 0")]).await?;
+    crate::infra::privacy::pseudonymize_existing(&pool).await?;
     crate::routes::admin::delete_users::ensure_table(&pool).await?;
     sqlx::raw_sql(include_str!("../../migrations/007_devices.sql")).execute(&pool).await?;
     sqlx::raw_sql(include_str!("../../migrations/008_mobile_orders.sql")).execute(&pool).await?;

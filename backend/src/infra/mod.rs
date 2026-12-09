@@ -7,6 +7,7 @@ pub mod error;
 pub mod idempotency;
 pub mod mail;
 pub mod notify;
+pub mod privacy;
 pub mod realtime;
 pub mod seed;
 pub mod shield;
