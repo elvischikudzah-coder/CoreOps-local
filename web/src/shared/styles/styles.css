@@ -512,3 +512,18 @@ h1 { font-weight: 400 !important; letter-spacing: -0.02em; }
 @keyframes vt-accent { 0%, 45% { opacity: 0; transform: translate(4px, -6px); } 65%, 85% { opacity: .9; transform: none; } 100% { opacity: 0; transform: none; } }
 @keyframes vt-pulse { 0% { transform: scale(1); opacity: .28; } 70%, 100% { transform: scale(1.35); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .vt-draw, .vt-accent, .vt-pulse { animation-duration: 4s; } }
+
+/* ------------------------------------------------------------------ error / success states
+   Any form, card or field can show a state: data-state="error" turns its fields' borders red
+   (with a soft red glow), data-state="success" turns them green. Fields marked aria-invalid are red too. */
+[data-state='error'] :is(input, select, textarea, .input), .input[aria-invalid='true'], input[aria-invalid='true'] {
+  border-color: rgb(var(--c-error)) !important; box-shadow: 0 0 0 3px rgb(var(--c-error) / .16) !important;
+}
+[data-state='success'] :is(input, select, textarea, .input) {
+  border-color: rgb(var(--c-success)) !important; box-shadow: 0 0 0 3px rgb(var(--c-success) / .16) !important;
+}
+:is(.card, form, .co-state-box)[data-state='error'] { border-color: rgb(var(--c-error) / .6) !important; }
+:is(.card, form, .co-state-box)[data-state='success'] { border-color: rgb(var(--c-success) / .6) !important; }
+[data-state='error'] { animation: co-shake .35s cubic-bezier(.36,.07,.19,.97) both; }
+@keyframes co-shake { 10%, 90% { transform: translateX(-1px); } 20%, 80% { transform: translateX(2px); } 30%, 50%, 70% { transform: translateX(-4px); } 40%, 60% { transform: translateX(4px); } }
+@media (prefers-reduced-motion: reduce) { [data-state='error'] { animation: none; } }

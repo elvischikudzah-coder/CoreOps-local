@@ -23,14 +23,18 @@ class _SignInState extends State<SignIn> {
   final server = TextEditingController(text: Session.i.server ?? 'http://localhost:8080');
   final email = TextEditingController(text: Session.i.lastEmail ?? '');
   final password = TextEditingController();
-  bool busy = false, showPw = false, showServer = Session.i.server == null;
+  bool busy = false, showPw = false, showServer = Session.i.server == null, ok = false;
   String? error;
+  /// Wrong details: fields red and a warning at the top; right ones: green, then in.
+  FieldState? get state => error != null ? FieldState.error : ok ? FieldState.success : null;
 
   Future<void> _signIn() async {
     if (email.text.trim().isEmpty || password.text.isEmpty) { setState(() => error = 'Enter your company email and password.'); return; }
     setState(() { busy = true; error = null; });
     try {
       await Session.i.signInWithPassword(server.text, email.text, password.text);
+      if (mounted) setState(() => ok = true);
+      await Future.delayed(const Duration(milliseconds: 650));
       widget.onSignedIn();
     } on ApiError catch (e) {
       setState(() { error = e.message; if (e.offline) showServer = true; });
@@ -51,30 +55,27 @@ class _SignInState extends State<SignIn> {
           Text('Welcome back', textAlign: TextAlign.center, style: TextStyle(fontSize: 34, fontWeight: FontWeight.w300, color: c.inkStrong, letterSpacing: -.5)),
           const SizedBox(height: 8),
           Text('Sign in with your company email.', textAlign: TextAlign.center, style: TextStyle(fontSize: 14, color: c.ink2)),
-          const SizedBox(height: 30),
+          const SizedBox(height: 22),
+          if (error != null) ...[StateBanner(state: FieldState.error, title: 'Couldn’t sign you in', message: error), const SizedBox(height: 12)],
+          if (ok) ...[const StateBanner(state: FieldState.success, title: 'Signed in', message: 'Opening Vantora…'), const SizedBox(height: 12)],
           Glass(child: AutofillGroup(child: Column(children: [
             TextField(controller: email, keyboardType: TextInputType.emailAddress, autocorrect: false, autofillHints: const [AutofillHints.email, AutofillHints.username],
-                textInputAction: TextInputAction.next, decoration: const InputDecoration(labelText: 'Company email', prefixIcon: Icon(Icons.alternate_email))),
+                textInputAction: TextInputAction.next, onChanged: (_) { if (error != null) setState(() => error = null); },
+                decoration: withState(context, const InputDecoration(labelText: 'Company email', prefixIcon: Icon(Icons.alternate_email)), state)),
             const SizedBox(height: 12),
             TextField(controller: password, obscureText: !showPw, autofillHints: const [AutofillHints.password], onSubmitted: (_) => _signIn(),
-                decoration: InputDecoration(labelText: 'Password', prefixIcon: const Icon(Icons.lock_outline),
-                    suffixIcon: IconButton(icon: Icon(showPw ? Icons.visibility_off_outlined : Icons.visibility_outlined), onPressed: () => setState(() => showPw = !showPw)))),
+                onChanged: (_) { if (error != null) setState(() => error = null); },
+                decoration: withState(context, InputDecoration(labelText: 'Password', prefixIcon: const Icon(Icons.lock_outline),
+                    suffixIcon: IconButton(icon: Icon(showPw ? Icons.visibility_off_outlined : Icons.visibility_outlined), onPressed: () => setState(() => showPw = !showPw))), state)),
             if (showServer) ...[
               const SizedBox(height: 12),
               TextField(controller: server, keyboardType: TextInputType.url, autocorrect: false,
                   decoration: const InputDecoration(labelText: 'Vantora address', hintText: 'coreops.yourcompany.co.zw', prefixIcon: Icon(Icons.dns_outlined))),
             ],
           ]))),
-          if (error != null) ...[
-            const SizedBox(height: 12),
-            Glass(padding: const EdgeInsets.all(12), child: Row(children: [
-              Icon(Icons.error_outline, color: c.error, size: 20), const SizedBox(width: 8),
-              Expanded(child: Text(error!, style: TextStyle(color: c.error, fontSize: 13))),
-            ])),
-          ],
           const SizedBox(height: 20),
-          FilledButton(onPressed: busy ? null : _signIn,
-              child: busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Text('Sign in')),
+          FilledButton(onPressed: busy || ok ? null : _signIn,
+              child: busy ? SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: c.onPrimary)) : Text(ok ? 'Signed in' : 'Sign in')),
           const SizedBox(height: 10),
           OutlinedButton.icon(onPressed: busy ? null : () => Navigator.push(context, MaterialPageRoute(builder: (_) => CodeSignIn(onSignedIn: widget.onSignedIn))),
               icon: const Icon(Icons.qr_code_scanner), label: const Text('Sign in with a code')),

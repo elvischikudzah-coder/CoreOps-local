@@ -85,7 +85,7 @@ function ScanArt() {
       <div className="absolute left-[34%] top-[150px] h-px w-[88px] border-t border-dashed border-white/70" />
       <div className={`${card} right-0 top-[60px] w-[190px]`}>
         <div className="flex items-center justify-between text-[9px]"><span className="font-medium text-ink">Read on this PC</span><span className="rounded bg-success-bg px-1.5 text-[7px] text-success">High confidence</span></div>
-        {[['Shop', 'OK Zimbabwe'], ['Date · time', '4 Mar 2026 · 13:42'], ['Total', 'USD 18.75'], ['Tendered', 'USD 20.00'], ['Change given', 'USD 1.25']].map(([k, v]) => (
+        {[['Shop', 'OK Zimbabwe'], ['Date · time', '4 Mar 2026 · 13:42'], ['Total', 'USD 18.75']].map(([k, v]) => (
           <p key={k} className="mt-1.5 flex justify-between border-t border-line pt-1.5 text-[8px]"><span className="text-ink-3">{k}</span><span className={k === 'Change given' ? 'text-success' : 'text-ink'}>{v}</span></p>
         ))}
         <div className={btn}>Use for new expense</div>
@@ -287,35 +287,41 @@ export function LoginPage({ v, onSuccess }: { v: AuthVariant; onSuccess: () => v
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
+  const [ok, setOk] = useState(false)
   const [busy, setBusy] = useState(false)
+  // Wrong details: the fields turn red and a warning shows at the top; right ones: green, then in.
+  const state = error ? 'error' : ok ? 'success' : undefined
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setError('')
     setBusy(true)
     try {
       await api(`${v.base}/login`, { body: { email, password } })
-      onSuccess()
+      setOk(true)
+      setTimeout(onSuccess, 650)
     } catch (err) {
       setError((err as ApiError).message)
     } finally {
       setBusy(false)
     }
   }
+  const edit = (f: (x: string) => void) => (x: string) => { f(x); if (error) setError('') }
   return (
     <AuthLayout v={v} tab="signin">
       <AuthHeading title="Welcome to Vantora" sub={v.emailHint} />
-      <form onSubmit={submit} className="space-y-4" noValidate>
-        {error && <div role="alert"><Notice tone="error">{error}</Notice></div>}
+      {error && <div role="alert" className="mb-4"><Notice tone="error" title="Couldn’t sign you in">{error}</Notice></div>}
+      {ok && <div role="status" className="mb-4"><Notice tone="success" title="Signed in">Opening Vantora…</Notice></div>}
+      <form key={error ? `e-${error}` : 'f'} onSubmit={submit} className="space-y-4" noValidate data-state={state}>
         <div>
           <AuthLabel htmlFor="login-email">Email Address</AuthLabel>
-          <IconInput icon={Mail} id="login-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" placeholder="Enter your company email address" required autoFocus />
+          <IconInput icon={Mail} id="login-email" type="email" value={email} onChange={(e) => edit(setEmail)(e.target.value)} aria-invalid={!!error} autoComplete="username" placeholder="Enter your company email address" required autoFocus />
         </div>
         <div>
           <AuthLabel htmlFor="login-password">Password</AuthLabel>
-          <PasswordInput id="login-password" value={password} onChange={setPassword} autoComplete="current-password" />
+          <PasswordInput id="login-password" value={password} onChange={edit(setPassword)} autoComplete="current-password" />
           <div className="mt-2 text-right"><Link to="/forgot" className="text-xs text-primary hover:underline">Forgot password?</Link></div>
         </div>
-        <button className={AUTH_BTN} disabled={busy || !email || !password}>{busy && <Spinner />}Sign In</button>
+        <button className={AUTH_BTN} disabled={busy || ok || !email || !password}>{busy && <Spinner />}{ok ? 'Signed in' : 'Sign In'}</button>
       </form>
       <div className="my-6 flex items-center gap-3 text-xs text-ink-3"><span className="h-px flex-1 bg-line" />New here?<span className="h-px flex-1 bg-line" /></div>
       <p className="text-center text-xs leading-relaxed text-ink-2">Accounts are created by your Company Admin. Use <Link to="/forgot" className="text-primary hover:underline">First time? Get a link</Link> to set your password.</p>

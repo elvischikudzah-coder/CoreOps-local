@@ -474,3 +474,53 @@ class ToastCard extends StatelessWidget {
   }
 }
 
+
+
+// ------------------------------------------------------------------ error / success states
+
+enum FieldState { error, success }
+
+/// A field's look for a state: red borders (error) or green (success), like the web.
+InputDecoration withState(BuildContext context, InputDecoration d, FieldState? s) {
+  if (s == null) return d;
+  final c = C.of(context);
+  final col = s == FieldState.error ? c.error : c.success;
+  final b = OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: col, width: 1.6));
+  return d.copyWith(enabledBorder: b, focusedBorder: b.copyWith(borderSide: BorderSide(color: col, width: 2)), prefixIconColor: col);
+}
+
+/// The banner at the top of a form: what went wrong (red) or that it worked (green).
+class StateBanner extends StatelessWidget {
+  final FieldState state;
+  final String title;
+  final String? message;
+  const StateBanner({super.key, required this.state, required this.title, this.message});
+  @override
+  Widget build(BuildContext context) {
+    final c = C.of(context);
+    final col = state == FieldState.error ? c.error : c.success;
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        decoration: BoxDecoration(
+          color: Color.alphaBlend(col.withValues(alpha: .1), c.sheet),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: col.withValues(alpha: .55), width: 1.4),
+        ),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Container(
+            width: 30, height: 30,
+            decoration: BoxDecoration(color: col, shape: BoxShape.circle),
+            child: Icon(state == FieldState.error ? Icons.close_rounded : Icons.check_rounded, color: Colors.white, size: 18),
+          ),
+          const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: c.inkStrong)),
+            if (message != null) Padding(padding: const EdgeInsets.only(top: 2), child: Text(message!, style: TextStyle(fontSize: 13, color: c.ink2))),
+          ])),
+        ]),
+      ),
+    );
+  }
+}
