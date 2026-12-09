@@ -244,7 +244,7 @@ function AccountTab({ data }: { data: any }) {
 
 /** The styles ("morphism") with a tiny preview of a card on its page. */
 const STYLES: { key: UiStyle; label: string; page: string; card: React.CSSProperties }[] = [
-  { key: 'glass', label: 'Glass', page: 'linear-gradient(160deg,#E7EBF1,#93A3BB)', card: { background: 'rgba(255,255,255,.45)', border: '1px solid rgba(255,255,255,.8)', borderRadius: 10, backdropFilter: 'blur(4px)', boxShadow: '0 6px 14px -8px rgba(30,45,70,.4)' } },
+  { key: 'glass', label: 'Glass', page: 'linear-gradient(160deg,#FFFFFF,#EDEDED)', card: { background: 'rgba(255,255,255,.45)', border: '1px solid rgba(255,255,255,.8)', borderRadius: 10, backdropFilter: 'blur(4px)', boxShadow: '0 6px 14px -8px rgba(30,45,70,.4)' } },
   { key: 'flat', label: 'Flat', page: '#E7EBF1', card: { background: '#fff', border: '1px solid #D5DBE5', borderRadius: 8 } },
   { key: 'neumorphic', label: 'Neumorphic', page: '#E4E9F1', card: { background: '#E4E9F1', borderRadius: 10, boxShadow: '4px 4px 9px rgba(163,177,198,.7), -4px -4px 9px #fff' } },
   { key: 'material', label: 'Material', page: '#EEF1F5', card: { background: '#fff', borderRadius: 8, boxShadow: '0 1px 3px rgba(20,30,50,.15), 0 6px 12px rgba(20,30,50,.12)' } },
