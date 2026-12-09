@@ -182,6 +182,26 @@ async fn main() -> anyhow::Result<()> {
     let pool = db::connect(&data_dir.join("coreops.db")).await?;
     // Maintenance: `coreops-api --restore-access` gives every account its matching groups and
     // department again (after data was cleared), then exits.
+    // Maintenance before publishing: list (--demo-passwords) or suspend (--lock-demo-passwords, keeping
+    // the emails given after it) the accounts that still use the shared demo password.
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--demo-passwords" || a == "--lock-demo-passwords") {
+        let lock = args[i] == "--lock-demo-passwords";
+        let keep: Vec<String> = args[i + 1..].iter().map(|e| e.to_lowercase()).collect();
+        let rows: Vec<(String, String, String, Option<String>)> = sqlx::query_as("SELECT id, email, status, password_hash FROM users WHERE status = 'active'").fetch_all(&pool).await?;
+        for (id, email, _status, hash) in rows {
+            let demo = hash.as_deref().is_some_and(|h| util::verify_password(seed::DEMO_PASSWORD, h));
+            if !demo { continue; }
+            if lock && !keep.contains(&email.to_lowercase()) {
+                sqlx::query("UPDATE users SET status = 'suspended' WHERE id = ?").bind(&id).execute(&pool).await?;
+                sqlx::query("DELETE FROM sessions WHERE user_id = ?").bind(&id).execute(&pool).await?;
+                println!("suspended {email}");
+            } else {
+                println!("{} {email}", if lock { "kept     " } else { "demo password:" });
+            }
+        }
+        return Ok(());
+    }
     if std::env::args().any(|a| a == "--restore-access") {
         seed::restore_access(&pool).await?;
         tracing::info!("Access restored: groups, departments and memberships match each account.");
