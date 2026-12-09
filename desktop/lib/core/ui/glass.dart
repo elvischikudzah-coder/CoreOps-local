@@ -11,7 +11,7 @@ class Backdrop extends StatelessWidget {
   final Widget child;
   const Backdrop({super.key, required this.child});
   @override
-  Widget build(BuildContext context) => DecoratedBox(decoration: const BoxDecoration(gradient: kBackdrop), child: child);
+  Widget build(BuildContext context) => DecoratedBox(decoration: BoxDecoration(gradient: Theme.of(context).brightness == Brightness.dark ? kBackdropDark : kBackdrop), child: child);
 }
 
 /// Frosted card: blurred, translucent white with a bright hairline edge.
@@ -25,15 +25,16 @@ class Glass extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final r = BorderRadius.circular(radius);
+    final c = C.of(context);
     return Container(
-      decoration: BoxDecoration(borderRadius: r, boxShadow: const [BoxShadow(color: Color(0x141E2D46), blurRadius: 24, offset: Offset(0, 8))]),
+      decoration: BoxDecoration(borderRadius: r, boxShadow: const [BoxShadow(color: Color(0x14000000), blurRadius: 24, offset: Offset(0, 8))]),
       child: ClipRRect(
         borderRadius: r,
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
           child: Material(
-            color: Colors.white.withValues(alpha: opacity),
-            shape: RoundedRectangleBorder(borderRadius: r, side: const BorderSide(color: Color(0xD9FFFFFF))),
+            color: (c == C.dark ? const Color(0xFF141414) : Colors.white).withValues(alpha: opacity),
+            shape: RoundedRectangleBorder(borderRadius: r, side: BorderSide(color: c.line)),
             child: InkWell(onTap: onTap, borderRadius: r, child: Padding(padding: padding, child: child)),
           ),
         ),
@@ -59,14 +60,14 @@ class RoundButton extends StatelessWidget {
       height: size,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: filled ? c.primary : Colors.white.withValues(alpha: .7),
-        border: Border.all(color: filled ? c.primary : const Color(0xE6FFFFFF)),
-        boxShadow: filled ? const [BoxShadow(color: Color(0x553B5583), blurRadius: 16, offset: Offset(0, 6))] : const [BoxShadow(color: Color(0x101E2D46), blurRadius: 12, offset: Offset(0, 4))],
+        color: filled ? c.primary : c.muted,
+        border: Border.all(color: filled ? c.primary : c.line),
+        boxShadow: const [BoxShadow(color: Color(0x14000000), blurRadius: 12, offset: Offset(0, 4))],
       ),
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(customBorder: const CircleBorder(), onTap: onTap, child: Stack(alignment: Alignment.center, children: [
-          Icon(icon, size: size * .44, color: filled ? Colors.white : c.inkStrong),
+          Icon(icon, size: size * .44, color: filled ? c.onPrimary : c.inkStrong),
           if (dot) Positioned(top: size * .2, right: size * .22, child: Container(width: 9, height: 9, decoration: BoxDecoration(color: c.error, shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 1.5)))),
         ])),
       ),
@@ -203,7 +204,7 @@ class IconBubble extends StatelessWidget {
     final c = C.of(context);
     return Container(
       width: size, height: size,
-      decoration: BoxDecoration(shape: BoxShape.circle, color: Colors.white.withValues(alpha: .75), border: Border.all(color: const Color(0xE6FFFFFF))),
+      decoration: BoxDecoration(shape: BoxShape.circle, color: c.muted, border: Border.all(color: c.line)),
       child: Icon(icon, size: size * .45, color: color ?? c.primary),
     );
   }
@@ -221,8 +222,8 @@ class Initials extends StatelessWidget {
     final t = parts.isEmpty ? '?' : parts.take(2).map((p) => p[0].toUpperCase()).join();
     return Container(
       width: size, height: size, alignment: Alignment.center,
-      decoration: BoxDecoration(shape: BoxShape.circle, gradient: LinearGradient(colors: [c.primary, const Color(0xFF6F86AE)]), border: Border.all(color: Colors.white, width: 2)),
-      child: Text(t, style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: size * .36)),
+      decoration: BoxDecoration(shape: BoxShape.circle, color: c.primary, border: Border.all(color: c.line, width: 2)),
+      child: Text(t, style: TextStyle(color: c.onPrimary, fontWeight: FontWeight.w600, fontSize: size * .36)),
     );
   }
 }
@@ -239,7 +240,7 @@ class Pill extends StatelessWidget {
     final col = color ?? c.ink2;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(color: Colors.white.withValues(alpha: .7), borderRadius: BorderRadius.circular(999), border: Border.all(color: const Color(0xE6FFFFFF))),
+      decoration: BoxDecoration(color: c.muted, borderRadius: BorderRadius.circular(999), border: Border.all(color: c.line)),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         if (icon != null) ...[Icon(icon, size: 13, color: col), const SizedBox(width: 4)],
         Text(text, style: TextStyle(fontSize: 11.5, color: col, fontWeight: FontWeight.w500)),

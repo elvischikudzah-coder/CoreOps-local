@@ -16,7 +16,8 @@ import { cacheJourney, fmtBytes, markOffline, markOnline, registerMapWorker, sav
 import { bearing, buildRoute, dist, locate, nextStep, splitAt, type Progress, type Route, type RouteStep } from '@/features/operations/navigation'
 
 export type Loc = any
-export const ROUTE = '#5EE6B0'
+/** Route on the dark navigation map: white (black and white theme). */
+export const ROUTE = '#FFFFFF'
 /** Darker edge under the green route so it reads on light and dark maps. */
 const ROUTE_EDGE = '#14794f'
 
@@ -147,9 +148,9 @@ const bearingTo = (from: [number, number], to: { lat: number; lng: number }) => 
 
 /** Navigation arrow (points up = direction of travel), lying flat on the map. */
 const NAV_ARROW = `<svg viewBox="0 0 48 48" width="64" height="64" aria-hidden="true">
-<circle cx="24" cy="24" r="21" fill="#5EE6B0" opacity=".22"/>
-<path d="M24 6 L38 38 L24 30.5 L10 38 Z" fill="#0f6b45" transform="translate(0 1.6)" opacity=".35"/>
-<path d="M24 6 L38 38 L24 30.5 L10 38 Z" fill="#5EE6B0" stroke="#ffffff" stroke-width="2.6" stroke-linejoin="round"/>
+<circle cx="24" cy="24" r="21" fill="#FFFFFF" opacity=".22"/>
+<path d="M24 6 L38 38 L24 30.5 L10 38 Z" fill="#000000" transform="translate(0 1.6)" opacity=".35"/>
+<path d="M24 6 L38 38 L24 30.5 L10 38 Z" fill="#FFFFFF" stroke="#ffffff" stroke-width="2.6" stroke-linejoin="round"/>
 <path d="M24 6 L24 30.5 L10 38 Z" fill="#ffffff" opacity=".22"/>
 </svg>`
 

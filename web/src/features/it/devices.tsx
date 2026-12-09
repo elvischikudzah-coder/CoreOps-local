@@ -33,9 +33,9 @@ function TrackMap({ trail, className = 'h-[420px] w-full' }: { trail: any[]; cla
     const set = (id: string, d: any) => { const src = m.getSource(id) as any; if (src) src.setData(d); else m.addSource(id, { type: 'geojson', data: d }) }
     set('trail', line); set('trail-dots', dots)
     if (!m.getLayer('trail')) {
-      m.addLayer({ id: 'trail-glow', type: 'line', source: 'trail', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#5EE6B0', 'line-width': 10, 'line-opacity': 0.18 } })
-      m.addLayer({ id: 'trail', type: 'line', source: 'trail', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#5EE6B0', 'line-width': 3.5 } })
-      m.addLayer({ id: 'trail-dots', type: 'circle', source: 'trail-dots', paint: { 'circle-radius': 3, 'circle-color': '#5EE6B0', 'circle-stroke-color': '#111114', 'circle-stroke-width': 1 } })
+      m.addLayer({ id: 'trail-glow', type: 'line', source: 'trail', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#FFFFFF', 'line-width': 10, 'line-opacity': 0.18 } })
+      m.addLayer({ id: 'trail', type: 'line', source: 'trail', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#FFFFFF', 'line-width': 3.5 } })
+      m.addLayer({ id: 'trail-dots', type: 'circle', source: 'trail-dots', paint: { 'circle-radius': 3, 'circle-color': '#FFFFFF', 'circle-stroke-color': '#111114', 'circle-stroke-width': 1 } })
     }
   }
   const { map, ready, offline } = useCoreOpsMap(box, { onStyle: draw, ...(last ? { center: [last.lng, last.lat], zoom: 16 } : {}) })
@@ -56,7 +56,7 @@ function TrackMap({ trail, className = 'h-[420px] w-full' }: { trail: any[]; cla
     if (src) src.setData(acc)
     else {
       m.addSource('acc', { type: 'geojson', data: acc })
-      m.addLayer({ id: 'acc', type: 'circle', source: 'acc', paint: { 'circle-color': '#5EE6B0', 'circle-opacity': 0.12, 'circle-stroke-color': '#5EE6B0', 'circle-stroke-width': 1,
+      m.addLayer({ id: 'acc', type: 'circle', source: 'acc', paint: { 'circle-color': '#FFFFFF', 'circle-opacity': 0.12, 'circle-stroke-color': '#FFFFFF', 'circle-stroke-width': 1,
         'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 10, Math.max(4, (last.accuracy ?? 20) / 150), 18, Math.max(8, (last.accuracy ?? 20) * 2)] as any } }, 'trail-glow')
     }
     if (fitted.current !== trail.length) {

@@ -42,7 +42,7 @@ export function OfflinePanel({ routeId }: { routeId: string | null }) {
       </div>
       {dl && (
         <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label="Offline map download" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-          <div className="h-full rounded-full bg-[#5EE6B0] transition-[width]" style={{ width: `${pct}%` }} />
+          <div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${pct}%` }} />
         </div>
       )}
       <p className="mt-1.5 text-[11px] text-ink-3">

@@ -45,7 +45,8 @@ class CoreOpsDesktop extends StatelessWidget {
         title: 'CoreOps',
         debugShowCheckedModeBanner: false,
         theme: buildTheme(Brightness.light),
-        themeMode: ThemeMode.light, // the glass design (same as the mobile app and the web)
+        darkTheme: buildTheme(Brightness.dark),
+        themeMode: ThemeMode.system, // black and white: light or dark as Windows/macOS is
         builder: (context, child) => Backdrop(child: child ?? const SizedBox()),
         home: BlocBuilder<ServerCubit, String?>(builder: (context, server) {
           final cubit = context.read<ServerCubit>();

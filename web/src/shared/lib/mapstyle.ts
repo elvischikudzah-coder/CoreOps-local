@@ -21,11 +21,11 @@ const LIGHT: P = {
   label: '#5d5d66', label2: '#8a8a94', halo: '#f7f7f9',
 }
 
-/** Turn-by-turn navigation: dark grey-green land, muted green-grey roads, light grey labels. */
+/** Turn-by-turn navigation: neutral dark greys (black and white theme), light grey labels. */
 const NAV: P = {
-  land: '#3f4b45', land2: '#43504a', park: '#3b4842', water: '#323d38', build: '#4a5751',
-  minor: '#5a6862', major: '#75847c', motorway: '#8c9a93', rail: '#52605a', border: '#7b8882',
-  label: '#d4dcd7', label2: '#a9b5ae', halo: '#36423c',
+  land: '#1c1c1e', land2: '#202022', park: '#1f2120', water: '#141416', build: '#2a2a2c',
+  minor: '#38383b', major: '#4c4c50', motorway: '#5e5e63', rail: '#303033', border: '#5a5a60',
+  label: '#d6d6da', label2: '#a4a4aa', halo: '#141416',
 }
 
 const FONT = ['Noto Sans Regular']

@@ -24,7 +24,8 @@ import { useCan } from '@/app/session'
 import { Select } from '@/shared/components/pickers'
 
 type Loc = any
-const ROUTE = '#5EE6B0'
+// Black on the light map, white on the dark one (black and white theme).
+const ROUTE = () => (document.documentElement.dataset.theme === 'dark' ? '#FFFFFF' : '#111111')
 
 /** Compliance band: label and colour (status, so it stays coloured in the black-and-white UI). */
 function band(score?: number | null) {
@@ -230,8 +231,8 @@ export function ComplianceMap() {
     const src = m.getSource('route') as maplibregl.GeoJSONSource | undefined
     if (src) { src.setData(data); return }
     m.addSource('route', { type: 'geojson', data })
-    m.addLayer({ id: 'route-glow', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ROUTE, 'line-width': 10, 'line-opacity': 0.18, 'line-blur': 2 } })
-    m.addLayer({ id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ROUTE, 'line-width': 3.5 } })
+    m.addLayer({ id: 'route-glow', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ROUTE(), 'line-width': 10, 'line-opacity': 0.18, 'line-blur': 2 } })
+    m.addLayer({ id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ROUTE(), 'line-width': 3.5 } })
   }
 
   useEffect(() => { if (selected) document.getElementById(`loc-${selected}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }, [selected])

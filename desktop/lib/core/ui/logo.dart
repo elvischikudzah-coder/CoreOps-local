@@ -7,14 +7,13 @@ import 'package:flutter_svg/flutter_svg.dart';
 const _c = 'M21 9a15 15 0 1 0 10.6 25.6l-4-4A9.4 9.4 0 1 1 27.6 17.4l4-4A14.9 14.9 0 0 0 21 9z';
 const _o = 'M32 15.5l8.5 8.5L32 32.5 23.5 24zM32 20.6L28.6 24l3.4 3.4 3.4-3.4z';
 /// Black and white: a light tile with a dark mark on dark screens, and the reverse on light ones.
-// The app's navy, with a soft lighter edge, like the design's buttons.
 String markSvg({bool withO = true, bool dark = true}) {
-  const tile = '#3B5583', ink = '#FFFFFF';
+  final tile = dark ? '#FFFFFF' : '#111111', ink = dark ? '#000000' : '#FFFFFF';
   return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="14" fill="$tile"/>'
       '<path fill="$ink" fill-rule="evenodd" d="$_c"/>${withO ? '<path fill="$ink" fill-rule="evenodd" d="$_o"/>' : ''}</svg>';
 }
 
-String _oOnly(bool dark) => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path fill="#FFFFFF" fill-rule="evenodd" d="$_o"/></svg>';
+String _oOnly(bool dark) => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path fill="${dark ? '#000000' : '#FFFFFF'}" fill-rule="evenodd" d="$_o"/></svg>';
 
 class CoreOpsMark extends StatelessWidget {
   final double size;
@@ -63,7 +62,7 @@ class _LogoLoaderState extends State<LogoLoader> with SingleTickerProviderStateM
                 Opacity(
                   opacity: .18 * pulse,
                   child: Container(width: s * (1.08 + pulse * .3), height: s * (1.08 + pulse * .3),
-                      decoration: BoxDecoration(color: const Color(0xFF3B5583), borderRadius: BorderRadius.circular(s * .32))),
+                      decoration: BoxDecoration(color: dark ? Colors.white : const Color(0xFF111111), borderRadius: BorderRadius.circular(s * .32))),
                 ),
                 SvgPicture.string(markSvg(withO: false, dark: dark), width: s, height: s),
                 // The diamond spins around its own centre (32,24 in the 48-unit drawing).
@@ -76,7 +75,7 @@ class _LogoLoaderState extends State<LogoLoader> with SingleTickerProviderStateM
             },
           ),
         ),
-        if (widget.label != null) ...[const SizedBox(height: 10), Text(widget.label!, style: const TextStyle(fontSize: 13, color: Color(0xFF5E6A7C)))],
+        if (widget.label != null) ...[const SizedBox(height: 10), Text(widget.label!, style: TextStyle(fontSize: 13, color: dark ? const Color(0xFFA0A0A0) : const Color(0xFF666666)))],
       ]),
     );
   }

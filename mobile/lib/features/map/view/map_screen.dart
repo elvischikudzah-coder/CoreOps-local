@@ -299,7 +299,7 @@ class _WeekChart extends StatelessWidget {
                     Container(
                       margin: const EdgeInsets.only(bottom: 6),
                       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                      decoration: BoxDecoration(color: C.of(context).sheet, borderRadius: BorderRadius.circular(8), boxShadow: const [BoxShadow(color: Color(0x221E2D46), blurRadius: 8)]),
+                      decoration: BoxDecoration(color: C.of(context).sheet, borderRadius: BorderRadius.circular(8), boxShadow: const [BoxShadow(color: Color(0x22000000), blurRadius: 8)]),
                       child: Text('${counts[i]}', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: C.of(context).inkStrong)),
                     ),
                   AnimatedContainer(
@@ -427,8 +427,8 @@ class _LocationPageState extends State<LocationPage> {
     if (r == null || !mounted) return; // offline and not planned before: the straight-line distance is shown
     planned = r;
     setState(() { km = r.km; minutes = r.min; });
-    await c.addLine(LineOptions(geometry: r.coords, lineColor: '#3B5583', lineWidth: 5, lineJoin: 'round'));
-    await c.addCircle(CircleOptions(geometry: me!, circleRadius: 7, circleColor: '#3B5583', circleStrokeColor: '#ffffff', circleStrokeWidth: 3));
+    await c.addLine(LineOptions(geometry: r.coords, lineColor: Theme.of(context).brightness == Brightness.dark ? '#FFFFFF' : '#111111', lineWidth: 5, lineJoin: 'round'));
+    await c.addCircle(CircleOptions(geometry: me!, circleRadius: 7, circleColor: Theme.of(context).brightness == Brightness.dark ? '#FFFFFF' : '#111111', circleStrokeColor: '#ffffff', circleStrokeWidth: 3));
     final la = [...r.coords.map((p) => p.latitude)], lo = [...r.coords.map((p) => p.longitude)];
     c.animateCamera(CameraUpdate.newLatLngBounds(LatLngBounds(southwest: LatLng(la.reduce(math.min), lo.reduce(math.min)), northeast: LatLng(la.reduce(math.max), lo.reduce(math.max))),
         left: 50, top: 110, right: 50, bottom: 40));
@@ -472,7 +472,7 @@ class _LocationPageState extends State<LocationPage> {
             initialChildSize: .6, minChildSize: .6, maxChildSize: .92,
             builder: (context, scroll) => Container(
               decoration: BoxDecoration(color: C.of(context).sheet, borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
-                  boxShadow: [BoxShadow(color: Color(0x1A1E2D46), blurRadius: 20, offset: Offset(0, -4))]),
+                  boxShadow: [BoxShadow(color: Color(0x1A000000), blurRadius: 20, offset: Offset(0, -4))]),
               child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(22, 10, 22, 120), children: [
                 Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: C.of(context).ink3.withValues(alpha: .4), borderRadius: BorderRadius.circular(99)))),
                 const SizedBox(height: 16),
@@ -747,7 +747,7 @@ class _InspectionFormState extends State<InspectionForm> {
           Container(
             padding: const EdgeInsets.fromLTRB(22, 14, 16, 14),
             decoration: BoxDecoration(color: C.of(context).sheet, borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-                boxShadow: [BoxShadow(color: Color(0x1A1E2D46), blurRadius: 18, offset: Offset(0, -4))]),
+                boxShadow: [BoxShadow(color: Color(0x1A000000), blurRadius: 18, offset: Offset(0, -4))]),
             child: Row(children: [
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                 Text('Score so far', style: TextStyle(fontSize: 12, color: c.ink2)),
@@ -977,7 +977,7 @@ class _Circle extends StatelessWidget {
       color: dark ? C.of(context).inkStrong : C.of(context).sheet,
       shape: const CircleBorder(),
       elevation: dark ? 0 : 2,
-      shadowColor: const Color(0x221E2D46),
+      shadowColor: const Color(0x22000000),
       child: InkWell(customBorder: const CircleBorder(), onTap: onTap,
           child: SizedBox(width: size, height: size, child: Icon(icon, color: dark ? C.of(context).sheet : C.of(context).inkStrong, size: size * .44))),
     );

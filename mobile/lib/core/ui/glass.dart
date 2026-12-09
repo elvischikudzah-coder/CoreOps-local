@@ -43,7 +43,7 @@ BoxDecoration surfaceDecoration(UiStyle style, double radius, double glass, [C c
   final d = c.isDark;
   return switch (style) {
     UiStyle.glass => BoxDecoration(borderRadius: r, color: c.glass.withValues(alpha: (.97 - glass * .0065).clamp(.3, .97)),
-        border: Border.all(color: d ? c.edge : const Color(0xD9FFFFFF)), boxShadow: [BoxShadow(color: d ? const Color(0x40000000) : const Color(0x141E2D46), blurRadius: 24, offset: const Offset(0, 8))]),
+        border: Border.all(color: d ? c.edge : c.edge), boxShadow: [BoxShadow(color: d ? const Color(0x40000000) : const Color(0x14000000), blurRadius: 24, offset: const Offset(0, 8))]),
     UiStyle.flat => BoxDecoration(borderRadius: r, color: c.sheet, border: Border.all(color: d ? c.edge : const Color(0xFFD5DBE5))),
     UiStyle.neumorphic => BoxDecoration(borderRadius: r, color: d ? const Color(0xFF1B2436) : const Color(0xFFE4E9F1), boxShadow: d
         ? const [BoxShadow(color: Color(0xCC0A0F1A), blurRadius: 16, offset: Offset(7, 7)), BoxShadow(color: Color(0x332A3A58), blurRadius: 16, offset: Offset(-7, -7))]
@@ -113,7 +113,7 @@ class RoundButton extends StatelessWidget {
         shape: BoxShape.circle,
         color: filled ? c.primary : c.glass.withValues(alpha: .7),
         border: Border.all(color: filled ? c.primary : c.edge),
-        boxShadow: filled ? const [BoxShadow(color: Color(0x553B5583), blurRadius: 16, offset: Offset(0, 6))] : const [BoxShadow(color: Color(0x101E2D46), blurRadius: 12, offset: Offset(0, 4))],
+        boxShadow: filled ? const [BoxShadow(color: Color(0x33000000), blurRadius: 16, offset: Offset(0, 6))] : const [BoxShadow(color: Color(0x10000000), blurRadius: 12, offset: Offset(0, 4))],
       ),
       child: Material(
         type: MaterialType.transparency,
@@ -285,7 +285,7 @@ class Initials extends StatelessWidget {
     final t = parts.isEmpty ? '?' : parts.take(2).map((p) => p[0].toUpperCase()).join();
     return Container(
       width: size, height: size, alignment: Alignment.center,
-      decoration: BoxDecoration(shape: BoxShape.circle, gradient: LinearGradient(colors: [c.primary, const Color(0xFF6F86AE)]), border: Border.all(color: Colors.white, width: 2)),
+      decoration: BoxDecoration(shape: BoxShape.circle, color: c.primary, border: Border.all(color: Colors.white, width: 2)),
       child: Text(t, style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: size * .36)),
     );
   }
@@ -444,7 +444,7 @@ class ToastCard extends StatelessWidget {
                 colors: [Color.alphaBlend(col.withValues(alpha: .14), c.glass.withValues(alpha: .95)), c.glass.withValues(alpha: .95)]),
             border: Border.all(color: col.withValues(alpha: .22)),
             boxShadow: [BoxShadow(color: col.withValues(alpha: .28), blurRadius: 28, offset: const Offset(0, 12), spreadRadius: -12),
-              const BoxShadow(color: Color(0x261E2D46), blurRadius: 14, offset: Offset(0, 6), spreadRadius: -8)],
+              const BoxShadow(color: Color(0x26000000), blurRadius: 14, offset: Offset(0, 6), spreadRadius: -8)],
           ),
           child: IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Container(width: 4, decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [col, col.withValues(alpha: .5)]))),

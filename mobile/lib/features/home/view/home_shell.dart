@@ -135,7 +135,7 @@ class _HomeShellState extends State<HomeShell> {
               child: AnimatedOpacity(
                 opacity: sheet == null ? 0 : 1,
                 duration: const Duration(milliseconds: 220),
-                child: GestureDetector(onTap: () => setState(() => sheet = null), child: Container(color: const Color(0x661E2D46))),
+                child: GestureDetector(onTap: () => setState(() => sheet = null), child: Container(color: const Color(0x66000000))),
               ),
             )),
             Positioned(
@@ -381,7 +381,7 @@ class _Dock extends StatelessWidget {
         decoration: BoxDecoration(
           color: c.sheet,
           borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
-          boxShadow: const [BoxShadow(color: Color(0x331E2D46), blurRadius: 30, offset: Offset(0, -8))],
+          boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 30, offset: Offset(0, -8))],
         ),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Center(child: _Grabber()),
@@ -580,7 +580,7 @@ class _Panel extends StatelessWidget {
   Widget build(BuildContext context) => Material(
         color: C.of(context).sheet,
         borderRadius: BorderRadius.circular(20),
-        shadowColor: const Color(0x221E2D46),
+        shadowColor: const Color(0x22000000),
         elevation: 1.5,
         child: InkWell(borderRadius: BorderRadius.circular(20), onTap: onTap, child: Padding(padding: padding, child: child)),
       );

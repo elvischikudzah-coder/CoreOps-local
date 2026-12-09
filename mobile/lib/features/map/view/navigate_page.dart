@@ -14,7 +14,7 @@ import 'package:coreops/features/map/data/mapstyle.dart';
 import 'package:coreops/features/map/data/routing.dart';
 import 'package:coreops/features/map/data/voice.dart';
 
-const _navy = '#3B5583';
+const _route = '#FFFFFF';
 
 IconData maneuverIcon(Maneuver m) {
   final mod = m.modifier ?? '';
@@ -139,9 +139,9 @@ class _NavigatePageState extends State<NavigatePage> {
     if (c == null || r == null) return;
     await c.clearLines();
     await c.clearCircles();
-    done = await c.addLine(LineOptions(geometry: [r.coords.first, r.coords.first], lineColor: '#8F9BAE', lineWidth: 7, lineOpacity: .8, lineJoin: 'round'));
-    await c.addLine(LineOptions(geometry: r.coords, lineColor: '#FFFFFF', lineWidth: 11, lineJoin: 'round'));
-    ahead = await c.addLine(LineOptions(geometry: r.coords, lineColor: _navy, lineWidth: 7, lineJoin: 'round'));
+    done = await c.addLine(LineOptions(geometry: [r.coords.first, r.coords.first], lineColor: '#7A7A7A', lineWidth: 7, lineOpacity: .8, lineJoin: 'round'));
+    await c.addLine(LineOptions(geometry: r.coords, lineColor: '#000000', lineWidth: 11, lineJoin: 'round'));
+    ahead = await c.addLine(LineOptions(geometry: r.coords, lineColor: _route, lineWidth: 7, lineJoin: 'round'));
     await c.addCircle(CircleOptions(geometry: widget.to, circleRadius: 10, circleColor: '#2E9E6A', circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
     if (at != null) _updateLines(at!);
   }
@@ -188,7 +188,7 @@ class _NavigatePageState extends State<NavigatePage> {
       backgroundColor: c.page,
       body: Stack(children: [
         MapLibreMap(
-          styleString: coreOpsStyle(dark: true, look: MapLook.nav),
+          styleString: coreOpsStyle(dark: true),
           initialCameraPosition: CameraPosition(target: widget.to, zoom: 15, tilt: 58),
           myLocationEnabled: true,
           myLocationTrackingMode: MyLocationTrackingMode.none, // the camera follows the route (see _chase)
@@ -268,7 +268,7 @@ class _NavigatePageState extends State<NavigatePage> {
           initialChildSize: .2, minChildSize: .2, maxChildSize: .75, snap: true,
           builder: (context, scroll) => Container(
             decoration: BoxDecoration(color: c.sheet, borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-                boxShadow: const [BoxShadow(color: Color(0x261E2D46), blurRadius: 24, offset: Offset(0, -6))]),
+                boxShadow: const [BoxShadow(color: Color(0x26000000), blurRadius: 24, offset: Offset(0, -6))]),
             child: ListView(controller: scroll, padding: EdgeInsets.fromLTRB(20, 8, 14, 16 + MediaQuery.paddingOf(context).bottom), children: [
               Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: c.ink3.withValues(alpha: .4), borderRadius: BorderRadius.circular(99)))),
               const SizedBox(height: 10),
@@ -319,7 +319,7 @@ class _MapButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = C.of(context);
     return Tooltip(message: tooltip, child: Material(
-      color: c.sheet, shape: const CircleBorder(), elevation: 4, shadowColor: const Color(0x401E2D46),
+      color: c.sheet, shape: const CircleBorder(), elevation: 4, shadowColor: const Color(0x40000000),
       child: InkWell(customBorder: const CircleBorder(), onTap: onTap, child: SizedBox(width: 50, height: 50, child: Icon(icon, color: c.primary))),
     ));
   }

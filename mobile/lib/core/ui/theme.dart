@@ -1,11 +1,11 @@
-// CoreOps mobile look ("glass"): a soft grey-to-slate-blue backdrop, frosted white cards, navy
-// accents and light, airy headings. Colour is kept for status (green / amber / red).
+// CoreOps look: black and white — white in light mode, black in dark mode (following the phone).
+// Colour is kept only for status (green done, amber waiting, red refused).
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 
 class C {
   final Color page, frame, bg, surface, muted, inkStrong, ink, inkBody, ink2, ink3, line, primary, primaryDeep, primaryTint, secondary, success, warning, error, onPrimary;
-  /// Glass: the base colour of frosted cards/buttons (white in light mode, deep navy in dark) and their edge.
+  /// The base colour of cards/buttons (white in light mode, near-black in dark) and their edge.
   final Color glass, edge;
   /// Solid panels over busy content (sheets over maps, bars, dialogs).
   final Color sheet;
@@ -13,79 +13,69 @@ class C {
   const C._(this.page, this.frame, this.bg, this.surface, this.muted, this.inkStrong, this.ink, this.inkBody, this.ink2, this.ink3, this.line, this.primary, this.primaryDeep,
       this.primaryTint, this.secondary, this.success, this.warning, this.error, this.onPrimary, this.glass, this.edge, this.sheet, this.isDark);
 
+  /// Black and white (same as the web and the desktop): white with black accents.
   static const light = C._(
-    Color(0xFFEEF1F5), // page
-    Colors.transparent, // frame: screens sit on the glass backdrop
-    Color(0xFFE6EAF0), // bg
-    Color(0xB8FFFFFF), // surface: frosted white
-    Color(0x8CFFFFFF), // muted: lighter glass (inputs, chips)
-    Color(0xFF162033), // inkStrong
-    Color(0xFF1E2838), // ink
-    Color(0xFF3D4757), // inkBody
-    Color(0xFF5E6A7C), // ink2
-    Color(0xFF8D98A9), // ink3
-    Color(0x99FFFFFF), // line: white hairlines on glass
-    Color(0xFF3B5583), // primary: navy
-    Color(0xFF2B4167), // primaryDeep
-    Color(0xFFDDE4EF), // primaryTint
-    Color(0xFF6E7F9C), // secondary
+    Color(0xFFFAFAFA), // page
+    Colors.transparent, // frame: screens sit on the backdrop
+    Color(0xFFF3F3F3), // bg
+    Color(0xF0FFFFFF), // surface: white cards
+    Color(0xE6FFFFFF), // muted: inputs, chips
+    Color(0xFF0A0A0A), // inkStrong
+    Color(0xFF171717), // ink
+    Color(0xFF404040), // inkBody
+    Color(0xFF666666), // ink2
+    Color(0xFF919191), // ink3
+    Color(0xFFE5E5E5), // line
+    Color(0xFF111111), // primary: black
+    Color(0xFF000000), // primaryDeep
+    Color(0xFFEEEEEE), // primaryTint
+    Color(0xFF666666), // secondary
     Color(0xFF2E9E6A), // success
     Color(0xFFC98A1B), // warning
     Color(0xFFE5484D), // error
     Colors.white, // onPrimary
     Colors.white, // glass
-    Color(0xE6FFFFFF), // edge
-    Color(0xFFF4F6F9), // sheet
+    Color(0x17000000), // edge: a soft grey hairline
+    Color(0xFFFFFFFF), // sheet
     false,
   );
 
-  /// Dark mode (follows the phone): deep navy glass, light text, the same navy accent made lighter
-  /// so it reads on dark, the same status colours.
+  /// Dark mode (follows the phone): black with white accents; black text on white buttons.
   static const dark = C._(
-    Color(0xFF111827), // page
+    Color(0xFF000000), // page
     Colors.transparent,
-    Color(0xFF1A2335), // bg
-    Color(0xB31E2A40), // surface: frosted navy
-    Color(0x80243149), // muted
-    Color(0xFFEEF2F8), // inkStrong
-    Color(0xFFDDE3EC), // ink
-    Color(0xFFC0C9D6), // inkBody
-    Color(0xFF9AA6B8), // ink2
-    Color(0xFF6F7C90), // ink3
-    Color(0x26FFFFFF), // line
-    Color(0xFF4A6699), // primary: the same navy as light mode (a touch brighter so it shows on dark)
-    Color(0xFF3B5583), // primaryDeep
-    Color(0xFF243453), // primaryTint
-    Color(0xFF8A9AB5), // secondary
-    Color(0xFF3DBE84), // success
-    Color(0xFFE0A63A), // warning
-    Color(0xFFF0686C), // error
-    Colors.white, // onPrimary: white on navy, as in light mode
-    Color(0xFF1E2A40), // glass
-    Color(0x33FFFFFF), // edge
-    Color(0xFF172033), // sheet
+    Color(0xFF101010), // bg
+    Color(0xE6141414), // surface
+    Color(0xCC1E1E1E), // muted
+    Color(0xFFFFFFFF), // inkStrong
+    Color(0xFFF0F0F0), // ink
+    Color(0xFFCDCDCD), // inkBody
+    Color(0xFFA0A0A0), // ink2
+    Color(0xFF787878), // ink3
+    Color(0xFF2A2A2A), // line
+    Color(0xFFF5F5F5), // primary: white
+    Color(0xFFFFFFFF), // primaryDeep
+    Color(0xFF262626), // primaryTint
+    Color(0xFFAAAAAA), // secondary
+    Color(0xFF4ADE80), // success
+    Color(0xFFF6C177), // warning
+    Color(0xFFF87171), // error
+    Color(0xFF000000), // onPrimary: black on white
+    Color(0xFF141414), // glass
+    Color(0x1FFFFFFF), // edge
+    Color(0xFF111111), // sheet
     true,
   );
 
   static C of(BuildContext context) => Theme.of(context).brightness == Brightness.dark ? dark : light;
 }
 
-/// Backdrop: soft grey at the top fading into slate blue (light), deep navy (dark).
-const kBackdrop = LinearGradient(
-  begin: Alignment.topCenter,
-  end: Alignment.bottomCenter,
-  colors: [Color(0xFFF2F4F7), Color(0xFFE7EBF1), Color(0xFFC9D2DF), Color(0xFF93A3BB)],
-  stops: [0, .42, .78, 1],
-);
-const kBackdropDark = LinearGradient(
-  begin: Alignment.topCenter,
-  end: Alignment.bottomCenter,
-  colors: [Color(0xFF0E1422), Color(0xFF131B2C), Color(0xFF1A2540), Color(0xFF243256)],
-  stops: [0, .42, .78, 1],
-);
+/// Backdrop: plain white (light) or black (dark).
+const kBackdrop = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFFFFFFFF), Color(0xFFF2F2F2)]);
+const kBackdropDark = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF000000), Color(0xFF0B0B0B)]);
 
-/// Coloured headers (Home, Lunch…): the same navy gradient everywhere.
-const kHeroColors = [Color(0xFF2B4167), Color(0xFF3B5583), Color(0xFF5A73A0)];
+/// Coloured headers (Home, Lunch…): charcoal with white text, in light and dark mode.
+const kHeroColors = [Color(0xFF000000), Color(0xFF161616), Color(0xFF2B2B2B)];
 const kHero = LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: kHeroColors);
 
 ThemeData buildTheme(Brightness brightness) {
