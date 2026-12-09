@@ -1,5 +1,5 @@
 // The Booths & Branches design, shared by every compliance page: a panel on the left and the
-// CoreOps map on the right (MapLibre + OpenStreetMap data from OpenFreeMap, locked to Zimbabwe).
+// Vantora map on the right (MapLibre + OpenStreetMap data from OpenFreeMap, locked to Zimbabwe).
 //   MapSplit       — the two-column card (panel scrolls on its own)
 //   PanelHeader    — back · mark + title · optional action
 //   LocationsMap   — round markers with score chips, the selected location's card, the road route

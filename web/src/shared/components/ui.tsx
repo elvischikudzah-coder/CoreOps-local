@@ -427,7 +427,7 @@ type AlertTone = 'blue' | 'warning' | 'error' | 'success'
 const TONE_ICON = { blue: Info, warning: AlertTriangle, error: XCircle, success: CheckCircle2 }
 const TONE_VAR = { blue: 'var(--c-primary)', warning: 'var(--c-warning)', error: 'var(--c-error)', success: 'var(--c-success)' }
 
-/** CoreOps couldn't be reached (offline, or the server is stopped) — not a refusal from the server. */
+/** Vantora couldn't be reached (offline, or the server is stopped) — not a refusal from the server. */
 export const isOffline = (e: unknown) => (e as any)?.status === 0 || (e as any)?.code === 'network'
 
 /**
@@ -454,17 +454,17 @@ export function ErrorState({ error, onRetry }: { error?: Error | null; onRetry?:
   const offline = isOffline(error)
   return (
     <AlertCard tone="error" live
-      title={offline ? 'Can’t reach CoreOps' : 'Couldn’t load this'}
+      title={offline ? 'Can’t reach Vantora' : 'Couldn’t load this'}
       action={onRetry && <button className="btn-secondary btn-sm" onClick={onRetry}><RefreshCw aria-hidden className="h-3.5 w-3.5" />Try again</button>}>
-      {offline ? 'Check your connection, or that the CoreOps server is running.' : error?.message ?? 'Something went wrong while loading this section.'}
+      {offline ? 'Check your connection, or that the Vantora server is running.' : error?.message ?? 'Something went wrong while loading this section.'}
     </AlertCard>
   )
 }
 
 export function Notice({ tone = 'blue', title, action, children }: { tone?: AlertTone; title?: ReactNode; action?: ReactNode; children?: ReactNode }) {
-  // "Cannot reach CoreOps…" (from api.ts) gets a clear title and a calmer line.
-  if (tone === 'error' && typeof children === 'string' && children.startsWith('Cannot reach CoreOps') && !title) {
-    return <AlertCard tone="error" live title="Can’t reach CoreOps" action={action ?? <button className="btn-secondary btn-sm" onClick={() => location.reload()}><RefreshCw aria-hidden className="h-3.5 w-3.5" />Try again</button>}>Check your connection, or that the CoreOps server is running.</AlertCard>
+  // "Cannot reach Vantora…" (from api.ts) gets a clear title and a calmer line.
+  if (tone === 'error' && typeof children === 'string' && children.startsWith('Cannot reach Vantora') && !title) {
+    return <AlertCard tone="error" live title="Can’t reach Vantora" action={action ?? <button className="btn-secondary btn-sm" onClick={() => location.reload()}><RefreshCw aria-hidden className="h-3.5 w-3.5" />Try again</button>}>Check your connection, or that the Vantora server is running.</AlertCard>
   }
   return <AlertCard tone={tone} title={title} action={action} live>{children}</AlertCard>
 }
@@ -586,7 +586,7 @@ export function Timeline({ events }: { events: { event: string; actor_name?: str
         <li key={i} className="mb-4 ml-4 last:mb-0">
           <span aria-hidden className={`absolute -left-[5px] mt-1.5 h-2.5 w-2.5 rounded-full border-2 border-white ${i === events.length - 1 ? 'bg-primary' : 'bg-ink-3'}`} />
           <p className="font-medium text-ink">{e.event}</p>
-          <p className="text-xs text-ink-2">{e.actor_name ?? 'CoreOps'} · {new Date(e.created_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</p>
+          <p className="text-xs text-ink-2">{e.actor_name ?? 'Vantora'} · {new Date(e.created_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</p>
           {e.comment && <p className="mt-1 rounded-md bg-muted px-3 py-2 text-[13px] text-ink">{e.comment}</p>}
         </li>
       ))}
@@ -614,9 +614,9 @@ export function SnackbarProvider({ children }: { children: ReactNode }) {
         {items.map((s) => {
           const Icon = { success: CheckCircle2, error: XCircle, warning: AlertTriangle, info: Info }[s.tone]
           const tone = { success: 'var(--c-success)', error: 'var(--c-error)', warning: 'var(--c-warning)', info: 'var(--c-primary)' }[s.tone]
-          const offline = s.tone === 'error' && s.message.startsWith('Cannot reach CoreOps')
-          const title = s.title ?? (offline ? 'Can’t reach CoreOps' : undefined)
-          const message = offline ? 'Check your connection, or that the CoreOps server is running.' : s.message
+          const offline = s.tone === 'error' && s.message.startsWith('Cannot reach Vantora')
+          const title = s.title ?? (offline ? 'Can’t reach Vantora' : undefined)
+          const message = offline ? 'Check your connection, or that the Vantora server is running.' : s.message
           // Errors stay until dismissed; others close when the timer bar runs out (paused on hover / focus).
           const ms = s.tone === 'error' ? 0 : s.tone === 'warning' ? 8000 : 5000
           return (

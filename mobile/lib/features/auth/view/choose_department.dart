@@ -1,4 +1,4 @@
-// First sign-in on the phone: choose your department before using CoreOps. The department's groups
+// First sign-in on the phone: choose your department before using Vantora. The department's groups
 // are given straight away, so the modules that follow match your work. Only departments the
 // Company Admin allows are listed; afterwards only an admin can change it.
 import 'package:flutter/material.dart';
@@ -67,7 +67,7 @@ class _ChooseDepartmentScreenState extends State<ChooseDepartmentScreen> {
             const SizedBox(height: 18),
             Text('Which department are you in?', textAlign: TextAlign.center, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w500, color: c.inkStrong, letterSpacing: -.4, height: 1.15)),
             const SizedBox(height: 8),
-            Text('Hi $first, choose your department. CoreOps then shows what your department works with. Only your Company Admin can change it later.',
+            Text('Hi $first, choose your department. Vantora then shows what your department works with. Only your Company Admin can change it later.',
                 textAlign: TextAlign.center, style: TextStyle(fontSize: 13.5, color: c.ink2, height: 1.35)),
             const SizedBox(height: 22),
             if (loading)

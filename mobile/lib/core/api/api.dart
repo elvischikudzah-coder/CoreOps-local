@@ -1,4 +1,4 @@
-// Talks to the CoreOps server with the app's session (Authorization: Bearer app_…).
+// Talks to the Vantora server with the app's session (Authorization: Bearer app_…).
 // Every permission check happens on the server, exactly as for the web app.
 import 'dart:convert';
 import 'dart:io';
@@ -140,7 +140,7 @@ class Api {
   /// Who the device cache belongs to (server + person), so people never see each other's data.
   static String get _scope => '${Session.i.server}|${Session.i.me?['user']?['id'] ?? ''}';
 
-  /// Reads from CoreOps and keeps a copy on the device; offline, the last copy is returned.
+  /// Reads from Vantora and keeps a copy on the device; offline, the last copy is returned.
   static Future<dynamic> get(String path) async {
     try {
       final data = await raw('GET', '${Session.i.server}$path');
@@ -167,7 +167,7 @@ class Api {
   static Future<dynamic> post(String path, Map<String, dynamic> body) => change('POST', path, body);
   static Future<dynamic> delete(String path) => change('DELETE', path, const {});
 
-  /// A change (create, update, cancel…). Offline it waits on the device and is sent when CoreOps
+  /// A change (create, update, cancel…). Offline it waits on the device and is sent when Vantora
   /// is reachable again; the answer is then `{'queued': true, 'message': …}`. Sign-in and
   /// password changes always need the server.
   static Future<dynamic> change(String method, String path, Map<String, dynamic> body) async {
@@ -213,7 +213,7 @@ class Api {
       if (body != null) req.body = jsonEncode(body);
       res = await http.Response.fromStream(await req.send().timeout(const Duration(seconds: 25)));
     } catch (_) {
-      throw ApiError(0, "You're offline or CoreOps can't be reached.");
+      throw ApiError(0, "You're offline or Vantora can't be reached.");
     }
     return _decode(res);
   }
@@ -249,7 +249,7 @@ class Api {
     try {
       res = await http.Response.fromStream(await req.send().timeout(const Duration(seconds: 120)));
     } catch (_) {
-      throw ApiError(0, "You're offline or CoreOps can't be reached.");
+      throw ApiError(0, "You're offline or Vantora can't be reached.");
     }
     return _decode(res);
   }

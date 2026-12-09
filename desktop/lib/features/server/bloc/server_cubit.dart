@@ -1,4 +1,4 @@
-// Which CoreOps server this app opens (null = not chosen yet → Connect screen). Remembered between runs.
+// Which Vantora server this app opens (null = not chosen yet → Connect screen). Remembered between runs.
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:coreops_desktop/core/data/settings.dart';

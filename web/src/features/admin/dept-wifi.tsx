@@ -27,7 +27,7 @@ export function DepartmentSettings({ dept, onClose }: { dept: { id: string; name
           <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line p-3">
             <input type="checkbox" className="mt-0.5 h-4 w-4 accent-primary" checked={f.self_select} onChange={(e) => setF({ ...f, self_select: e.target.checked })} />
             <span><span className="block font-medium text-ink-strong">People can choose this department when they first sign in</span>
-              <span className="block text-[12px] text-ink-2">Everyone without a department picks theirs before using CoreOps (phone, web and desktop). Turn this off for departments only you should assign, such as Finance.</span></span>
+              <span className="block text-[12px] text-ink-2">Everyone without a department picks theirs before using Vantora (phone, web and desktop). Turn this off for departments only you should assign, such as Finance.</span></span>
           </label>
           <fieldset>
             <legend className="label">Groups people in this department get</legend>
@@ -72,7 +72,7 @@ export function WifiCard() {
   }
   const items = data?.items ?? []
   return (
-    <Card title="Company Wi-Fi" description="When someone's phone or the desktop app is on one of these networks, CoreOps does the things ticked below for them, once a day.">
+    <Card title="Company Wi-Fi" description="When someone's phone or the desktop app is on one of these networks, Vantora does the things ticked below for them, once a day.">
       {isLoading ? <Skeleton className="h-20" /> : (
         <ul className="mb-4 divide-y divide-line rounded-xl border border-line">
           {items.map((w: any) => (

@@ -1,4 +1,4 @@
-// CoreOps mobile. Feature-first layout (lib/features/<feature>/{bloc,data,view}) with Bloc:
+// Vantora mobile. Feature-first layout (lib/features/<feature>/{bloc,data,view}) with Bloc:
 // AuthCubit (getting in), ModulesCubit (tab bar), HomeCubit (home + notifications),
 // ReceiptsCubit (scan / import, offline reading, OpenCV, upload, gallery).
 import 'dart:async';
@@ -56,7 +56,7 @@ class CoreOpsApp extends StatelessWidget {
   Widget build(BuildContext context) => BlocBuilder<AppearanceCubit, AppearanceState>(
       buildWhen: (a, b) => a.mode != b.mode,
       builder: (context, look) => MaterialApp(
-        title: 'CoreOps',
+        title: 'Vantora',
         debugShowCheckedModeBanner: false,
         theme: buildTheme(Brightness.light),
         darkTheme: buildTheme(Brightness.dark),
@@ -104,7 +104,7 @@ class _RootState extends State<Root> with WidgetsBindingObserver {
       builder: (context, st) {
         final auth = context.read<AuthCubit>();
         final page = switch (st.stage) {
-          AuthStage.starting => const Scaffold(backgroundColor: Colors.transparent, body: LoadingView(label: 'CoreOps')),
+          AuthStage.starting => const Scaffold(backgroundColor: Colors.transparent, body: LoadingView(label: 'Vantora')),
           AuthStage.onboarding => Onboarding(onDone: auth.onboarded),
           AuthStage.signedOut => SignIn(onSignedIn: auth.signedIn),
           AuthStage.changePassword => const ChangePasswordScreen(),

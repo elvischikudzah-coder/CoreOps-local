@@ -1,6 +1,6 @@
-//! IT module: asset register and CoreOps' own MDM for company phones.
+//! IT module: asset register and Vantora' own MDM for company phones.
 
-/// CoreOps' own MDM: managed phones, enrollment, lost-phone tracking.
+/// Vantora' own MDM: managed phones, enrollment, lost-phone tracking.
 pub mod devices;
 /// Asset register (laptops, screens…) and assignments.
 mod assets;

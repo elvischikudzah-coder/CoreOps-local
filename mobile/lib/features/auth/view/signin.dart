@@ -62,7 +62,7 @@ class _SignInState extends State<SignIn> {
             if (showServer) ...[
               const SizedBox(height: 12),
               TextField(controller: server, keyboardType: TextInputType.url, autocorrect: false,
-                  decoration: const InputDecoration(labelText: 'CoreOps address', hintText: 'coreops.yourcompany.co.zw', prefixIcon: Icon(Icons.dns_outlined))),
+                  decoration: const InputDecoration(labelText: 'Vantora address', hintText: 'coreops.yourcompany.co.zw', prefixIcon: Icon(Icons.dns_outlined))),
             ],
           ]))),
           if (error != null) ...[
@@ -82,14 +82,14 @@ class _SignInState extends State<SignIn> {
           Row(mainAxisAlignment: MainAxisAlignment.center, children: [
             if (!showServer) TextButton(onPressed: () => setState(() => showServer = true), child: Text('Change server', style: TextStyle(color: c.ink2, fontSize: 13))),
           ]),
-          Text('Forgot your password? Reset it on CoreOps on the web, or ask your Company Admin.', textAlign: TextAlign.center, style: TextStyle(color: c.ink3, fontSize: 12)),
+          Text('Forgot your password? Reset it on Vantora on the web, or ask your Company Admin.', textAlign: TextAlign.center, style: TextStyle(color: c.ink3, fontSize: 12)),
         ]),
       ),
     );
   }
 }
 
-/// One-time code: scan the QR from CoreOps on the web, or type the code (company phones).
+/// One-time code: scan the QR from Vantora on the web, or type the code (company phones).
 class CodeSignIn extends StatefulWidget {
   final VoidCallback onSignedIn;
   const CodeSignIn({super.key, required this.onSignedIn});
@@ -126,7 +126,7 @@ class _CodeSignInState extends State<CodeSignIn> {
       code.text = j['code'] as String;
       await _go(server.text, code.text);
     } catch (_) {
-      setState(() => error = 'That isn’t a CoreOps sign-in code. On the web, open Settings → Security → CoreOps mobile app.');
+      setState(() => error = 'That isn’t a Vantora sign-in code. On the web, open Settings → Security → Vantora mobile app.');
     }
   }
 
@@ -137,7 +137,7 @@ class _CodeSignInState extends State<CodeSignIn> {
       title: 'Sign in with a code',
       padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
       children: [
-        Text('Scan the QR code from CoreOps on the web (Settings → Security → CoreOps mobile app), or type the code your Company Admin gave you.',
+        Text('Scan the QR code from Vantora on the web (Settings → Security → Vantora mobile app), or type the code your Company Admin gave you.',
             textAlign: TextAlign.center, style: TextStyle(color: c.ink2, height: 1.45)),
         const SizedBox(height: 22),
         FilledButton.icon(onPressed: busy ? null : _scan, icon: const Icon(Icons.qr_code_scanner), label: const Text('Scan QR code')),
@@ -146,7 +146,7 @@ class _CodeSignInState extends State<CodeSignIn> {
           TextField(controller: code, textCapitalization: TextCapitalization.characters, autocorrect: false, textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 20, letterSpacing: 4, fontFamily: 'monospace'), decoration: const InputDecoration(hintText: 'XXXXX-XXXXX')),
           const SizedBox(height: 12),
-          TextField(controller: server, keyboardType: TextInputType.url, autocorrect: false, decoration: const InputDecoration(labelText: 'CoreOps address', prefixIcon: Icon(Icons.dns_outlined))),
+          TextField(controller: server, keyboardType: TextInputType.url, autocorrect: false, decoration: const InputDecoration(labelText: 'Vantora address', prefixIcon: Icon(Icons.dns_outlined))),
         ])),
         if (error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(error!, style: TextStyle(color: c.error, fontSize: 13))),
         const SizedBox(height: 18),
@@ -174,7 +174,7 @@ class _QrScanState extends State<_QrScan> {
             if (v != null && !done) { done = true; Navigator.pop(context, v); }
           }),
           Container(width: 250, height: 250, decoration: BoxDecoration(border: Border.all(color: Colors.white, width: 3), borderRadius: BorderRadius.circular(28))),
-          const Positioned(bottom: 48, child: Text('Point at the QR code on CoreOps web', style: TextStyle(color: Colors.white))),
+          const Positioned(bottom: 48, child: Text('Point at the QR code on Vantora web', style: TextStyle(color: Colors.white))),
         ]),
       );
 }
@@ -255,7 +255,7 @@ class _LockScreenState extends State<LockScreen> {
 
   Future<void> _unlock() async {
     try {
-      final ok = await auth.authenticate(localizedReason: 'Unlock CoreOps');
+      final ok = await auth.authenticate(localizedReason: 'Unlock Vantora');
       if (ok) widget.onUnlocked();
     } catch (e) {
       // No fingerprint / face set up on this phone: don't lock people out.
@@ -273,7 +273,7 @@ class _LockScreenState extends State<LockScreen> {
         const Spacer(),
         const CoreOpsMark(size: 64),
         const SizedBox(height: 22),
-        Text('CoreOps is locked', textAlign: TextAlign.center, style: TextStyle(fontSize: 30, fontWeight: FontWeight.w300, color: c.inkStrong)),
+        Text('Vantora is locked', textAlign: TextAlign.center, style: TextStyle(fontSize: 30, fontWeight: FontWeight.w300, color: c.inkStrong)),
         const SizedBox(height: 8),
         Text(Session.i.name, style: TextStyle(color: c.ink2)),
         const SizedBox(height: 30),

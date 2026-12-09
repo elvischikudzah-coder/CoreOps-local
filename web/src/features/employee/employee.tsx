@@ -209,7 +209,7 @@ export function NewExpense() {
     fd.append('file', file)
     try {
       const r = await api<any>('/api/receipts', { form: fd })
-      if (isQueued(r)) { snack({ tone: 'info', title: 'Receipt saved on this device', message: 'It will be sent to Receipts when CoreOps can be reached; attach it to this claim then.' }); return }
+      if (isQueued(r)) { snack({ tone: 'info', title: 'Receipt saved on this device', message: 'It will be sent to Receipts when Vantora can be reached; attach it to this claim then.' }); return }
       const it = r.items[0]
       setReceipt({ id: it.id, name: it.name, mime: file.type || 'image/jpeg' })
       if (it.possible_duplicate) snack({ tone: 'warning', message: 'This file looks like a receipt that was already uploaded. Finance will be able to see this.' })

@@ -1,4 +1,4 @@
-// CoreOps look: black and white (white light mode, black dark mode, following Windows/macOS).
+// Vantora look: black and white (white light mode, black dark mode, following Windows/macOS).
 // Colour is kept for status (green / amber / red).
 import 'package:flutter/material.dart';
 

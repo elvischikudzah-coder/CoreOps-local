@@ -101,7 +101,7 @@ function Thumb({ r, onOpen, who, selected }: { r: any; onOpen: () => void; who?:
         {pdf ? <span className="flex h-full items-center justify-center text-ink-3"><FileText aria-hidden className="h-8 w-8" /></span>
           : <img src={thumb(r)} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-contain p-1.5 drop-shadow-sm transition duration-300 group-hover:scale-[1.03]" />}
         {r.source === 'mobile' && (
-          <span title="Uploaded from the CoreOps mobile app" className="absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-full border border-white/70 bg-surface/90 px-1.5 py-0.5 text-[10.5px] font-medium text-primary shadow backdrop-blur">
+          <span title="Uploaded from the Vantora mobile app" className="absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-full border border-white/70 bg-surface/90 px-1.5 py-0.5 text-[10.5px] font-medium text-primary shadow backdrop-blur">
             <Smartphone aria-hidden className="h-3 w-3" />Mobile
           </span>
         )}
@@ -133,7 +133,7 @@ function WaitingThumb({ file, name, refused }: { file: Blob; name: string; refus
   useEffect(() => { const u = URL.createObjectURL(file); setUrl(u); return () => URL.revokeObjectURL(u) }, [file])
   const pdf = file.type === 'application/pdf'
   return (
-    <div className="co-receipt-frame flex w-full min-w-0 flex-col overflow-hidden rounded-2xl border border-dashed border-warning/60 bg-surface p-2" title={refused ? `Not accepted: ${refused}` : 'Kept on this device — sent when CoreOps can be reached'}>
+    <div className="co-receipt-frame flex w-full min-w-0 flex-col overflow-hidden rounded-2xl border border-dashed border-warning/60 bg-surface p-2" title={refused ? `Not accepted: ${refused}` : 'Kept on this device — sent when Vantora can be reached'}>
       <span className="relative block h-44 w-full shrink-0 overflow-hidden rounded-xl bg-[linear-gradient(160deg,rgb(var(--c-bg)),rgb(var(--c-muted)))]">
         {pdf || !url ? <span className="flex h-full items-center justify-center text-ink-3"><FileText aria-hidden className="h-8 w-8" /></span>
           : <img src={url} alt="" className="absolute inset-0 h-full w-full object-contain p-1.5 opacity-80" />}
@@ -276,7 +276,7 @@ function DetailsFields({ form, locked }: { form: ReturnType<typeof useReceiptFor
   )
 }
 
-/** The receipt image: the clean (enhanced) copy CoreOps made, or the photo as uploaded. */
+/** The receipt image: the clean (enhanced) copy Vantora made, or the photo as uploaded. */
 function ReceiptImage({ r }: { r: any }) {
   const [orig, setOrig] = useState(false)
   useEffect(() => setOrig(false), [r.id])
@@ -319,7 +319,7 @@ export function ReceiptHub() {
   const form = useReceiptForm(current?.stage === 'review' ? current : null, next)
   const pick = (files: FileList | File[]) => uploadAll(Array.from(files), (added, failed, kept) => {
     qc.invalidateQueries({ queryKey: ['/api/receipts'] })
-    if (kept) snack({ tone: 'info', title: 'Saved on this device', message: `${kept} receipt${kept > 1 ? 's' : ''} will be sent and read when CoreOps can be reached again.` })
+    if (kept) snack({ tone: 'info', title: 'Saved on this device', message: `${kept} receipt${kept > 1 ? 's' : ''} will be sent and read when Vantora can be reached again.` })
     if (added.length) snack({ tone: 'success', message: `${added.length} receipt${added.length > 1 ? 's' : ''} uploaded — reading them now.` })
     if (failed.length) snack({ tone: 'error', message: `${failed.length} file${failed.length > 1 ? 's' : ''} could not be uploaded — ${failed[0]}` })
   })
@@ -372,7 +372,7 @@ export function ReceiptHub() {
                 <>
                   {current.reasons?.length > 0
                     ? <div className="mb-5"><Notice tone="warning"><b>Please check:</b> {current.reasons.join(' · ')}</Notice></div>
-                    : <div className="mb-5"><Notice tone="blue">CoreOps read this receipt and filled in the details. Check them against the photo, then confirm.</Notice></div>}
+                    : <div className="mb-5"><Notice tone="blue">Vantora read this receipt and filled in the details. Check them against the photo, then confirm.</Notice></div>}
                   <DetailsFields form={form} />
                   <div className="mt-6 flex flex-wrap justify-end gap-2 border-t border-line pt-4">
                     <button type="button" className="btn-ghost" onClick={next}>Skip</button>
@@ -529,7 +529,7 @@ export function FinanceReceiptGallery() {
           </>}>
           <div className="space-y-4">
             {current.stage === 'review' && current.reasons?.length > 0 && <Notice tone="warning"><b>Not checked yet.</b> {current.reasons.join(' · ')}</Notice>}
-            {current.stage === 'review' && !current.reasons?.length && <Notice tone="blue">Read cleanly and filled in by CoreOps; the employee hasn’t confirmed it yet.</Notice>}
+            {current.stage === 'review' && !current.reasons?.length && <Notice tone="blue">Read cleanly and filled in by Vantora; the employee hasn’t confirmed it yet.</Notice>}
             <dl className="grid grid-cols-2 gap-3 text-[13px]">
               {[['Shop', current.merchant ?? current.read_shop], ['Date', current.expense_date ?? current.read_date], ['Total', (current.amount ?? current.read_total) != null ? money(current.amount ?? current.read_total, current.currency ?? current.read_currency ?? 'USD') : null],
                 ['Category', current.category ?? current.read_category], ['Claim', current.expense ? `${current.expense} · ${current.expense_status}` : 'Not claimed yet'], ['Uploaded', dateTime(current.created_at)]].map(([k, v]) => (

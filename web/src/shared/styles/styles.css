@@ -103,7 +103,7 @@
 :root[data-theme='dark'] .border-white, :root[data-theme='dark'] .ring-white { border-color: rgb(var(--c-surface)); --tw-ring-color: rgb(var(--c-surface)); }
 :root[data-theme='dark'] img { color-scheme: normal; }
 
-/* OpenStreetMap re-coloured to match the CoreOps map style when Google Maps isn't configured. */
+/* OpenStreetMap re-coloured to match the Vantora map style when Google Maps isn't configured. */
 .co-tiles-light { filter: grayscale(1) brightness(1.08) contrast(.85); opacity: .75; }
 /* Dark theme: the same tiles inverted to a charcoal map. */
 :root[data-theme='dark'] .co-tiles-light { filter: grayscale(1) invert(1) brightness(.85) contrast(.9); opacity: .9; }
@@ -214,7 +214,7 @@ select.input option { background-color: rgb(var(--c-surface)); color: rgb(var(--
    Things that must stay round (avatars, colour swatches, switches) are spans or opt out with .co-round. */
 :is(button, a, input, select, label).rounded-full:not(.co-round):not([role='switch']) { border-radius: 0.75rem; }
 
-/* CoreOps logo loader: the angular O turns, the tile breathes. */
+/* Vantora logo loader: the angular O turns, the tile breathes. */
 .co-logo-o { transform-box: fill-box; transform-origin: center; animation: co-o-spin 1.1s cubic-bezier(.45,.05,.55,.95) infinite; }
 .co-logo-pulse { background: rgb(var(--c-primary) / .35); animation: co-pulse 1.6s ease-out infinite; }
 @keyframes co-o-spin { from { transform: rotate(0) } to { transform: rotate(360deg) } }
@@ -493,7 +493,7 @@ h1 { font-weight: 400 !important; letter-spacing: -0.02em; }
 }
 
 /* ------------------------------------------------------------------ inside the phone app
-   Pages opened from the CoreOps phone app (?app=1): the app's font, sizes and rounder cards, so a
+   Pages opened from the Vantora phone app (?app=1): the app's font, sizes and rounder cards, so a
    module without a native screen looks like the rest of the app. */
 [data-embed='app'] body { font-family: Roboto, 'Segoe UI', system-ui, sans-serif; font-size: 14px; }
 [data-embed='app'] h1 { font-size: 22px !important; font-weight: 500 !important; letter-spacing: -.01em; }
@@ -502,3 +502,13 @@ h1 { font-weight: 400 !important; letter-spacing: -0.02em; }
 [data-embed='app'] table { font-size: 13px; }
 [data-embed='app'] .co-page { overflow-x: hidden; }
 [data-embed='app'] .co-page table { display: block; overflow-x: auto; }
+
+/* ------------------------------------------------------------------ Vantora loading mark
+   The V's outline is drawn, then it fills with the gradient; the accent slides in; the tile breathes. */
+.vt-draw { stroke-dasharray: 150; stroke-dashoffset: 150; fill-opacity: 0; animation: vt-draw 1.9s cubic-bezier(.6,.05,.3,1) infinite; }
+.vt-accent { transform-box: fill-box; transform-origin: center; opacity: 0; animation: vt-accent 1.9s ease-in-out infinite; }
+.vt-pulse { background: rgb(var(--c-primary)); opacity: .25; animation: vt-pulse 1.9s ease-out infinite; }
+@keyframes vt-draw { 0% { stroke-dashoffset: 150; fill-opacity: 0; } 45% { stroke-dashoffset: 0; fill-opacity: 0; } 65%, 85% { stroke-dashoffset: 0; fill-opacity: 1; } 100% { stroke-dashoffset: 0; fill-opacity: 0; } }
+@keyframes vt-accent { 0%, 45% { opacity: 0; transform: translate(4px, -6px); } 65%, 85% { opacity: .9; transform: none; } 100% { opacity: 0; transform: none; } }
+@keyframes vt-pulse { 0% { transform: scale(1); opacity: .28; } 70%, 100% { transform: scale(1.35); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .vt-draw, .vt-accent, .vt-pulse { animation-duration: 4s; } }

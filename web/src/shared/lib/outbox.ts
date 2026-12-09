@@ -1,4 +1,4 @@
-// Changes made while CoreOps can't be reached (web and the desktop app).
+// Changes made while Vantora can't be reached (web and the desktop app).
 //
 // A change that fails because there is no connection is kept in this browser (IndexedDB) — the JSON
 // body, or every field and file of an upload — and sent in order when the connection is back. Each

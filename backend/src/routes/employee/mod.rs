@@ -238,12 +238,12 @@ async fn finalize_submission(st: &AppState, u: &AuthUser, id: &str, amount: i64,
         .bind(status).bind(processing).bind(&p.reason).bind(now()).bind(id).bind(&u.tenant_id).execute(&st.db).await?;
     add_event(st, &u.tenant_id, "expense", id, "Submitted", &u.name, None).await?;
     if p.auto {
-        add_event(st, &u.tenant_id, "expense", id, "Auto-approved within policy", "CoreOps", None).await?;
+        add_event(st, &u.tenant_id, "expense", id, "Auto-approved within policy", "Vantora", None).await?;
         schedule_payment(st, &u.tenant_id, "expense", id).await?;
     } else if let Some(r) = &p.reason {
-        add_event(st, &u.tenant_id, "expense", id, "Sent to Finance exceptions", "CoreOps", Some(r)).await?;
+        add_event(st, &u.tenant_id, "expense", id, "Sent to Finance exceptions", "Vantora", Some(r)).await?;
     } else {
-        add_event(st, &u.tenant_id, "expense", id, "Waiting for Finance approval", "CoreOps", None).await?;
+        add_event(st, &u.tenant_id, "expense", id, "Waiting for Finance approval", "Vantora", None).await?;
     }
     Ok(p.message)
 }
@@ -323,10 +323,10 @@ async fn withdraw_expense(State(st): State<AppState>, u: AuthUser, Path(id): Pat
 async fn upload_receipt(State(st): State<AppState>, u: AuthUser, headers: axum::http::HeaderMap, mut mp: Multipart) -> AppResult<Json<Value>> {
     u.require("emp.receipts", "create")?;
     let mut out = vec![];
-    // Files, plus an optional "reading" field from the CoreOps app (what the phone read).
+    // Files, plus an optional "reading" field from the Vantora app (what the phone read).
     let mut files: Vec<(String, axum::body::Bytes)> = vec![];
     let mut reading: Option<String> = None;
-    // The CoreOps app also sends its OpenCV-enhanced copy of a single photo ("enhanced"). It is
+    // The Vantora app also sends its OpenCV-enhanced copy of a single photo ("enhanced"). It is
     // kept next to the original, which is never changed.
     let mut enhanced: Option<axum::body::Bytes> = None;
     while let Some(field) = mp.next_field().await.map_err(|_| bad("Upload failed."))? {
@@ -358,7 +358,7 @@ async fn upload_receipt(State(st): State<AppState>, u: AuthUser, headers: axum::
     Ok(Json(json!({"items": out})))
 }
 
-/// "mobile" when the request came from the CoreOps app (it says so; older versions are known by
+/// "mobile" when the request came from the Vantora app (it says so; older versions are known by
 /// their HTTP client), else "web".
 pub(crate) fn client_of(h: &axum::http::HeaderMap) -> &'static str {
     let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).unwrap_or("");
@@ -530,7 +530,7 @@ async fn create_request(State(st): State<AppState>, u: AuthUser, Json(b): Json<R
     if submit {
         match &approver {
             Some((aid, aname)) => {
-                add_event(&st, &u.tenant_id, "request", &id, &format!("Waiting for {aname} to approve"), "CoreOps", None).await?;
+                add_event(&st, &u.tenant_id, "request", &id, &format!("Waiting for {aname} to approve"), "Vantora", None).await?;
                 notify::send(&st, &u.tenant_id, &[aid.clone()], &Note {
                     kind: "petty_cash.approve",
                     title: format!("{} asks you to approve petty cash", u.name),
@@ -538,7 +538,7 @@ async fn create_request(State(st): State<AppState>, u: AuthUser, Json(b): Json<R
                     link: Some(format!("/e/petty-cash/approvals?open={id}")), dedupe: None,
                 }).await;
             }
-            None => add_event(&st, &u.tenant_id, "request", &id, "Waiting for Finance approval", "CoreOps", None).await?,
+            None => add_event(&st, &u.tenant_id, "request", &id, "Waiting for Finance approval", "Vantora", None).await?,
         }
     }
     u.audit(&st, "request.created", Some(&reference), Some(&kind)).await;
@@ -615,7 +615,7 @@ async fn approver_decision(State(st): State<AppState>, u: AuthUser, Path(id): Pa
     sqlx::query("UPDATE requests SET status = ?, approver_decided_at = ?, updated_at = ? WHERE id = ?").bind(status).bind(now()).bind(now()).bind(&id).execute(&st.db).await?;
     add_event(&st, &u.tenant_id, "request", &id, &event, &u.name, note.as_deref()).await?;
     if status == "Pending approval" {
-        add_event(&st, &u.tenant_id, "request", &id, "Waiting for Finance approval", "CoreOps", None).await?;
+        add_event(&st, &u.tenant_id, "request", &id, "Waiting for Finance approval", "Vantora", None).await?;
         let finance = notify::people_with(&st.db, &u.tenant_id, "fin.petty_cash", "approve").await;
         notify::send(&st, &u.tenant_id, &finance, &Note {
             kind: "petty_cash.finance", title: format!("Petty cash {reference} needs final approval"),

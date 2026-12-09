@@ -72,7 +72,7 @@ function AttachReceipt({ expenseId, onDone }: { expenseId: string; onDone: () =>
       const fd = new FormData()
       fd.append('file', file)
       const r = await api<any>('/api/receipts', { form: fd })
-      if (isQueued(r)) { snack({ tone: 'info', title: 'Receipt saved on this device', message: 'It will be sent to Receipts when CoreOps can be reached; attach it then.' }); return }
+      if (isQueued(r)) { snack({ tone: 'info', title: 'Receipt saved on this device', message: 'It will be sent to Receipts when Vantora can be reached; attach it then.' }); return }
       await attach(r.items[0].id)
     } catch (e) {
       snack({ tone: 'error', message: (e as Error).message })

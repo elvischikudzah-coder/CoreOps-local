@@ -29,7 +29,7 @@ export function Settings() {
   const go = (t: Tab) => { setTab(t); window.history.replaceState(null, '', `?tab=${t}`) }
   return (
     <>
-      <PageHeader title="Settings" description="Your profile, sign-in security and how CoreOps looks for you." />
+      <PageHeader title="Settings" description="Your profile, sign-in security and how Vantora looks for you." />
       <div role="tablist" aria-label="Settings" className="mb-5 flex gap-1.5 overflow-x-auto [scrollbar-width:none]">
         {TABS.map((t) => (
           <button key={t.key} role="tab" aria-selected={tab === t.key} onClick={() => go(t.key)}
@@ -184,7 +184,7 @@ function SecurityTab({ data }: { data: any }) {
         <Row title="Two-step verification" text="A code from an authenticator app on top of your password.">
           <p className="rounded-2xl bg-bg px-4 py-3 text-[12px] text-ink-2">Not available in this local build yet. Your account is protected by your password and by signing out devices you don’t use.</p>
         </Row>
-        <Row title="CoreOps mobile app" text="Sign in on your phone: scan this QR code with the app, or type the code. Each code works once and expires after 15 minutes.">
+        <Row title="Vantora mobile app" text="Sign in on your phone: scan this QR code with the app, or type the code. Each code works once and expires after 15 minutes.">
           <MyAppCode />
         </Row>
         <Row title="Browsers and devices" text="Where you’re signed in now. Sign out anything you don’t recognise." last>
@@ -233,7 +233,7 @@ function AccountTab({ data }: { data: any }) {
       <Row title="Groups" text="Your features come from these groups.">
         <div className="flex flex-wrap gap-2">{(data.groups ?? []).length ? data.groups.map((g: string) => <span key={g} className="rounded-full border border-line bg-bg px-3 py-1 text-[12px] text-ink-body">{g}</span>) : <span className="text-[13px] text-ink-3">None</span>}</div>
       </Row>
-      <Row title="Portals" text="The parts of CoreOps you can open." last>
+      <Row title="Portals" text="The parts of Vantora you can open." last>
         <div className="flex flex-wrap gap-2">{me.nav.map((n) => <Link key={n.key} to={n.home} className="rounded-full border border-line bg-bg px-3 py-1 text-[12px] text-ink-body hover:border-primary-light hover:text-ink-strong">{n.name}</Link>)}</div>
       </Row>
     </Section>
@@ -274,7 +274,7 @@ function AppearanceTab() {
   )
   return (
     <Section>
-      <Row title="Theme" text="Dark is CoreOps’ main look. System follows your device.">
+      <Row title="Theme" text="Dark is Vantora’ main look. System follows your device.">
         <div role="radiogroup" aria-label="Theme" className="grid max-w-xl grid-cols-3 gap-3">
           {themes.map((t) => {
             const on = mode === t.key
@@ -294,7 +294,7 @@ function AppearanceTab() {
           })}
         </div>
       </Row>
-      <Row title="Style" text="How cards, buttons and panels look. Glass is CoreOps’ own; the others change the surfaces as you pick them.">
+      <Row title="Style" text="How cards, buttons and panels look. Glass is Vantora’ own; the others change the surfaces as you pick them.">
         <div role="radiogroup" aria-label="Style" className="grid max-w-2xl grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
           {STYLES.map((s) => {
             const on = a.style === s.key
@@ -356,13 +356,13 @@ function IntegrationsTab() {
   }
   return (
     <Section>
-      <Row title="Connected services" text="What this CoreOps install uses. Nothing here sends your data online unless noted.">
+      <Row title="Connected services" text="What this Vantora install uses. Nothing here sends your data online unless noted.">
         <div className="grid gap-3 lg:grid-cols-2">
           {card(ScanText, 'Receipt scanner', ocr.data ? !!ocr.data.configured : null, ocr.data?.configured ? 'Connected' : 'Not set up',
             ocr.data?.configured ? <>Reads receipts on this PC with {ocr.data.engine ?? 'Tesseract'}. {ocr.data.pdf ? 'PDF files supported.' : 'PDF support needs Poppler.'}</> : 'Tesseract OCR isn’t installed on this PC. An administrator can install it (see the README).')}
           {card(MapIcon, 'Maps', maps.data ? true : null, 'OpenStreetMap',
-            'Maps use MapLibre with OpenStreetMap data from OpenFreeMap, in the CoreOps style. Directions and arrival times come from OSRM and open inside CoreOps.')}
-          {card(Globe, 'This PC only', true, 'Local', 'CoreOps runs on this computer. Sign-ins, files and data stay here.')}
+            'Maps use MapLibre with OpenStreetMap data from OpenFreeMap, in the Vantora style. Directions and arrival times come from OSRM and open inside Vantora.')}
+          {card(Globe, 'This PC only', true, 'Local', 'Vantora runs on this computer. Sign-ins, files and data stay here.')}
           {card(Building2, 'Company', null, '', <>{me.user.tenant_name}{admin && <> · <Link className="link" to="/a/settings">Company settings</Link></>}</>)}
         </div>
       </Row>

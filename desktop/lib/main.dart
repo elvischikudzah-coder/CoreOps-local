@@ -1,10 +1,10 @@
-// CoreOps desktop app (Windows and macOS).
+// Vantora desktop app (Windows and macOS).
 //
-// A native window around the full CoreOps web app: the app is shown in the system's own browser
+// A native window around the full Vantora web app: the app is shown in the system's own browser
 // engine (WebView2 on Windows, WebKit on macOS) and the desktop shell adds what a browser tab
 // can't: its own window and menu, a remembered server address, native notifications, saving
 // downloads to the Downloads folder, an offline screen that reconnects by itself, and keyboard
-// shortcuts. Every CoreOps page works as soon as the server has it — nothing is duplicated here.
+// shortcuts. Every Vantora page works as soon as the server has it — nothing is duplicated here.
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -23,7 +23,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await windowManager.ensureInitialized();
   await windowManager.waitUntilReadyToShow(
-    const WindowOptions(size: Size(1440, 900), minimumSize: Size(1024, 680), center: true, title: 'CoreOps', titleBarStyle: TitleBarStyle.normal),
+    const WindowOptions(size: Size(1440, 900), minimumSize: Size(1024, 680), center: true, title: 'Vantora', titleBarStyle: TitleBarStyle.normal),
     () async {
       await windowManager.show();
       await windowManager.focus();
@@ -42,7 +42,7 @@ class CoreOpsDesktop extends StatelessWidget {
     return BlocProvider(
       create: (_) => ServerCubit(),
       child: MaterialApp(
-        title: 'CoreOps',
+        title: 'Vantora',
         debugShowCheckedModeBanner: false,
         theme: buildTheme(Brightness.light),
         darkTheme: buildTheme(Brightness.dark),

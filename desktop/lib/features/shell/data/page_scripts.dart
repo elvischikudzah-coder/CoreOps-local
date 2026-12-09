@@ -1,6 +1,6 @@
-// JavaScript the desktop shell runs inside CoreOps pages.
+// JavaScript the desktop shell runs inside Vantora pages.
 
-/// Runs in every CoreOps page before it starts:
+/// Runs in every Vantora page before it starts:
 ///  • keeps download links alive long enough for the app to save them (the web app frees them at once);
 ///  • passes desktop shortcuts (zoom, reload, back/forward) to the app, since key presses inside the
 ///    page never reach Flutter.

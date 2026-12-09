@@ -1,5 +1,5 @@
 // Profile → Appearance: the look of the surfaces ("morphism") and how glassy they are.
-// Same choices as the web and desktop app: Glass (CoreOps' own), Flat, Neumorphic, Material,
+// Same choices as the web and desktop app: Glass (Vantora' own), Flat, Neumorphic, Material,
 // Skeuomorphic, and a Glass and transparency slider (0 = solid, 100 = very see-through).
 import 'package:flutter/material.dart';
 import 'package:equatable/equatable.dart';

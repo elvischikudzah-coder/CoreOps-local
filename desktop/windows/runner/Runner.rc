@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "CoreOps" "\0"
-            VALUE "FileDescription", "CoreOps" "\0"
+            VALUE "CompanyName", "Vantora" "\0"
+            VALUE "FileDescription", "Vantora" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "coreops_desktop" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 co.coreops. All rights reserved." "\0"
             VALUE "OriginalFilename", "coreops_desktop.exe" "\0"
-            VALUE "ProductName", "CoreOps" "\0"
+            VALUE "ProductName", "Vantora" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

@@ -16,9 +16,9 @@ class ShellState extends Equatable {
   final bool loaded;
   /// Bumped each time the server comes back, so the page reloads.
   final int reconnects;
-  /// The page is open but CoreOps isn't answering: it works from what it saved (toolbar shows it).
+  /// The page is open but Vantora isn't answering: it works from what it saved (toolbar shows it).
   final bool serverDown;
-  const ShellState({this.serverDown = false, this.title = 'CoreOps', this.progress = 0, this.zoom = 1, this.canBack = false, this.canForward = false, this.offline = false, this.loaded = false, this.reconnects = 0});
+  const ShellState({this.serverDown = false, this.title = 'Vantora', this.progress = 0, this.zoom = 1, this.canBack = false, this.canForward = false, this.offline = false, this.loaded = false, this.reconnects = 0});
 
   ShellState copyWith({String? title, double? progress, double? zoom, bool? canBack, bool? canForward, bool? offline, bool? loaded,  int? reconnects, bool? serverDown}) => ShellState(
         serverDown: serverDown ?? this.serverDown, title: title ?? this.title, progress: progress ?? this.progress, zoom: zoom ?? this.zoom, canBack: canBack ?? this.canBack,

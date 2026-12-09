@@ -60,7 +60,7 @@ class SyncBanner extends StatelessWidget {
             child: SafeArea(top: false, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('Waiting to send', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w500, color: c.inkStrong)),
               const SizedBox(height: 4),
-              Text('Made on this device. Sent in order as soon as CoreOps can be reached.', style: TextStyle(fontSize: 12.5, color: c.ink2)),
+              Text('Made on this device. Sent in order as soon as Vantora can be reached.', style: TextStyle(fontSize: 12.5, color: c.ink2)),
               const SizedBox(height: 8),
               if (items.isEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 16), child: Text('Nothing waiting.', style: TextStyle(color: c.ink2))),
               for (final it in items)

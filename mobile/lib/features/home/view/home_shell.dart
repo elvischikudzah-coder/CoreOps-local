@@ -52,7 +52,7 @@ class _HomeShellState extends State<HomeShell> {
     context.read<ReceiptsCubit>().sync();
     // Main pages fetched once, so they open offline even if not visited yet.
     Api.warm();
-    // On a company Wi-Fi network: CoreOps may request lunch etc. (set by the Company Admin).
+    // On a company Wi-Fi network: Vantora may request lunch etc. (set by the Company Admin).
     CompanyWifi.i.start(onDone: (m) { if (mounted) toast(context, m, tone: ToastTone.success, title: 'Company Wi-Fi'); });
   }
 
@@ -481,7 +481,7 @@ class HomeTab extends StatelessWidget {
                     child: const CoreOpsMark(size: 34),
                   ),
                   const SizedBox(width: 10),
-                  Expanded(child: Text(s.company ?? 'CoreOps', maxLines: 1, overflow: TextOverflow.ellipsis,
+                  Expanded(child: Text(s.company ?? 'Vantora', maxLines: 1, overflow: TextOverflow.ellipsis,
                       style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w500))),
                   _HeaderButton(icon: Icons.notifications_none_rounded, dot: st.unread > 0, onTap: () => onTab('activity')),
                   const SizedBox(width: 10),
@@ -513,7 +513,7 @@ class HomeTab extends StatelessWidget {
                     const SizedBox(height: 12),
                     _SpendCard(byMonth: (st.home?['by_month'] as List?) ?? const [], awaiting: cards['awaiting'] as num?, hidden: st.hideAmounts),
                   ] else
-                    _StatTile(label: 'Your company', value: s.company ?? 'CoreOps', icon: Icons.apartment_outlined),
+                    _StatTile(label: 'Your company', value: s.company ?? 'Vantora', icon: Icons.apartment_outlined),
                   // ------------------------------------------------ waiting receipts
                   BlocBuilder<ReceiptsCubit, ReceiptsState>(builder: (context, rs) => rs.pending == 0 ? const SizedBox.shrink() : Padding(
                     padding: const EdgeInsets.only(top: 12),

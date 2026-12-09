@@ -1,4 +1,4 @@
-// Pages shown inside the CoreOps phone app (modules without a native screen): the app opens them
+// Pages shown inside the Vantora phone app (modules without a native screen): the app opens them
 // with ?app=1&theme=light|dark. Then only the page itself is drawn — no sidebar, top bar or
 // breadcrumbs (the app has its own header) — in the app's type and colours, light or dark as the
 // phone is. Kept for the whole visit, as links inside the page drop the query.

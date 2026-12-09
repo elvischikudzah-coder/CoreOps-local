@@ -1,6 +1,6 @@
 //! Safe retries for offline apps.
 //!
-//! The CoreOps app keeps changes made offline (claims, requests, receipts…) in an outbox and sends
+//! The Vantora app keeps changes made offline (claims, requests, receipts…) in an outbox and sends
 //! them when the connection is back — possibly more than once (a send can time out after the server
 //! already did the work). Each change carries an `Idempotency-Key` header; the first response for
 //! a key is stored, and any repeat from the same person gets that same response instead of doing

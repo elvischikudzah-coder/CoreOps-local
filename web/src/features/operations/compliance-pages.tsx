@@ -2,8 +2,8 @@
 //   LocationDetail  — the location's details in the panel, the map with its card and in-app navigation
 //   LocationCapture — the add / edit form in the panel, the map as the position picker
 //   Checklists      — inspections in the panel, their locations on the map
-// Navigation never leaves CoreOps: the road route, ETA and turn-by-turn steps come from OSRM
-// (OpenStreetMap road data) and are drawn on the CoreOps map (MapLibre + OpenFreeMap).
+// Navigation never leaves Vantora: the road route, ETA and turn-by-turn steps come from OSRM
+// (OpenStreetMap road data) and are drawn on the Vantora map (MapLibre + OpenFreeMap).
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'

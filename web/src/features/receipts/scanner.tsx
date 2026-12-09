@@ -93,7 +93,7 @@ export function OcrScan() {
         </>} />
 
       {st?.configured && !st.pdf && <div className="mb-6"><Notice>PDF scanning is off because Poppler isn’t installed. Photos and images still work.</Notice></div>}
-      {st && !st.configured && <div className="mb-6"><Notice tone="warning">The scanner isn’t set up yet: Tesseract OCR was not found on this PC. An administrator needs to install it (see the README) and restart CoreOps.</Notice></div>}
+      {st && !st.configured && <div className="mb-6"><Notice tone="warning">The scanner isn’t set up yet: Tesseract OCR was not found on this PC. An administrator needs to install it (see the README) and restart Vantora.</Notice></div>}
 
       <ScannerDashboard rows={recs.data?.items ?? []} loading={recs.isLoading}
         feature={{ engine: st?.engine, onScan: () => { dropRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => input.current?.click(), 400) } }} />

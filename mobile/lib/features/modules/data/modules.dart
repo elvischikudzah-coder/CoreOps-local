@@ -4,7 +4,7 @@
 // ones they don't use (kept on this phone).
 //
 // A module with a native screen opens it; every other module opens the same page of the web
-// app inside CoreOps (same sign-in), so the whole of CoreOps is available on the phone.
+// app inside Vantora (same sign-in), so the whole of Vantora is available on the phone.
 import 'package:flutter/material.dart';
 
 import 'package:coreops/core/ui/glass.dart';
@@ -80,7 +80,7 @@ IconData moduleIcon(String lucide) => switch (lucide) {
       _ => Icons.apps_outlined,
     };
 
-/// Desk work that stays on CoreOps on the web (set-up, configuration, exports): not useful on a
+/// Desk work that stays on Vantora on the web (set-up, configuration, exports): not useful on a
 /// phone, so the app doesn't show it. "Receipt scanner" is covered by the app's own Receipts.
 const webOnly = {
   'employee/ocr',

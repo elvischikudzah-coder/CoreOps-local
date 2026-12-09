@@ -4,7 +4,7 @@
 //    blur and light first (blurry photos are refused).
 // 2. Read on the phone (Google ML Kit, works offline): shop, date and total straight away.
 // 3. Enhance on the phone (OpenCV): a clean copy for Finance. The photo itself is kept as is.
-// 4. Sync: as soon as there's internet, the photo and its clean copy go to CoreOps, where the
+// 4. Sync: as soon as there's internet, the photo and its clean copy go to Vantora, where the
 //    server reads it again for Finance. Works in the background too (every 15 minutes).
 // Every receipt stays on the phone (the gallery) after it is sent.
 import 'dart:async';
@@ -143,7 +143,7 @@ class Receipts extends ChangeNotifier {
     unawaited(sync().then((_) => tidy()));
   }
 
-  /// Keeps receipts from filling the device: a receipt already sent to CoreOps has its photos
+  /// Keeps receipts from filling the device: a receipt already sent to Vantora has its photos
   /// removed from the device after 14 days, or sooner (oldest first) while the receipts here take
   /// more than 150 MB. The receipt stays listed and is shown from the server.
   Future<void> tidy({bool everythingSent = false}) async {
@@ -160,7 +160,7 @@ class Receipts extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// The photo to show: from the device when it's still here, otherwise from CoreOps.
+  /// The photo to show: from the device when it's still here, otherwise from Vantora.
   ImageProvider imageOf(Scan s, {bool enhanced = true, int? cacheWidth}) {
     final local = enhanced && s.enhancedPath != null && File(s.enhancedPath!).existsSync() ? s.enhancedPath! : s.path;
     final ImageProvider p = File(local).existsSync()
@@ -221,20 +221,20 @@ class Receipts extends ChangeNotifier {
     await _save();
   }
 
-  /// Deletes a receipt from this phone and, once sent, from CoreOps too (queued while offline).
-  /// Throws [ApiError] when CoreOps refuses — e.g. it's on a claim that was already submitted.
+  /// Deletes a receipt from this phone and, once sent, from Vantora too (queued while offline).
+  /// Throws [ApiError] when Vantora refuses — e.g. it's on a claim that was already submitted.
   Future<void> deleteEverywhere(Scan s) async {
     if (s.serverId != null) {
       try {
         await Api.delete('/api/receipts/${s.serverId}');
       } on ApiError catch (e) {
-        if (e.status != 404) rethrow; // already gone from CoreOps
+        if (e.status != 404) rethrow; // already gone from Vantora
       }
     }
     await remove(s);
   }
 
-  /// Corrects what was read. A receipt already sent updates its draft claim on CoreOps (queued
+  /// Corrects what was read. A receipt already sent updates its draft claim on Vantora (queued
   /// while offline); one still on the phone is sent with the corrected details.
   Future<void> edit(Scan s, {required String shop, required String date, required String total, required String currency, required String category, String description = ''}) async {
     if (s.serverId != null) {
@@ -269,7 +269,7 @@ class Receipts extends ChangeNotifier {
         ..total = p['total']
         ..error = lines.length < 4 ? 'Little text found — the photo may be hard to read. Retake it if the total is missing.' : null;
     } catch (e) {
-      s.error = 'Could not read on the phone; CoreOps will read it after upload.';
+      s.error = 'Could not read on the phone; Vantora will read it after upload.';
     } finally {
       await rec.close();
     }
@@ -316,7 +316,7 @@ class Receipts extends ChangeNotifier {
   }
 
   /// Everything on the account shows on every device: receipts sent from another phone or the
-  /// web are listed here too (shown from CoreOps), details follow what was reviewed there, and
+  /// web are listed here too (shown from Vantora), details follow what was reviewed there, and
   /// sent receipts deleted elsewhere disappear. Receipts still waiting on this phone are kept.
   Future<void> _pull() async {
     try {

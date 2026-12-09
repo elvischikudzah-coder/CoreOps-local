@@ -1,6 +1,6 @@
-//! CoreOps' own MDM for company-owned Android phones (IT Asset Management).
+//! Vantora' own MDM for company-owned Android phones (IT Asset Management).
 //!
-//! The CoreOps app runs on each company phone as Android Device Owner. It enrolls with a code
+//! The Vantora app runs on each company phone as Android Device Owner. It enrolls with a code
 //! from a QR, then checks in on a timer: it sends status (no location), receives commands
 //! (lock, ring, lock-screen message, wipe) and learns whether it is in lost mode.
 //!
@@ -416,8 +416,8 @@ async fn create_code(State(st): State<AppState>, u: AuthUser, Json(b): Json<Code
     let days = b.days.unwrap_or(7);
     if !(1..=90).contains(&days) { return Err(bad("A code can be valid for 1 to 90 days.")); }
     let server = req_str(&b.server_url, "Server address")?.trim_end_matches('/').to_string();
-    if !valid_server_url(&server) { return Err(bad("Enter the address phones use to reach CoreOps, e.g. https://coreops.yourcompany.co.zw")); }
-    let apk = tokio::fs::read(apk_path()).await.map_err(|_| bad("The CoreOps app hasn't been built on this server yet (mobile/dist/coreops.apk)."))?;
+    if !valid_server_url(&server) { return Err(bad("Enter the address phones use to reach Vantora, e.g. https://coreops.yourcompany.co.zw")); }
+    let apk = tokio::fs::read(apk_path()).await.map_err(|_| bad("The Vantora app hasn't been built on this server yet (mobile/dist/coreops.apk)."))?;
     let apk_sum = b64url(&Sha256::digest(&apk));
     // Signing certificate digest written by the build script (hex), if present.
     let sig = tokio::fs::read_to_string(apk_path().with_extension("sig")).await.ok()
@@ -567,7 +567,7 @@ async fn start_tracking(State(st): State<AppState>, u: AuthUser, Path(id): Path<
          WHERE r.id = ? AND r.tenant_id = ? AND r.status = 'Reported'")
         .bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
     let (reference, device, tag, owner) = row.ok_or_else(|| bad("Tracking can only start on a report that is open and not already being tracked."))?;
-    let device = device.ok_or_else(|| bad("This phone isn't enrolled in CoreOps, so it can't be tracked."))?;
+    let device = device.ok_or_else(|| bad("This phone isn't enrolled in Vantora, so it can't be tracked."))?;
     sqlx::query("UPDATE device_lost_reports SET status = 'Tracking', tracking_reason = ?, tracking_started_by = ?, tracking_started_at = ? WHERE id = ?")
         .bind(reason.chars().take(500).collect::<String>()).bind(&u.id).bind(now()).bind(&id).execute(&st.db).await?;
     sqlx::query("UPDATE devices SET tracking = 1, lost = 1 WHERE id = ?").bind(&device).execute(&st.db).await?;

@@ -41,7 +41,7 @@ function Amount({ v, cur, className = '' }: { v: number | null | undefined; cur:
   return <span className={`tabular-nums ${className}`}>{whole}<span className="text-ink-3">.{cents}</span></span>
 }
 
-/** Initials avatar: CoreOps has no profile photos yet, so people show their initials (never a random picture). */
+/** Initials avatar: Vantora has no profile photos yet, so people show their initials (never a random picture). */
 function Avatar({ name, size = 32, id, avatar, head }: { name: string; size?: number; id?: string; avatar?: string | null; head?: boolean | number }) {
   return <UserAvatar id={id} name={name} avatar={avatar} head={head} size={size} />
 }

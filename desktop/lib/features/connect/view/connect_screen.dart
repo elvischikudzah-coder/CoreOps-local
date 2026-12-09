@@ -1,4 +1,4 @@
-// First run (or "Change server"): where is CoreOps? The address is checked before it is saved.
+// First run (or "Change server"): where is Vantora? The address is checked before it is saved.
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -48,9 +48,9 @@ class _ConnectViewState extends State<_ConnectView> {
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 const Center(child: CoreOpsMark(size: 56)),
                 const SizedBox(height: 20),
-                Text('Connect to CoreOps', textAlign: TextAlign.center, style: TextStyle(fontSize: 30, fontWeight: FontWeight.w300, color: c.inkStrong, letterSpacing: -.4)),
+                Text('Connect to Vantora', textAlign: TextAlign.center, style: TextStyle(fontSize: 30, fontWeight: FontWeight.w300, color: c.inkStrong, letterSpacing: -.4)),
                 const SizedBox(height: 6),
-                Text('Enter your company’s CoreOps address. You sign in on the next screen.', textAlign: TextAlign.center, style: TextStyle(color: c.ink2)),
+                Text('Enter your company’s Vantora address. You sign in on the next screen.', textAlign: TextAlign.center, style: TextStyle(color: c.ink2)),
                 const SizedBox(height: 24),
                 Text('Server address', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: c.inkStrong)),
                 const SizedBox(height: 6),
@@ -68,7 +68,7 @@ class _ConnectViewState extends State<_ConnectView> {
                 const SizedBox(height: 20),
                 FilledButton(onPressed: busy ? null : _connect, child: Text(busy ? 'Checking…' : 'Connect')),
                 const SizedBox(height: 12),
-                Text('On the computer that runs CoreOps, use http://localhost:8080.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: c.ink3)),
+                Text('On the computer that runs Vantora, use http://localhost:8080.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: c.ink3)),
               ]),
             ),
           ),

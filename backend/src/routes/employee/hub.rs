@@ -80,7 +80,7 @@ pub fn decorate(mut rows: Vec<Value>, ocr_on: bool) -> Vec<Value> {
             r["progress"] = json!({"percent": pct, "step": step});
         }
         r["reasons"] = json!(why);
-        // Filled in by CoreOps (read cleanly) but not yet confirmed by a person: no green tick.
+        // Filled in by Vantora (read cleanly) but not yet confirmed by a person: no green tick.
         r["auto_checked"] = json!(r["reviewed_by"] == "auto" && r["reviewed_at"].is_null());
         if let Some(o) = r.as_object_mut() { o.remove("read_fields"); }
     }
@@ -125,7 +125,7 @@ pub async fn auto_review(st: &AppState, doc_id: &str) {
             .bind(&rid).bind(now()).bind(now()).execute(&mut *tx).await.is_ok();
         if !ok { return; }
         let _ = tx.commit().await;
-        let _ = add_event(st, &tenant, "expense", &id, "Draft filled in from the receipt", "CoreOps", None).await;
+        let _ = add_event(st, &tenant, "expense", &id, "Draft filled in from the receipt", "Vantora", None).await;
     } else {
         let _ = tx.commit().await;
     }

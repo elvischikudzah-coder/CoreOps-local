@@ -227,7 +227,7 @@ async fn invite_staff(State(st): State<AppState>, p: PlatformUser, Json(b): Json
     let id = new_id();
     sqlx::query("INSERT INTO platform_users (id, email, name, status, created_at) VALUES (?,?,?, 'invited', ?)")
         .bind(&id).bind(&email).bind(&name).bind(now()).execute(&st.db).await?;
-    auth::issue_password_link(&st, Realm::Platform, &id, &email, &name, "CoreOps Platform", true).await?;
+    auth::issue_password_link(&st, Realm::Platform, &id, &email, &name, "Vantora Platform", true).await?;
     p.audit(&st, None, "platform.staff_invited", Some(&email), None).await;
     Ok(Json(json!({"id": id})))
 }

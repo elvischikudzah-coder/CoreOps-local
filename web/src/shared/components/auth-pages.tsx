@@ -8,7 +8,7 @@ import { Field, Notice, Spinner, useSnack } from '@/shared/components/ui'
 
 export type AuthVariant = { base: string; product: string; tagline: string; emailHint: string }
 
-/** CoreOps mark: teal tile with the white CoreOps arcs. */
+/** Vantora mark: teal tile with the white Vantora arcs. */
 function MarkTile({ className = 'h-8 w-8' }: { className?: string }) {
   return <CoreOpsMark className={className} round={12} />
 }
@@ -17,7 +17,7 @@ export function Logo({ light }: { light?: boolean }) {
   return (
     <span className="inline-flex items-center gap-2">
       <MarkTile className="h-7 w-7" />
-      <span className={`font-display text-base font-semibold ${light ? 'text-white' : 'text-ink'}`}>CoreOps</span>
+      <span className={`font-display text-base font-semibold ${light ? 'text-white' : 'text-ink'}`}>Vantora</span>
     </span>
   )
 }
@@ -241,7 +241,7 @@ export function AuthLayout({ v, children, tab }: { v: AuthVariant; children: Rea
   )
 }
 
-/** Heading block: "Welcome to CoreOps" (Poppins), grey subline — centred, like the reference. */
+/** Heading block: "Welcome to Vantora" (Poppins), grey subline — centred, like the reference. */
 export function AuthHeading({ title, sub }: { title: string; sub?: string }) {
   return (
     <div className="mb-7 text-center">
@@ -303,7 +303,7 @@ export function LoginPage({ v, onSuccess }: { v: AuthVariant; onSuccess: () => v
   }
   return (
     <AuthLayout v={v} tab="signin">
-      <AuthHeading title="Welcome to CoreOps" sub={v.emailHint} />
+      <AuthHeading title="Welcome to Vantora" sub={v.emailHint} />
       <form onSubmit={submit} className="space-y-4" noValidate>
         {error && <div role="alert"><Notice tone="error">{error}</Notice></div>}
         <div>

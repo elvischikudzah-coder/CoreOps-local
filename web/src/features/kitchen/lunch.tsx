@@ -269,14 +269,14 @@ export function M365Settings() {
   const set = (k: string, v: any) => setF({ ...f, [k]: v })
   const ro = !data.can_edit
   return (
-    <Card title="Lunch workbook in Microsoft 365" description="CoreOps keeps an Excel workbook (one sheet per period) in OneDrive or SharePoint and updates it after every change."
+    <Card title="Lunch workbook in Microsoft 365" description="Vantora keeps an Excel workbook (one sheet per period) in OneDrive or SharePoint and updates it after every change."
       actions={<Badge tone={data.enabled ? (data.last_error ? 'warning' : 'success') : 'neutral'}>{data.enabled ? (data.last_error ? 'Needs attention' : 'Connected') : 'Off'}</Badge>}>
       {data.enabled && (data.last_error ? <div className="mb-4"><Notice tone="warning">{data.last_error}</Notice></div>
         : <p className="mb-4 text-[13px] text-ink-2">{data.last_sync ? <>Last saved {dateTime(data.last_sync)}. </> : 'Waiting for the first save. '}{data.web_url && <a className="link" href={data.web_url} target="_blank" rel="noreferrer">Open the workbook</a>}</p>)}
       <details className="mb-4 rounded-xl border border-line p-3 text-[13px] text-ink-2">
         <summary className="cursor-pointer font-medium text-ink-strong">How to connect (once, by your Microsoft 365 administrator)</summary>
         <ol className="mt-2 list-decimal space-y-1 pl-5">
-          <li>In the Microsoft Entra admin centre, go to App registrations → New registration (name it “CoreOps Kitchen”).</li>
+          <li>In the Microsoft Entra admin centre, go to App registrations → New registration (name it “Vantora Kitchen”).</li>
           <li>Under API permissions add Microsoft Graph → Application permissions → <b>Files.ReadWrite.All</b> (or <b>Sites.Selected</b> for one SharePoint site), then Grant admin consent.</li>
           <li>Under Certificates &amp; secrets create a client secret and copy its value.</li>
           <li>Paste the Directory (tenant) ID, Application (client) ID and the secret below, and choose where to save the workbook.</li>

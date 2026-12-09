@@ -1,4 +1,4 @@
-// Booths and Branches — list + map (MapLibre, OpenStreetMap data from OpenFreeMap, CoreOps style).
+// Booths and Branches — list + map (MapLibre, OpenStreetMap data from OpenFreeMap, Vantora style).
 // Left: search, type, sort and filters, the locations list. Right: the map locked to Zimbabwe, round
 // markers with a score chip, a detail card for the selected location and the road route from you.
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -126,6 +126,8 @@ export function ComplianceMap() {
       container: box.current, style: coreOpsStyle(theme), bounds: ZIMBABWE, fitBoundsOptions: { padding: 24 },
       maxBounds: ZIMBABWE_MAX, attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false,
     })
+    // Map credit (OpenStreetMap's licence needs it): just the ⓘ button; tapping it shows the text.
+    m.on('load', () => m.getContainer().querySelectorAll('.maplibregl-ctrl-attrib').forEach((e) => e.classList.remove('maplibregl-compact-show')))
     m.touchZoomRotate.disableRotation()
     m.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right')
     m.on('load', () => {

@@ -1,8 +1,8 @@
 // Editing and deleting a receipt on the phone.
 // * Edit: shop, date, amount, currency, category and a note. A receipt already sent updates its
-//   draft claim on CoreOps (queued while offline); one still on the phone goes with the fixes.
-// * Delete: from this phone and from CoreOps — unless it's on a claim that was already submitted
-//   (then CoreOps says so and nothing is deleted).
+//   draft claim on Vantora (queued while offline); one still on the phone goes with the fixes.
+// * Delete: from this phone and from Vantora — unless it's on a claim that was already submitted
+//   (then Vantora says so and nothing is deleted).
 import 'package:flutter/material.dart';
 
 import 'package:coreops/core/api/api.dart';
@@ -29,7 +29,7 @@ Future<bool> confirmDeleteReceipt(BuildContext context, Scan s) async {
           ]),
           const SizedBox(height: 10),
           Text(sent
-              ? 'It’s removed from this phone and from CoreOps, with its draft claim. A receipt on a claim that was already submitted can’t be deleted.'
+              ? 'It’s removed from this phone and from Vantora, with its draft claim. A receipt on a claim that was already submitted can’t be deleted.'
               : 'It hasn’t been sent yet, so it’s only on this phone.',
               style: TextStyle(color: c.ink2, fontSize: 13.5, height: 1.35)),
           const SizedBox(height: 18),
@@ -184,7 +184,7 @@ class _ReceiptEditScreenState extends State<ReceiptEditScreen> {
           ],
         ])),
         const SizedBox(height: 10),
-        Text(sent ? 'Updates the draft claim for this receipt in CoreOps.' : 'Not sent yet — it goes with these details.',
+        Text(sent ? 'Updates the draft claim for this receipt in Vantora.' : 'Not sent yet — it goes with these details.',
             textAlign: TextAlign.center, style: TextStyle(color: c.ink3, fontSize: 12)),
         const SizedBox(height: 20),
         FilledButton(onPressed: busy ? null : _save, child: Text(busy ? 'Saving…' : 'Save changes')),

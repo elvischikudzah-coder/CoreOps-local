@@ -1,4 +1,4 @@
-// Native screens for every CoreOps module on the phone (no web pages): each module is described
+// Native screens for every Vantora module on the phone (no web pages): each module is described
 // once (specs.dart) — where its data comes from, what a row shows, which details and actions it
 // has — and drawn here in the app's own design: glass cards, status pills, a detail sheet with the
 // actions, search and status filters, dashboards as stat cards and bar lists.

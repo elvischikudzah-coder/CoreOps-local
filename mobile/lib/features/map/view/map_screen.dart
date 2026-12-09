@@ -54,7 +54,7 @@ double _distance(LatLng a, double lat, double lng) {
 
 String _eta(double minutes) => minutes < 60 ? '${minutes.round()} min' : '${minutes ~/ 60} h ${(minutes % 60).round()} min';
 
-/// Directions inside CoreOps: turn-by-turn on the CoreOps map (no other maps app).
+/// Directions inside Vantora: turn-by-turn on the Vantora map (no other maps app).
 Future<void> _directions(BuildContext context, Map l, {NavRoute? route}) => Navigator.push(context, MaterialPageRoute(
       builder: (_) => NavigatePage(to: LatLng((l['lat'] as num).toDouble(), (l['lng'] as num).toDouble()), name: '${l['name']}', route: route)));
 
@@ -646,7 +646,7 @@ class _InspectionFormState extends State<InspectionForm> {
           : await Api.post('/api/compliance/locations/${widget.location!['id']}/inspections', {'answers': a});
       if (!mounted) return;
       toast(context, r is Map && r['queued'] == true
-          ? 'Saved on this phone. It’s sent when CoreOps can be reached.'
+          ? 'Saved on this phone. It’s sent when Vantora can be reached.'
           : capture ? 'Location captured · ${r['score'] ?? score}%' : 'Inspection saved · ${r['score'] ?? score}%', tone: ToastTone.success);
       Navigator.pop(context, true);
     } on ApiError catch (e) {

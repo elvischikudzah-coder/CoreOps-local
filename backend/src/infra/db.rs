@@ -116,7 +116,7 @@ pub async fn connect(path: &std::path::Path) -> anyhow::Result<SqlitePool> {
     sqlx::query("CREATE TABLE IF NOT EXISTS expense_categories (tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE, name TEXT NOT NULL, created_by TEXT, created_at TEXT NOT NULL, PRIMARY KEY (tenant_id, name))")
         .execute(&pool).await?;
     // Receipts: the app's own reading (JSON), its OpenCV-enhanced copy (the original is kept
-    // unchanged), and when / by whom a receipt was checked ('auto' = filled in by CoreOps).
+    // unchanged), and when / by whom a receipt was checked ('auto' = filled in by Vantora).
     add_columns(&pool, "receipts", &[("device_reading", "TEXT"), ("enhanced_key", "TEXT"), ("reviewed_at", "TEXT"), ("reviewed_by", "TEXT"), ("source", "TEXT")]).await?;
     // Where each receipt came from (web or the mobile app). Older ones: the app always sent the
     // phone's own reading with a photo, so those are from the app.

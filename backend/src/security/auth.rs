@@ -139,7 +139,7 @@ impl FromRequestParts<AppState> for AuthUser {
 
     async fn from_request_parts(parts: &mut Parts, st: &AppState) -> Result<Self, Self::Rejection> {
         let jar = CookieJar::from_headers(&parts.headers);
-        // Browsers send the session cookie; the CoreOps mobile app sends the same kind of
+        // Browsers send the session cookie; the Vantora mobile app sends the same kind of
         // session as "Authorization: Bearer app_<token>".
         let bearer = parts.headers.get(axum::http::header::AUTHORIZATION).and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer app_")).map(|t| t.trim().to_string());
@@ -267,9 +267,9 @@ pub async fn issue_password_link(
     .await?;
     let link = format!("{}/set-password?token={}", realm.base_url(st), token);
     let subject = if invited {
-        format!("Set your CoreOps password — {company}")
+        format!("Set your Vantora password — {company}")
     } else {
-        "Reset your CoreOps password".to_string()
+        "Reset your Vantora password".to_string()
     };
     mail::send(st, to_email, &subject, &mail::set_password_body(name, company, &link, invited), Some(&link)).await;
     Ok(())
@@ -459,7 +459,7 @@ async fn request_link_impl(st: &AppState, realm: Realm, body: EmailBody) -> AppR
              FROM users u JOIN tenants t ON t.id = u.tenant_id WHERE u.email = ?",
         ),
         Realm::Platform => sqlx::query_as(
-            "SELECT id, name, status, 'CoreOps Platform', 'active', NULL FROM platform_users WHERE email = ?",
+            "SELECT id, name, status, 'Vantora Platform', 'active', NULL FROM platform_users WHERE email = ?",
         ),
     }
     .bind(&email)

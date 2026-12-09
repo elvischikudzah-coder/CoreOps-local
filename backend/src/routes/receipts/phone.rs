@@ -1,6 +1,6 @@
-//! The phone's reading of a receipt (sent with the upload by the CoreOps app).
+//! The phone's reading of a receipt (sent with the upload by the Vantora app).
 //!
-//! The CoreOps app reads every receipt photo on the phone (Google ML Kit, works offline) and
+//! The Vantora app reads every receipt photo on the phone (Google ML Kit, works offline) and
 //! sends what it found with the upload. That reading is kept exactly as it is: the server does
 //! not read phone photos again (each device reads its own receipts).
 

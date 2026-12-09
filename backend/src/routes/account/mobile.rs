@@ -1,10 +1,10 @@
-//! Signing in to the CoreOps mobile app with a one-time code.
+//! Signing in to the Vantora mobile app with a one-time code.
 //!
 //! * Anyone signed in to the web can show a QR code (or a short code to type) for themselves:
 //!   Settings → Mobile app. Valid 15 minutes.
 //! * A Company Admin can create one for a person (Users → person → App sign-in code). Valid 24 h.
 //!
-//! The app exchanges the code once for an ordinary CoreOps session (90 days), which it sends as
+//! The app exchanges the code once for an ordinary Vantora session (90 days), which it sends as
 //! `Authorization: Bearer app_<token>`. Every permission check is the same as on the web; the
 //! session appears under Settings → Security and can be signed out from there. Only hashes of
 //! codes and sessions are stored.
@@ -91,7 +91,7 @@ struct SigninBody { code: Option<String>, device_name: Option<String> }
 /// The app: exchange a code for a session. Each code works once.
 async fn signin(State(st): State<AppState>, Json(b): Json<SigninBody>) -> AppResult<Json<Value>> {
     let code = normalise(&req_str(&b.code, "Code")?);
-    if code.len() != 10 { return Err(bad("Enter the 10-character code from CoreOps on the web.")); }
+    if code.len() != 10 { return Err(bad("Enter the 10-character code from Vantora on the web.")); }
     let hash = sha256_hex(code.as_bytes());
     // Claim the code atomically, so it can't be used twice.
     let claimed = sqlx::query("UPDATE app_signin_codes SET used_at = ? WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?")
@@ -109,7 +109,7 @@ async fn signin(State(st): State<AppState>, Json(b): Json<SigninBody>) -> AppRes
     let device = b.device_name.as_deref().map(|d| d.chars().take(80).collect::<String>()).unwrap_or_else(|| "phone".into());
     sqlx::query("INSERT INTO sessions (token_hash, user_id, tenant_id, expires_at, created_at, user_agent, last_seen_at) VALUES (?,?,?,?,?,?,?)")
         .bind(sha256_hex(token.as_bytes())).bind(&user).bind(&tenant).bind(in_future(Duration::days(MOBILE_SESSION_DAYS))).bind(now())
-        .bind(format!("CoreOps app · {device}")).bind(now()).execute(&st.db).await?;
+        .bind(format!("Vantora app · {device}")).bind(now()).execute(&st.db).await?;
     crate::audit::log(&st.db, Some(&tenant), "user", Some(&user), Some(&email), "mobile.signed_in", Some(&device), None).await;
     Ok(Json(json!({"token": format!("app_{token}"), "user": {"id": user, "name": name, "email": email, "role": role}, "company": company})))
 }
@@ -129,7 +129,7 @@ async fn login(State(st): State<AppState>, Json(b): Json<LoginBody>) -> AppResul
     let device = b.device_name.as_deref().map(|d| d.chars().take(80).collect::<String>()).unwrap_or_else(|| "phone".into());
     sqlx::query("INSERT INTO sessions (token_hash, user_id, tenant_id, expires_at, created_at, user_agent, last_seen_at) VALUES (?,?,?,?,?,?,?)")
         .bind(sha256_hex(token.as_bytes())).bind(&user).bind(&tenant).bind(in_future(Duration::days(MOBILE_SESSION_DAYS))).bind(now())
-        .bind(format!("CoreOps app · {device}")).bind(now()).execute(&st.db).await?;
+        .bind(format!("Vantora app · {device}")).bind(now()).execute(&st.db).await?;
     sqlx::query("UPDATE users SET last_login = ? WHERE id = ?").bind(now()).bind(&user).execute(&st.db).await?;
     crate::audit::log(&st.db, Some(&tenant), "user", Some(&user), Some(&email), "mobile.signed_in", Some(&device), Some("password")).await;
     Ok(Json(json!({"token": format!("app_{token}"), "user": {"id": user, "name": name, "email": email, "role": role}, "company": company, "must_change_password": must_change})))

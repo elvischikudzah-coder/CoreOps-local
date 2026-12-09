@@ -116,7 +116,7 @@ async fn decide_request(State(st): State<AppState>, u: AuthUser, Path(id): Path<
     add_event(&st, &u.tenant_id, "request", &id, &format!("{status} by Finance"), &u.name, note.as_deref()).await?;
     if status == "Approved" && kind == "petty_cash" {
         schedule_payment(&st, &u.tenant_id, "petty_cash", &id).await?;
-        add_event(&st, &u.tenant_id, "request", &id, "Float issue scheduled", "CoreOps", None).await?;
+        add_event(&st, &u.tenant_id, "request", &id, "Float issue scheduled", "Vantora", None).await?;
     }
     notify::send(&st, &u.tenant_id, &[owner.clone()], &Note {
         kind: "request.status", title: format!("{reference} {} by Finance", status.to_lowercase()),
@@ -330,7 +330,7 @@ async fn issue_to_department(State(st): State<AppState>, u: AuthUser, Json(b): J
             .execute(&st.db).await?;
         add_event(&st, &t, "request", &id, &format!("Issued by Finance to {dept}"), &u.name, None).await?;
         schedule_payment(&st, &t, "petty_cash", &id).await?;
-        add_event(&st, &t, "request", &id, "Float issue scheduled", "CoreOps", None).await?;
+        add_event(&st, &t, "request", &id, "Float issue scheduled", "Vantora", None).await?;
         notify::send(&st, &t, &[uid.clone()], &Note {
             kind: "petty_cash.issued", title: format!("Petty cash: {currency} {:.2} for {purpose}", *cents as f64 / 100.0),
             body: if b.mode == "department" { format!("You hold {dept}'s float.") } else { format!("Your share of {dept}'s petty cash.") },

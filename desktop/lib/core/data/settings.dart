@@ -1,4 +1,4 @@
-// The CoreOps server this app opens (remembered between runs).
+// The Vantora server this app opens (remembered between runs).
 import 'package:shared_preferences/shared_preferences.dart';
 
 class Settings {

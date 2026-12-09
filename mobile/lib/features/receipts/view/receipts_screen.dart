@@ -165,7 +165,7 @@ class _ReceiptViewState extends State<ReceiptView> {
         Glass(
           padding: const EdgeInsets.all(8),
           child: s.isPdf
-              ? Padding(padding: const EdgeInsets.all(30), child: Column(children: [Icon(Icons.picture_as_pdf_outlined, size: 48, color: c.ink2), const SizedBox(height: 8), Text('PDF — read by CoreOps after sending', style: TextStyle(color: c.ink2))]))
+              ? Padding(padding: const EdgeInsets.all(30), child: Column(children: [Icon(Icons.picture_as_pdf_outlined, size: 48, color: c.ink2), const SizedBox(height: 8), Text('PDF — read by Vantora after sending', style: TextStyle(color: c.ink2))]))
               : InteractiveViewer(maxScale: 5, child: ClipRRect(borderRadius: BorderRadius.circular(16), child: Image(image: Receipts.i.imageOf(s, enhanced: enhanced && hasEnhanced)))),
         ),
         if (s.ops.isNotEmpty && enhanced) Padding(
@@ -184,7 +184,7 @@ class _ReceiptViewState extends State<ReceiptView> {
         Row(children: [
           statusPill(context, s.status),
           const SizedBox(width: 8),
-          Expanded(child: Text(s.status == 'Synced' ? 'Sent to Finance. CoreOps reads it again and Finance checks it.' : s.error ?? 'Goes to Finance by itself when you’re online.',
+          Expanded(child: Text(s.status == 'Synced' ? 'Sent to Finance. Vantora reads it again and Finance checks it.' : s.error ?? 'Goes to Finance by itself when you’re online.',
               style: TextStyle(color: c.ink2, fontSize: 12.5))),
         ]),
       ],

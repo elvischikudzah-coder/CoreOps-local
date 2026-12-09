@@ -185,7 +185,7 @@ pub async fn bootstrap(st: &AppState, email: &str) -> anyhow::Result<()> {
     let email = normalize_email(email);
     sqlx::query("INSERT INTO platform_users (id, email, name, status, created_at) VALUES (?,?, 'Platform Super Admin', 'invited', ?)")
         .bind(&id).bind(&email).bind(now()).execute(&st.db).await?;
-    auth::issue_password_link(st, Realm::Platform, &id, &email, "Platform Super Admin", "CoreOps Platform", true)
+    auth::issue_password_link(st, Realm::Platform, &id, &email, "Platform Super Admin", "Vantora Platform", true)
         .await
         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
     let link: Option<String> = sqlx::query_scalar("SELECT link FROM outbox_emails WHERE to_addr = ? ORDER BY created_at DESC LIMIT 1")
@@ -323,8 +323,8 @@ pub async fn demo(st: &AppState) -> anyhow::Result<()> {
         let name: String = sqlx::query_scalar("SELECT name FROM users WHERE id = ?").bind(uid).fetch_one(db).await?;
         ev(db, &t, "expense", &id, "Submitted", &name, None, &created).await?;
         match status {
-            "Auto-approved" | "Paid" if processing == "Auto" => ev(db, &t, "expense", &id, "Auto-approved within policy", "CoreOps", None, &created).await?,
-            "Pending approval" => ev(db, &t, "expense", &id, if reason.is_some() { "Sent to Finance exceptions" } else { "Waiting for Finance approval" }, "CoreOps", reason, &created).await?,
+            "Auto-approved" | "Paid" if processing == "Auto" => ev(db, &t, "expense", &id, "Auto-approved within policy", "Vantora", None, &created).await?,
+            "Pending approval" => ev(db, &t, "expense", &id, if reason.is_some() { "Sent to Finance exceptions" } else { "Waiting for Finance approval" }, "Vantora", reason, &created).await?,
             "Rejected" => ev(db, &t, "expense", &id, "Rejected by Finance", "Farai Chikwanha", Some("Above the per-claim limit without prior approval."), &created).await?,
             _ => ev(db, &t, "expense", &id, "Approved by Finance", "Farai Chikwanha", None, &created).await?,
         }

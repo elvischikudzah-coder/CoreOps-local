@@ -1,4 +1,4 @@
-// One-time sign-in for the CoreOps mobile app: a QR code to scan with the app, or a short code to type.
+// One-time sign-in for the Vantora mobile app: a QR code to scan with the app, or a short code to type.
 import { useEffect, useState } from 'react'
 import { Copy, QrCode, RefreshCw, Smartphone } from 'lucide-react'
 import { api } from '@/shared/lib/api'
@@ -21,7 +21,7 @@ export function AppCodeView({ data, onNew, busy, forName }: { data: any; onNew: 
   return (
     <div className="flex flex-col items-center gap-3 text-center">
       <div className={`rounded-2xl bg-white p-3 transition ${expired ? 'opacity-20 blur-[2px]' : ''}`} dangerouslySetInnerHTML={{ __html: data.qr_svg }} />
-      <p className="text-[13px] text-ink-2">Open the CoreOps app{forName ? ` on ${forName}'s phone` : ''} → <b>Sign in</b> → <b>Scan QR code</b>, or type:</p>
+      <p className="text-[13px] text-ink-2">Open the Vantora app{forName ? ` on ${forName}'s phone` : ''} → <b>Sign in</b> → <b>Scan QR code</b>, or type:</p>
       <button type="button" className="flex cursor-pointer items-center gap-2 rounded-xl bg-muted px-4 py-2 font-mono text-xl tracking-[0.2em] text-ink-strong hover:bg-muted/70"
         title="Copy code" onClick={() => { navigator.clipboard?.writeText(data.code); snack({ tone: 'success', message: 'Code copied.' }) }}>
         {data.code}<Copy aria-hidden className="h-4 w-4 text-ink-3" />

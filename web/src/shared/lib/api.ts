@@ -55,7 +55,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   } catch {
     setReachable(false)
     if (key && canWait(method, path)) return (await keep(key, method, path, opts)) as T
-    throw new ApiError(0, 'network', "You're offline or CoreOps can't be reached.")
+    throw new ApiError(0, 'network', "You're offline or Vantora can't be reached.")
   }
   // The service worker answers with a saved copy (or a 503 "offline") when the server can't be reached.
   const fromCache = res.headers.get('x-coreops-offline')
@@ -74,7 +74,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
 
 async function keep(key: string, method: string, path: string, opts: { body?: unknown; form?: FormData }): Promise<Queued> {
   await enqueue({ key, method, path, body: opts.form ? undefined : opts.body, form: opts.form ? formParts(opts.form) : undefined })
-  return { queued: true, key, message: 'Saved on this device. It will be sent when CoreOps can be reached again.' }
+  return { queued: true, key, message: 'Saved on this device. It will be sent when Vantora can be reached again.' }
 }
 
 // After any answer from the server, send what waited (at most once every few seconds).

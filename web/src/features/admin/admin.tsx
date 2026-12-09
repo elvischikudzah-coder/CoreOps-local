@@ -326,7 +326,7 @@ export function Departments() {
       ]} />
       <DepartmentSettings dept={setFor} onClose={() => setSetFor(null)} />
       <Modal open={!!headFor} onClose={() => setHeadFor(null)} title={`Head of ${headFor?.name ?? ''}`} footer={<><button className="btn-secondary" onClick={() => setHeadFor(null)}>Cancel</button><button className="btn-primary" disabled={busy} onClick={saveHead}>Save</button></>}>
-        <p className="mb-4 text-[13px] text-ink-2">The head of department gets a gold ring around their profile picture everywhere in CoreOps.</p>
+        <p className="mb-4 text-[13px] text-ink-2">The head of department gets a gold ring around their profile picture everywhere in Vantora.</p>
         <Field label="Head of department" optional={false}>{(id) => (
           <Select id={id} className="input" value={head} onChange={(e) => setHead(e.target.value)}>
             <option value="">Nobody</option>
@@ -395,7 +395,7 @@ export function Modules() {
   }
   return (
     <>
-      <PageHeader title="Modules and features" description="The CoreOps platform team makes optional modules available to your company. You decide whether your company uses each one." />
+      <PageHeader title="Modules and features" description="The Vantora platform team makes optional modules available to your company. You decide whether your company uses each one." />
       <h2 className="mb-3 font-semibold">Core (always on)</h2>
       <div className="mb-6 flex flex-wrap gap-2">{(data?.core ?? []).map((c: string) => <Badge key={c} tone="blue" icon={CheckCircle2}>{c}</Badge>)}</div>
       <h2 className="mb-3 font-semibold">Optional modules</h2>
@@ -432,7 +432,7 @@ export function Audit() {
     <>
       <PageHeader title="Audit log" description="Append-only record of sign-ins, permission changes, approvals and exports in your company. Entries can't be edited." />
       <DataTable loading={isLoading} error={error} onRetry={refetch} rows={data?.items} searchKeys={['action', 'actor', 'target', 'detail']} exportName="audit-log" columns={[
-        { key: 'time', header: 'Time', render: (r) => dateTime(r.time) }, { key: 'actor', header: 'Actor', render: (r) => r.actor ?? (r.actor_type === 'platform' ? 'CoreOps platform' : 'System') },
+        { key: 'time', header: 'Time', render: (r) => dateTime(r.time) }, { key: 'actor', header: 'Actor', render: (r) => r.actor ?? (r.actor_type === 'platform' ? 'Vantora platform' : 'System') },
         { key: 'action', header: 'Action', render: (r) => <code className="rounded bg-muted px-1.5 py-0.5 text-xs">{r.action}</code> }, { key: 'target', header: 'Target' }, { key: 'detail', header: 'Detail' },
       ]} />
     </>
@@ -475,7 +475,7 @@ export function Settings() {
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
         <Card title="Profile" actions={<button className="btn-primary btn-sm" disabled={busy} onClick={() => run(() => api('/api/admin/settings', { method: 'PUT', body: f }), 'Settings saved.').then(() => qc.invalidateQueries())}>Save</button>}>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Field label="Company name" required hint="Changed by the CoreOps platform team.">{(id) => <input id={id} className="input" value={f.name} disabled />}</Field>
+            <Field label="Company name" required hint="Changed by the Vantora platform team.">{(id) => <input id={id} className="input" value={f.name} disabled />}</Field>
             <Field label="Company email domain" required hint="Everyone signs in with an address on this domain.">{(id) => <input id={id} className="input" value={'@' + f.email_domain} disabled />}</Field>
             <Field label="Base currency" required>{(id) => <Select id={id} className="input" value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value })}>{['USD', 'ZWG', 'ZAR'].map((c) => <option key={c}>{c}</option>)}</Select>}</Field>
             <Field label="Time zone" required>{(id) => <Select id={id} className="input" value={f.timezone} onChange={(e) => setF({ ...f, timezone: e.target.value })}>{['Africa/Harare', 'Africa/Johannesburg', 'UTC'].map((c) => <option key={c}>{c}</option>)}</Select>}</Field>

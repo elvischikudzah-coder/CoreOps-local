@@ -53,7 +53,7 @@ class _MoreTabState extends State<MoreTab> {
             const SizedBox(height: 2),
             Text('${u['email'] ?? ''}', style: TextStyle(color: c.ink2)),
             const SizedBox(height: 10),
-            Pill(s.company ?? 'CoreOps', icon: Icons.apartment_outlined),
+            Pill(s.company ?? 'Vantora', icon: Icons.apartment_outlined),
           ])),
           const SectionTitle('Security'),
           Glass(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4), child: Column(children: [
@@ -63,7 +63,7 @@ class _MoreTabState extends State<MoreTab> {
                 contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                 secondary: const IconBubble(Icons.fingerprint, size: 40),
                 title: const Text('Unlock with fingerprint or face'),
-                subtitle: Text(snap.data == false ? 'Not set up on this phone' : 'Asked when you open CoreOps', style: TextStyle(color: c.ink2, fontSize: 12)),
+                subtitle: Text(snap.data == false ? 'Not set up on this phone' : 'Asked when you open Vantora', style: TextStyle(color: c.ink2, fontSize: 12)),
                 value: s.biometric && snap.data == true,
                 onChanged: snap.data == true ? (v) => s.setBiometric(v) : null,
               ),
@@ -93,10 +93,10 @@ class _MoreTabState extends State<MoreTab> {
                 if (d['enrolled'] != true) TextButton.icon(onPressed: () => _enroll(context), icon: const Icon(Icons.qr_code, size: 18), label: const Text('Enroll')),
               ]),
             ] else
-              Text('Personal phone. CoreOps doesn’t manage it.', style: TextStyle(color: c.ink2)),
+              Text('Personal phone. Vantora doesn’t manage it.', style: TextStyle(color: c.ink2)),
             ExpansionTile(
               tilePadding: EdgeInsets.zero, shape: const Border(), collapsedShape: const Border(),
-              title: Text('What CoreOps collects on company phones', style: TextStyle(fontSize: 13.5, color: c.inkStrong)),
+              title: Text('What Vantora collects on company phones', style: TextStyle(fontSize: 13.5, color: c.inkStrong)),
               children: [Text('• Always: model, serial number, IMEI, Android and app version, battery, network, last check-in.\n'
                   '• Location: only if the phone is reported lost and IT starts tracking it — you’ll see a "Lost mode" notice the whole time.\n'
                   '• Never: your messages, photos, calls, browsing or other apps.\n'
@@ -191,7 +191,7 @@ class _ChangePasswordState extends State<_ChangePassword> {
 }
 
 
-/// Space CoreOps uses on this device, and "Free up space" (sent receipts, cache, temporary files).
+/// Space Vantora uses on this device, and "Free up space" (sent receipts, cache, temporary files).
 class _StorageCard extends StatefulWidget {
   const _StorageCard();
   @override
@@ -220,9 +220,9 @@ class _StorageCardState extends State<_StorageCard> {
       const IconBubble(Icons.sd_storage_outlined, size: 40),
       const SizedBox(width: 12),
       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(u == null ? 'Storage on this phone' : 'CoreOps uses ${DeviceStorage.human(u.$1 + u.$2 + u.$3)}', style: TextStyle(color: c.inkStrong, fontWeight: FontWeight.w500)),
+        Text(u == null ? 'Storage on this phone' : 'Vantora uses ${DeviceStorage.human(u.$1 + u.$2 + u.$3)}', style: TextStyle(color: c.inkStrong, fontWeight: FontWeight.w500)),
         Text(u == null ? 'Checking…' : 'Receipts ${DeviceStorage.human(u.$1)} · offline pages ${DeviceStorage.human(u.$2)} · temporary ${DeviceStorage.human(u.$3)}', style: TextStyle(color: c.ink2, fontSize: 12)),
-        Text('Sent receipts leave the phone after 14 days; they stay in CoreOps.', style: TextStyle(color: c.ink3, fontSize: 11.5)),
+        Text('Sent receipts leave the phone after 14 days; they stay in Vantora.', style: TextStyle(color: c.ink3, fontSize: 11.5)),
       ])),
       TextButton(onPressed: busy ? null : _free, child: Text(busy ? 'Freeing…' : 'Free up space')),
     ]));

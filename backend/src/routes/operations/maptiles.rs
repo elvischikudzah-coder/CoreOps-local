@@ -1,10 +1,10 @@
-//! The offline map: Zimbabwe's map tiles and label fonts served by CoreOps itself, so maps keep
+//! The offline map: Zimbabwe's map tiles and label fonts served by Vantora itself, so maps keep
 //! working with no internet (for every browser and phone that can reach this server).
 //!
 //! Files (built once with `tools/build-offline-map`):
 //!   <MAP_DIR>/zimbabwe.mbtiles        vector tiles, OpenMapTiles schema (made by tilemaker from
 //!                                     the Geofabrik Zimbabwe OpenStreetMap extract)
-//!   <MAP_DIR>/fonts/<font>/<range>.pbf label glyphs used by the CoreOps map style
+//!   <MAP_DIR>/fonts/<font>/<range>.pbf label glyphs used by the Vantora map style
 //! MAP_DIR defaults to <DATA_DIR>/maps. Map data © OpenStreetMap contributors (ODbL).
 
 use std::{path::PathBuf, str::FromStr, sync::OnceLock};

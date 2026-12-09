@@ -1,6 +1,6 @@
-// CoreOps map style — the same as the web (web/src/shared/lib/mapstyle.ts): OpenStreetMap data,
+// Vantora map style — the same as the web (web/src/shared/lib/mapstyle.ts): OpenStreetMap data,
 // our own colours (light, dark, and the darker green-grey navigation look), 3D buildings close in.
-// When the CoreOps server has its offline map of Zimbabwe, every map uses it, so maps work with
+// When the Vantora server has its offline map of Zimbabwe, every map uses it, so maps work with
 // no internet as long as the server can be reached (otherwise OpenFreeMap, which needs no key).
 // Map tiles already seen are also kept by the map itself for offline use.
 import 'dart:convert';
@@ -54,7 +54,7 @@ String coreOpsStyle({required bool dark, MapLook? look}) {
   Map<String, dynamic> label(Map<String, dynamic> m, String color, num halo) => {...m, 'paint': {'text-color': color, 'text-halo-color': c['halo'], 'text-halo-width': halo}};
   return jsonEncode({
     'version': 8,
-    'name': 'CoreOps ${(look ?? (dark ? MapLook.dark : MapLook.light)).name}',
+    'name': 'Vantora ${(look ?? (dark ? MapLook.dark : MapLook.light)).name}',
     'glyphs': local && LocalMap.fonts ? '$server/map/fonts/{fontstack}/{range}.pbf' : 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
     'sources': {
       'osm': local

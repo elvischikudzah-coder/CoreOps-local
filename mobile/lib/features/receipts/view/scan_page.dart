@@ -322,7 +322,7 @@ class _AnalyzingPageState extends State<AnalyzingPage> with SingleTickerProvider
                   const SizedBox(height: 4),
                   Text([s.shop, s.date].whereType<String>().join(' · '), style: TextStyle(color: c.ink2), textAlign: TextAlign.center),
                   const SizedBox(height: 6),
-                  Text(s.status == 'Synced' ? 'Uploaded to CoreOps.' : s.status == 'Uploading' ? 'Uploading…' : 'Will upload when you have internet.',
+                  Text(s.status == 'Synced' ? 'Uploaded to Vantora.' : s.status == 'Uploading' ? 'Uploading…' : 'Will upload when you have internet.',
                       style: TextStyle(color: s.status == 'Synced' ? c.success : c.ink3, fontSize: 13)),
                   if (s.error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(s.error!, textAlign: TextAlign.center, style: TextStyle(color: c.warning, fontSize: 13))),
                 ],

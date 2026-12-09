@@ -55,7 +55,7 @@ export function useThemeMode(): ThemeMode {
 
 // ------------------------------------------------------------------ appearance (Settings → Appearance)
 
-/** Look of the surfaces ("morphism"): frosted glass (CoreOps' own), flat, neumorphic (soft,
+/** Look of the surfaces ("morphism"): frosted glass (Vantora' own), flat, neumorphic (soft,
  *  moulded), material (layered elevation) or skeuomorphic (paper and bevels). */
 export type UiStyle = 'glass' | 'flat' | 'neumorphic' | 'material' | 'skeuomorphic'
 export type Appearance = { text: 'small' | 'default' | 'large'; motion: 'full' | 'reduced'; rail: 'icons' | 'labels'; style: UiStyle; glass: number }
@@ -66,7 +66,7 @@ export function getAppearance(): Appearance {
   try { const { accent: _old, ...saved } = JSON.parse(localStorage.getItem(APP_KEY) ?? '{}'); return { ...DEFAULT_APPEARANCE, ...saved } } catch { return DEFAULT_APPEARANCE }
 }
 
-/** Text size and motion. Purple is CoreOps' one theme colour (no accent choice): any colour
+/** Text size and motion. Purple is Vantora' one theme colour (no accent choice): any colour
  *  saved by an earlier version is cleared here. */
 function applyAppearance() {
   const a = getAppearance()

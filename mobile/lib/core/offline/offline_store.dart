@@ -3,7 +3,7 @@
 // * ReadCache — the last answer for each GET, kept on the device per person, so screens open
 //   offline with what was last seen.
 // * Outbox — changes made while offline (claims, requests, petty cash, food orders…), kept on the
-//   device and sent in order when CoreOps can be reached again. Each change carries an
+//   device and sent in order when Vantora can be reached again. Each change carries an
 //   Idempotency-Key, so a resend never creates a duplicate on the server.
 import 'dart:convert';
 import 'dart:io';
@@ -71,7 +71,7 @@ class OutboxItem {
 }
 
 /// Sends one change; returns normally when the server accepted (or refused) it, throws
-/// [OfflineError] when CoreOps couldn't be reached.
+/// [OfflineError] when Vantora couldn't be reached.
 typedef Sender = Future<dynamic> Function(OutboxItem item);
 
 class OfflineError implements Exception {}
@@ -141,7 +141,7 @@ class Outbox extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Sends everything waiting, oldest first. Stops at the first "can't reach CoreOps"; a change
+  /// Sends everything waiting, oldest first. Stops at the first "can't reach Vantora"; a change
   /// the server refuses (e.g. no longer allowed) is kept with the reason so the person can see it.
   Future<int> flush() async {
     await load();

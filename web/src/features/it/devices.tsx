@@ -1,4 +1,4 @@
-// CoreOps' own MDM (IT Assets): managed phones, enrollment QR, lost phones with tracking.
+// Vantora' own MDM (IT Assets): managed phones, enrollment QR, lost phones with tracking.
 // Location exists only for phones reported lost after IT starts tracking; the server enforces it.
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -21,7 +21,7 @@ const ago = (t?: string | null) => (t ? relative(t) : 'never')
 // ------------------------------------------------------------------ map (lost phones only)
 
 function TrackMap({ trail, className = 'h-[420px] w-full' }: { trail: any[]; className?: string }) {
-  // Same map design as the rest of CoreOps; the trail is drawn in the route green.
+  // Same map design as the rest of Vantora; the trail is drawn in the route green.
   const box = useRef<HTMLDivElement>(null)
   const last = trail[0]
   const data = useRef(trail)
@@ -86,7 +86,7 @@ export function ManagedPhones() {
   const stale = data?.stale_before ?? ''
   return (
     <>
-      <PageHeader title="Managed phones" description="Company phones running the CoreOps app as device manager (our own MDM). Phones send status only — location is collected only for a phone reported lost, after IT starts tracking it."
+      <PageHeader title="Managed phones" description="Company phones running the Vantora app as device manager (our own MDM). Phones send status only — location is collected only for a phone reported lost, after IT starts tracking it."
         actions={can('ops.devices', 'manage') && <Link className="btn-primary" to="/e/it-assets/enroll"><QrCode aria-hidden className="h-4 w-4" />Enroll a phone</Link>} />
       <StatGrid>
         <StatCard label="Managed" value={num(c.managed)} icon={Smartphone} rows={[['Phones and tablets registered', num(c.phones)]]} />
@@ -165,7 +165,7 @@ export function PhoneDetail({ id }: { id: string }) {
           {!data.candidates.length && <p className="mt-2 text-[13px] text-ink-3">No unlinked phones in IT assets. <Link className="link" to="/e/it-assets/new">Add the phone</Link> first.</p>}
         </Card></div>
       )}
-      {!d.device_owner && d.state === 'Enrolled' && <div className="mb-4"><Notice tone="warning">The CoreOps app is not Device Owner on this phone, so lock, wipe and lost mode may not work. Re-enroll it from the QR code on a wiped phone.</Notice></div>}
+      {!d.device_owner && d.state === 'Enrolled' && <div className="mb-4"><Notice tone="warning">The Vantora app is not Device Owner on this phone, so lock, wipe and lost mode may not work. Re-enroll it from the QR code on a wiped phone.</Notice></div>}
       <div className="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Card title="Status">
           <DetailList items={[
@@ -176,7 +176,7 @@ export function PhoneDetail({ id }: { id: string }) {
           ]} />
         </Card>
         <Card title="Phone">
-          <DetailList items={[['Android', d.android_version ?? '—'], ['CoreOps app', d.app_version ?? '—'], ['Device Owner', d.device_owner ? 'Yes' : 'No'], ['Assigned to', d.assigned_name ?? '—'], ['Department', d.department ?? '—']]} />
+          <DetailList items={[['Android', d.android_version ?? '—'], ['Vantora app', d.app_version ?? '—'], ['Device Owner', d.device_owner ? 'Yes' : 'No'], ['Assigned to', d.assigned_name ?? '—'], ['Department', d.department ?? '—']]} />
         </Card>
         <Card title="Actions" description="The phone carries these out at its next check-in.">
           <CommandButtons id={id} can={data.can} name={name} onDone={refresh} />
@@ -224,7 +224,7 @@ export function EnrollPhone() {
   return (
     <>
       <PageHeader title="Enroll a phone" description="Company-owned phones only. The phone must be new or wiped (on the first welcome screen)." />
-      {!data.app_available && <div className="mb-4"><Notice tone="error">The CoreOps app hasn't been built on this server yet. Build it (mobile → build.bat) before enrolling phones.</Notice></div>}
+      {!data.app_available && <div className="mb-4"><Notice tone="error">The Vantora app hasn't been built on this server yet. Build it (mobile → build.bat) before enrolling phones.</Notice></div>}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <Card title="1. Create a QR code" description="Each code can enroll many phones until it expires.">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -232,14 +232,14 @@ export function EnrollPhone() {
             <Field label="Label">{(id) => <input id={id} className="input" value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} placeholder="e.g. Sales phones, March batch" />}</Field>
             <Field label="Valid for (days)" required>{(id) => <input id={id} type="number" min={1} max={90} className="input" value={f.days} onChange={(e) => setF({ ...f, days: e.target.value })} />}</Field>
           </div>
-          {local && <div className="mt-3"><Notice tone="warning">“localhost” only works on this computer. Real phones need the address of the hosted or network CoreOps.</Notice></div>}
+          {local && <div className="mt-3"><Notice tone="warning">“localhost” only works on this computer. Real phones need the address of the hosted or network Vantora.</Notice></div>}
           <div className="mt-4 flex justify-end"><button className="btn-primary" disabled={busy || !data.app_available || !f.server_url} onClick={create}><QrCode aria-hidden className="h-4 w-4" />Create QR code</button></div>
         </Card>
         <Card title="2. On the phone">
           <ol className="list-decimal space-y-2 pl-5 text-[13px] text-ink-body">
             <li>Start the new or wiped phone. On the first welcome screen, <b>tap the screen 6 times</b>.</li>
             <li>Connect to Wi-Fi when asked, then <b>scan the QR code</b>.</li>
-            <li>Android downloads the CoreOps app and shows that the phone belongs to your organisation. Accept.</li>
+            <li>Android downloads the Vantora app and shows that the phone belongs to your organisation. Accept.</li>
             <li>The phone enrolls by itself and appears in <Link className="link" to="/e/it-assets/phones">Managed phones</Link>. Phones whose serial matches a registered IT asset are linked automatically.</li>
           </ol>
           <p className="mt-3 text-[12px] text-ink-3">For testing on a phone without accounts: <code className="rounded bg-muted px-1">adb shell dpm set-device-owner co.coreops.app/.mdm.AdminReceiver</code>, then open the app and enter the server address and code.</p>
@@ -328,7 +328,7 @@ function ReportLostModal({ open, onClose, assets }: { open: boolean; onClose: ()
           <Field label="Last known place">{(id) => <input id={id} className="input" value={f.last_place} onChange={(e) => setF({ ...f, last_place: e.target.value })} />}</Field>
         </div>
         <Field label="What happened">{(id) => <textarea id={id} rows={3} className="input" value={f.circumstances} onChange={(e) => setF({ ...f, circumstances: e.target.value })} />}</Field>
-        <p className="text-[12px] text-ink-3">IT is notified. If the phone is managed by CoreOps, IT can lock it and start locating it. Location is collected only until it's found or the report is closed.</p>
+        <p className="text-[12px] text-ink-3">IT is notified. If the phone is managed by Vantora, IT can lock it and start locating it. Location is collected only until it's found or the report is closed.</p>
       </div>
     </Modal>
   )
@@ -357,7 +357,7 @@ export function LostPhone({ id }: { id: string }) {
           {open && data.can.track && r.status === 'Reported' && r.device_id && <button className="btn-primary" onClick={() => setTrack('')}><Crosshair aria-hidden className="h-4 w-4" />Start tracking</button>}
           {open && data.can.track && <button className="btn-secondary" onClick={() => setClose({ outcome: 'Found', note: '' })}>Close report</button>}
         </>} />
-      {!r.device_id && <div className="mb-4"><Notice tone="warning">This phone isn't enrolled in CoreOps, so it can't be located, locked or wiped from here.</Notice></div>}
+      {!r.device_id && <div className="mb-4"><Notice tone="warning">This phone isn't enrolled in Vantora, so it can't be located, locked or wiped from here.</Notice></div>}
       {r.status === 'Reported' && r.device_id && <div className="mb-4"><Notice tone="blue">Not being tracked. No location is collected until you start tracking.</Notice></div>}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <div className="xl:col-span-2">
@@ -425,7 +425,7 @@ export function MyAssetsWithLost() {
         { key: 'warranty_end', header: 'Warranty end', render: (r) => date(r.warranty_end) },
         { key: 'x', header: '', sortable: false, render: (r) => ['Phone', 'Tablet'].includes(r.device_type) && !r.lost_report ? <button className="btn-secondary btn-sm" onClick={() => setRep(r)}><ShieldAlert aria-hidden className="h-4 w-4" />Report lost</button> : null },
       ]} />
-      <p className="mt-3 text-[12px] text-ink-3">CoreOps doesn't track your phone's location. If you report it lost, IT may locate it until it is found; you'll be told when that starts and stops.</p>
+      <p className="mt-3 text-[12px] text-ink-3">Vantora doesn't track your phone's location. If you report it lost, IT may locate it until it is found; you'll be told when that starts and stops.</p>
       <ReportLostModal open={!!rep} onClose={() => setRep(null)} assets={rep ? [rep] : []} />
     </>
   )

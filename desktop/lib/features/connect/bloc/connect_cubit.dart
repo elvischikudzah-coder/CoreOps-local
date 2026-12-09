@@ -1,4 +1,4 @@
-// Connect screen: checks that an address is a CoreOps server before it is saved.
+// Connect screen: checks that an address is a Vantora server before it is saved.
 import 'dart:async';
 import 'dart:convert';
 
@@ -22,19 +22,19 @@ class ConnectCubit extends Cubit<ConnectState> {
 
   Future<void> connect(String input) async {
     final s = normalizeServer(input);
-    if (s.isEmpty) return emit(const ConnectState(error: 'Enter the CoreOps address.'));
+    if (s.isEmpty) return emit(const ConnectState(error: 'Enter the Vantora address.'));
     emit(const ConnectState(busy: true));
     try {
-      // A CoreOps server answers this without signing in.
+      // A Vantora server answers this without signing in.
       final r = await http.get(Uri.parse('$s/map/local.json')).timeout(const Duration(seconds: 8));
       final ok = r.statusCode == 200 && (jsonDecode(r.body) as Map).containsKey('available');
       if (!ok) throw const FormatException();
       await onConnected(s);
       if (!isClosed) emit(const ConnectState());
     } on TimeoutException {
-      emit(ConnectState(error: 'No answer from $s. Check the address and that CoreOps is running.'));
+      emit(ConnectState(error: 'No answer from $s. Check the address and that Vantora is running.'));
     } catch (_) {
-      emit(const ConnectState(error: 'That address isn’t a CoreOps server, or it can’t be reached from this computer.'));
+      emit(const ConnectState(error: 'That address isn’t a Vantora server, or it can’t be reached from this computer.'));
     }
   }
 }

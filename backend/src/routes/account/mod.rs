@@ -3,7 +3,7 @@
 pub mod department;
 pub mod me;
 pub mod wifi;
-/// CoreOps mobile app: one-time sign-in codes.
+/// Vantora mobile app: one-time sign-in codes.
 pub mod mobile;
 pub mod notifications;
 pub mod profile;

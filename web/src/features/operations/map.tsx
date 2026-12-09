@@ -1,5 +1,5 @@
-// All CoreOps maps share one design: MapLibre with OpenStreetMap data from OpenFreeMap in the
-// CoreOps style, locked to Zimbabwe (see shared/lib/maplibre.tsx).
+// All Vantora maps share one design: MapLibre with OpenStreetMap data from OpenFreeMap in the
+// Vantora style, locked to Zimbabwe (see shared/lib/maplibre.tsx).
 //   LocationMap — locations as round markers with a score chip
 //   PickerMap   — click or drag the pin to set a position
 import { useEffect, useRef, useState } from 'react'

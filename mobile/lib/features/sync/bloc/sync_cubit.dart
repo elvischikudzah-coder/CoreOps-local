@@ -1,4 +1,4 @@
-// Online / offline and the outbox: sends waiting changes as soon as CoreOps can be reached
+// Online / offline and the outbox: sends waiting changes as soon as Vantora can be reached
 // (connection back, app opened again, every minute), and tells the screens what's waiting.
 import 'dart:async';
 

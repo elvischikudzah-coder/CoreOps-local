@@ -1,11 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- CoreOps mark: "C" + angular "O" (same drawing as the web logo, 48-unit grid scaled into the safe zone). -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- Vantora icon: the white V, its right arm split in two (inside the safe zone). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <group android:translateX="20" android:translateY="18" android:scaleX="1.5" android:scaleY="1.5">
-        <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
-            android:pathData="M21 9a15 15 0 1 0 10.6 25.6l-4-4A9.4 9.4 0 1 1 27.6 17.4l4-4A14.9 14.9 0 0 0 21 9z" />
-        <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
-            android:pathData="M32 15.5l8.5 8.5L32 32.5 23.5 24zM32 20.6L28.6 24l3.4 3.4 3.4-3.4z" />
+    <group android:translateX="20.4" android:translateY="20.4" android:scaleX="1.4" android:scaleY="1.4">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M8.5,11.5H16.3L24,30.6 31.7,11.5H39.5L27,38.5H21Z" />
+        <path android:fillColor="#FF111111" android:pathData="M34.7,11.5H36.5L25.6,35.2 24.7,33.2Z" />
     </group>
 </vector>

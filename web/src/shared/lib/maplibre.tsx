@@ -1,4 +1,4 @@
-// Shared MapLibre base for every CoreOps map: the CoreOps style (OpenStreetMap data via
+// Shared MapLibre base for every Vantora map: the Vantora style (OpenStreetMap data via
 // OpenFreeMap), Zimbabwe-only bounds (can't zoom or pan out beyond the country), zoom buttons,
 // follows the light / dark theme, and an optional satellite layer.
 import { useEffect, useRef, useState } from 'react'
@@ -10,7 +10,7 @@ import { useTheme } from '@/shared/lib/theme'
 export { maplibregl }
 export type { MLMap }
 
-/** Esri World Imagery for "Satellite" (raster tiles under the CoreOps labels). */
+/** Esri World Imagery for "Satellite" (raster tiles under the Vantora labels). */
 const SATELLITE = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
 
 type Opts = {
@@ -50,6 +50,8 @@ export function useCoreOpsMap(box: React.RefObject<HTMLDivElement>, opts: Opts =
       ...(opts.center ? { center: opts.center, zoom: opts.zoom ?? 14 } : { bounds: ZIMBABWE, fitBoundsOptions: { padding: 24 } }),
       maxBounds: ZIMBABWE_MAX, attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false, interactive: opts.interactive ?? true,
     })
+    // Map credit (OpenStreetMap's licence needs it): just the ⓘ button; tapping it shows the text.
+    m.on('load', () => m.getContainer().querySelectorAll('.maplibregl-ctrl-attrib').forEach((e) => e.classList.remove('maplibregl-compact-show')))
     m.touchZoomRotate.disableRotation()
     if (opts.interactive !== false && opts.controls !== false) m.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right')
     m.on('load', () => {

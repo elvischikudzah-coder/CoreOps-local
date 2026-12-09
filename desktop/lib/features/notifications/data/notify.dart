@@ -1,4 +1,4 @@
-// Native notifications (Windows toast / macOS Notification Center) for new CoreOps notifications.
+// Native notifications (Windows toast / macOS Notification Center) for new Vantora notifications.
 // The list is read through the signed-in page itself, so no extra login is needed.
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
@@ -12,7 +12,7 @@ class DesktopNotifications {
       _ready = await _plugin.initialize(
             settings: const InitializationSettings(
               macOS: DarwinInitializationSettings(requestAlertPermission: true, requestBadgePermission: true, requestSoundPermission: true),
-              windows: WindowsInitializationSettings(appName: 'CoreOps', appUserModelId: 'CoreOps.Desktop.App', guid: '5b9c1d3e-7a42-4f6e-9c1b-2d8e4a6f0c37'),
+              windows: WindowsInitializationSettings(appName: 'Vantora', appUserModelId: 'Vantora.Desktop.App', guid: '5b9c1d3e-7a42-4f6e-9c1b-2d8e4a6f0c37'),
             ),
             onDidReceiveNotificationResponse: (r) => onOpen?.call(r.payload),
           ) ??

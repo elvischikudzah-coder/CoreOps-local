@@ -1,4 +1,4 @@
-// Turn-by-turn navigation inside CoreOps (no other maps app): the CoreOps map in its navigation
+// Turn-by-turn navigation inside Vantora (no other maps app): the Vantora map in its navigation
 // look, the road route in navy (the part already driven greyed), the camera following you and
 // turning with you, the next turn on top and the time, distance and arrival time at the bottom.
 // Leaving the route plans a new one (when there's a connection); arriving says so. The route and

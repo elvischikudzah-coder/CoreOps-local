@@ -1,4 +1,4 @@
-// Deleting users (one or many): CoreOps shows a short code, the admin types it back to confirm.
+// Deleting users (one or many): Vantora shows a short code, the admin types it back to confirm.
 // Used by Company Admin → Users and by the Super Admin console (company admins). The server makes
 // the code and checks it, so a delete can't happen by a stray click.
 import { useEffect, useState } from 'react'

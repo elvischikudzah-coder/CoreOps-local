@@ -294,7 +294,7 @@ function FuelModal({ open, onClose, vehicle }: { open: boolean; onClose: () => v
     if (!r) return
     qc.invalidateQueries()
     onClose()
-    if (isQueued(r)) return // kept offline: sent (and checked) when CoreOps can be reached
+    if (isQueued(r)) return // kept offline: sent (and checked) when Vantora can be reached
     snack(r.status === 'Flagged'
       ? { tone: 'error', message: `Saved. The reading was sent to your fleet manager to check: ${r.flag_reason}` }
       : { tone: 'success', message: 'Fill-up saved. The receipt is in your Receipts, where it’s read for you.' })
@@ -361,7 +361,7 @@ function MileageModal({ open, onClose, vehicle }: { open: boolean; onClose: () =
     if (!r) return
     qc.invalidateQueries()
     onClose()
-    if (isQueued(r)) return // kept offline: sent (and checked) when CoreOps can be reached
+    if (isQueued(r)) return // kept offline: sent (and checked) when Vantora can be reached
     snack(r.status === 'Flagged' ? { tone: 'error', message: `Saved and sent to your fleet manager to check: ${r.flag_reason}` } : { tone: 'success', message: 'Mileage saved.' })
   }
   return (

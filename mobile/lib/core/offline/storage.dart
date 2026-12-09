@@ -1,4 +1,4 @@
-// Keeps CoreOps small on the device: limits for the read cache and memory, temporary files
+// Keeps Vantora small on the device: limits for the read cache and memory, temporary files
 // cleared, and "Free up space". Receipts already sent are removed from the device after a while
 // (they stay on the server and are shown from there) — see Receipts.tidy().
 import 'dart:io';
@@ -62,7 +62,7 @@ class DeviceStorage {
     return n;
   }
 
-  /// Space CoreOps uses on this device, in bytes: (receipts, cache, temporary).
+  /// Space Vantora uses on this device, in bytes: (receipts, cache, temporary).
   static Future<(int, int, int)> usage() async {
     final docs = await getApplicationDocumentsDirectory();
     return (

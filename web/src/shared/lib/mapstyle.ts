@@ -1,4 +1,4 @@
-// CoreOps map style for MapLibre, drawn from OpenStreetMap data served by OpenFreeMap
+// Vantora map style for MapLibre, drawn from OpenStreetMap data served by OpenFreeMap
 // (free, no key). Our own colours — dark grey land, lighter roads, quiet labels — instead of the
 // stock OpenStreetMap look; a light version for light mode. Layers follow the OpenMapTiles schema.
 import type { StyleSpecification, LngLatBoundsLike } from 'maplibre-gl'
@@ -41,7 +41,7 @@ export function coreOpsStyle(theme: 'dark' | 'light' | 'nav'): StyleSpecificatio
   })
   return {
     version: 8,
-    name: `CoreOps ${theme}`,
+    name: `Vantora ${theme}`,
     // The offline map on this server when it has one; otherwise OpenFreeMap.
     glyphs: LOCAL_MAP?.available && LOCAL_MAP.fonts ? localFonts() : 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
     sources: { osm: LOCAL_MAP?.available

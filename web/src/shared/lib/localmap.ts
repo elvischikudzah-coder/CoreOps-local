@@ -1,4 +1,4 @@
-// The offline map on this CoreOps server (Zimbabwe tiles + fonts in <DATA_DIR>/maps). Checked once
+// The offline map on this Vantora server (Zimbabwe tiles + fonts in <DATA_DIR>/maps). Checked once
 // at start-up; when present, every map uses it instead of OpenFreeMap, so maps work without internet.
 export type LocalMap = { available: boolean; fonts: boolean; bytes?: number; built?: string | null }
 

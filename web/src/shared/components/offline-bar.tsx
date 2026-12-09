@@ -1,4 +1,4 @@
-// The offline strip at the top of every page: says when CoreOps can't be reached (pages show the
+// The offline strip at the top of every page: says when Vantora can't be reached (pages show the
 // copy saved on this device) and lists changes waiting to be sent, with "Send now" and, for a change
 // the server refused, its reason and "Discard".
 import { useEffect, useState } from 'react'

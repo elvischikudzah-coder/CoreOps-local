@@ -120,7 +120,7 @@ async fn status(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value
 async fn upload(State(st): State<AppState>, u: AuthUser, mut mp: Multipart) -> AppResult<Json<Value>> {
     u.require("emp.ocr", "create")?;
     let Some(tools) = st.cfg.ocr.clone() else {
-        return Err(bad("The receipt scanner is not set up yet: Tesseract was not found on this PC. Ask your administrator to install it (see README) and restart CoreOps."));
+        return Err(bad("The receipt scanner is not set up yet: Tesseract was not found on this PC. Ask your administrator to install it (see README) and restart Vantora."));
     };
     let mut out = vec![];
     while let Some(field) = mp.next_field().await.map_err(|_| bad("Upload failed or the files are too large."))? {
@@ -447,7 +447,7 @@ pub(crate) async fn run(exe: &FsPath, args: &[&str], secs: u64) -> Result<Vec<u8
 }
 
 async fn process(st: &AppState, id: &str) -> Result<(), String> {
-    // Photos from the CoreOps app were already read on the phone: that reading is kept exactly as
+    // Photos from the Vantora app were already read on the phone: that reading is kept exactly as
     // it is (no second reading on the server, nothing overwritten). Each device reads its own.
     let phone: Option<String> = sqlx::query_scalar("SELECT r.device_reading FROM ocr_documents d JOIN receipts r ON r.id = d.source_receipt_id WHERE d.id = ?")
         .bind(id).fetch_optional(&st.db).await.ok().flatten().flatten();

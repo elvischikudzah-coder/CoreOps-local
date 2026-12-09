@@ -17,7 +17,7 @@ class OfflineMaps {
   static bool _busy = false;
   static const _country = 'zimbabwe';
 
-  /// The style the downloads are made with (OpenFreeMap tiles, as used whenever the CoreOps
+  /// The style the downloads are made with (OpenFreeMap tiles, as used whenever the Vantora
   /// server can't be reached), saved as a file because downloads need a style address.
   static Future<String> _styleUrl() async {
     final f = File('${(await getApplicationSupportDirectory()).path}${Platform.pathSeparator}offline-style.json');

@@ -338,7 +338,7 @@ pub async fn workbook(db: &SqlitePool, tenant: &str) -> AppResult<Vec<u8>> {
         let ws = wb.add_worksheet();
         ws.set_name(s.tab()).map_err(x)?;
         ws.write_with_format(0, 0, format!("{company} · Lunch register · {}", s.title()), &title).map_err(x)?;
-        ws.write(1, 0, "1 = had lunch that day. Updated automatically by CoreOps.").map_err(x)?;
+        ws.write(1, 0, "1 = had lunch that day. Updated automatically by Vantora.").map_err(x)?;
         let h = 3u32;
         for (c, t) in ["Name", "Employee number", "Department"].iter().enumerate() { ws.write_with_format(h, c as u16, *t, &head_l).map_err(x)?; }
         for (i, d) in days.iter().enumerate() { ws.write_with_format(h, (i + 3) as u16, d.format("%a %-d %b").to_string(), &head).map_err(x)?; }
@@ -396,7 +396,7 @@ async fn get_m365(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Val
             "directory_id": d, "client_id": c, "has_secret": sec.is_some_and(|s| !s.is_empty()), "target_kind": k, "target": t,
             "folder": f, "file_name": n, "enabled": e == 1, "last_sync": ls, "last_error": le, "web_url": url, "can_edit": sheets_edit(&u),
         }),
-        None => json!({"target_kind": "onedrive", "folder": "CoreOps", "file_name": "Lunch register.xlsx", "enabled": false, "has_secret": false, "can_edit": sheets_edit(&u)}),
+        None => json!({"target_kind": "onedrive", "folder": "Vantora", "file_name": "Lunch register.xlsx", "enabled": false, "has_secret": false, "can_edit": sheets_edit(&u)}),
     }))
 }
 
@@ -424,7 +424,7 @@ async fn put_m365(State(st): State<AppState>, u: AuthUser, Json(b): Json<M365Bod
     if kind == "sharepoint" && !target.is_empty() && !(target.starts_with("https://") && target.contains(".sharepoint.com/")) {
         return Err(bad("Enter the SharePoint site address, like https://company.sharepoint.com/sites/Kitchen."));
     }
-    let folder = b.folder.unwrap_or_else(|| "CoreOps".into()).trim().trim_matches('/').to_string();
+    let folder = b.folder.unwrap_or_else(|| "Vantora".into()).trim().trim_matches('/').to_string();
     let mut file = b.file_name.unwrap_or_else(|| "Lunch register.xlsx".into()).trim().to_string();
     if file.is_empty() { file = "Lunch register.xlsx".into(); }
     if !file.to_lowercase().ends_with(".xlsx") { file.push_str(".xlsx"); }
@@ -554,7 +554,7 @@ mod tests {
         assert!(s.tab().chars().count() <= 31);
         assert!(s.days().iter().all(|d| (1..=5).contains(&d.weekday().num_days_from_sunday())));
         assert_eq!(s.days().len(), 23);
-        assert_eq!(enc_path("CoreOps/Lunch register.xlsx"), "CoreOps/Lunch%20register.xlsx");
+        assert_eq!(enc_path("Vantora/Lunch register.xlsx"), "Vantora/Lunch%20register.xlsx");
         assert!(guid("00000000-0000-0000-0000-000000000000") && !guid("abc"));
     }
 }

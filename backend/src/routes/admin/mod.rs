@@ -603,7 +603,7 @@ async fn switch_module(State(st): State<AppState>, u: AuthUser, Path(key): Path<
     if !MODULES.iter().any(|(k, _)| *k == key) { return Err(AppError::NotFound); }
     let available: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tenant_modules WHERE tenant_id = ? AND module = ?")
         .bind(&u.tenant_id).bind(&key).fetch_one(&st.db).await?;
-    if available == 0 { return Err(bad("This module isn't available for your company. Ask the CoreOps platform team to enable it.")); }
+    if available == 0 { return Err(bad("This module isn't available for your company. Ask the Vantora platform team to enable it.")); }
     sqlx::query("INSERT INTO tenant_module_settings (tenant_id, module, enabled, updated_by, updated_at) VALUES (?,?,?,?,?)
                  ON CONFLICT (tenant_id, module) DO UPDATE SET enabled = excluded.enabled, updated_by = excluded.updated_by, updated_at = excluded.updated_at")
         .bind(&u.tenant_id).bind(&key).bind(b.in_use as i64).bind(&u.id).bind(now()).execute(&st.db).await?;
@@ -615,7 +615,7 @@ async fn switch_module(State(st): State<AppState>, u: AuthUser, Path(key): Path<
 #[derive(Deserialize)]
 struct AuditQuery { q: Option<String> }
 
-/// The company's audit log. Changes made by CoreOps operators (Super Admin console) are kept in
+/// The company's audit log. Changes made by Vantora operators (Super Admin console) are kept in
 /// the platform's own log and are not shown to the company.
 async fn audit_log(State(st): State<AppState>, u: AuthUser, Query(q): Query<AuditQuery>) -> AppResult<Json<Value>> {
     u.require("adm.audit", "view")?;

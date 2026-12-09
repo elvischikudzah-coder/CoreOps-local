@@ -1,4 +1,4 @@
-//! Infrastructure shared by every part of CoreOps: configuration and state, the database,
+//! Infrastructure shared by every part of Vantora: configuration and state, the database,
 //! errors, small utilities, the audit log, email, live updates and the demo data.
 
 pub mod audit;

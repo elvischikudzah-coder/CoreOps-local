@@ -69,7 +69,7 @@ function Authed() {
   // Changes kept offline: say so when one is kept, and refresh everything once they're sent.
   useEffect(() => {
     // (Receipt uploads say it themselves, with the number of receipts.)
-    const queued = (e: Event) => (e as CustomEvent).detail?.path === '/api/receipts' || snack({ tone: 'info', title: 'Saved on this device', message: 'It will be sent when CoreOps can be reached again.' })
+    const queued = (e: Event) => (e as CustomEvent).detail?.path === '/api/receipts' || snack({ tone: 'info', title: 'Saved on this device', message: 'It will be sent when Vantora can be reached again.' })
     const synced = (e: Event) => { qc.invalidateQueries(); const n = (e as CustomEvent).detail; snack({ tone: 'success', title: 'Back online', message: `${n} change${n === 1 ? '' : 's'} made offline ${n === 1 ? 'was' : 'were'} sent.` }) }
     window.addEventListener('coreops:queued', queued); window.addEventListener('coreops:synced', synced)
     return () => { window.removeEventListener('coreops:queued', queued); window.removeEventListener('coreops:synced', synced) }

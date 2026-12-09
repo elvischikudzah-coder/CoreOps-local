@@ -1,4 +1,4 @@
-//! CoreOps — local PC build.
+//! Vantora — local PC build.
 //!
 //! Two listeners, both bound to this computer only (127.0.0.1):
 //!   * Company app   http://localhost:8080  — Employee, Finance, Company Admin, Garage portals
@@ -167,7 +167,7 @@ async fn main() -> anyhow::Result<()> {
         port: env("SMTP_PORT", "587").parse().unwrap_or(587),
         user: env("SMTP_USER", ""),
         pass: env("SMTP_PASS", ""),
-        from: env("SMTP_FROM", "CoreOps <no-reply@coreops.local>"),
+        from: env("SMTP_FROM", "Vantora <no-reply@coreops.local>"),
     });
     let cfg = Config {
         app_url: env("APP_URL", &format!("http://localhost:{}", app_bind.port())),
@@ -201,7 +201,7 @@ async fn main() -> anyhow::Result<()> {
         sqlx::query("DELETE FROM sessions WHERE tenant_id <> (SELECT id FROM tenants ORDER BY rowid LIMIT 1)").execute(&st.db).await?;
         tracing::warn!("{off} other company record(s) suspended: this installation runs one company only.");
     }
-    // Pick up OCR documents that were queued or mid-processing when CoreOps last stopped.
+    // Pick up OCR documents that were queued or mid-processing when Vantora last stopped.
     routes::receipts::ocr::resume(&st).await;
     routes::receipts::ocr::backfill_claim_receipts(&st).await;
     match &st.cfg.ocr {

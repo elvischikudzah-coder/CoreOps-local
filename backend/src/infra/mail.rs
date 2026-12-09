@@ -65,11 +65,11 @@ async fn send_smtp(
 
 pub fn set_password_body(name: &str, company: &str, link: &str, invited: bool) -> String {
     let intro = if invited {
-        format!("You have been given a CoreOps account for {company}.")
+        format!("You have been given a Vantora account for {company}.")
     } else {
-        "We received a request to set a new password for your CoreOps account.".to_string()
+        "We received a request to set a new password for your Vantora account.".to_string()
     };
     format!(
-        "Hello {name},\n\n{intro}\n\nSet your password using this link (valid for 24 hours, single use):\n{link}\n\nIf you did not expect this email, you can ignore it.\n\n— CoreOps"
+        "Hello {name},\n\n{intro}\n\nSet your password using this link (valid for 24 hours, single use):\n{link}\n\nIf you did not expect this email, you can ignore it.\n\n— Vantora"
     )
 }

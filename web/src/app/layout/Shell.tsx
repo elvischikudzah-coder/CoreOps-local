@@ -14,12 +14,12 @@ import { resolvePage } from '@/app/routes'
 import NotFound from '@/features/common/NotFound'
 
 // Layout follows the "Finity" dashboard reference: a rounded frame on a darker page; a top bar of
-// pills (CoreOps, the current section's pages as tabs, search / theme / user); an icon rail on the
+// pills (Vantora, the current section's pages as tabs, search / theme / user); an icon rail on the
 // left with the portal's sections; content scrolls inside the frame. Light mode = same layout.
 
 const initials = (n: string) => n.split(' ').map((s) => s[0]).slice(0, 2).join('').toUpperCase()
 
-/** CoreOps mark: violet tile with the white CoreOps arcs. */
+/** Vantora mark: violet tile with the white Vantora arcs. */
 export { CoreOpsMark as Mark } from '@/shared/components/logo'
 import { CoreOpsMark as Mark, PageLoader } from '@/shared/components/logo'
 import { OfflineBar } from '@/shared/components/offline-bar'
@@ -127,7 +127,7 @@ function Drawer({ me, path, onClose }: { me: Me; path: string; onClose: () => vo
     <div className="fixed inset-0 z-50 flex co-scrim md:hidden" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <nav aria-label="All pages" className="relative flex h-full w-[280px] flex-col overflow-y-auto bg-frame p-4 shadow-pop">
         <div className="mb-4 flex items-center justify-between">
-          <span className="flex items-center gap-2"><Mark className="h-8 w-8" /><span className="font-semibold text-ink-strong">CoreOps</span></span>
+          <span className="flex items-center gap-2"><Mark className="h-8 w-8" /><span className="font-semibold text-ink-strong">Vantora</span></span>
           <button className={iconBtn} aria-label="Close menu" onClick={onClose}><X aria-hidden className="h-4 w-4" /></button>
         </div>
         {sections.map((sec, si) => (
@@ -416,7 +416,7 @@ export default function Shell({ me }: { me: Me }) {
   else if (!page) content = <NotFound />
   else content = <page.Component {...page.params} />
 
-  // Inside the CoreOps phone app: the page only, in the app's look (the app draws its own header).
+  // Inside the Vantora phone app: the page only, in the app's look (the app draws its own header).
   if (EMBED) return (
     <div className="co-embed min-h-[100dvh] px-3 pb-10 pt-2">
       {tabs.length > 0 && (
@@ -437,8 +437,8 @@ export default function Shell({ me }: { me: Me }) {
         {/* top bar */}
         <header className="flex shrink-0 items-center gap-2 px-3 pb-3 pt-3 md:gap-3 md:px-5 md:pt-5">
           <button className={`${iconBtn} md:hidden`} aria-label="Open menu" onClick={() => setMobileOpen(true)}><Menu aria-hidden className="h-4 w-4" /></button>
-          <Link to={home ?? '/'} className={`${pill} shrink-0 gap-2 pl-1.5 pr-4`} aria-label="CoreOps home">
-            <Mark className="h-8 w-8" /><span className="hidden text-sm font-semibold text-ink-strong sm:inline">CoreOps</span>
+          <Link to={home ?? '/'} className={`${pill} shrink-0 gap-2 pl-1.5 pr-4`} aria-label="Vantora home">
+            <Mark className="h-8 w-8" /><span className="hidden text-sm font-semibold text-ink-strong sm:inline">Vantora</span>
           </Link>
           <nav aria-label="Section pages" className="hidden min-w-0 flex-1 gap-1.5 overflow-x-auto [scrollbar-width:none] md:ml-4 md:flex">
             {tabs.length ? tabs.map((c) => {

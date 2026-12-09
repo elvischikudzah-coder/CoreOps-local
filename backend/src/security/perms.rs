@@ -34,7 +34,7 @@ pub const PORTALS: &[(&str, &str)] = &[
 ];
 pub const GRANTABLE_PORTALS: &[&str] = &["employee", "finance", "garage", "kitchen"];
 
-/// Features nobody is given through groups: CoreOps grants them while a condition holds.
+/// Features nobody is given through groups: Vantora grants them while a condition holds.
 /// `emp.vehicle` (My Vehicle) is on while the person has a vehicle assigned to them.
 pub const AUTO_FEATURES: &[&str] = &["emp.vehicle"];
 
@@ -75,7 +75,7 @@ pub static FEATURES: &[Feature] = &[
     f!("ops.kitchen", "Kitchen (meal marking)", "employee", Some("kitchen"), ["view", "create", "manage"]),
     f!("ops.fleet", "Fleet", "employee", Some("fleet_garage"), ["view", "create", "edit"]),
     f!("ops.it_assets", "IT Assets Registry", "employee", Some("it_assets"), ["view", "create", "edit", "manage"]),
-    // CoreOps' own MDM. Tracking (location) is a separate permission and only applies to phones reported lost.
+    // Vantora' own MDM. Tracking (location) is a separate permission and only applies to phones reported lost.
     f!("ops.devices", "Managed phones (MDM): register, enroll, verify, lock", "employee", Some("it_assets"), ["view", "manage"]),
     f!("ops.devices_track", "Lost phones: start tracking, see location, ring, lock-screen message", "employee", Some("it_assets"), ["view", "manage"]),
     f!("ops.devices_wipe", "Wipe managed phones (factory reset)", "employee", Some("it_assets"), ["manage"]),
@@ -392,7 +392,7 @@ static NAV: &[Def] = &[
         ("All expenses", "/e/expenses/all", V), ("Pending", "/e/expenses/pending", V),
         ("Approved", "/e/expenses/approved", V), ("Rejected", "/e/expenses/rejected", V)]),
     // One receipts page (upload, read in the background, review, gallery). Id "receipts" is the
-    // CoreOps app's native receipt tab.
+    // Vantora app's native receipt tab.
     ("employee", "Main", "receipts", "Receipts", "scan-line", "/e/ocr", Some("emp.receipts"), &[
         ("Review receipts", "/e/ocr", V), ("Extracted receipts", "/e/ocr/receipts", V)]),
     ("employee", "Main", "requests", "Requests", "file-text", "/e/requests", Some("emp.requests"), &[

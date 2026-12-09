@@ -1,4 +1,4 @@
-// The main window: a slim toolbar and the CoreOps web app in the system browser engine.
+// The main window: a slim toolbar and the Vantora web app in the system browser engine.
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
@@ -48,7 +48,7 @@ class _ShellState extends State<_ShellView> {
 
   /// WebView2 settings for a server on a LAN address (plain http): the browser engine is told to
   /// treat it as secure, so the app's offline worker (which browsers only allow on secure
-  /// addresses) runs and CoreOps keeps working when the server can't be reached. Each such server
+  /// addresses) runs and Vantora keeps working when the server can't be reached. Each such server
   /// gets its own browser profile folder. localhost is secure already and keeps the default profile.
   WebViewEnvironment? _env;
   bool _envReady = false;
@@ -194,7 +194,7 @@ class _ShellState extends State<_ShellView> {
         if (id.isEmpty || seen.contains(id)) continue;
         seen.add(id);
         changed = true;
-        await DesktopNotifications.show(id.hashCode & 0x7fffffff, n['title']?.toString() ?? 'CoreOps', n['body']?.toString() ?? '', n['link']?.toString());
+        await DesktopNotifications.show(id.hashCode & 0x7fffffff, n['title']?.toString() ?? 'Vantora', n['body']?.toString() ?? '', n['link']?.toString());
       }
       if (changed) await Settings.setSeenNotifications(seen);
     } catch (_) {/* signed out or page not ready */}
@@ -285,7 +285,7 @@ class _ShellState extends State<_ShellView> {
               onWebViewCreated: (ctl) {
                 web = ctl;
                 ctl.addJavaScriptHandler(handlerName: 'desktopKey', callback: (args) { if (args.isNotEmpty) _key(args.first.toString()); return null; });
-                // The page says when CoreOps stops or starts answering (it keeps working from what it saved).
+                // The page says when Vantora stops or starts answering (it keeps working from what it saved).
                 ctl.addJavaScriptHandler(handlerName: 'desktopNet', callback: (args) { cubit.serverReachable(args.isNotEmpty && args.first == true); return null; });
               },
               onProgressChanged: (_, p) => cubit.progress(p / 100),
@@ -302,7 +302,7 @@ class _ShellState extends State<_ShellView> {
               },
               onCreateWindow: (_, a) => _popup(a),
               onDownloadStartRequest: (_, r) => _download(r.url, r.suggestedFilename),
-              // Location (map "Locate me", navigation), camera (receipt photos) and microphone: CoreOps pages only.
+              // Location (map "Locate me", navigation), camera (receipt photos) and microphone: Vantora pages only.
               onPermissionRequest: (_, req) async => PermissionResponse(
                 resources: req.resources,
                 action: _sameOrigin(req.origin) ? PermissionResponseAction.GRANT : PermissionResponseAction.DENY,
@@ -311,7 +311,7 @@ class _ShellState extends State<_ShellView> {
             BlocBuilder<ShellCubit, ShellState>(builder: (context, st) {
               if (st.offline) return _Offline(server: widget.server, onRetry: cubit.tryReconnect, onChangeServer: widget.onChangeServer);
               // Loading screen (spinning diamond) until the first page is ready.
-              if (!st.loaded) return Positioned.fill(child: ColoredBox(color: c.page, child: const Center(child: LogoLoader(size: 64, label: 'Opening CoreOps'))));
+              if (!st.loaded) return Positioned.fill(child: ColoredBox(color: c.page, child: const Center(child: LogoLoader(size: 64, label: 'Opening Vantora'))));
               return const SizedBox.shrink();
             }),
           ]),
@@ -323,7 +323,7 @@ class _ShellState extends State<_ShellView> {
     if (!Platform.isMacOS) return shell;
     // macOS: the app's own menu bar.
     return PlatformMenuBar(menus: [
-      PlatformMenu(label: 'CoreOps', menus: [
+      PlatformMenu(label: 'Vantora', menus: [
         PlatformMenuItemGroup(members: [PlatformMenuItem(label: 'Change server…', onSelected: widget.onChangeServer)]),
         const PlatformMenuItemGroup(members: [PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.hide), PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.quit)]),
       ]),
@@ -426,9 +426,9 @@ class _Offline extends StatelessWidget {
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               const LogoLoader(size: 64),
               const SizedBox(height: 20),
-              Text('Can’t reach CoreOps', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: c.inkStrong)),
+              Text('Can’t reach Vantora', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: c.inkStrong)),
               const SizedBox(height: 8),
-              Text('$server isn’t answering. CoreOps reconnects by itself as soon as it’s back.', textAlign: TextAlign.center, style: TextStyle(color: c.ink2)),
+              Text('$server isn’t answering. Vantora reconnects by itself as soon as it’s back.', textAlign: TextAlign.center, style: TextStyle(color: c.ink2)),
               const SizedBox(height: 20),
               Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                 OutlinedButton(onPressed: onChangeServer, child: const Text('Change server')),

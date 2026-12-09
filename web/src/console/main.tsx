@@ -31,7 +31,7 @@ function Mailbox() {
   return (
     <div className="mx-auto max-w-5xl px-4 py-10">
       <div className="mb-6 flex items-center justify-between"><Logo /><Link to="/login" className="link text-[13px]">Super Admin sign-in</Link></div>
-      <PageHeader title="Local email inbox" description="This local build does not send real email. Every message CoreOps would send — invitations and password links — appears here. Refreshes every 5 seconds." actions={<button className="btn-secondary" onClick={() => refetch()}>Refresh</button>} />
+      <PageHeader title="Local email inbox" description="This local build does not send real email. Every message Vantora would send — invitations and password links — appears here. Refreshes every 5 seconds." actions={<button className="btn-secondary" onClick={() => refetch()}>Refresh</button>} />
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className="card max-h-[70vh] overflow-y-auto">
           {isLoading ? <div className="p-4"><Skeleton className="h-40" /></div> : !data?.items.length ? <EmptyState title="No emails yet" /> : (

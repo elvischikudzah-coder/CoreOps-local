@@ -1,5 +1,5 @@
 // Company Wi-Fi on the phone: when the phone joins a Wi-Fi network (or the app opens on one), the
-// network's name (SSID) is sent to CoreOps. If the Company Admin registered it, CoreOps does what
+// network's name (SSID) is sent to Vantora. If the Company Admin registered it, Vantora does what
 // they chose — e.g. requests today's lunch (once a day) — and the phone sends everything waiting.
 // Android only gives the Wi-Fi name to apps with location permission; without it nothing happens.
 import 'dart:async';

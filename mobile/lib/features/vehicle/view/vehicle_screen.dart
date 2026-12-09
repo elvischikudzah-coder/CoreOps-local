@@ -1,8 +1,8 @@
 // My Vehicle: the assigned vehicle, its fill-ups, and two actions —
-// * Add fuel: a photo of the odometer and the fuel receipt. CoreOps reads both (odometer number,
+// * Add fuel: a photo of the odometer and the fuel receipt. Vantora reads both (odometer number,
 //   litres, amount, station, date, and every labelled line on the receipt) and fills in the form;
 //   the driver checks it and saves. The receipt also goes to their Receipts.
-// * Submit mileage: just the reading (works offline — sent when CoreOps can be reached).
+// * Submit mileage: just the reading (works offline — sent when Vantora can be reached).
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -383,7 +383,7 @@ class _MileageScreenState extends State<MileageScreen> {
       final r = await Api.post('/api/my-vehicle/${widget.vehicle['id']}/mileage', {'reading': n, 'recorded_on': on.toIso8601String().substring(0, 10), 'note': note.text.trim()});
       if (!mounted) return;
       toast(context, r is Map && r['queued'] == true
-          ? 'Saved on this phone. It’s sent when CoreOps can be reached.'
+          ? 'Saved on this phone. It’s sent when Vantora can be reached.'
           : r is Map && r['status'] == 'Flagged' ? 'Saved and sent to your fleet manager to check: ${r['flag_reason']}' : 'Mileage saved.');
       Navigator.pop(context, true);
     } on ApiError catch (e) {

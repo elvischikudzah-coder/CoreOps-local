@@ -1,4 +1,4 @@
-// CoreOps look: black and white — white in light mode, black in dark mode (following the phone).
+// Vantora look: black and white — white in light mode, black in dark mode (following the phone).
 // Colour is kept only for status (green done, amber waiting, red refused).
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';

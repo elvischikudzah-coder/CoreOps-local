@@ -1,4 +1,4 @@
-// First sign-in (web and the desktop app): choose your department before using CoreOps. The
+// First sign-in (web and the desktop app): choose your department before using Vantora. The
 // department's groups are given straight away, so the menu that follows matches your work.
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -25,7 +25,7 @@ export function ChooseDepartment({ name, v }: { name: string; v: any }) {
     <AuthLayout v={v}>
       <span className="mb-4 inline-flex h-10 w-10 items-center justify-center rounded-full bg-primary-tint text-primary"><Building2 aria-hidden className="h-5 w-5" /></span>
       <h2 className="text-2xl font-bold tracking-tight">Which department are you in?</h2>
-      <p className="mt-1 mb-5 text-ink-2">Hi {name.split(' ')[0]}, choose your department. CoreOps then shows what your department works with. Only your Company Admin can change it later.</p>
+      <p className="mt-1 mb-5 text-ink-2">Hi {name.split(' ')[0]}, choose your department. Vantora then shows what your department works with. Only your Company Admin can change it later.</p>
       {isLoading ? <div className="flex justify-center py-6"><Spinner /></div> : (
         <ul role="radiogroup" aria-label="Departments" className="max-h-[46vh] space-y-2 overflow-y-auto pr-1">
           {(data?.items ?? []).map((d: any) => {
