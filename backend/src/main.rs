@@ -202,6 +202,30 @@ async fn main() -> anyhow::Result<()> {
         }
         return Ok(());
     }
+    // Maintenance: `--create-user <email> <name> <role> <password>` adds an active account to the
+    // company (role: employee, finance, garage or company_admin), with the everyday employee group.
+    if let Some(i) = args.iter().position(|a| a == "--create-user") {
+        let (email, name, role, pw) = match &args[i + 1..] {
+            [e, n, r, p, ..] => (util::normalize_email(e), n.clone(), r.clone(), p.clone()),
+            _ => anyhow::bail!("usage: --create-user <email> <name> <role> <password>"),
+        };
+        if !["employee", "finance", "garage", "company_admin"].contains(&role.as_str()) { anyhow::bail!("unknown role {role}"); }
+        util::check_password_policy(&pw).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        let tenant: String = sqlx::query_scalar("SELECT id FROM tenants WHERE status = 'active' ORDER BY rowid LIMIT 1").fetch_one(&pool).await?;
+        let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE lower(email) = ?").bind(&email).fetch_one(&pool).await?;
+        if exists > 0 { anyhow::bail!("{email} already has an account"); }
+        let id = util::new_id();
+        let hash = util::hash_password(&pw).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        sqlx::query("INSERT INTO users (id, tenant_id, email, name, role, status, password_hash, must_change_password, created_at, password_changed_at) VALUES (?,?,?,?,?, 'active', ?, 0, ?, ?)")
+            .bind(&id).bind(&tenant).bind(&email).bind(&name).bind(&role).bind(&hash).bind(util::now()).bind(util::now()).execute(&pool).await?;
+        if role != "garage" {
+            sqlx::query("INSERT OR IGNORE INTO group_members (group_id, user_id, tenant_id) SELECT id, ?, tenant_id FROM groups WHERE tenant_id = ? AND name = 'General Employees'")
+                .bind(&id).bind(&tenant).execute(&pool).await?;
+        }
+        audit::log(&pool, Some(&tenant), "system", None, None, "user.created", Some(&email), Some(&format!("role={role} (maintenance)"))).await;
+        println!("created {email} ({role})");
+        return Ok(());
+    }
     if std::env::args().any(|a| a == "--restore-access") {
         seed::restore_access(&pool).await?;
         tracing::info!("Access restored: groups, departments and memberships match each account.");
