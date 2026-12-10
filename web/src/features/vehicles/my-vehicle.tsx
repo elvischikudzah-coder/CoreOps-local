@@ -77,6 +77,23 @@ function VehiclePicker({ items, current, pick }: { items: any[]; current: any; p
   )
 }
 
+/** The garage finished: come and collect the vehicle. */
+function ReadyBanner({ vehicleId, r }: { vehicleId: string; r: any }) {
+  const qc = useQueryClient()
+  const { busy, run } = useMutate()
+  const collected = async () => { if (await run(() => api(`/api/my-vehicle/${vehicleId}/collected`, { method: 'POST' }), 'Thanks. The garage and fleet manager can see you collected it.')) qc.invalidateQueries() }
+  return (
+    <div className="mb-4">
+      <Notice tone="success" title="Your vehicle is ready for collection"
+        action={<button className="btn-primary btn-sm" disabled={busy} onClick={collected}>I've collected it</button>}>
+        {r.garage ?? 'The garage'} finished the {String(r.job_type ?? 'work').toLowerCase()}{r.ready_at ? ` (${relative(r.ready_at)})` : ''}.
+        {r.address && <> Collect it at {r.address}.</>}
+        {r.phone && <> <a className="link inline-flex items-center gap-1" href={`tel:${r.phone.replace(/\s/g, '')}`}><Phone aria-hidden className="h-3.5 w-3.5" />{r.phone}</a></>}
+      </Notice>
+    </div>
+  )
+}
+
 export function MyVehicle() {
   const { items, isLoading, current, pick } = useVehicles()
   const { data, isLoading: loadingOne } = useApi<any>(current ? `/api/my-vehicle/${current.id}` : null)
@@ -96,16 +113,17 @@ export function MyVehicle() {
         actions={can('emp.vehicle', 'create') && <>
           <button className="btn-secondary" onClick={() => setMileage(true)}><Gauge aria-hidden className="h-4 w-4" />Submit mileage</button>
           <button className="btn-secondary" onClick={() => setFuel(true)}><Fuel aria-hidden className="h-4 w-4" />Add fuel</button>
-          <Link className="btn-primary" to={`/e/my-vehicle/report?v=${current.id}`}><AlertTriangle aria-hidden className="h-4 w-4" />Report an issue</Link>
+          <Link className="btn-primary" to={`/my-vehicle/report?v=${current.id}`}><AlertTriangle aria-hidden className="h-4 w-4" />Report an issue</Link>
         </>} />
       <VehiclePicker items={items} current={current} pick={pick} />
+      {data?.ready && <ReadyBanner vehicleId={current.id} r={data.ready} />}
       {data?.in_garage && <div className="mb-4"><Notice tone="warning">This vehicle is with the garage: {data.in_garage.job_type.toLowerCase()} — {data.in_garage.status.toLowerCase()}.</Notice></div>}
       {expiring.length > 0 && <div className="mb-4"><Notice tone={expiring.some((e: any) => e.status === 'Expired') ? 'error' : 'warning'}>{expiring.map((e: any) => `${e.label} ${e.status === 'Expired' ? 'expired' : 'expires'} ${date(e.date)}`).join(' · ')}. Your fleet manager has been told.</Notice></div>}
 
       <StatGrid>
         <StatCard label="Odometer" value={km(v.mileage)} icon={Gauge} rows={[['Last reading', data?.readings?.[0] ? date(data.readings[0].recorded_on) : '—']]} />
         <StatCard label="Next service" value={s?.next_due ? date(s.next_due) : '—'} icon={Wrench} tone={['Due', 'Overdue'].includes(s?.status) ? 'warning' : undefined} rows={[['Status', s?.status ?? '—']]} />
-        <StatCard label="Unresolved reports" value={num(v.open_issues ?? (data?.issues ?? []).filter((i: any) => !['Resolved', 'Closed', 'Rejected'].includes(i.status)).length)} icon={AlertTriangle} to="/e/my-vehicle/issues" />
+        <StatCard label="Unresolved reports" value={num(v.open_issues ?? (data?.issues ?? []).filter((i: any) => !['Resolved', 'Closed', 'Rejected'].includes(i.status)).length)} icon={AlertTriangle} to="/my-vehicle/issues" />
         <StatCard label="Assigned to you since" value={date(v.assigned_at)} icon={CalendarClock} />
       </StatGrid>
 
@@ -378,7 +396,7 @@ function MileageModal({ open, onClose, vehicle }: { open: boolean; onClose: () =
 
 function IssueList({ rows, loading }: { rows?: any[]; loading?: boolean }) {
   const nav = useNavigate()
-  return <DataTable rows={rows} loading={loading} onRowClick={(r) => nav(`/e/my-vehicle/issues/${r.id}`)} emptyTitle="No reports" emptyText="Problems you report appear here with their progress." searchKeys={['reference', 'title', 'category']} columns={[
+  return <DataTable rows={rows} loading={loading} onRowClick={(r) => nav(`/my-vehicle/issues/${r.id}`)} emptyTitle="No reports" emptyText="Problems you report appear here with their progress." searchKeys={['reference', 'title', 'category']} columns={[
     { key: 'reference', header: 'Reference', className: 'font-medium' },
     ...(rows?.some((r) => r.registration) ? [{ key: 'registration', header: 'Vehicle' }] : []),
     { key: 'title', header: 'Problem', render: (r: any) => <span className="flex items-center gap-2">{r.safety_risk ? <ShieldAlert aria-label="Safety risk" className="h-4 w-4 text-error" /> : null}{r.title}</span> },
@@ -392,7 +410,7 @@ export function MyIssues() {
   const { data, isLoading } = useApi<any>('/api/my-vehicle/issues')
   return (
     <>
-      <PageHeader title="My reports" description="Problems you reported and what the fleet team is doing about them." actions={<Link className="btn-primary" to="/e/my-vehicle/report"><Plus aria-hidden className="h-4 w-4" />Report an issue</Link>} />
+      <PageHeader title="My reports" description="Problems you reported and what the fleet team is doing about them." actions={<Link className="btn-primary" to="/my-vehicle/report"><Plus aria-hidden className="h-4 w-4" />Report an issue</Link>} />
       <IssueList rows={data?.items} loading={isLoading} />
     </>
   )
@@ -422,7 +440,7 @@ export function ReportIssue() {
       await run(() => api(`/api/my-vehicle/issues/${r.id}/photos`, { form }))
     }
     qc.invalidateQueries()
-    nav(`/e/my-vehicle/issues/${r.id}`)
+    nav(`/my-vehicle/issues/${r.id}`)
   }
   const set = (k: string, v: any) => setF({ ...f, [k]: v })
   return (
@@ -500,7 +518,7 @@ export function MyIssue({ id }: { id: string }) {
   const { busy, run } = useMutate()
   const [msg, setMsg] = useState('')
   if (isLoading) return <Skeleton className="h-64" />
-  if (error || !data) return <EmptyState title="Report not found" action={<Link className="btn-secondary" to="/e/my-vehicle/issues">Back to my reports</Link>} />
+  if (error || !data) return <EmptyState title="Report not found" action={<Link className="btn-secondary" to="/my-vehicle/issues">Back to my reports</Link>} />
   const closed = ['Closed', 'Rejected'].includes(data.status)
   const send = async () => { const ok = await run(() => api(`/api/my-vehicle/issues/${id}/comments`, { body: { message: msg } }), 'Message sent.'); if (ok) { setMsg(''); qc.invalidateQueries() } }
   return (

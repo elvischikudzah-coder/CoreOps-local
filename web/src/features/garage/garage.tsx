@@ -1,13 +1,12 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { CheckCircle2, Clock, FileText, Plus, Wrench } from 'lucide-react'
+import { BellRing, CheckCircle2, Clock, FileText, Plus, Wrench } from 'lucide-react'
 import { api } from '@/shared/lib/api'
 import { ChartCard, ChartGrid } from '@/shared/components/charts'
 import { Badge, DataTable, DetailList, Drawer, Field, Modal, Notice, PageHeader, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate } from '@/shared/components/ui'
 import { date, money, num, relative } from '@/shared/lib/format'
 import { useCan } from '@/app/session'
-import { vehicleCols } from '@/features/common/shared'
 import { DateInput, Select } from '@/shared/components/pickers'
 import { ForYouCard } from '@/shared/components/for-you'
 
@@ -43,16 +42,26 @@ function JobDrawer({ job, onClose }: { job: any; onClose: () => void }) {
   const editable = j && (!j.invoice_status || j.invoice_status === 'Draft') && can('gar.jobs', 'edit')
   const cur = f ?? (j ? { status: j.status, parts: j.parts, labour: j.labour, technician: j.technician ?? '', mileage_at_service: j.mileage_at_service ?? j.mileage ?? '', work_summary: j.work_summary ?? '', parts_replaced: j.parts_replaced ?? '', recommendations: j.recommendations ?? '' } : null)
   const save = async () => { const ok = await run(() => api(`/api/garage/jobs/${j.id}`, { body: { ...cur, parts: Number(cur.parts) || 0, labour: Number(cur.labour) || 0, mileage_at_service: cur.mileage_at_service === '' ? null : Number(cur.mileage_at_service) } }), 'Job updated.'); if (ok) { setF(null); qc.invalidateQueries(); onClose() } }
+  const setReady = async (ready: boolean) => {
+    const r = await run(() => api<any>(`/api/garage/jobs/${j.id}/ready`, { body: { ready } }), ready ? 'The driver was told to collect the vehicle.' : 'Marked as not ready.')
+    if (r) { qc.invalidateQueries(); onClose() }
+  }
   const invoice = async () => { const ok = await run(() => api(`/api/garage/jobs/${j.id}/invoice`, { method: 'POST' }), 'Invoice submitted to Finance.'); if (ok) { qc.invalidateQueries(); onClose() } }
   return (
     <Drawer open={!!j} onClose={() => { setF(null); onClose() }} title={j ? `${j.job_number} · ${j.registration}` : ''} subtitle={j && <span className="flex gap-2"><StatusBadge status={j.status} />{j.invoice_status && <Badge tone="blue">Invoice: {j.invoice_status}</Badge>}</span>}
       footer={j && <>
+        {can('gar.jobs', 'edit') && !j.collected_at && (j.ready_for_collection
+          ? <button className="btn-ghost" disabled={busy} onClick={() => setReady(false)}>Not ready after all</button>
+          : <button className="btn-secondary" disabled={busy} onClick={() => setReady(true)}><BellRing aria-hidden className="h-4 w-4" />Ready for collection</button>)}
         {editable && <button className="btn-secondary" disabled={busy} onClick={save}>Save changes</button>}
         {j.status === 'Completed' && ['Draft', 'Disputed'].includes(j.invoice_status) && can('gar.invoices', 'submit') && <button className="btn-primary" disabled={busy} onClick={invoice}><FileText aria-hidden className="h-4 w-4" />Submit invoice</button>}
       </>}>
       {j && (
         <div className="space-y-6">
-          <DetailList items={[['Vehicle', `${j.registration} · ${j.vehicle}`], ['Job type', j.job_type], ['Reported issue', j.description], ['Opened', date(j.opened_at)], ['Due', date(j.due_at)], ['Completed', date(j.completed_at)]]} />
+          <DetailList items={[['Vehicle', `${j.registration} · ${j.vehicle}`], ['Job type', j.job_type], ['Reported issue', j.description], ['Opened', date(j.opened_at)], ['Due', date(j.due_at)], ['Completed', date(j.completed_at)],
+            ...(j.garage ? [['Garage', j.garage] as [string, string]] : []), ...(j.parts_list ? [['Parts fitted', j.parts_list] as [string, string]] : []),
+            ...(j.next_service_km ? [['Next service at', `${num(j.next_service_km)} km`] as [string, string]] : []),
+            ['Collection', j.collected_at ? `Collected ${date(j.collected_at)}` : j.ready_for_collection ? `Ready since ${date(j.ready_at)}, driver notified` : 'Not ready yet']]} />
           {j.invoice_status === 'Disputed' && <Notice tone="warning">Finance disputed this invoice. Update the amounts if needed, then resubmit.</Notice>}
           {editable ? (
             <div className="grid grid-cols-2 gap-4">
@@ -77,7 +86,7 @@ const jobCols = [
   { key: 'job_number', header: 'Job', className: 'font-medium' }, { key: 'registration', header: 'Vehicle' }, { key: 'vehicle', header: 'Make and model' },
   { key: 'job_type', header: 'Type' }, { key: 'description', header: 'Description' }, { key: 'opened_at', header: 'Opened', render: (r: any) => relative(r.opened_at) },
   { key: 'due_at', header: 'Due', render: (r: any) => date(r.due_at) }, { key: 'technician', header: 'Technician' },
-  { key: 'status', header: 'Status', render: (r: any) => <StatusBadge status={r.status} /> }, { key: 'total', header: 'Total', align: 'right' as const, render: (r: any) => usd(r.total) },
+  { key: 'status', header: 'Status', render: (r: any) => <span className="flex flex-wrap items-center gap-1.5"><StatusBadge status={r.status} />{r.ready_for_collection && !r.collected_at ? <Badge tone="success">Ready</Badge> : null}</span> }, { key: 'total', header: 'Total', align: 'right' as const, render: (r: any) => usd(r.total) },
 ]
 
 export function JobsOverview() {
@@ -93,10 +102,10 @@ export function JobsOverview() {
     <>
       <PageHeader title="Jobs" description="Repair and service jobs for the company fleet." actions={can('gar.jobs', 'create') && <button className="btn-primary" onClick={() => setOpen(true)}><Plus aria-hidden className="h-4 w-4" />New job</button>} />
       <StatGrid source={items}>
-        <StatCard label="Open" of={(j) => j.status === 'Open'} value={num(n('Open'))} icon={Wrench} onClick={() => nav('/g/jobs/open')} />
-        <StatCard label="In progress" of={(j) => j.status === 'In progress'} value={num(n('In progress'))} icon={Clock} onClick={() => nav('/g/jobs/in-progress')} />
-        <StatCard label="Waiting for parts" to="/g/jobs/in-progress" of={(j) => j.status === 'Waiting for parts'} value={num(n('Waiting for parts'))} icon={Clock} tone="warning" />
-        <StatCard label="Completed this month" of={(j) => j.status === 'Completed'} value={num(items.filter((j: any) => j.completed_at?.startsWith(month)).length)} icon={CheckCircle2} tone="success" onClick={() => nav('/g/jobs/completed')} />
+        <StatCard label="Open" of={(j) => j.status === 'Open'} value={num(n('Open'))} icon={Wrench} onClick={() => nav('/garage/jobs/open')} />
+        <StatCard label="In progress" of={(j) => j.status === 'In progress'} value={num(n('In progress'))} icon={Clock} onClick={() => nav('/garage/jobs/in-progress')} />
+        <StatCard label="Waiting for parts" to="/garage/jobs/in-progress" of={(j) => j.status === 'Waiting for parts'} value={num(n('Waiting for parts'))} icon={Clock} tone="warning" />
+        <StatCard label="Completed this month" of={(j) => j.status === 'Completed'} value={num(items.filter((j: any) => j.completed_at?.startsWith(month)).length)} icon={CheckCircle2} tone="success" onClick={() => nav('/garage/jobs/completed')} />
       </StatGrid>
       <div className="mb-6 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
         <ForYouCard />
@@ -124,11 +133,19 @@ export function JobList({ status }: { status: string }) {
 }
 
 export function Vehicles() {
-  const { data, isLoading } = useApi<any>('/api/fleet/vehicles')
+  const { data, isLoading } = useApi<any>('/api/garage/vehicles')
+  const nav = useNavigate()
   return (
     <>
-      <PageHeader title="Vehicles and service records" description="Service and maintenance information only." />
-      <DataTable loading={isLoading} rows={data?.items} columns={vehicleCols} searchKeys={['registration', 'make', 'model']} exportName="vehicles" />
+      <PageHeader title="Vehicles and service records" description="Vehicles your garage has worked on. Open one to record a new service." />
+      <DataTable loading={isLoading} rows={data?.items} searchKeys={['registration', 'make', 'model']} exportName="vehicles" emptyTitle="No vehicles yet" emptyText="Vehicles appear here once you record a service on them."
+        onRowClick={(r) => nav(`/garage/service?plate=${encodeURIComponent(r.registration)}`)} columns={[
+          { key: 'registration', header: 'Reg number', className: 'font-medium' },
+          { key: 'vehicle', header: 'Vehicle', value: (r) => `${r.make} ${r.model}`, render: (r) => `${r.make} ${r.model}${r.year ? ` (${r.year})` : ''}` },
+          { key: 'mileage', header: 'Odometer', align: 'right', render: (r) => (r.mileage ? `${num(r.mileage)} km` : '—') },
+          { key: 'next_service_km', header: 'Next service at', align: 'right', render: (r) => (r.next_service_km ? `${num(r.next_service_km)} km` : '—') },
+          { key: 'last_visit', header: 'Last visit', render: (r) => date(r.last_visit) }, { key: 'visits', header: 'Visits', align: 'right' },
+        ]} />
     </>
   )
 }
@@ -146,7 +163,7 @@ export function Invoices() {
         <StatCard label="Draft" of={(j) => j.invoice_status === 'Draft'} measure={(j) => j.total} money value={usd(sum('Draft'))} icon={FileText} />
         <StatCard label="Submitted" of={(j) => j.invoice_status === 'Submitted'} measure={(j) => j.total} money value={usd(sum('Submitted'))} icon={Clock} />
         <StatCard label="Approved" of={(j) => j.invoice_status === 'Approved'} measure={(j) => j.total} money value={usd(sum('Approved'))} icon={CheckCircle2} />
-        <StatCard label="Paid" to="/g/jobs/completed" of={(j) => j.invoice_status === 'Paid'} measure={(j) => j.total} money value={usd(sum('Paid'))} icon={CheckCircle2} tone="success" />
+        <StatCard label="Paid" to="/garage/jobs/completed" of={(j) => j.invoice_status === 'Paid'} measure={(j) => j.total} money value={usd(sum('Paid'))} icon={CheckCircle2} tone="success" />
       </StatGrid>
       <Tabs label="Invoice status" value={tab} onChange={setTab} tabs={['Draft', 'Submitted', 'Approved', 'Paid', 'Disputed'].map((t) => ({ value: t, label: t, count: items.filter((j: any) => j.invoice_status === t).length }))} />
       <DataTable loading={isLoading} rows={items.filter((j: any) => j.invoice_status === tab)} onRowClick={setSel} columns={[

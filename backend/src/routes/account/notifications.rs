@@ -52,7 +52,7 @@ async fn activity(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Val
              FROM audit_log a WHERE a.tenant_id = ?1 AND a.actor_id = ?2 AND a.actor_type <> 'platform' AND a.action NOT LIKE 'auth.%' AND a.action NOT LIKE 'session.%'
            UNION ALL
            SELECT 'others', ev.event, COALESCE(e.reference, r.reference), COALESCE(e.merchant, r.title), ev.actor_name,
-                  CASE WHEN e.id IS NOT NULL THEN '/e/expenses/all' WHEN r.kind = 'petty_cash' THEN '/e/petty-cash/mine' ELSE '/e/requests/mine' END, ev.created_at
+                  CASE WHEN e.id IS NOT NULL THEN '/expenses/all' WHEN r.kind = 'petty_cash' THEN '/petty-cash/mine' ELSE '/requests/mine' END, ev.created_at
              FROM entity_events ev
              LEFT JOIN expenses e ON ev.entity_type = 'expense' AND e.id = ev.entity_id
              LEFT JOIN requests r ON ev.entity_type = 'request' AND r.id = ev.entity_id

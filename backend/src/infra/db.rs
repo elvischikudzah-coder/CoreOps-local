@@ -164,6 +164,61 @@ pub async fn connect(path: &std::path::Path) -> anyhow::Result<SqlitePool> {
         for action in ["view", "create"] { grant_to_groups_with(&pool, ("emp.receipts", "create"), ("emp.ocr", action)).await?; }
         finish(&pool, "emp.ocr.for.receipts", true).await?;
     }
+    // Garage partners: outside workshops whose accounts the Fleet Manager creates. Each job records
+    // the garage that did it, the parts fitted, and whether the vehicle is ready for collection.
+    sqlx::query("CREATE TABLE IF NOT EXISTS garage_partners (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+                 name TEXT NOT NULL, phone TEXT, email TEXT, address TEXT, active INTEGER NOT NULL DEFAULT 1, created_by TEXT, created_at TEXT NOT NULL,
+                 UNIQUE (tenant_id, name))").execute(&pool).await?;
+    add_columns(&pool, "users", &[("garage_id", "TEXT")]).await?;
+    add_columns(&pool, "garage_jobs", &[("garage_id", "TEXT"), ("ready_for_collection", "INTEGER NOT NULL DEFAULT 0"), ("ready_at", "TEXT"),
+        ("next_service_km", "INTEGER"), ("created_by", "TEXT"), ("collected_at", "TEXT")]).await?;
+    sqlx::query("CREATE TABLE IF NOT EXISTS garage_job_parts (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+                 job_id TEXT NOT NULL REFERENCES garage_jobs(id) ON DELETE CASCADE, vehicle_id TEXT NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE,
+                 part TEXT NOT NULL, category TEXT NOT NULL, action TEXT NOT NULL, part_number TEXT, quantity REAL NOT NULL DEFAULT 1,
+                 unit_cost INTEGER, mileage INTEGER, fitted_on TEXT NOT NULL, created_at TEXT NOT NULL)").execute(&pool).await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_job_parts_vehicle ON garage_job_parts (tenant_id, vehicle_id, category)").execute(&pool).await?;
+    // Value estimate (Vehicle insights): what the company paid, and when.
+    add_columns(&pool, "vehicles", &[("purchase_price", "INTEGER"), ("purchase_date", "TEXT")]).await?;
+    // One-time: garage accounts that already exist, and their jobs, belong to a "Main workshop".
+    if pending(&pool, "garage.partners").await? {
+        let tenants: Vec<String> = sqlx::query_scalar("SELECT DISTINCT tenant_id FROM users WHERE role = 'garage'").fetch_all(&pool).await?;
+        for t in tenants {
+            let id = crate::util::new_id();
+            sqlx::query("INSERT OR IGNORE INTO garage_partners (id, tenant_id, name, created_at) VALUES (?,?, 'Main workshop', datetime('now'))")
+                .bind(&id).bind(&t).execute(&pool).await?;
+            let gid: String = sqlx::query_scalar("SELECT id FROM garage_partners WHERE tenant_id = ? AND name = 'Main workshop'").bind(&t).fetch_one(&pool).await?;
+            sqlx::query("UPDATE users SET garage_id = ? WHERE tenant_id = ? AND role = 'garage' AND garage_id IS NULL").bind(&gid).bind(&t).execute(&pool).await?;
+            sqlx::query("UPDATE garage_jobs SET garage_id = ? WHERE tenant_id = ? AND garage_id IS NULL").bind(&gid).bind(&t).execute(&pool).await?;
+        }
+        // Parts already written on completed jobs ("Parts replaced") become part lines, so the
+        // predictions have history to learn from.
+        let rows: Vec<(String, String, String, String, Option<i64>, String)> = sqlx::query_as(
+            "SELECT id, tenant_id, vehicle_id, parts_replaced, mileage_at_service, COALESCE(completed_at, opened_at) FROM garage_jobs
+             WHERE status = 'Completed' AND parts_replaced IS NOT NULL AND TRIM(parts_replaced) != ''").fetch_all(&pool).await?;
+        for (job, t, v, text, km, at) in rows {
+            for part in text.split([',', ';', '\n']).map(str::trim).filter(|s| !s.is_empty()) {
+                sqlx::query("INSERT INTO garage_job_parts (id, tenant_id, job_id, vehicle_id, part, category, action, quantity, mileage, fitted_on, created_at)
+                             VALUES (?,?,?,?,?,?, 'Replaced', 1, ?, ?, datetime('now'))")
+                    .bind(crate::util::new_id()).bind(&t).bind(&job).bind(&v).bind(part).bind(crate::routes::operations::insights::classify(part))
+                    .bind(km).bind(&at[..10.min(at.len())]).execute(&pool).await?;
+            }
+        }
+        finish(&pool, "garage.partners", true).await?;
+    }
+    // One-time: the demo company gets a fleet with years of service, parts and fuel history.
+    if pending(&pool, "demo.fleet_history").await? {
+        for t in tenants_of(&pool, "tariro@demo.co.zw").await? { crate::seed::demo_fleet_history(&pool, &t).await?; }
+        finish(&pool, "demo.fleet_history", true).await?;
+    }
+    // One-time: readable page addresses (/e/x → /x, /f/ → /finance/, /a/ → /admin/, /g/ → /garage/,
+    // /k/ → /kitchen/, /e/kitchen → /meal-marking) in links already stored in notifications.
+    if pending(&pool, "paths.readable").await? {
+        for (old, new) in [("/e/kitchen", "/meal-marking"), ("/e/", "/"), ("/f/", "/finance/"), ("/a/", "/admin/"), ("/g/", "/garage/"), ("/k/", "/kitchen/")] {
+            sqlx::query("UPDATE notifications SET link = ? || substr(link, ?) WHERE substr(link, 1, ?) = ?")
+                .bind(new).bind(old.len() as i64 + 1).bind(old.len() as i64).bind(old).execute(&pool).await?;
+        }
+        finish(&pool, "paths.readable", false).await?;
+    }
     // Speed: indexes for the lookups every page makes (only where the table and columns exist).
     for (name, table, cols) in [
         ("idx_expenses_user", "expenses", "tenant_id, user_id, status"),

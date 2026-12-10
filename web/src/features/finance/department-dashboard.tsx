@@ -68,7 +68,7 @@ export function DepartmentDashboard({ id }: { id: string }) {
   const qc = useQueryClient()
   const refresh = () => { qc.invalidateQueries({ queryKey: [`/api/finance/departments/${id}/dashboard?month=${month}`] }); qc.invalidateQueries({ queryKey: [`/api/finance/departments/${id}/chart?period=${period}`] }) }
 
-  const personLink = (uid: string) => `/f/expenses/by-employee/${uid}`
+  const personLink = (uid: string) => `/finance/expenses/by-employee/${uid}`
 
 
   return (
@@ -81,13 +81,13 @@ export function DepartmentDashboard({ id }: { id: string }) {
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-[13px] text-ink-2">
                   <span>Manage this department’s allocations, spending and receipts in one place</span>
                   {d?.departments?.length > 1 && (
-                    <PillSelect label="Department" size="sm" align="left" value={id} onChange={(v) => nav(`/f/expenses/by-department/${v}`)}
+                    <PillSelect label="Department" size="sm" align="left" value={id} onChange={(v) => nav(`/finance/expenses/by-department/${v}`)}
                       options={d.departments.map((x: any) => ({ value: x.id, label: x.name }))} />
                   )}
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-              <Link to={`/f/expenses/by-department/${id}/people`} className="flex h-10 items-center gap-1.5 rounded-full border px-4 text-[13px] text-ink-body hover:text-ink-strong" style={{ borderColor: C.line }}><Users aria-hidden className="h-3.5 w-3.5" />People</Link>
+              <Link to={`/finance/expenses/by-department/${id}/people`} className="flex h-10 items-center gap-1.5 rounded-full border px-4 text-[13px] text-ink-body hover:text-ink-strong" style={{ borderColor: C.line }}><Users aria-hidden className="h-3.5 w-3.5" />People</Link>
               <button onClick={() => setHelp(!help)} aria-expanded={help} className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border text-ink-body hover:text-ink-strong" style={{ borderColor: C.line }} title="How these figures are worked out" aria-label="How these figures are worked out"><Info aria-hidden className="h-4 w-4" /></button>
               {/* the reference's "Add widget" pill: the reporting month */}
               <div className="flex h-10 items-center gap-1 rounded-xl border px-1.5 text-[13px]" style={{ borderColor: C.line }}>
@@ -114,7 +114,7 @@ export function DepartmentDashboard({ id }: { id: string }) {
                     <DepartmentTransactionOverview chart={chart.data} loading={chart.isLoading} period={period} setPeriod={setPeriod} />
                   </div>
                   <div className="grid gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
-                    <DepartmentFinancialGoals d={d} link={personLink} peopleLink={`/f/expenses/by-department/${id}/people`} />
+                    <DepartmentFinancialGoals d={d} link={personLink} peopleLink={`/finance/expenses/by-department/${id}/people`} />
                     <DepartmentExpenseBreakdown d={d} />
                   </div>
                 </div>
@@ -158,7 +158,7 @@ function ProcessedCard({ d, onAllocations }: { d: any; onAllocations: () => void
       </div>
       <div className="mt-5 grid grid-cols-2 gap-2">
         <button onClick={onAllocations} className="h-10 cursor-pointer rounded-full text-[13px] transition hover:brightness-125" style={{ background: C.tint }}>Allocations</button>
-        <Link to="/f/ocr/review" className="flex h-10 items-center justify-center rounded-full text-[13px] font-medium transition hover:brightness-110" data-accent style={{ background: C.purple, color: C.onAccent }}>Review</Link>
+        <Link to="/finance/ocr/review" className="flex h-10 items-center justify-center rounded-full text-[13px] font-medium transition hover:brightness-110" data-accent style={{ background: C.purple, color: C.onAccent }}>Review</Link>
       </div>
       <div className="my-4 h-px" style={{ background: C.line }} />
       <div className="grid grid-cols-2 gap-2">
@@ -536,7 +536,7 @@ function RecentProcessedReceipts({ d, link }: { d: any; link: (id: string) => st
   const statusText = (s: string) => (s === 'Extracted' || s === 'Confirmed' ? 'Waiting' : s)
   return (
     <div className="relative flex min-h-[260px] flex-1 flex-col">
-      <CardTitle action={<Link to="/f/ocr/review" className={roundBtn} style={{ borderColor: C.line }} aria-label="Receipt review"><ChevronRight aria-hidden className="h-4 w-4" /></Link>}>Recent receipts</CardTitle>
+      <CardTitle action={<Link to="/finance/ocr/review" className={roundBtn} style={{ borderColor: C.line }} aria-label="Receipt review"><ChevronRight aria-hidden className="h-4 w-4" /></Link>}>Recent receipts</CardTitle>
       {!rows.length ? <Empty text="No receipts read for this department yet." /> : (
         <ul className="max-h-[380px] flex-1 space-y-2 overflow-y-auto">
           {rows.map((r) => (

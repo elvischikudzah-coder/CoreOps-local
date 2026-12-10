@@ -19,12 +19,12 @@ export function AssetsOverview() {
   const soon = items.filter((a: any) => a.warranty_end && a.warranty_end <= new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10)).length
   return (
     <>
-      <PageHeader title="IT assets" actions={<Link to="/e/it-assets/new" className="btn-primary"><Plus aria-hidden className="h-4 w-4" />Add device</Link>} />
+      <PageHeader title="IT assets" actions={<Link to="/it-assets/new" className="btn-primary"><Plus aria-hidden className="h-4 w-4" />Add device</Link>} />
       <StatGrid source={items}>
-        <StatCard label="Total devices" to="/e/it-assets/registry" of={() => true} value={num(items.length)} icon={Laptop} />
-        <StatCard label="Assigned" to="/e/it-assets/registry" of={(a) => a.status === 'Assigned'} value={num(items.filter((a: any) => a.status === 'Assigned').length)} icon={Users} />
-        <StatCard label="In stock" to="/e/it-assets/registry" of={(a) => a.status === 'In stock'} value={num(items.filter((a: any) => a.status === 'In stock').length)} icon={Laptop} />
-        <StatCard label="Warranty ending in 30 days" to="/e/it-assets/registry" value={num(soon)} icon={AlertTriangle} tone="warning" />
+        <StatCard label="Total devices" to="/it-assets/registry" of={() => true} value={num(items.length)} icon={Laptop} />
+        <StatCard label="Assigned" to="/it-assets/registry" of={(a) => a.status === 'Assigned'} value={num(items.filter((a: any) => a.status === 'Assigned').length)} icon={Users} />
+        <StatCard label="In stock" to="/it-assets/registry" of={(a) => a.status === 'In stock'} value={num(items.filter((a: any) => a.status === 'In stock').length)} icon={Laptop} />
+        <StatCard label="Warranty ending in 30 days" to="/it-assets/registry" value={num(soon)} icon={AlertTriangle} tone="warning" />
       </StatGrid>
       <div className="mb-6 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
         <ForYouCard />
@@ -32,7 +32,7 @@ export function AssetsOverview() {
       </div>
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
       <section className="min-w-0">
-      <div className="mb-3 flex items-center justify-between"><h2 className="text-lg font-semibold">Warranty ending soon</h2><Link to="/e/it-assets/registry" className="link text-[13px]">Asset registry</Link></div>
+      <div className="mb-3 flex items-center justify-between"><h2 className="text-lg font-semibold">Warranty ending soon</h2><Link to="/it-assets/registry" className="link text-[13px]">Asset registry</Link></div>
       <div className="mb-6"><DataTable loading={isLoading} rows={items.filter((a: any) => a.warranty_end && a.warranty_end <= new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10)).sort((a: any, b: any) => a.warranty_end.localeCompare(b.warranty_end))}
         emptyTitle="No warranties ending in the next 30 days" columns={[
           { key: 'asset_tag', header: 'Asset tag', className: 'font-medium' }, { key: 'device', header: 'Device', render: (r: any) => `${r.make} ${r.model}` },
@@ -80,7 +80,7 @@ export function AddAsset() {
   const qc = useQueryClient()
   const { busy, run } = useMutate()
   const [f, setF] = useState<any>({ device_type: 'Laptop', make: '', model: '', serial: '', purchase_date: '', cost: '', currency: 'USD', warranty_end: '' })
-  const save = async () => { const r = await run(() => api<any>('/api/it-assets', { body: { ...f, cost: f.cost ? +f.cost : null } })); if (r) { qc.invalidateQueries(); nav('/e/it-assets/registry') } }
+  const save = async () => { const r = await run(() => api<any>('/api/it-assets', { body: { ...f, cost: f.cost ? +f.cost : null } })); if (r) { qc.invalidateQueries(); nav('/it-assets/registry') } }
   return (
     <>
       <PageHeader title="Add device" description="An asset tag is generated automatically. Serial numbers must be unique." />

@@ -360,7 +360,7 @@ export function ComplianceMap() {
             </div>
           ) : can('ops.loc_add', 'create') && (
             <div className="sticky bottom-0 z-10 flex gap-2 border-t border-line bg-surface p-3">
-              <Link to="/e/compliance/new" className="btn-secondary flex-1"><Plus aria-hidden className="h-4 w-4" />Add location</Link>
+              <Link to="/compliance/new" className="btn-secondary flex-1"><Plus aria-hidden className="h-4 w-4" />Add location</Link>
               <ImportLocations />
             </div>
           )}
@@ -378,7 +378,7 @@ export function ComplianceMap() {
           </button>
           {sel && card && box.current && (
             <LocationCard l={sel} d={fmtKm(route?.km ?? km(here, sel))} route={route} x={card.x} y={card.y} w={box.current.clientWidth} h={box.current.clientHeight}
-              onClose={() => setSelected(null)} onMore={() => nav(`/e/compliance/${sel.id}`)} onNavigate={() => nav(`/e/compliance/${sel.id}?navigate=1`)} />
+              onClose={() => setSelected(null)} onMore={() => nav(`/compliance/${sel.id}`)} onNavigate={() => nav(`/compliance/${sel.id}?navigate=1`)} />
           )}
         </div>
       </div>

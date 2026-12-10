@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
-  Banknote, Blocks, Car, Check, ChefHat, ChevronRight, ClipboardCheck, FileBarChart, FileCheck, Laptop, LineChart, Map as MapIcon, MapPinPlus, Pencil, Receipt,
+  Activity, Banknote, Blocks, Car, Check, ChefHat, ChevronRight, ClipboardCheck, FileBarChart, FileCheck, Laptop, LineChart, Map as MapIcon, MapPinPlus, Pencil, Receipt,
   RotateCcw, ScanLine, ScanText, Search, TriangleAlert, UserMinus, UserPlus, Utensils, Wallet, Wrench, FileText, LayoutDashboard, X,
 } from 'lucide-react'
 import { api } from '@/shared/lib/api'
@@ -12,7 +12,7 @@ import { UserAvatar } from '@/shared/components/avatar'
 import { roleLabel } from '@/shared/lib/format'
 import { AvatarStack, Flyout, PeoplePicker } from '@/features/admin/groups'
 
-type Cat = 'Maps and locations' | 'Money and receipts' | 'Operations' | 'Kitchen portal' | 'Finance portal' | 'Garage portal'
+type Cat = 'Money and receipts' | 'Fleet and vehicles' | 'Maps and locations' | 'Operations' | 'Kitchen portal' | 'Finance portal' | 'Garage portal'
 
 /** Plain-language description, icon and category for each small module. */
 const INFO: Record<string, { text: string; icon: any; cat: Cat; tint: string }> = {
@@ -28,7 +28,8 @@ const INFO: Record<string, { text: string; icon: any; cat: Cat; tint: string }> 
   'emp.meals': { text: 'See their own canteen meals.', icon: Utensils, cat: 'Operations', tint: 'from-cyan to-primary' },
   'emp.assets': { text: 'See devices assigned to them.', icon: Laptop, cat: 'Operations', tint: 'from-primary to-cyan' },
   'ops.kitchen': { text: 'Mark daily meals and download monthly sheets.', icon: ChefHat, cat: 'Operations', tint: 'from-violet to-primary' },
-  'ops.fleet': { text: 'Vehicles and service records.', icon: Car, cat: 'Operations', tint: 'from-primary to-violet' },
+  'ops.fleet': { text: 'Fleet Manager: vehicles, drivers, garages and their accounts, service records.', icon: Car, cat: 'Fleet and vehicles', tint: 'from-primary to-violet' },
+  'ops.fleet_insights': { text: 'Vehicle monitoring (read only): service schedule, fuel use per month, value and problem predictions.', icon: Activity, cat: 'Fleet and vehicles', tint: 'from-cyan to-primary' },
   'ops.it_assets': { text: 'IT asset registry: add, assign and return devices.', icon: Laptop, cat: 'Operations', tint: 'from-cyan to-violet' },
   'fin.dashboard': { text: 'Exception-first finance dashboard.', icon: LayoutDashboard, cat: 'Finance portal', tint: 'from-primary to-cyan' },
   'fin.exceptions': { text: 'Review and decide expense exceptions.', icon: TriangleAlert, cat: 'Finance portal', tint: 'from-violet to-pink-500' },
@@ -44,7 +45,7 @@ const INFO: Record<string, { text: string; icon: any; cat: Cat; tint: string }> 
   'gar.vehicles': { text: 'Vehicles and service history.', icon: Car, cat: 'Garage portal', tint: 'from-cyan to-primary' },
   'gar.invoices': { text: 'Garage invoicing.', icon: FileText, cat: 'Garage portal', tint: 'from-primary to-violet' },
 }
-const CATS: Cat[] = ['Maps and locations', 'Money and receipts', 'Operations', 'Kitchen portal', 'Finance portal', 'Garage portal']
+const CATS: Cat[] = ['Money and receipts', 'Fleet and vehicles', 'Maps and locations', 'Operations', 'Kitchen portal', 'Finance portal', 'Garage portal']
 const ACTION_LABEL: Record<string, string> = { view: 'View', create: 'Create', edit: 'Edit', submit: 'Submit', approve: 'Approve', verify: 'Verify', manage: 'Manage' }
 const ACTION_HINT: Record<string, string> = { view: 'See it', create: 'Add new', edit: 'Change', submit: 'Send for approval', approve: 'Approve or reject', verify: 'Check and confirm', manage: 'Full control' }
 const PORTAL: Record<string, string> = { employee: 'Employee app', finance: 'Finance site', garage: 'Garage site', kitchen: 'Kitchen site' }
@@ -92,7 +93,9 @@ export function ModuleAccess() {
               <tr><th className="px-4 py-2.5 font-medium">Module</th><th className="hidden px-4 py-2.5 font-medium lg:table-cell">Area</th><th className="px-4 py-2.5 font-medium">People with access</th><th className="hidden px-4 py-2.5 font-medium md:table-cell">How they have it</th><th className="w-10" /></tr>
             </thead>
             <tbody>
-              {shown.map((m) => {
+              {cats.filter((c) => shown.some((m) => catOf(m) === c)).flatMap((c) => [
+                <tr key={`cat-${c}`} className="border-b border-line bg-muted/30"><th colSpan={5} scope="colgroup" className="px-4 py-2 text-left text-[11px] font-medium uppercase tracking-wider text-ink-3">{c}</th></tr>,
+                ...shown.filter((m) => catOf(m) === c).map((m) => {
                 const direct = m.members.filter((p: any) => p.direct).length
                 const viaGroup = m.members.filter((p: any) => !p.direct && p.groups.length).length
                 return (
@@ -112,7 +115,7 @@ export function ModuleAccess() {
                     <td className="px-2 py-3 text-ink-3"><ChevronRight aria-hidden className="h-4 w-4" /></td>
                   </tr>
                 )
-              })}
+              })])}
             </tbody>
           </table>
         )}

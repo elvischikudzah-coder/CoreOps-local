@@ -535,7 +535,7 @@ async fn create_request(State(st): State<AppState>, u: AuthUser, Json(b): Json<R
                     kind: "petty_cash.approve",
                     title: format!("{} asks you to approve petty cash", u.name),
                     body: format!("{reference} · {} {:.2} · {title}", currency, amount.unwrap_or(0) as f64 / 100.0),
-                    link: Some(format!("/e/petty-cash/approvals?open={id}")), dedupe: None,
+                    link: Some(format!("/petty-cash/approvals?open={id}")), dedupe: None,
                 }).await;
             }
             None => add_event(&st, &u.tenant_id, "request", &id, "Waiting for Finance approval", "Vantora", None).await?,
@@ -619,14 +619,14 @@ async fn approver_decision(State(st): State<AppState>, u: AuthUser, Path(id): Pa
         let finance = notify::people_with(&st.db, &u.tenant_id, "fin.petty_cash", "approve").await;
         notify::send(&st, &u.tenant_id, &finance, &Note {
             kind: "petty_cash.finance", title: format!("Petty cash {reference} needs final approval"),
-            body: format!("{title} · approved by {}", u.name), link: Some(format!("/f/petty-cash?open={id}")), dedupe: None,
+            body: format!("{title} · approved by {}", u.name), link: Some(format!("/finance/petty-cash?open={id}")), dedupe: None,
         }).await;
     }
     notify::send(&st, &u.tenant_id, &[owner], &Note {
         kind: "petty_cash.status",
         title: if status == "Rejected" { format!("{} rejected {reference}", u.name) } else { format!("{} approved {reference}", u.name) },
         body: if status == "Rejected" { note.clone().unwrap_or_default() } else { "It has gone to Finance for final approval.".into() },
-        link: Some("/e/petty-cash/mine".into()), dedupe: None,
+        link: Some("/petty-cash/mine".into()), dedupe: None,
     }).await;
     u.audit(&st, &format!("request.approver_{}", b.decision), Some(&reference), note.as_deref()).await;
     Ok(Json(json!({"ok": true})))

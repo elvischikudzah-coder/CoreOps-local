@@ -360,6 +360,8 @@ struct LoginRow {
     guest_expires_at: Option<String>,
     tenant_status: Option<String>,
     email_domain: Option<String>,
+    /// An account at an outside garage: signs in with the garage's own email address.
+    outside: i64,
 }
 
 async fn login_impl(st: &AppState, realm: Realm, jar: CookieJar, body: LoginBody) -> AppResult<(CookieJar, Json<Value>)> {
@@ -381,12 +383,13 @@ pub async fn verify_login(st: &AppState, realm: Realm, email_in: &str, password:
     let row: Option<LoginRow> = match realm {
         Realm::User => sqlx::query_as(
             "SELECT u.id, u.tenant_id, u.email, u.password_hash, u.status, u.failed_logins, u.locked_until,
-                    u.guest_expires_at, t.status AS tenant_status, t.email_domain
+                    u.guest_expires_at, t.status AS tenant_status, t.email_domain,
+                    (u.role = 'garage' AND u.garage_id IS NOT NULL) AS outside
              FROM users u JOIN tenants t ON t.id = u.tenant_id WHERE u.email = ?",
         ),
         Realm::Platform => sqlx::query_as(
             "SELECT id, NULL AS tenant_id, email, password_hash, status, failed_logins, locked_until,
-                    NULL AS guest_expires_at, 'active' AS tenant_status, NULL AS email_domain
+                    NULL AS guest_expires_at, 'active' AS tenant_status, NULL AS email_domain, 0 AS outside
              FROM platform_users WHERE email = ?",
         ),
     }
@@ -406,7 +409,7 @@ pub async fn verify_login(st: &AppState, realm: Realm, email_in: &str, password:
         }
     }
     // Company users must sign in with their company email domain.
-    if realm == Realm::User && email_domain(&u.email) != u.email_domain {
+    if realm == Realm::User && u.outside == 0 && email_domain(&u.email) != u.email_domain {
         dummy_verify();
         return Err(AppError::Unauthorized(BAD_LOGIN.into()));
     }
@@ -454,8 +457,10 @@ async fn request_link_impl(st: &AppState, realm: Realm, body: EmailBody) -> AppR
         return Err(bad("Enter your company email address."));
     }
     let row: Option<(String, String, String, String, String, Option<String>)> = match realm {
+        // Outside garage accounts use their garage's own email domain.
         Realm::User => sqlx::query_as(
-            "SELECT u.id, u.name, u.status, t.name, t.status, t.email_domain
+            "SELECT u.id, u.name, u.status, t.name, t.status,
+                    CASE WHEN u.role = 'garage' AND u.garage_id IS NOT NULL THEN lower(substr(u.email, instr(u.email, '@') + 1)) ELSE t.email_domain END
              FROM users u JOIN tenants t ON t.id = u.tenant_id WHERE u.email = ?",
         ),
         Realm::Platform => sqlx::query_as(

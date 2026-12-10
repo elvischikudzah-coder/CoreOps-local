@@ -31,12 +31,12 @@ export function Dashboard() {
   const c = data?.cards ?? {}
   return (
     <>
-      <PageHeader hero title={`Welcome back, ${me.user.name.split(' ')[0]}`} description="Users, groups and what each person can access — all in one place." actions={<Link to="/a/users/invite" className="btn-primary"><UserPlus aria-hidden className="h-4 w-4" />Invite user</Link>} />
+      <PageHeader hero title={`Welcome back, ${me.user.name.split(' ')[0]}`} description="Users, groups and what each person can access — all in one place." actions={<Link to="/admin/users/invite" className="btn-primary"><UserPlus aria-hidden className="h-4 w-4" />Invite user</Link>} />
       <StatGrid>
-        <StatCard label="Total users" value={num(c.total)} icon={UsersIcon} hint="In your company" onClick={() => nav('/a/users')} />
-        <StatCard label="Active" to="/a/users" value={num(c.active)} icon={UserCheck} tone="success" />
-        <StatCard label="Waiting to set a password" to="/a/users" value={num(c.invited)} icon={Mail} tone="warning" />
-        <StatCard label="Enabled modules" value={num(c.modules)} icon={Puzzle} onClick={() => nav('/a/modules')} />
+        <StatCard label="Total users" value={num(c.total)} icon={UsersIcon} hint="In your company" onClick={() => nav('/admin/users')} />
+        <StatCard label="Active" to="/admin/users" value={num(c.active)} icon={UserCheck} tone="success" />
+        <StatCard label="Waiting to set a password" to="/admin/users" value={num(c.invited)} icon={Mail} tone="warning" />
+        <StatCard label="Enabled modules" value={num(c.modules)} icon={Puzzle} onClick={() => nav('/admin/modules')} />
       </StatGrid>
       <div className="mb-6 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
         <ForYouCard />
@@ -50,7 +50,7 @@ export function Dashboard() {
             ))}</ul>
           )}
         </Card>
-        <Card title="Guest access expiring soon" pad={false} actions={<Link className="link text-[13px]" to="/a/users/guests">All guests</Link>}>
+        <Card title="Guest access expiring soon" pad={false} actions={<Link className="link text-[13px]" to="/admin/users/guests">All guests</Link>}>
           {(data?.expiring_guests ?? []).length === 0 ? <EmptyState title="No active guests" /> : (
             <ul className="divide-y divide-line">{data.expiring_guests.map((g: any) => (
               <li key={g.email} className="flex items-center justify-between px-5 py-3"><span><span className="block font-medium">{g.name}</span><span className="text-xs text-ink-2">{g.email}</span></span><Badge tone="warning" icon={Clock}>Ends {relative(g.expires)}</Badge></li>
@@ -86,11 +86,11 @@ export function Users({ guests }: { guests: boolean }) {
     <>
       <PageHeader title={guests ? 'Guests' : 'Users'} description={guests ? 'Guests have time-limited access that ends automatically on the expiry date.' : 'Everyone in your company. Open someone to manage their access, groups and password.'} />
       <UserTable title={guests ? 'Guest details' : 'User details'} rows={rows} loading={isLoading} error={error} onRetry={refetch}
-        onView={(r) => nav(`/a/users/${r.id}`)} onEdit={(r) => nav(`/a/users/${r.id}`)}
+        onView={(r) => nav(`/admin/users/${r.id}`)} onEdit={(r) => nav(`/admin/users/${r.id}`)}
         onAccess={canManage ? access : undefined} canAccess={(r) => r.id !== me.user.id}
         onDelete={canManage ? (rs) => setDeleting(rs.map((r) => r.id)) : undefined}
         extra={guests ? { header: 'Access ends', render: (r: any) => <span className={new Date(r.guest_expires_at) < new Date() ? 'text-error' : ''}>{date(r.guest_expires_at)}</span> } : undefined}
-        actions={<Link to="/a/users/invite" className="btn-primary btn-sm"><UserPlus aria-hidden className="h-4 w-4" />{guests ? 'Add guest' : 'Add user'}</Link>}
+        actions={<Link to="/admin/users/invite" className="btn-primary btn-sm"><UserPlus aria-hidden className="h-4 w-4" />{guests ? 'Add guest' : 'Add user'}</Link>}
         emptyText={guests ? 'No guests yet.' : 'Invite your first colleague.'} />
       <DeleteUsersDialog ids={deleting} base="/api/admin/users" onClose={() => setDeleting(null)}
         onDone={(n) => { setDeleting(null); snack({ tone: 'success', message: `${n} user${n === 1 ? '' : 's'} deleted.` }); qc.invalidateQueries() }} />
@@ -140,7 +140,7 @@ export function InviteUser() {
       const r = await api<any>('/api/admin/users', { body: { ...f, group_ids: groups } })
       snack({ tone: 'success', message: f.delivery === 'email' ? `Invitation sent to ${f.email}. They'll set their own password from the email.` : `${f.name} can now sign in with the temporary password and must change it.` })
       qc.invalidateQueries()
-      nav(`/a/users/${r.id}`)
+      nav(`/admin/users/${r.id}`)
     } catch (err) {
       snack({ tone: 'error', message: (err as Error).message })
     } finally {
@@ -219,7 +219,7 @@ export function UserDetail({ id }: { id: string }) {
   const saveEdit = async () => { const ok = await run(() => api(`/api/admin/users/${id}`, { method: 'PUT', body: edit }), 'User updated.'); if (ok) { setEdit(null); refresh() } }
   return (
     <>
-      <Link to="/a/users" className="link mb-4 inline-flex items-center gap-1 text-[13px]"><ArrowLeft aria-hidden className="h-3.5 w-3.5" />All users</Link>
+      <Link to="/admin/users" className="link mb-4 inline-flex items-center gap-1 text-[13px]"><ArrowLeft aria-hidden className="h-3.5 w-3.5" />All users</Link>
       <PageHeader title={u.name} description={`${u.email} · ${roleLabel(u.role)}${u.department ? ` · ${u.department}` : ''}`}
         actions={<>
           <button className="btn-secondary" onClick={() => setEdit({ name: u.name, employee_number: u.employee_number ?? '', department_id: u.department_id ?? '', job_title: u.job_title ?? '', role: u.role, guest_expires_at: u.guest_expires_at?.slice(0, 10) ?? '' })}>Edit details</button>
@@ -311,7 +311,7 @@ export function Departments() {
       <PageHeader title="Departments" actions={<button className="btn-primary" onClick={() => setOpen(true)}><Plus aria-hidden className="h-4 w-4" />Add department</button>} />
       <StatGrid>
         <StatCard label="Departments" value={num(items.length)} icon={Building2} />
-        <StatCard label="Employees assigned" to="/a/users" value={num(items.reduce((s: number, d: any) => s + d.employees, 0))} icon={UsersIcon} />
+        <StatCard label="Employees assigned" to="/admin/users" value={num(items.reduce((s: number, d: any) => s + d.employees, 0))} icon={UsersIcon} />
       </StatGrid>
       <DataTable loading={isLoading} rows={items} rowKey="id" emptyTitle="No departments yet" columns={[
         { key: 'name', header: 'Department', render: (d: any) => <span className="font-medium text-ink-strong">{d.name}</span> },
@@ -354,7 +354,7 @@ export function PortalMatrix() {
     <>
       <PageHeader title="Cross-portal access" description="Which groups can switch to which portal. Open a group to change it. The Company Admin site is never linked through groups." />
       <DataTable loading={isLoading} rows={data?.items} columns={[
-        { key: 'name', header: 'Group', render: (r) => <Link className="link" to={`/a/groups/${r.id}`}>{r.name}</Link>, value: (r) => r.name },
+        { key: 'name', header: 'Group', render: (r) => <Link className="link" to={`/admin/groups/${r.id}`}>{r.name}</Link>, value: (r) => r.name },
         ...['employee', 'finance', 'garage'].map((p) => ({ key: p, header: PORTAL_LABEL[p], sortable: false, render: (r: any) => r.portals.includes(p) ? <Badge tone="success" icon={CheckCircle2}>Linked</Badge> : <span className="text-ink-3">Not linked</span> })),
       ]} />
     </>
@@ -374,7 +374,7 @@ export function Policies() {
       <Notice>Claims within policy and at or below the auto-approve amount are approved automatically. Everything else goes to Finance.</Notice>
       <div className="mt-6" />
       <DataTable loading={isLoading} rows={data?.items} columns={[
-        { key: 'name', header: 'Group', render: (r) => <Link className="link" to={`/a/groups/${r.id}`}>{r.name}</Link>, value: (r) => r.name },
+        { key: 'name', header: 'Group', render: (r) => <Link className="link" to={`/admin/groups/${r.id}`}>{r.name}</Link>, value: (r) => r.name },
         { key: 'l', header: 'Limit per claim', render: (r) => usd(details[r.id]?.policy?.limit_per_claim) },
         { key: 'm', header: 'Monthly limit', render: (r) => usd(details[r.id]?.policy?.monthly_limit) },
         { key: 'a', header: 'Auto-approve up to', render: (r) => usd(details[r.id]?.policy?.auto_approve_up_to) },
@@ -416,7 +416,7 @@ export function Modules() {
                 </div>
                 <p className="font-semibold">{m.name}</p>
                 <p className="mt-2">{!m.enabled ? <Badge>Not available — ask the platform team</Badge> : m.in_use ? <Badge tone="success" icon={CheckCircle2}>In use</Badge> : <Badge tone="warning">Switched off{m.switched_at ? ` ${date(m.switched_at)}` : ''}</Badge>}</p>
-                {live && <Link to="/a/groups" className="link mt-3 inline-block text-[13px]">Choose who can use it</Link>}
+                {live && <Link to="/admin/groups" className="link mt-3 inline-block text-[13px]">Choose who can use it</Link>}
               </div>
             )
           })}

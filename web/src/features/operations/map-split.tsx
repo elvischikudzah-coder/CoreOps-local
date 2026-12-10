@@ -716,5 +716,5 @@ function defaultCard(l: Loc, info: { distance: string | null; eta: string | null
 }
 function DefaultCard({ l, distance, eta, close }: { l: Loc; distance: string | null; eta: string | null; close: () => void }) {
   const nav = useNavigate()
-  return <LocationCardBody l={l} distance={distance} eta={eta} close={close} more={() => nav(`/e/compliance/${l.id}`)} navigate={() => nav(`/e/compliance/${l.id}?navigate=1`)} />
+  return <LocationCardBody l={l} distance={distance} eta={eta} close={close} more={() => nav(`/compliance/${l.id}`)} navigate={() => nav(`/compliance/${l.id}?navigate=1`)} />
 }

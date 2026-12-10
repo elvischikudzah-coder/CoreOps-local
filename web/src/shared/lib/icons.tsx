@@ -2,14 +2,14 @@ import {
   Banknote, Building2, Car, ChartLine, ChefHat, FileBarChart, FileCheck, FileText, History, House, Laptop, LayoutDashboard, MapPin,
   MonitorSmartphone, Puzzle, Flame, ScanText, Blocks, Receipt, Scale, ScanLine, Settings, ShieldCheck, TriangleAlert, User, Users, Utensils, Wallet, Wrench, Circle,
   CirclePlus, List, Clock, CircleCheck, CircleX, CalendarDays, ClipboardCheck, UserRoundPlus, UserRoundCog, Link2, Map, CircleDot, Hourglass, Gauge,
-  CarFront, MessageSquareWarning,
+  CarFront, MessageSquareWarning, Activity, ClipboardPlus,
 } from 'lucide-react'
 
 const MAP: Record<string, any> = {
   house: House, receipt: Receipt, 'scan-line': ScanLine, 'file-text': FileText, wallet: Wallet, utensils: Utensils, laptop: Laptop,
   'map-pin': MapPin, 'chef-hat': ChefHat, car: Car, 'monitor-smartphone': MonitorSmartphone, user: User, 'layout-dashboard': LayoutDashboard,
   'triangle-alert': TriangleAlert, banknote: Banknote, 'file-check': FileCheck, 'file-bar-chart': FileBarChart, 'chart-line': ChartLine,
-  'car-front': CarFront, 'issue': MessageSquareWarning,
+  'car-front': CarFront, 'issue': MessageSquareWarning, activity: Activity, 'clipboard-plus': ClipboardPlus,
   users: Users, 'building-2': Building2, 'shield-check': ShieldCheck, scale: Scale, puzzle: Puzzle, history: History, settings: Settings, wrench: Wrench, flame: Flame, 'scan-text': ScanText, blocks: Blocks,
   // Sub-page icons (sidebar sections list their pages directly).
   plus: CirclePlus, list: List, clock: Clock, check: CircleCheck, x: CircleX, calendar: CalendarDays, clipboard: ClipboardCheck,

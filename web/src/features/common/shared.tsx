@@ -272,6 +272,7 @@ export const fleetVehicleCols = [
   vehicleCols[0], vehicleCols[1], vehicleCols[4],
   { key: 'drivers', header: 'Driver', render: (r: any) => r.drivers || <span className="text-ink-3">Unassigned</span> },
   { key: 'service_status', header: 'Service', render: (r: any) => <span className="inline-flex flex-col"><StatusBadge status={r.service_status} />{r.service_due && <span className="text-[11px] text-ink-3">{date(r.service_due)}</span>}</span> },
+  { key: 'km_left', header: 'Km to service', align: 'right' as const, render: (r: any) => r.km_left == null ? '—' : <span className={`tabular ${r.km_left < 0 ? 'font-medium text-error' : r.km_left <= 1000 ? 'text-warning' : ''}`}>{`${r.km_left.toLocaleString()} km`}</span> },
   { key: 'open_issues', header: 'Open reports', align: 'right' as const, render: (r: any) => r.open_issues ? <Badge tone="warning">{r.open_issues}</Badge> : '—' },
   vehicleCols[7],
 ]

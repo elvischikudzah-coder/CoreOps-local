@@ -27,7 +27,7 @@ async fn search(State(st): State<AppState>, u: AuthUser, Query(q): Query<Q>) -> 
         ).bind(t).bind(&like).bind(&like).bind(&like), &st.db).await?;
         for r in rows {
             let id = r["id"].as_str().unwrap_or_default();
-            let path = if finance { format!("/f/expenses/by-employee/{id}") } else { format!("/a/users/{id}") };
+            let path = if finance { format!("/finance/expenses/by-employee/{id}") } else { format!("/admin/users/{id}") };
             let sub = [r["job_title"].as_str(), r["department"].as_str(), r["email"].as_str()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
             items.push(json!({"kind": "person", "label": r["name"], "sub": sub, "path": path, "id": id, "avatar": r["avatar"], "is_head": r["is_head"]}));
         }
@@ -35,7 +35,7 @@ async fn search(State(st): State<AppState>, u: AuthUser, Query(q): Query<Q>) -> 
     if finance {
         let rows = all(sqlx::query("SELECT id, name FROM departments WHERE tenant_id = ? AND name LIKE ? ESCAPE '\\' ORDER BY name LIMIT 4").bind(t).bind(&like), &st.db).await?;
         for r in rows {
-            items.push(json!({"kind": "department", "label": r["name"], "sub": "Department dashboard", "path": format!("/f/expenses/by-department/{}", r["id"].as_str().unwrap_or_default())}));
+            items.push(json!({"kind": "department", "label": r["name"], "sub": "Department dashboard", "path": format!("/finance/expenses/by-department/{}", r["id"].as_str().unwrap_or_default())}));
         }
     }
     // Expenses: finance sees everyone's (opens the person's receipts); others see their own.
@@ -47,7 +47,7 @@ async fn search(State(st): State<AppState>, u: AuthUser, Query(q): Query<Q>) -> 
              ORDER BY e.expense_date DESC LIMIT 6",
         ).bind(t).bind(finance).bind(&u.id).bind(&like).bind(&like).bind(&like), &st.db).await?;
         for r in rows {
-            let path = if finance { format!("/f/expenses/by-employee/{}", r["user_id"].as_str().unwrap_or_default()) } else { "/e/expenses/all".to_string() };
+            let path = if finance { format!("/finance/expenses/by-employee/{}", r["user_id"].as_str().unwrap_or_default()) } else { "/expenses/all".to_string() };
             let amount = r["amount"].as_f64().map(|a| format!("{} {:.2}", r["currency"].as_str().unwrap_or(""), a)).unwrap_or_default();
             let sub = if finance { format!("{} · {} · {} · {}", r["name"].as_str().unwrap_or(""), r["merchant"].as_str().unwrap_or(""), amount, r["status"].as_str().unwrap_or("")) }
                       else { format!("{} · {} · {}", r["merchant"].as_str().unwrap_or(""), amount, r["status"].as_str().unwrap_or("")) };
@@ -63,7 +63,7 @@ async fn search(State(st): State<AppState>, u: AuthUser, Query(q): Query<Q>) -> 
              ORDER BY r.created_at DESC LIMIT 6",
         ).bind(t).bind(review).bind(&u.id).bind(&like).bind(&like), &st.db).await?;
         for r in rows {
-            let path = if review { format!("/f/ocr/review/{}", r["user_id"].as_str().unwrap_or_default()) } else { format!("/e/ocr/{}", r["document_id"].as_str().unwrap_or_default()) };
+            let path = if review { format!("/finance/ocr/review/{}", r["user_id"].as_str().unwrap_or_default()) } else { format!("/ocr/{}", r["document_id"].as_str().unwrap_or_default()) };
             let total = r["total"].as_f64().map(|a| format!("{} {:.2}", r["currency"].as_str().unwrap_or(""), a)).unwrap_or_else(|| "no total".into());
             let sub = [Some(r["name"].as_str().unwrap_or("")).filter(|_| review), r["receipt_date"].as_str(), Some(total.as_str())].into_iter().flatten().collect::<Vec<_>>().join(" · ");
             items.push(json!({"kind": "receipt", "label": r["shop_name"].as_str().or(r["receipt_number"].as_str()).unwrap_or("Receipt"), "sub": sub, "path": path}));

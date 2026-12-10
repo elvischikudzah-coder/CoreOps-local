@@ -52,6 +52,15 @@ const iconBtn = 'flex h-8 w-8 cursor-pointer items-center justify-center rounded
 
 // ================================================================== icon rail
 
+/** The address a page had before the readable URLs (/f/dashboard → /finance/dashboard). */
+export function legacyPath(p: string): string | null {
+  const m = /^\/([efagk])(\/.*)?$/.exec(p)
+  if (!m) return null
+  const rest = m[2] ?? ''
+  if (m[1] === 'e') return rest.startsWith('/kitchen') ? '/meal-marking' + rest.slice(8) : rest || '/'
+  return { f: '/finance', a: '/admin', g: '/garage', k: '/kitchen' }[m[1]]! + rest
+}
+
 function Rail({ me, path, expanded, onToggle }: { me: Me; path: string; expanded: boolean; onToggle: () => void }) {
   const signOut = useSignOut()
   const loc = locate(me, path)
@@ -326,7 +335,7 @@ function UserPill({ me, portal }: { me: Me; portal?: PortalNav }) {
           <button role="menuitem" className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-xl px-3 text-[13px] text-ink-body hover:bg-muted" onClick={() => setT(t === 'dark' ? 'light' : 'dark')}>
             {t === 'dark' ? <Sun aria-hidden className="h-4 w-4" /> : <Moon aria-hidden className="h-4 w-4" />}{t === 'dark' ? 'Light mode' : 'Dark mode'}
           </button>
-          {allowedPaths(me).has('/e/profile') && <button role="menuitem" className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-xl px-3 text-[13px] text-ink-body hover:bg-muted" onClick={() => { setOpen(false); nav('/e/profile') }}><UserIcon aria-hidden className="h-4 w-4" />Settings</button>}
+          {allowedPaths(me).has('/profile') && <button role="menuitem" className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-xl px-3 text-[13px] text-ink-body hover:bg-muted" onClick={() => { setOpen(false); nav('/profile') }}><UserIcon aria-hidden className="h-4 w-4" />Settings</button>}
           <button role="menuitem" className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-xl px-3 text-[13px] text-error hover:bg-error-bg" onClick={signOut}><LogOut aria-hidden className="h-4 w-4" />Log out</button>
         </div>
       )}
@@ -403,6 +412,9 @@ export default function Shell({ me }: { me: Me }) {
 
   useEffect(() => {
     if ((pathname === '/' || pathname === '') && home) navTo(home, { replace: true })
+    // Old addresses (/e/…, /f/…, /a/…, /g/…, /k/…) from bookmarks and older links.
+    const moved = legacyPath(pathname)
+    if (moved) navTo(moved + window.location.search, { replace: true })
   }, [pathname, home])
 
   // Top-bar tabs: the current section's pages (e.g. Expenses → Overview · All · By department · By employee).

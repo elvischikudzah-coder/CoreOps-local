@@ -74,6 +74,9 @@ pub static FEATURES: &[Feature] = &[
     f!("ops.inspections", "Inspections and checklists", "employee", Some("compliance"), ["view", "create"]),
     f!("ops.kitchen", "Kitchen (meal marking)", "employee", Some("kitchen"), ["view", "create", "manage"]),
     f!("ops.fleet", "Fleet", "employee", Some("fleet_garage"), ["view", "create", "edit"]),
+    // Read-only vehicle monitoring: service schedule, fuel use, value and problem predictions.
+    // Fleet Managers have it through ops.fleet; the Fleet Manager adds other people (Monitors).
+    f!("ops.fleet_insights", "Vehicle monitoring (service schedule, fuel use, predictions)", "employee", Some("fleet_garage"), ["view"]),
     f!("ops.it_assets", "IT Assets Registry", "employee", Some("it_assets"), ["view", "create", "edit", "manage"]),
     // Vantora' own MDM. Tracking (location) is a separate permission and only applies to phones reported lost.
     f!("ops.devices", "Managed phones (MDM): register, enroll, verify, lock", "employee", Some("it_assets"), ["view", "manage"]),
@@ -119,12 +122,13 @@ pub const EXPANDS: &[(&str, &str, &str, &str)] = &[
     ("ops.compliance", "create", "ops.inspections", "create"),
     ("ops.compliance", "edit", "ops.loc_edit", "edit"),
     ("ops.compliance", "manage", "ops.loc_edit", "manage"),
+    ("ops.fleet", "view", "ops.fleet_insights", "view"),
 ];
 
 /// Umbrella features are shown in Roles and Groups but not as their own card in
 /// Module access (their small modules are listed instead).
 pub fn is_umbrella(key: &str) -> bool {
-    EXPANDS.iter().any(|(u, ..)| *u == key)
+    key != "ops.fleet" && EXPANDS.iter().any(|(u, ..)| *u == key)
 }
 
 pub fn feature(key: &str) -> Option<&'static Feature> {
@@ -384,88 +388,92 @@ type Def = (
 const V: &str = "view";
 const C: &str = "create";
 
+// Menu categories (the group labels): each portal's pages are arranged under these headings.
 static NAV: &[Def] = &[
     // ---- Employee
-    ("employee", "Main", "home", "Home", "house", "/e/home", None, &[]),
-    ("employee", "Main", "expenses", "Expenses", "receipt", "/e/expenses", Some("emp.expenses"), &[
-        ("Overview", "/e/expenses", V), ("New expense", "/e/expenses/new", C),
-        ("All expenses", "/e/expenses/all", V), ("Pending", "/e/expenses/pending", V),
-        ("Approved", "/e/expenses/approved", V), ("Rejected", "/e/expenses/rejected", V)]),
+    ("employee", "Overview", "home", "Home", "house", "/home", None, &[]),
+    ("employee", "Money", "expenses", "Expenses", "receipt", "/expenses", Some("emp.expenses"), &[
+        ("Overview", "/expenses", V), ("New expense", "/expenses/new", C),
+        ("All expenses", "/expenses/all", V), ("Pending", "/expenses/pending", V),
+        ("Approved", "/expenses/approved", V), ("Rejected", "/expenses/rejected", V)]),
     // One receipts page (upload, read in the background, review, gallery). Id "receipts" is the
     // Vantora app's native receipt tab.
-    ("employee", "Main", "receipts", "Receipts", "scan-line", "/e/ocr", Some("emp.receipts"), &[
-        ("Review receipts", "/e/ocr", V), ("Extracted receipts", "/e/ocr/receipts", V)]),
-    ("employee", "Main", "requests", "Requests", "file-text", "/e/requests", Some("emp.requests"), &[
-        ("Overview", "/e/requests", V), ("New request", "/e/requests/new", C),
-        ("My requests", "/e/requests/mine", V)]),
-    ("employee", "Main", "petty", "Petty Cash", "wallet", "/e/petty-cash", Some("emp.petty_cash"), &[
-        ("Overview", "/e/petty-cash", V), ("Request petty cash", "/e/petty-cash/new", C),
-        ("My petty cash", "/e/petty-cash/mine", V), ("Approvals", "/e/petty-cash/approvals", V)]),
-    ("employee", "Main", "meals", "Meals", "utensils", "/e/meals", Some("emp.meals"), &[
-        ("Overview", "/e/meals", V), ("Order food", "/e/meals/order", C), ("Monthly summary", "/e/meals/summary", V)]),
-    ("employee", "Main", "myassets", "My Assets", "laptop", "/e/my-assets", Some("emp.assets"), &[]),
-    ("employee", "Main", "myvehicle", "My Vehicle", "car-front", "/e/my-vehicle", Some("emp.vehicle"), &[
-        ("Overview", "/e/my-vehicle", V), ("Report an issue", "/e/my-vehicle/report", C),
-        ("My reports", "/e/my-vehicle/issues", V)]),
+    ("employee", "Money", "receipts", "Receipts", "scan-line", "/ocr", Some("emp.receipts"), &[
+        ("Review receipts", "/ocr", V), ("Extracted receipts", "/ocr/receipts", V)]),
+    ("employee", "Money", "petty", "Petty Cash", "wallet", "/petty-cash", Some("emp.petty_cash"), &[
+        ("Overview", "/petty-cash", V), ("Request petty cash", "/petty-cash/new", C),
+        ("My petty cash", "/petty-cash/mine", V), ("Approvals", "/petty-cash/approvals", V)]),
+    ("employee", "Requests and services", "requests", "Requests", "file-text", "/requests", Some("emp.requests"), &[
+        ("Overview", "/requests", V), ("New request", "/requests/new", C),
+        ("My requests", "/requests/mine", V)]),
+    ("employee", "Requests and services", "meals", "Meals", "utensils", "/meals", Some("emp.meals"), &[
+        ("Overview", "/meals", V), ("Order food", "/meals/order", C), ("Monthly summary", "/meals/summary", V)]),
+    ("employee", "Requests and services", "myassets", "My Assets", "laptop", "/my-assets", Some("emp.assets"), &[]),
+    ("employee", "Fleet and vehicles", "myvehicle", "My Vehicle", "car-front", "/my-vehicle", Some("emp.vehicle"), &[
+        ("Overview", "/my-vehicle", V), ("Report an issue", "/my-vehicle/report", C),
+        ("My reports", "/my-vehicle/issues", V)]),
+    ("employee", "Fleet and vehicles", "fleet", "Fleet", "car", "/fleet", Some("ops.fleet"), &[
+        ("Overview", "/fleet", V), ("Vehicles", "/fleet/vehicles", V),
+        ("Driver issues", "/fleet/issues", V), ("Mileage review", "/fleet/mileage", "edit"),
+        ("Service records", "/fleet/records", V), ("Garages", "/fleet/garages", "edit")]),
+    ("employee", "Fleet and vehicles", "monitor", "Vehicle monitoring", "activity", "/monitor", Some("ops.fleet_insights"), &[
+        ("Service schedule", "/monitor", V), ("Monitors", "/monitor/people", "ops.fleet:edit")]),
     // Child actions written "feature:action" are checked against that feature instead of the item's.
-    ("employee", "Operations", "compliance", "Booths and Branches", "map-pin", "/e/compliance", Some("ops.map"), &[
-        ("Overview (map and list)", "/e/compliance", V), ("Add location", "/e/compliance/new", "ops.loc_add:create"),
-        ("Checklists", "/e/compliance/checklists", "ops.inspections:view")]),
-    ("employee", "Operations", "kitchen", "Kitchen", "chef-hat", "/e/kitchen", Some("ops.kitchen"), &[
-        ("Overview", "/e/kitchen", V), ("Daily meals", "/e/kitchen/daily", C),
-        ("Monthly summary", "/e/kitchen/summary", V)]),
-    ("employee", "Operations", "fleet", "Fleet", "car", "/e/fleet", Some("ops.fleet"), &[
-        ("Overview", "/e/fleet", V), ("Vehicles", "/e/fleet/vehicles", V),
-        ("Driver issues", "/e/fleet/issues", V), ("Mileage review", "/e/fleet/mileage", "edit"),
-        ("Service records", "/e/fleet/records", V)]),
-    ("employee", "Operations", "itassets", "IT Assets", "monitor-smartphone", "/e/it-assets", Some("ops.it_assets"), &[
-        ("Overview", "/e/it-assets", V), ("Registry", "/e/it-assets/registry", V),
-        ("Managed phones", "/e/it-assets/phones", "ops.devices:view"), ("Lost phones", "/e/it-assets/lost", "ops.devices_track:view"),
-        ("Enroll a phone", "/e/it-assets/enroll", "ops.devices:manage"),
-        ("Add device", "/e/it-assets/new", C)]),
-    ("employee", "Account", "profile", "Settings", "settings", "/e/profile", None, &[]),
+    ("employee", "Operations", "compliance", "Booths and Branches", "map-pin", "/compliance", Some("ops.map"), &[
+        ("Overview (map and list)", "/compliance", V), ("Add location", "/compliance/new", "ops.loc_add:create"),
+        ("Checklists", "/compliance/checklists", "ops.inspections:view")]),
+    ("employee", "Operations", "kitchen", "Kitchen", "chef-hat", "/meal-marking", Some("ops.kitchen"), &[
+        ("Overview", "/meal-marking", V), ("Daily meals", "/meal-marking/daily", C),
+        ("Monthly summary", "/meal-marking/summary", V)]),
+    ("employee", "Operations", "itassets", "IT Assets", "monitor-smartphone", "/it-assets", Some("ops.it_assets"), &[
+        ("Overview", "/it-assets", V), ("Registry", "/it-assets/registry", V),
+        ("Managed phones", "/it-assets/phones", "ops.devices:view"), ("Lost phones", "/it-assets/lost", "ops.devices_track:view"),
+        ("Enroll a phone", "/it-assets/enroll", "ops.devices:manage"),
+        ("Add device", "/it-assets/new", C)]),
+    ("employee", "Account", "profile", "Settings", "settings", "/profile", None, &[]),
     // ---- Finance
-    ("finance", "Main", "fdash", "Dashboard", "layout-dashboard", "/f/dashboard", Some("fin.dashboard"), &[]),
-    ("finance", "Main", "exceptions", "Exceptions", "triangle-alert", "/f/exceptions", Some("fin.exceptions"), &[
-        ("Overview", "/f/exceptions", V), ("Needs review", "/f/exceptions/review", V),
-        ("Resolved", "/f/exceptions/resolved", V)]),
-    ("finance", "Main", "fexpenses", "Expenses", "receipt", "/f/expenses", Some("fin.expenses"), &[
-        ("Overview", "/f/expenses", V), ("All expenses", "/f/expenses/all", V),
-        ("By department", "/f/expenses/by-department", V), ("By employee", "/f/expenses/by-employee", V)]),
-    ("finance", "Main", "freceipts", "Receipts", "scan-line", "/f/receipts", Some("fin.receipts"), &[]),
-    ("finance", "Main", "payments", "Payments", "banknote", "/f/payments", Some("fin.payments"), &[
-        ("Overview", "/f/payments", V), ("Pending", "/f/payments/pending", V), ("Paid", "/f/payments/paid", V)]),
-    ("finance", "Main", "fpetty", "Petty Cash", "wallet", "/f/petty-cash", Some("fin.petty_cash"), &[]),
-    ("finance", "Main", "finvoices", "Garage Invoices", "file-check", "/f/garage-invoices", Some("fin.garage_invoices"), &[]),
-    ("finance", "Main", "focr", "Receipt review", "scan-text", "/f/ocr", Some("fin.ocr"), &[
-        ("Review by person", "/f/ocr/review", "approve"), ("All OCR results", "/f/ocr", V)]),
-    ("finance", "Insights", "reports", "Reports", "file-bar-chart", "/f/reports", Some("fin.reports"), &[]),
-    ("finance", "Insights", "stats", "Finance Stats", "chart-line", "/f/stats", Some("fin.stats"), &[]),
+    ("finance", "Overview", "fdash", "Dashboard", "layout-dashboard", "/finance/dashboard", Some("fin.dashboard"), &[]),
+    ("finance", "Overview", "exceptions", "Exceptions", "triangle-alert", "/finance/exceptions", Some("fin.exceptions"), &[
+        ("Overview", "/finance/exceptions", V), ("Needs review", "/finance/exceptions/review", V),
+        ("Resolved", "/finance/exceptions/resolved", V)]),
+    ("finance", "Spending", "fexpenses", "Expenses", "receipt", "/finance/expenses", Some("fin.expenses"), &[
+        ("Overview", "/finance/expenses", V), ("All expenses", "/finance/expenses/all", V),
+        ("By department", "/finance/expenses/by-department", V), ("By employee", "/finance/expenses/by-employee", V)]),
+    ("finance", "Spending", "freceipts", "Receipts", "scan-line", "/finance/receipts", Some("fin.receipts"), &[]),
+    ("finance", "Spending", "focr", "Receipt review", "scan-text", "/finance/ocr", Some("fin.ocr"), &[
+        ("Review by person", "/finance/ocr/review", "approve"), ("All OCR results", "/finance/ocr", V)]),
+    ("finance", "Spending", "fpetty", "Petty Cash", "wallet", "/finance/petty-cash", Some("fin.petty_cash"), &[]),
+    ("finance", "Payments", "payments", "Payments", "banknote", "/finance/payments", Some("fin.payments"), &[
+        ("Overview", "/finance/payments", V), ("Pending", "/finance/payments/pending", V), ("Paid", "/finance/payments/paid", V)]),
+    ("finance", "Payments", "finvoices", "Garage Invoices", "file-check", "/finance/garage-invoices", Some("fin.garage_invoices"), &[]),
+    ("finance", "Insights", "reports", "Reports", "file-bar-chart", "/finance/reports", Some("fin.reports"), &[]),
+    ("finance", "Insights", "stats", "Finance Stats", "chart-line", "/finance/stats", Some("fin.stats"), &[]),
     // ---- Kitchen
-    ("kitchen", "Overview", "kdash", "Dashboard", "layout-dashboard", "/k/dashboard", Some("kit.dashboard"), &[]),
-    ("kitchen", "Overview", "korders", "Food orders", "utensils", "/k/orders", Some("kit.dashboard"), &[]),
-    ("kitchen", "Overview", "kdishes", "Daily dishes", "chef-hat", "/k/dishes", Some("kit.dashboard"), &[]),
-    ("kitchen", "Overview", "ksheets", "Lunch sheets", "calendar", "/k/sheets", Some("kit.dashboard"), &[]),
-    ("kitchen", "Administration", "kstaff", "Kitchen staff", "users", "/k/staff", Some("kit.staff"), &[]),
-    ("kitchen", "Administration", "ksettings", "Kitchen settings", "settings", "/k/settings", Some("kit.settings"), &[]),
+    ("kitchen", "Overview", "kdash", "Dashboard", "layout-dashboard", "/kitchen/dashboard", Some("kit.dashboard"), &[]),
+    ("kitchen", "Overview", "korders", "Food orders", "utensils", "/kitchen/orders", Some("kit.dashboard"), &[]),
+    ("kitchen", "Overview", "kdishes", "Daily dishes", "chef-hat", "/kitchen/dishes", Some("kit.dashboard"), &[]),
+    ("kitchen", "Overview", "ksheets", "Lunch sheets", "calendar", "/kitchen/sheets", Some("kit.dashboard"), &[]),
+    ("kitchen", "Administration", "kstaff", "Kitchen staff", "users", "/kitchen/staff", Some("kit.staff"), &[]),
+    ("kitchen", "Administration", "ksettings", "Kitchen settings", "settings", "/kitchen/settings", Some("kit.settings"), &[]),
     // ---- Company Admin
-    ("admin", "Main", "adash", "Dashboard", "layout-dashboard", "/a/dashboard", Some("adm.users"), &[]),
-    ("admin", "Main", "users", "Users", "users", "/a/users", Some("adm.users"), &[
-        ("All users", "/a/users", V), ("Invite user", "/a/users/invite", C), ("Guests", "/a/users/guests", V)]),
-    ("admin", "Main", "departments", "Departments", "building-2", "/a/departments", Some("adm.departments"), &[]),
-    ("admin", "Main", "groups", "Roles and Groups", "shield-check", "/a/groups", Some("adm.groups"), &[
-        ("Groups", "/a/groups", V), ("Cross-portal access", "/a/groups/portals", V)]),
-    ("admin", "Main", "policies", "Policies", "scale", "/a/policies", Some("adm.policies"), &[]),
-    ("admin", "Main", "access", "Module access", "blocks", "/a/access", Some("adm.groups"), &[]),
-    ("admin", "Main", "modules", "Modules and Features", "puzzle", "/a/modules", Some("adm.modules"), &[]),
-    ("admin", "Settings", "audit", "Audit log", "history", "/a/audit", Some("adm.audit"), &[]),
-    ("admin", "Settings", "settings", "Company Settings", "settings", "/a/settings", Some("adm.settings"), &[]),
+    ("admin", "Overview", "adash", "Dashboard", "layout-dashboard", "/admin/dashboard", Some("adm.users"), &[]),
+    ("admin", "People and access", "users", "Users", "users", "/admin/users", Some("adm.users"), &[
+        ("All users", "/admin/users", V), ("Invite user", "/admin/users/invite", C), ("Guests", "/admin/users/guests", V)]),
+    ("admin", "People and access", "departments", "Departments", "building-2", "/admin/departments", Some("adm.departments"), &[]),
+    ("admin", "People and access", "groups", "Roles and Groups", "shield-check", "/admin/groups", Some("adm.groups"), &[
+        ("Groups", "/admin/groups", V), ("Cross-portal access", "/admin/groups/portals", V)]),
+    ("admin", "People and access", "access", "Module access", "blocks", "/admin/access", Some("adm.groups"), &[]),
+    ("admin", "Configuration", "modules", "Modules and Features", "puzzle", "/admin/modules", Some("adm.modules"), &[]),
+    ("admin", "Configuration", "policies", "Policies", "scale", "/admin/policies", Some("adm.policies"), &[]),
+    ("admin", "Configuration", "settings", "Company Settings", "settings", "/admin/settings", Some("adm.settings"), &[]),
+    ("admin", "Oversight", "audit", "Audit log", "history", "/admin/audit", Some("adm.audit"), &[]),
     // ---- Garage
-    ("garage", "Main", "jobs", "Jobs", "wrench", "/g/jobs", Some("gar.jobs"), &[
-        ("Overview", "/g/jobs", V), ("Open", "/g/jobs/open", V), ("In progress", "/g/jobs/in-progress", V),
-        ("Completed", "/g/jobs/completed", V)]),
-    ("garage", "Main", "gvehicles", "Vehicles and Service Records", "car", "/g/vehicles", Some("gar.vehicles"), &[]),
-    ("garage", "Main", "ginvoices", "Invoices", "file-text", "/g/invoices", Some("gar.invoices"), &[]),
+    ("garage", "Workshop", "gservice", "Record a service", "clipboard-plus", "/garage/service", Some("gar.jobs"), &[]),
+    ("garage", "Workshop", "jobs", "Jobs", "wrench", "/garage/jobs", Some("gar.jobs"), &[
+        ("Overview", "/garage/jobs", V), ("Open", "/garage/jobs/open", V), ("In progress", "/garage/jobs/in-progress", V),
+        ("Completed", "/garage/jobs/completed", V)]),
+    ("garage", "Records", "gvehicles", "Vehicles and Service Records", "car", "/garage/vehicles", Some("gar.vehicles"), &[]),
+    ("garage", "Records", "ginvoices", "Invoices", "file-text", "/garage/invoices", Some("gar.invoices"), &[]),
 ];
 
 pub fn build_nav(p: &Perms) -> Vec<PortalNav> {
@@ -589,7 +597,7 @@ mod tests {
         // Nav keeps the item but drops the "Add location" child.
         let nav = build_nav(&p);
         let item = nav[0].items.iter().find(|i| i.key == "compliance").unwrap();
-        assert!(!item.children.iter().any(|c| c.path == "/e/compliance/new"));
+        assert!(!item.children.iter().any(|c| c.path == "/compliance/new"));
     }
 
     #[test]
@@ -605,7 +613,7 @@ mod tests {
         let p = compute("employee", &mods, &[], &[], &[("ops.map".into(), "view".into(), "allow".into())]);
         assert!(p.can("ops.map", "view") && !p.has("ops.loc_add") && !p.has("ops.loc_edit"));
         let nav = build_nav(&p);
-        assert!(nav[0].items.iter().any(|i| i.path == "/e/compliance"));
+        assert!(nav[0].items.iter().any(|i| i.path == "/compliance"));
     }
 
     #[test]
@@ -619,7 +627,7 @@ mod tests {
         let mut p = compute("employee", &mods, &[], &[], &[]);
         apply_auto(&mut p, "employee", &auto, &[]);
         assert!(p.can("emp.vehicle", "create"));
-        assert!(build_nav(&p)[0].items.iter().any(|i| i.path == "/e/my-vehicle"));
+        assert!(build_nav(&p)[0].items.iter().any(|i| i.path == "/my-vehicle"));
         let mut p = compute("employee", &[], &[], &[], &[]);
         apply_auto(&mut p, "employee", &auto, &[]);
         assert!(!p.has("emp.vehicle"));

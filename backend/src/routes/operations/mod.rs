@@ -7,6 +7,8 @@ pub mod vehicles;
 mod fuel_read;
 mod odometer;
 pub mod maptiles;
+/// Vehicle monitoring: service schedule, fuel per month, value and problem predictions.
+pub mod insights;
 
 use axum::{
     Json, Router,
@@ -324,14 +326,17 @@ async fn inspections(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<
 
 async fn vehicles(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require_any(&[("ops.fleet", "view"), ("gar.vehicles", "view"), ("gar.jobs", "view")])?;
+    // An outside garage sees only the vehicles it has worked on.
+    let g = crate::routes::garage::garage_of(&st, &u).await?;
     let rows = all(sqlx::query(
         "SELECT v.*, (SELECT MAX(completed_at) FROM garage_jobs WHERE vehicle_id = v.id) AS last_service,
            (SELECT COUNT(*) FROM garage_jobs WHERE vehicle_id = v.id AND status != 'Completed') AS open_jobs,
            (SELECT IFNULL(SUM(parts_total + labour_total),0)/100.0 FROM garage_jobs WHERE vehicle_id = v.id) AS service_cost,
            (SELECT GROUP_CONCAT(u.name, ', ') FROM vehicle_assignments a JOIN users u ON u.id = a.user_id WHERE a.vehicle_id = v.id AND a.ended_at IS NULL) AS drivers,
            (SELECT COUNT(*) FROM vehicle_issues i WHERE i.vehicle_id = v.id AND i.status NOT IN ('Resolved','Closed','Rejected')) AS open_issues
-         FROM vehicles v WHERE v.tenant_id = ? ORDER BY v.registration"
-    ).bind(&u.tenant_id), &st.db).await?;
+         FROM vehicles v WHERE v.tenant_id = ?
+           AND (? IS NULL OR EXISTS (SELECT 1 FROM garage_jobs j WHERE j.vehicle_id = v.id AND j.garage_id = ?)) ORDER BY v.registration"
+    ).bind(&u.tenant_id).bind(&g).bind(&g), &st.db).await?;
     let today = chrono::Utc::now().date_naive();
     let mut items = Vec::with_capacity(rows.len());
     for mut v in rows {
@@ -341,6 +346,7 @@ async fn vehicles(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Val
         });
         v["service_status"] = s["status"].clone();
         v["service_due"] = s["next_due"].clone();
+        v["km_left"] = s["km_left"].clone();
         items.push(v);
     }
     Ok(Json(json!({"items": items})))
@@ -383,4 +389,5 @@ pub fn routes() -> Router<AppState> {
         .route("/api/config/maps", get(maps_config))
         .route("/api/fleet/vehicles", get(vehicles).post(create_vehicle))
         .merge(vehicles::routes())
+        .merge(insights::routes())
 }

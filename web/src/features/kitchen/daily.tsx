@@ -23,10 +23,10 @@ export function KitchenOverview() {
   const working = perDay.filter((d) => d.value > 0).length
   return (
     <>
-      <PageHeader title="Kitchen" description="Lunch orders and daily marking fill the lunch sheets automatically." actions={<><Link to="/e/kitchen/daily" className="btn-primary"><ChefHat aria-hidden className="h-4 w-4" />Mark today's meals</Link></>} />
+      <PageHeader title="Kitchen" description="Lunch orders and daily marking fill the lunch sheets automatically." actions={<><Link to="/meal-marking/daily" className="btn-primary"><ChefHat aria-hidden className="h-4 w-4" />Mark today's meals</Link></>} />
       <StatGrid>
-        <StatCard label="Meals today" to="/e/kitchen/daily" value={num(data?.today)} icon={ChefHat} period="day" trend={data?.per_day} rows={[['Busiest day', num(Math.max(0, ...(data?.per_day ?? [0])))]]} />
-        <StatCard label="Meals this month" to="/e/kitchen/summary" value={num(total)} icon={ChefHat} period="day" trend={(data?.per_day ?? []).reduce((acc: number[], v: number) => [...acc, (acc[acc.length - 1] ?? 0) + v], [])} rows={[['Serving days', num(working)]]} />
+        <StatCard label="Meals today" to="/meal-marking/daily" value={num(data?.today)} icon={ChefHat} period="day" trend={data?.per_day} rows={[['Busiest day', num(Math.max(0, ...(data?.per_day ?? [0])))]]} />
+        <StatCard label="Meals this month" to="/meal-marking/summary" value={num(total)} icon={ChefHat} period="day" trend={(data?.per_day ?? []).reduce((acc: number[], v: number) => [...acc, (acc[acc.length - 1] ?? 0) + v], [])} rows={[['Serving days', num(working)]]} />
         <RequestsPerDayCard />
       </StatGrid>
       <div className="mb-6 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">

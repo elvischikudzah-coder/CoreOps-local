@@ -363,7 +363,7 @@ function IntegrationsTab() {
           {card(MapIcon, 'Maps', maps.data ? true : null, 'OpenStreetMap',
             'Maps use MapLibre with OpenStreetMap data from OpenFreeMap, in the Vantora style. Directions and arrival times come from OSRM and open inside Vantora.')}
           {card(Globe, 'This PC only', true, 'Local', 'Vantora runs on this computer. Sign-ins, files and data stay here.')}
-          {card(Building2, 'Company', null, '', <>{me.user.tenant_name}{admin && <> · <Link className="link" to="/a/settings">Company settings</Link></>}</>)}
+          {card(Building2, 'Company', null, '', <>{me.user.tenant_name}{admin && <> · <Link className="link" to="/admin/settings">Company settings</Link></>}</>)}
         </div>
       </Row>
       <Row title="More integrations" text="Accounting, payroll and messaging connections." last>

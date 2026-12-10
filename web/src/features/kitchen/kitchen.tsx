@@ -28,7 +28,7 @@ export function KitchenDashboard() {
     <>
       <PageHeader title={data?.kitchen_name ?? 'Kitchen'} description="Meals served come from daily meal marking. Menus, registration, inventory and purchasing arrive in later phases."
         actions={<>
-          {data?.can?.mark && <Link className="btn-primary" to="/e/kitchen/daily"><ChefHat aria-hidden className="h-4 w-4" />Mark today's meals</Link>}
+          {data?.can?.mark && <Link className="btn-primary" to="/meal-marking/daily"><ChefHat aria-hidden className="h-4 w-4" />Mark today's meals</Link>}
         </>} />
       <div className="mb-5 flex flex-wrap items-end gap-3">
         <Field label="From" optional={false}>{(id) => <DateInput id={id} className="input w-auto" value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} />}</Field>
@@ -47,7 +47,7 @@ export function KitchenDashboard() {
         <ChartCard title="Meals by department" description="In the period" data={data?.by_department} kind="hbar" loading={isLoading} />
       </div>
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Card title="Meal service" description="From kitchen settings" actions={data?.can?.settings && <Link className="link text-[13px]" to="/k/settings">Settings</Link>}>
+        <Card title="Meal service" description="From kitchen settings" actions={data?.can?.settings && <Link className="link text-[13px]" to="/kitchen/settings">Settings</Link>}>
           {isLoading ? <Skeleton className="h-24" /> : (data?.meal_types?.length ? (
             <ul className="space-y-2">{data.meal_types.map((m: any) => <li key={m.id} className="flex items-center justify-between text-[13px]"><span className="font-medium text-ink-strong">{m.name}</span><span className="text-ink-2">{m.starts_at}–{m.ends_at}{m.expected_qty ? ` · ${num(m.expected_qty)} expected` : ''}</span></li>)}</ul>
           ) : <p className="text-[13px] text-ink-3">No meal types yet. {data?.can?.settings ? 'Add breakfast, lunch and others in Kitchen settings.' : ''}</p>)}

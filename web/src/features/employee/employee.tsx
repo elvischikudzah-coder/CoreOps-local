@@ -29,9 +29,9 @@ export function Home() {
   const months: number[] = (data?.by_month ?? []).map((m: any) => Number(m.value) || 0)
   const avg = months.length ? months.reduce((a, b) => a + b, 0) / months.length : 0
   const actions = [
-    can('emp.receipts', 'create') && { label: 'Upload receipts', to: '/e/ocr', icon: ScanLine },
-    can('emp.requests', 'create') && { label: 'New request', to: '/e/requests/new', icon: Plus },
-    can('emp.petty_cash', 'create') && { label: 'Request petty cash', to: '/e/petty-cash/new', icon: Wallet },
+    can('emp.receipts', 'create') && { label: 'Upload receipts', to: '/ocr', icon: ScanLine },
+    can('emp.requests', 'create') && { label: 'New request', to: '/requests/new', icon: Plus },
+    can('emp.petty_cash', 'create') && { label: 'Request petty cash', to: '/petty-cash/new', icon: Wallet },
   ].filter(Boolean) as { label: string; to: string; icon: any }[]
   return (
     <>
@@ -47,10 +47,10 @@ export function Home() {
       )}
       {can('emp.expenses') && (
         <StatGrid>
-          <StatCard label="Pending claims" value={num(c.pending)} icon={Clock} onClick={() => nav('/e/expenses/pending')} rows={[['Open requests', num(c.open_requests)]]} />
-          <StatCard label="Approved this month" to="/e/expenses/approved" value={usd(c.approved_month)} icon={CheckCircle2} period="month" trend={months} rows={[['Last month', usd(months[months.length - 2] ?? 0)], ['Monthly average', usd(avg)]]} />
-          <StatCard label="Awaiting reimbursement" to="/e/expenses/approved" value={usd(c.awaiting)} icon={Wallet} />
-          {can('emp.requests') && <StatCard label="Open requests" value={num(c.open_requests)} icon={Plus} onClick={() => nav('/e/requests/mine')} />}
+          <StatCard label="Pending claims" value={num(c.pending)} icon={Clock} onClick={() => nav('/expenses/pending')} rows={[['Open requests', num(c.open_requests)]]} />
+          <StatCard label="Approved this month" to="/expenses/approved" value={usd(c.approved_month)} icon={CheckCircle2} period="month" trend={months} rows={[['Last month', usd(months[months.length - 2] ?? 0)], ['Monthly average', usd(avg)]]} />
+          <StatCard label="Awaiting reimbursement" to="/expenses/approved" value={usd(c.awaiting)} icon={Wallet} />
+          {can('emp.requests') && <StatCard label="Open requests" value={num(c.open_requests)} icon={Plus} onClick={() => nav('/requests/mine')} />}
         </StatGrid>
       )}
       <div className="mb-6 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
@@ -104,14 +104,14 @@ export function ExpensesOverview() {
   const thisMonth = (list?.items ?? []).filter((e: any) => e.expense_date.startsWith(month) && !['Draft', 'Cancelled', 'Rejected'].includes(e.status)).reduce((s: number, e: any) => s + e.amount, 0)
   return (
     <>
-      <PageHeader title="Expenses" description="Claims you have submitted and their approval status." actions={can('emp.expenses', 'create') && <Link to="/e/expenses/new" className="btn-primary"><Plus aria-hidden className="h-4 w-4" />New expense</Link>} />
+      <PageHeader title="Expenses" description="Claims you have submitted and their approval status." actions={can('emp.expenses', 'create') && <Link to="/expenses/new" className="btn-primary"><Plus aria-hidden className="h-4 w-4" />New expense</Link>} />
       <StatGrid source={list?.items} dateOf={(r) => r.expense_date}>
-        <StatCard label="Total this month" to="/e/expenses/all" of={(r) => !['Draft', 'Cancelled', 'Rejected'].includes(r.status)} measure={(r) => r.amount} money value={usd(thisMonth)} icon={Receipt} />
-        <StatCard label="Pending" of={(r) => r.status === 'Pending approval' || r.status === 'Submitted'} value={num(card('Pending').count)} hint={usd(card('Pending').amount)} icon={Clock} onClick={() => nav('/e/expenses/pending')} />
-        <StatCard label="Approved" of={(r) => ['Approved', 'Auto-approved', 'Paid'].includes(r.status)} value={num(card('Approved').count)} hint={usd(card('Approved').amount)} icon={CheckCircle2} tone="success" onClick={() => nav('/e/expenses/approved')} />
-        <StatCard label="Rejected" of={(r) => r.status === 'Rejected'} value={num(card('Rejected').count)} hint={usd(card('Rejected').amount)} icon={XCircle} tone="error" onClick={() => nav('/e/expenses/rejected')} />
+        <StatCard label="Total this month" to="/expenses/all" of={(r) => !['Draft', 'Cancelled', 'Rejected'].includes(r.status)} measure={(r) => r.amount} money value={usd(thisMonth)} icon={Receipt} />
+        <StatCard label="Pending" of={(r) => r.status === 'Pending approval' || r.status === 'Submitted'} value={num(card('Pending').count)} hint={usd(card('Pending').amount)} icon={Clock} onClick={() => nav('/expenses/pending')} />
+        <StatCard label="Approved" of={(r) => ['Approved', 'Auto-approved', 'Paid'].includes(r.status)} value={num(card('Approved').count)} hint={usd(card('Approved').amount)} icon={CheckCircle2} tone="success" onClick={() => nav('/expenses/approved')} />
+        <StatCard label="Rejected" of={(r) => r.status === 'Rejected'} value={num(card('Rejected').count)} hint={usd(card('Rejected').amount)} icon={XCircle} tone="error" onClick={() => nav('/expenses/rejected')} />
       </StatGrid>
-      <div className="mb-3 flex items-center justify-between"><h2 className="text-lg font-semibold">Latest expenses</h2><Link to="/e/expenses/all" className="link text-[13px]">View all expenses</Link></div>
+      <div className="mb-3 flex items-center justify-between"><h2 className="text-lg font-semibold">Latest expenses</h2><Link to="/expenses/all" className="link text-[13px]">View all expenses</Link></div>
       <DataTable loading={l2} rows={(list?.items ?? []).slice(0, 10)} columns={expenseCols} onRowClick={(r) => setOpen(r.id)} emptyTitle="No expenses yet" />
       <ExpenseDrawer id={open} onClose={() => setOpen(null)} />
     </>
@@ -236,9 +236,9 @@ export function NewExpense() {
     setBusy(true)
     try {
       const r = await api<any>('/api/expenses', { body: { ...f, amount: parseFloat(f.amount), tax: f.tax ? parseFloat(f.tax) : null, receipt_id: receipt?.id, submit } })
-      snack({ tone: 'success', message: `${r.reference}: ${r.message}`, action: { label: 'View', onClick: () => nav('/e/expenses/all') } })
+      snack({ tone: 'success', message: `${r.reference}: ${r.message}`, action: { label: 'View', onClick: () => nav('/expenses/all') } })
       qc.invalidateQueries()
-      nav(submit ? '/e/expenses/pending' : '/e/expenses/all')
+      nav(submit ? '/expenses/pending' : '/expenses/all')
     } catch (e) {
       snack({ tone: 'error', message: (e as Error).message })
     } finally {
@@ -248,7 +248,7 @@ export function NewExpense() {
 
   return (
     <>
-      <PageHeader title="New expense" description="Attach the receipt and enter the details as printed on it." back={can('emp.receipts') ? { to: '/e/ocr/receipts', label: 'Extracted receipts' } : { to: '/e/expenses/all', label: 'All expenses' }} />
+      <PageHeader title="New expense" description="Attach the receipt and enter the details as printed on it." back={can('emp.receipts') ? { to: '/ocr/receipts', label: 'Extracted receipts' } : { to: '/expenses/all', label: 'All expenses' }} />
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <Card title="Receipt evidence" description="JPEG, PNG or PDF, up to 10 MB. The original file is kept unchanged.">
           {receipt ? (
@@ -363,8 +363,8 @@ function ReceiptReading({ reading, ocr, applied, onUse, onRetry }: { reading: bo
 // ------------------------------------------------------------------ Requests & petty cash
 
 const KIND = {
-  general: { title: 'Requests', single: 'request', base: '/e/requests', feature: 'emp.requests' },
-  petty_cash: { title: 'Petty cash', single: 'petty cash request', base: '/e/petty-cash', feature: 'emp.petty_cash' },
+  general: { title: 'Requests', single: 'request', base: '/requests', feature: 'emp.requests' },
+  petty_cash: { title: 'Petty cash', single: 'petty cash request', base: '/petty-cash', feature: 'emp.petty_cash' },
 } as const
 
 function requestCols(kind: string): Column<any>[] {
@@ -399,10 +399,10 @@ export function RequestsOverview({ kind }: { kind: 'general' | 'petty_cash' }) {
       <PageHeader title={k.title} description={kind === 'general' ? 'Purchase, travel and other requests, with approval tracking.' : 'Cash floats for small business expenses.'}
         actions={can(k.feature, 'create') && <Link to={`${k.base}/new`} className="btn-primary"><Plus aria-hidden className="h-4 w-4" />New {k.single}</Link>} />
       <StatGrid source={items}>
-        <StatCard label="Total requests" to={kind === 'petty_cash' ? '/e/petty-cash/mine' : '/e/requests/mine'} of={() => true} value={num(items.length)} icon={FilePlus2} />
-        <StatCard label="Awaiting action" to={kind === 'petty_cash' ? '/e/petty-cash/mine' : '/e/requests/mine'} of={(r) => ['Awaiting approver', 'Pending approval'].includes(r.status)} value={num(cnt((r) => ['Awaiting approver', 'Pending approval'].includes(r.status)))} icon={Clock} tone="warning" />
-        <StatCard label="Approved" to={kind === 'petty_cash' ? '/e/petty-cash/mine' : '/e/requests/mine'} of={(r) => ['Approved', 'Fulfilled'].includes(r.status)} value={num(cnt((r) => ['Approved', 'Fulfilled'].includes(r.status)))} icon={CheckCircle2} tone="success" />
-        <StatCard label={kind === 'petty_cash' ? 'Issued to you' : 'Approved value'} to={kind === 'petty_cash' ? '/e/petty-cash/mine' : '/e/requests/mine'} of={(r) => ['Approved', 'Fulfilled'].includes(r.status)} measure={(r) => r.amount ?? 0} money value={usd(sum((r) => ['Approved', 'Fulfilled'].includes(r.status)))} icon={Wallet} />
+        <StatCard label="Total requests" to={kind === 'petty_cash' ? '/petty-cash/mine' : '/requests/mine'} of={() => true} value={num(items.length)} icon={FilePlus2} />
+        <StatCard label="Awaiting action" to={kind === 'petty_cash' ? '/petty-cash/mine' : '/requests/mine'} of={(r) => ['Awaiting approver', 'Pending approval'].includes(r.status)} value={num(cnt((r) => ['Awaiting approver', 'Pending approval'].includes(r.status)))} icon={Clock} tone="warning" />
+        <StatCard label="Approved" to={kind === 'petty_cash' ? '/petty-cash/mine' : '/requests/mine'} of={(r) => ['Approved', 'Fulfilled'].includes(r.status)} value={num(cnt((r) => ['Approved', 'Fulfilled'].includes(r.status)))} icon={CheckCircle2} tone="success" />
+        <StatCard label={kind === 'petty_cash' ? 'Issued to you' : 'Approved value'} to={kind === 'petty_cash' ? '/petty-cash/mine' : '/requests/mine'} of={(r) => ['Approved', 'Fulfilled'].includes(r.status)} measure={(r) => r.amount ?? 0} money value={usd(sum((r) => ['Approved', 'Fulfilled'].includes(r.status)))} icon={Wallet} />
       </StatGrid>
       {kind === 'petty_cash' && <WaitingForMe />}
       <DataTable loading={isLoading} rows={items.slice(0, 10)} columns={requestCols(kind)} onRowClick={(r) => setOpen(r.id)} emptyTitle={`No ${k.single}s yet`} />
@@ -597,13 +597,13 @@ export function MealsOverview() {
     <>
       <PageHeader title="Meals" description="Canteen meals recorded for you by the kitchen. Open a meal to see its receipt." actions={input} />
       <StatGrid source={days} dateOf={(d) => d}>
-        <StatCard label="Meals this month" to="/e/meals/summary" of={() => true} value={num(days.length)} icon={Utensils} />
-        <StatCard label="Meals in the last 7 days" to="/e/meals/summary" of={() => true} value={num(week)} icon={CalendarDays} />
-        <StatCard label="Last meal" to="/e/meals/summary" value={days.length ? date(days[days.length - 1]) : '—'} icon={Clock} />
+        <StatCard label="Meals this month" to="/meals/summary" of={() => true} value={num(days.length)} icon={Utensils} />
+        <StatCard label="Meals in the last 7 days" to="/meals/summary" of={() => true} value={num(week)} icon={CalendarDays} />
+        <StatCard label="Last meal" to="/meals/summary" value={days.length ? date(days[days.length - 1]) : '—'} icon={Clock} />
       </StatGrid>
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
         <MealCalendar month={month} days={days} onOpen={(d) => setOpen(items.find((m) => m.meal_date === d) ?? null)} />
-        <Card title="Meals this month" pad={false} actions={<Link to="/e/meals/summary" className="link text-[13px]">Summary</Link>}>
+        <Card title="Meals this month" pad={false} actions={<Link to="/meals/summary" className="link text-[13px]">Summary</Link>}>
           {isLoading ? <div className="p-5"><Skeleton className="h-40" /></div> : !items.length ? <EmptyState title="No meals recorded this month" /> : (
             <ul className="max-h-[440px] divide-y divide-line overflow-y-auto">{items.map((m) => <MealRow key={m.meal_date} m={m} onOpen={() => setOpen(m)} />)}</ul>
           )}
@@ -755,7 +755,7 @@ function WaitingForMe() {
       <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-muted text-ink-strong"><Clock aria-hidden className="h-5 w-5" /></span>
       <span className="flex-1"><span className="block font-medium text-ink-strong">{waiting.length} petty-cash request{waiting.length === 1 ? '' : 's'} waiting for your approval</span>
         <span className="block text-[13px] text-ink-3">After you approve, Finance gives the final approval.</span></span>
-      <Link to="/e/petty-cash/approvals" className="btn-primary btn-sm">Review</Link>
+      <Link to="/petty-cash/approvals" className="btn-primary btn-sm">Review</Link>
     </div>
   )
 }

@@ -17,7 +17,7 @@ pub struct Note<'a> {
     pub kind: &'a str,
     pub title: String,
     pub body: String,
-    /// In-app path to open, e.g. "/e/my-vehicle/issues/…".
+    /// In-app path to open, e.g. "/my-vehicle/issues/…".
     pub link: Option<String>,
     /// Reminders with the same key are sent to a person only once.
     pub dedupe: Option<String>,

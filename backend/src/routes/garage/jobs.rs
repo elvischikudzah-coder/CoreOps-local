@@ -23,16 +23,20 @@ struct JobQ { status: Option<String> }
 
 async fn jobs(State(st): State<AppState>, u: AuthUser, Query(q): Query<JobQ>) -> AppResult<Json<Value>> {
     u.require_any(&[("gar.jobs", "view"), ("ops.fleet", "view"), ("gar.invoices", "view")])?;
+    let g = super::garage_of(&st, &u).await?;
     let status = match q.status.as_deref() { Some("open") => "Open", Some("in-progress") => "In progress", Some("completed") => "Completed", Some("waiting") => "Waiting for parts", _ => "%" };
     let items = all(sqlx::query(
         "SELECT j.id, j.job_number, j.job_type, j.description, j.status, j.technician, j.parts_total/100.0 AS parts, j.labour_total/100.0 AS labour,
                 (j.parts_total + j.labour_total)/100.0 AS total, j.invoice_status, j.opened_at, j.due_at, j.completed_at,
                 j.mileage_at_service, j.work_summary, j.parts_replaced, j.recommendations,
+                j.ready_for_collection, j.ready_at, j.collected_at, j.next_service_km, j.vehicle_id, gp.name AS garage,
+                (SELECT GROUP_CONCAT(p.part, ', ') FROM garage_job_parts p WHERE p.job_id = j.id) AS parts_list,
                 v.registration, v.make || ' ' || v.model AS vehicle, v.mileage
-         FROM garage_jobs j JOIN vehicles v ON v.id = j.vehicle_id WHERE j.tenant_id = ? AND j.status LIKE ? ORDER BY j.opened_at DESC"
-    ).bind(&u.tenant_id).bind(status), &st.db).await?;
-    let by_status = all(sqlx::query("SELECT status AS name, COUNT(*) AS value FROM garage_jobs WHERE tenant_id = ? GROUP BY 1").bind(&u.tenant_id), &st.db).await?;
-    let mut over_time = all(sqlx::query("SELECT substr(opened_at,1,7) AS name, COUNT(*) AS value FROM garage_jobs WHERE tenant_id = ? GROUP BY 1 ORDER BY 1 DESC LIMIT 6").bind(&u.tenant_id), &st.db).await?;
+         FROM garage_jobs j JOIN vehicles v ON v.id = j.vehicle_id LEFT JOIN garage_partners gp ON gp.id = j.garage_id
+         WHERE j.tenant_id = ? AND j.status LIKE ? AND (? IS NULL OR j.garage_id = ?) ORDER BY j.opened_at DESC"
+    ).bind(&u.tenant_id).bind(status).bind(&g).bind(&g), &st.db).await?;
+    let by_status = all(sqlx::query("SELECT status AS name, COUNT(*) AS value FROM garage_jobs WHERE tenant_id = ? AND (? IS NULL OR garage_id = ?) GROUP BY 1").bind(&u.tenant_id).bind(&g).bind(&g), &st.db).await?;
+    let mut over_time = all(sqlx::query("SELECT substr(opened_at,1,7) AS name, COUNT(*) AS value FROM garage_jobs WHERE tenant_id = ? AND (? IS NULL OR garage_id = ?) GROUP BY 1 ORDER BY 1 DESC LIMIT 6").bind(&u.tenant_id).bind(&g).bind(&g), &st.db).await?;
     over_time.reverse();
     Ok(Json(json!({"items": items, "by_status": by_status, "over_time": over_time})))
 }
@@ -47,12 +51,12 @@ async fn create_job(State(st): State<AppState>, u: AuthUser, Json(b): Json<JobBo
     if ok == 0 { return Err(bad("Unknown vehicle.")); }
     let jt = req_str(&b.job_type, "Job type")?;
     if !["Service", "Repair", "Inspection", "Accident"].contains(&jt.as_str()) { return Err(bad("Choose a job type.")); }
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM garage_jobs WHERE tenant_id = ?").bind(&u.tenant_id).fetch_one(&st.db).await?;
     let id = new_id();
-    let num = format!("JOB-{:04}", n + 101);
-    sqlx::query("INSERT INTO garage_jobs (id, tenant_id, job_number, vehicle_id, job_type, description, status, technician, opened_at, due_at) VALUES (?,?,?,?,?,?, 'Open', ?, ?, ?)")
+    let num = super::next_job_number(&st, &u.tenant_id).await?;
+    let g = super::garage_of(&st, &u).await?;
+    sqlx::query("INSERT INTO garage_jobs (id, tenant_id, job_number, vehicle_id, job_type, description, status, technician, opened_at, due_at, garage_id, created_by) VALUES (?,?,?,?,?,?, 'Open', ?, ?, ?, ?, ?)")
         .bind(&id).bind(&u.tenant_id).bind(&num).bind(&vid).bind(&jt).bind(req_str(&b.description, "Reported issue")?)
-        .bind(b.technician.filter(|s| !s.is_empty())).bind(now()).bind(b.due_at.filter(|s| !s.is_empty())).execute(&st.db).await?;
+        .bind(b.technician.filter(|s| !s.is_empty())).bind(now()).bind(b.due_at.filter(|s| !s.is_empty())).bind(&g).bind(&u.id).execute(&st.db).await?;
     u.audit(&st, "job.created", Some(&num), None).await;
     Ok(Json(json!({"id": id, "job_number": num})))
 }
@@ -69,6 +73,7 @@ async fn update_job(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
     u.require("gar.jobs", "edit")?;
     let status = req_str(&b.status, "Status")?;
     if !["Open", "In progress", "Waiting for parts", "Completed"].contains(&status.as_str()) { return Err(bad("Unknown status.")); }
+    super::own_job(&st, &u, &id).await?;
     let r = sqlx::query(
         "UPDATE garage_jobs SET status = ?, parts_total = COALESCE(?, parts_total), labour_total = COALESCE(?, labour_total), technician = COALESCE(?, technician),
          completed_at = CASE WHEN ? = 'Completed' THEN COALESCE(completed_at, ?) ELSE NULL END,
@@ -84,38 +89,44 @@ async fn update_job(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
                  parts_replaced = COALESCE(?, parts_replaced), recommendations = COALESCE(?, recommendations) WHERE id = ? AND tenant_id = ?")
         .bind(b.mileage_at_service).bind(txt(&b.work_summary)).bind(txt(&b.parts_replaced)).bind(txt(&b.recommendations)).bind(&id).bind(&u.tenant_id)
         .execute(&st.db).await?;
-    if status == "Completed" {
-        // A completed service restarts the service intervals; a hand-set next date is cleared.
-        sqlx::query("UPDATE vehicles SET mileage = MAX(IFNULL(mileage, 0), IFNULL(j.mileage_at_service, 0)),
-                       last_service_date = CASE WHEN j.job_type = 'Service' THEN substr(j.completed_at, 1, 10) ELSE last_service_date END,
-                       last_service_km = CASE WHEN j.job_type = 'Service' THEN COALESCE(j.mileage_at_service, vehicles.mileage) ELSE last_service_km END,
-                       next_service = CASE WHEN j.job_type = 'Service' THEN NULL ELSE next_service END
-                     FROM (SELECT vehicle_id, job_type, completed_at, mileage_at_service FROM garage_jobs WHERE id = ?) AS j WHERE vehicles.id = j.vehicle_id")
-            .bind(&id).execute(&st.db).await?;
-        // The garage says when the next service is due (in km): kept as the vehicle's interval.
-        if let Some(next) = b.next_service_km {
-            let at: Option<(Option<i64>, String)> = sqlx::query_as("SELECT IFNULL(j.mileage_at_service, v.mileage), j.job_type FROM garage_jobs j JOIN vehicles v ON v.id = j.vehicle_id WHERE j.id = ?")
-                .bind(&id).fetch_optional(&st.db).await?;
-            if let Some((Some(km), jt)) = at {
-                if jt == "Service" {
-                    if next <= km || next - km > 100_000 { return Err(bad("The next service must be after the mileage at this service.")); }
-                    sqlx::query("UPDATE vehicles SET service_interval_km = ? WHERE id = (SELECT vehicle_id FROM garage_jobs WHERE id = ?)")
-                        .bind(next - km).bind(&id).execute(&st.db).await?;
-                }
-            }
-        }
-    }
+    if status == "Completed" { after_completed(&st, &id, b.next_service_km).await?; }
     u.audit(&st, "job.updated", Some(&id), Some(&status)).await;
     Ok(Json(json!({"ok": true})))
 }
 
 async fn submit_invoice(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     u.require("gar.invoices", "submit")?;
+    super::own_job(&st, &u, &id).await?;
     let r = sqlx::query("UPDATE garage_jobs SET invoice_status = 'Submitted' WHERE id = ? AND tenant_id = ? AND status = 'Completed' AND invoice_status IN ('Draft','Disputed') AND parts_total + labour_total > 0")
         .bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
     if r.rows_affected() == 0 { return Err(bad("Complete the job and add parts or labour before submitting the invoice.")); }
     u.audit(&st, "garage_invoice.submitted", Some(&id), None).await;
     Ok(Json(json!({"ok": true})))
+}
+
+/// A job was completed: the vehicle's odometer and, for a service, its last service and the
+/// interval to the next one (the garage says at what km the next service is due).
+pub(super) async fn after_completed(st: &AppState, id: &str, next_service_km: Option<i64>) -> AppResult<()> {
+    // A completed service restarts the service intervals; a hand-set next date is cleared.
+    sqlx::query("UPDATE vehicles SET mileage = MAX(IFNULL(mileage, 0), IFNULL(j.mileage_at_service, 0)),
+                   last_service_date = CASE WHEN j.job_type = 'Service' THEN substr(j.completed_at, 1, 10) ELSE last_service_date END,
+                   last_service_km = CASE WHEN j.job_type = 'Service' THEN COALESCE(j.mileage_at_service, vehicles.mileage) ELSE last_service_km END,
+                   next_service = CASE WHEN j.job_type = 'Service' THEN NULL ELSE next_service END
+                 FROM (SELECT vehicle_id, job_type, completed_at, mileage_at_service FROM garage_jobs WHERE id = ?) AS j WHERE vehicles.id = j.vehicle_id")
+        .bind(id).execute(&st.db).await?;
+    if let Some(next) = next_service_km {
+        let at: Option<(Option<i64>, String)> = sqlx::query_as("SELECT IFNULL(j.mileage_at_service, v.mileage), j.job_type FROM garage_jobs j JOIN vehicles v ON v.id = j.vehicle_id WHERE j.id = ?")
+            .bind(id).fetch_optional(&st.db).await?;
+        if let Some((Some(km), jt)) = at {
+            if jt == "Service" {
+                if next <= km || next - km > 100_000 { return Err(bad("The next service must be after the mileage at this service.")); }
+                sqlx::query("UPDATE vehicles SET service_interval_km = ? WHERE id = (SELECT vehicle_id FROM garage_jobs WHERE id = ?)")
+                    .bind(next - km).bind(id).execute(&st.db).await?;
+                sqlx::query("UPDATE garage_jobs SET next_service_km = ? WHERE id = ?").bind(next).bind(id).execute(&st.db).await?;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn routes() -> Router<AppState> {

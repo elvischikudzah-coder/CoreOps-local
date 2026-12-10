@@ -77,7 +77,7 @@ export function Groups({ openId }: { openId?: string } = {}) {
   const [adding, setAdding] = useState(false)
   const items: any[] = data?.items ?? []
   const shown = items.filter((g) => (type === 'all' || (type === 'guest') === g.is_guest) && (!q || `${g.name} ${g.description}`.toLowerCase().includes(q.toLowerCase())))
-  const open = (id: string | null) => nav(id ? `/a/groups/${id}` : '/a/groups', { replace: !!openId })
+  const open = (id: string | null) => nav(id ? `/admin/groups/${id}` : '/admin/groups', { replace: !!openId })
   return (
     <>
       <PageHeader title="Groups" description="People get access through the groups they're in. Open a group to see its members and what it can do." />
@@ -620,7 +620,7 @@ export function UserGroups({ userId, name, memberOf }: { userId: string; name: s
                   <tr key={g.id} className={`border-b border-line last:border-0 ${on ? 'bg-muted/60' : 'hover:bg-muted/40'}`}>
                     <td className="px-4 py-3"><button role="checkbox" aria-checked={on} aria-label={`Select ${g.name}`} onClick={() => setSel(on ? sel.filter((x) => x !== g.id) : [...sel, g.id])}
                       className={`flex h-[18px] w-[18px] items-center justify-center rounded-md border ${on ? 'border-primary bg-primary text-on-primary' : 'border-ink-4'}`}>{on && <Check className="h-3 w-3" strokeWidth={3} />}</button></td>
-                    <td className="px-2 py-3"><button className="flex items-center gap-3 text-left" onClick={() => nav(`/a/groups/${g.id}`)}>
+                    <td className="px-2 py-3"><button className="flex items-center gap-3 text-left" onClick={() => nav(`/admin/groups/${g.id}`)}>
                       <GroupTile name={g.name} guest={g.is_guest} size={32} />
                       <span className="min-w-0"><span className="block font-medium text-ink-strong hover:underline">{g.name}</span><span className="block max-w-xs truncate text-[12px] text-ink-3">{g.description}</span></span>
                     </button></td>

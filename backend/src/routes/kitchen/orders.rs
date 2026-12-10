@@ -204,7 +204,7 @@ pub(crate) async fn place(State(st): State<AppState>, u: AuthUser, Json(b): Json
         notify::send(&st, &u.tenant_id, &[for_user.clone().unwrap_or_default()], &Note {
             kind: "meal.ordered", title: if kind == "employee" { "The kitchen ordered lunch for you".into() } else { format!("{} ordered lunch for you", u.name) },
             body: format!("For {}. You can cancel it in Meals → Order food before the cut-off.", date_label(day, p.today)),
-            link: Some("/e/meals/order".into()), dedupe: None,
+            link: Some("/meals/order".into()), dedupe: None,
         }).await;
     }
     u.audit(&st, "meal.ordered", Some(&day.to_string()), Some(&format!("{kind}: {for_name}"))).await;

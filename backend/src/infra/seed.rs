@@ -452,6 +452,7 @@ pub async fn demo(st: &AppState) -> anyhow::Result<()> {
     }
 
     demo_vehicles(db, &t).await?;
+    demo_fleet_history(db, &t).await?;
     demo_kitchen(db, &t).await?;
     // ---------------------------------------------------------------- IT assets
     let assets: &[(&str, &str, &str, &str, Option<&str>)] = &[
@@ -583,6 +584,178 @@ pub async fn restore_access(db: &SqlitePool) -> anyhow::Result<()> {
                 .bind(&t).bind(head).bind(&t).bind(code).execute(db).await?;
         }
         sqlx::query("UPDATE tenants SET perm_version = perm_version + 1 WHERE id = ?").bind(&t).execute(db).await?;
+    }
+    Ok(())
+}
+
+/// Demo fleet with years of history, so Vehicle monitoring has something to learn from:
+/// vehicles (with purchase price), drivers, services every interval with the parts fitted,
+/// wear parts and repairs, driver reports, two garages, and fuel fill-ups with odometer readings.
+/// Adds vehicles the demo company is missing; does nothing if part history already exists.
+pub async fn demo_fleet_history(db: &SqlitePool, tenant: &str) -> sqlx::Result<()> {
+    let parts: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM garage_job_parts WHERE tenant_id = ?").bind(tenant).fetch_one(db).await?;
+    if parts > 0 { return Ok(()); }
+    let module: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tenant_modules WHERE tenant_id = ? AND module = 'fleet_garage'").bind(tenant).fetch_one(db).await?;
+    if module == 0 { return Ok(()); }
+    let uid = |e: &'static str| sqlx::query_scalar::<_, String>("SELECT id FROM users WHERE tenant_id = ? AND email = ? AND status = 'active'").bind(tenant).bind(e).fetch_optional(db);
+    let Some(fleet) = uid("fleet@demo.co.zw").await?.or(uid("admin@demo.co.zw").await?) else { return Ok(()) };
+    let mut drivers = vec![];
+    for e in ["tariro@demo.co.zw", "chipo@demo.co.zw", "compliance2@demo.co.zw", "it@demo.co.zw", "kitchen@demo.co.zw", "fleet@demo.co.zw"] {
+        if let Some(id) = uid(e).await? { drivers.push(id); }
+    }
+    if drivers.is_empty() { drivers.push(fleet.clone()); }
+    let garage_user = uid("garage@demo.co.zw").await?;
+
+    // Two garages: the main workshop (the demo garage account) and an outside one.
+    let mut garages = vec![];
+    for (name, phone, addr) in [("Main workshop", "+263 20 206 1100", "12 Herbert Chitepo St, Mutare"), ("Mutare Auto Centre", "+263 77 410 2290", "5 Simon Mazorodze Rd, Mutare")] {
+        sqlx::query("INSERT OR IGNORE INTO garage_partners (id, tenant_id, name, phone, address, created_by, created_at) VALUES (?,?,?,?,?,?,?)")
+            .bind(new_id()).bind(tenant).bind(name).bind(phone).bind(addr).bind(&fleet).bind(now()).execute(db).await?;
+        garages.push(sqlx::query_scalar::<_, String>("SELECT id FROM garage_partners WHERE tenant_id = ? AND name = ?").bind(tenant).bind(name).fetch_one(db).await?);
+    }
+    if let Some(g) = &garage_user {
+        sqlx::query("UPDATE users SET garage_id = ? WHERE id = ? AND garage_id IS NULL").bind(&garages[0]).bind(g).execute(db).await?;
+    }
+
+    // (registration, make, model, year, type, odometer today, price USD, fuel, km per litre, service every km, brake wear, colour)
+    let fleet_list: &[(&str, &str, &str, i32, &str, i64, i64, &str, f64, i64, f64, &str)] = &[
+        ("AEZ 4512", "Toyota", "Hilux", 2019, "Pickup", 61_200, 38_000, "Diesel", 10.2, 10_000, 1.0, "White"),
+        ("AFB 1023", "Toyota", "Corolla", 2021, "Car", 38_900, 24_000, "Petrol", 14.1, 10_000, 0.9, "Silver"),
+        ("AEK 7780", "Isuzu", "D-Max", 2018, "Pickup", 102_300, 33_000, "Diesel", 9.6, 10_000, 1.15, "Grey"),
+        ("AGC 3301", "Nissan", "NP200", 2022, "Pickup", 21_000, 16_000, "Petrol", 13.0, 15_000, 1.0, "Red"),
+        ("ADX 9087", "Mazda", "BT-50", 2017, "Pickup", 143_800, 31_000, "Diesel", 8.4, 10_000, 1.3, "Blue"),
+        ("AHM 5521", "Ford", "Ranger", 2020, "Pickup", 87_400, 41_000, "Diesel", 9.4, 15_000, 1.1, "Black"),
+    ];
+    let today = Utc::now().date_naive();
+    let mut rng = Rng(0x2545F4914F6CDD1D);
+    let mut job_no: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM garage_jobs WHERE tenant_id = ?").bind(tenant).fetch_one(db).await?;
+    let mut issue_no: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM vehicle_issues WHERE tenant_id = ?").bind(tenant).fetch_one(db).await?;
+
+    for (vi, &(reg, make, model, year, vtype, odo, price, fuel, kmpl, interval, wear, colour)) in fleet_list.iter().enumerate() {
+        let bought = chrono::NaiveDate::from_ymd_opt(year, 3, 1).unwrap_or(today);
+        let days = (today - bought).num_days().max(30);
+        let per_day = odo as f64 / days as f64;
+        let date_at = |km: i64| bought + Duration::days((km as f64 / per_day) as i64);
+        let driver = drivers[vi % drivers.len()].clone();
+        // The vehicle (added if missing), with its details and purchase.
+        let vid: String = match sqlx::query_scalar::<_, String>("SELECT id FROM vehicles WHERE tenant_id = ? AND registration = ?").bind(tenant).bind(reg).fetch_optional(db).await? {
+            Some(id) => id,
+            None => {
+                let id = new_id();
+                sqlx::query("INSERT INTO vehicles (id, tenant_id, registration, make, model, year, vtype, department, mileage, created_at) VALUES (?,?,?,?,?,?,?, 'Operations', ?, ?)")
+                    .bind(&id).bind(tenant).bind(reg).bind(make).bind(model).bind(year).bind(vtype).bind(odo).bind(format!("{bought}T08:00:00Z")).execute(db).await?;
+                id
+            }
+        };
+        let day = |d: i64| (today + Duration::days(d)).to_string();
+        sqlx::query("UPDATE vehicles SET mileage = MAX(IFNULL(mileage,0), ?), colour = COALESCE(colour, ?), fuel_type = COALESCE(fuel_type, ?), service_interval_km = ?, service_interval_months = 12,
+                     purchase_price = COALESCE(purchase_price, ?), purchase_date = COALESCE(purchase_date, ?),
+                     insurance_expiry = COALESCE(insurance_expiry, ?), licence_expiry = COALESCE(licence_expiry, ?), inspection_expiry = COALESCE(inspection_expiry, ?),
+                     fleet_contact = COALESCE(fleet_contact, 'Tendai Sibanda · fleet@demo.co.zw · +263 77 123 4567') WHERE id = ?")
+            .bind(odo).bind(colour).bind(fuel).bind(interval).bind(price * 100).bind(bought.to_string())
+            .bind(day(rng.range(-10, 300))).bind(day(rng.range(15, 330))).bind(day(rng.range(-5, 200))).bind(&vid).execute(db).await?;
+        let assigned: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM vehicle_assignments WHERE vehicle_id = ? AND ended_at IS NULL").bind(&vid).fetch_one(db).await?;
+        if assigned == 0 {
+            sqlx::query("INSERT INTO vehicle_assignments (id, tenant_id, vehicle_id, user_id, assigned_by, assigned_at) VALUES (?,?,?,?,?,?)")
+                .bind(new_id()).bind(tenant).bind(&vid).bind(&driver).bind(&fleet).bind(format!("{}T08:00:00Z", day(-rng.range(60, 400)))).execute(db).await?;
+        }
+
+        // Every garage visit: (km, job type, reported, work done, parts (part, category, action, unit cost USD, qty)).
+        type Part = (&'static str, &'static str, &'static str, i64, f64);
+        let mut visits: Vec<(i64, &str, String, String, Vec<Part>)> = vec![];
+        // The D-Max is left overdue; the Corolla nearly due.
+        let last_ok = if reg == "AEK 7780" { odo - 12_300 } else { odo };
+        let mut n = 1;
+        while n * interval <= last_ok {
+            let km = n * interval + rng.range(-300, 400);
+            let mut p: Vec<Part> = vec![("Engine oil and oil filter", "Engine oil and filter", "Replaced", if fuel == "Diesel" { 65 } else { 45 }, 1.0)];
+            if n % 2 == 0 { p.push(("Air filter", "Air filter", "Replaced", 22, 1.0)); }
+            if n % 4 == 0 { p.push(("Fuel filter", "Fuel filter", "Replaced", 35, 1.0)); }
+            if n % 4 == 0 && fuel == "Petrol" { p.push(("Spark plugs", "Spark plugs", "Replaced", 12, 4.0)); }
+            if n % 3 == 0 { p.push(("Wiper blades", "Wiper blades", "Replaced", 9, 2.0)); }
+            visits.push((km, "Service", format!("{} km service", crate::util::thousands(n * interval)), "Engine oil and filter changed, fluids topped up, brakes, tyres, lights and belts checked.".into(), p));
+            n += 1;
+        }
+        // Wear parts: brakes, tyres, battery, shocks, clutch, timing belt.
+        let mut wear_part = |every: f64, name: &'static str, cat: &'static str, cost: i64, qty: f64, kind: &'static str, issue: &'static str, visits: &mut Vec<(i64, &str, String, String, Vec<Part>)>| {
+            let mut at = every * (0.85 + (rng.next() % 30) as f64 / 100.0);
+            while (at as i64) < odo {
+                visits.push((at as i64, kind, issue.to_string(), format!("{name} replaced."), vec![(name, cat, "Replaced", cost, qty)]));
+                at += every * (0.85 + (rng.next() % 30) as f64 / 100.0);
+            }
+        };
+        wear_part(38_000.0 / wear, "Front brake pads", "Brake pads", 48, 1.0, "Repair", "Brakes squealing, pads worn", &mut visits);
+        wear_part(80_000.0 / wear, "Front brake discs", "Brake discs", 95, 2.0, "Repair", "Brake pedal vibrates when braking", &mut visits);
+        wear_part(48_000.0 / wear, "Tyres", "Tyres", 135, 4.0, "Repair", "Tyres worn to the limit", &mut visits);
+        wear_part(per_day * 365.0 * 3.0, "Battery", "Battery", 120, 1.0, "Repair", "Slow to start in the morning", &mut visits);
+        wear_part(85_000.0 / wear, "Shock absorbers", "Shock absorbers", 85, 2.0, "Repair", "Bouncy ride, shocks leaking", &mut visits);
+        if vtype == "Pickup" { wear_part(110_000.0 / wear, "Clutch kit", "Clutch", 420, 1.0, "Repair", "Clutch slipping under load", &mut visits); }
+        if reg == "ADX 9087" { wear_part(100_000.0, "Timing belt kit", "Timing belt", 260, 1.0, "Service", "Timing belt due", &mut visits); }
+        visits.sort_by_key(|v| v.0);
+
+        for (km, kind, reported, work, plist) in visits {
+            let at = date_at(km).min(today - Duration::days(1));
+            job_no += 1;
+            let job = new_id();
+            let parts_total: i64 = plist.iter().map(|p| (p.3 as f64 * p.4 * 100.0) as i64).sum();
+            let labour = if kind == "Service" { 4_000 + rng.range(0, 3_000) } else { 2_500 + rng.range(0, 6_000) };
+            let garage = &garages[if rng.range(0, 10) < 7 { 0 } else { 1 }];
+            let parts_txt = plist.iter().map(|p| p.0).collect::<Vec<_>>().join(", ");
+            let ts = format!("{at}T09:00:00Z");
+            let done = format!("{at}T16:30:00Z");
+            let inv = if (today - at).num_days() > 30 { "Paid" } else { "Submitted" };
+            sqlx::query("INSERT INTO garage_jobs (id, tenant_id, job_number, vehicle_id, job_type, description, status, technician, parts_total, labour_total, invoice_status,
+                         opened_at, completed_at, mileage_at_service, work_summary, parts_replaced, garage_id, next_service_km)
+                         VALUES (?,?,?,?,?,?, 'Completed', 'Kuda Banda', ?,?,?,?,?,?,?,?,?,?)")
+                .bind(&job).bind(tenant).bind(format!("JOB-{:04}", 100 + job_no)).bind(&vid).bind(kind).bind(&reported).bind(parts_total).bind(labour).bind(inv)
+                .bind(&ts).bind(&done).bind(km).bind(&work).bind(&parts_txt).bind(garage)
+                .bind((kind == "Service" && reported.ends_with("service")).then_some(km + interval)).execute(db).await?;
+            for (name, cat, action, cost, qty) in plist {
+                sqlx::query("INSERT INTO garage_job_parts (id, tenant_id, job_id, vehicle_id, part, category, action, quantity, unit_cost, mileage, fitted_on, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+                    .bind(new_id()).bind(tenant).bind(&job).bind(&vid).bind(name).bind(cat).bind(action).bind(qty).bind(cost * 100).bind(km).bind(at.to_string()).bind(&done)
+                    .execute(db).await?;
+            }
+            // Repairs mostly started with a driver's report.
+            if kind == "Repair" && rng.range(0, 10) < 6 {
+                issue_no += 1;
+                let category = match parts_txt.as_str() {
+                    s if s.contains("brake") => "Brakes", s if s.contains("Tyres") => "Tyres", s if s.contains("Battery") => "Electrical", _ => "Mechanical",
+                };
+                let reported_at = format!("{}T07:30:00Z", at - Duration::days(rng.range(1, 6)));
+                sqlx::query("INSERT INTO vehicle_issues (id, tenant_id, reference, vehicle_id, user_id, category, severity, title, description, safety_risk, drivable, mileage, status, garage_job_id, created_at, updated_at)
+                             VALUES (?,?,?,?,?,?, 'Medium', ?, ?, ?, 1, ?, 'Resolved', ?, ?, ?)")
+                    .bind(new_id()).bind(tenant).bind(format!("VI-{:04}", issue_no)).bind(&vid).bind(&driver).bind(category).bind(&reported).bind(&reported)
+                    .bind((category == "Brakes") as i64).bind(km - 50).bind(&job).bind(&reported_at).bind(&done).execute(db).await?;
+            }
+        }
+        // Where the last service leaves the schedule.
+        sqlx::query("UPDATE vehicles SET last_service_km = (SELECT MAX(mileage_at_service) FROM garage_jobs WHERE vehicle_id = ? AND job_type = 'Service' AND description LIKE '% km service'),
+                     last_service_date = (SELECT substr(MAX(completed_at),1,10) FROM garage_jobs WHERE vehicle_id = ? AND job_type = 'Service' AND description LIKE '% km service'), next_service = NULL WHERE id = ?")
+            .bind(&vid).bind(&vid).bind(&vid).execute(db).await?;
+
+        // Fuel for the last 14 months: a fill-up every 450–700 km, with the odometer reading.
+        let start_km = ((odo as f64) - per_day * 425.0).max(0.0) as i64;
+        let mut km = start_km;
+        let mut prev = None;
+        let price_l = if fuel == "Diesel" { 1.52 } else { 1.58 };
+        loop {
+            km += rng.range(450, 700);
+            if km > odo { break; }
+            let at = date_at(km).min(today);
+            // Older vehicles and the rough months (rains) use a little more.
+            let season = if matches!(at.month(), 12 | 1 | 2) { 0.93 } else { 1.0 };
+            let litres = ((km - prev.unwrap_or(km - 560)) as f64 / (kmpl * season * (0.94 + (rng.next() % 12) as f64 / 100.0)) * 10.0).round() / 10.0;
+            let log = new_id();
+            let d = at.to_string();
+            sqlx::query("INSERT INTO vehicle_mileage_logs (id, tenant_id, vehicle_id, user_id, reading, previous, recorded_on, note, status, created_at) VALUES (?,?,?,?,?,?,?, 'Fuel stop', 'Accepted', ?)")
+                .bind(&log).bind(tenant).bind(&vid).bind(&driver).bind(km).bind(prev).bind(&d).bind(format!("{d}T12:00:00Z")).execute(db).await?;
+            sqlx::query("INSERT INTO vehicle_fuel_logs (id, tenant_id, vehicle_id, user_id, mileage_log_id, reading, litres, amount, currency, station, filled_on, created_at, product, unit_price)
+                         VALUES (?,?,?,?,?,?,?,?, 'USD', ?, ?, ?, ?, ?)")
+                .bind(new_id()).bind(tenant).bind(&vid).bind(&driver).bind(&log).bind(km).bind(litres).bind((litres * price_l * 100.0).round() as i64)
+                .bind(*rng.pick(&["Puma Mutare", "Total Energies Chikanga", "Zuva Sakubva", "Engen Main St"])).bind(&d).bind(format!("{d}T12:00:00Z"))
+                .bind(fuel).bind(price_l).execute(db).await?;
+            prev = Some(km);
+        }
     }
     Ok(())
 }

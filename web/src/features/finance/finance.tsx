@@ -49,10 +49,10 @@ export function Dashboard() {
     <>
       <PageHeader hero title={`Welcome back, ${me.user.name.split(' ')[0]}`} description="Exceptions first: only what needs a person reaches you. Everything within policy is processed automatically." />
       <StatGrid>
-        <StatCard label="Open exceptions" value={num(c.open_exceptions)} hint={`${num(c.pending)} awaiting approval in total`} icon={AlertTriangle} tone="warning" onClick={() => nav('/f/exceptions/review')} />
-        <StatCard label="Spend this month" to="/f/expenses" value={usd(c.spend_month)} icon={Receipt} period="month" trend={months} rows={[['Monthly average', usd(avg)], ['Highest month', usd(months.length ? Math.max(...months) : 0)]]} />
-        <StatCard label="Awaiting payment" value={usd(data?.awaiting_payment)} icon={Banknote} onClick={() => nav('/f/payments/pending')} />
-        <StatCard label="Auto-processed rate" to="/f/stats" value={`${num(c.auto_rate)}%`} icon={Gauge} tone="success" />
+        <StatCard label="Open exceptions" value={num(c.open_exceptions)} hint={`${num(c.pending)} awaiting approval in total`} icon={AlertTriangle} tone="warning" onClick={() => nav('/finance/exceptions/review')} />
+        <StatCard label="Spend this month" to="/finance/expenses" value={usd(c.spend_month)} icon={Receipt} period="month" trend={months} rows={[['Monthly average', usd(avg)], ['Highest month', usd(months.length ? Math.max(...months) : 0)]]} />
+        <StatCard label="Awaiting payment" value={usd(data?.awaiting_payment)} icon={Banknote} onClick={() => nav('/finance/payments/pending')} />
+        <StatCard label="Auto-processed rate" to="/finance/stats" value={`${num(c.auto_rate)}%`} icon={Gauge} tone="success" />
       </StatGrid>
       <div className="mb-6 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2 xl:grid-cols-3">
         <ForYouCard />
@@ -93,10 +93,10 @@ export function ExceptionsOverview() {
     <>
       <PageHeader title="Exceptions" description="Expenses that broke a policy rule or are above the auto-approve amount." />
       <StatGrid source={items}>
-        <StatCard label="Open" of={() => true} value={num(items.length)} icon={AlertTriangle} tone="warning" onClick={() => nav('/f/exceptions/review')} />
-        <StatCard label="Missing receipt" to="/f/exceptions/review" of={(r) => r.exception_reason === 'Missing receipt'} value={num(n((r) => r.exception_reason === 'Missing receipt'))} icon={Receipt} />
-        <StatCard label="Policy limits" to="/f/exceptions/review" of={(r) => r.exception_reason?.startsWith('Over')} value={num(n((r) => r.exception_reason?.startsWith('Over')))} icon={XCircle} tone="error" />
-        <StatCard label="Resolved this week" value={num(data?.resolved_week)} icon={CheckCircle2} tone="success" onClick={() => nav('/f/exceptions/resolved')} />
+        <StatCard label="Open" of={() => true} value={num(items.length)} icon={AlertTriangle} tone="warning" onClick={() => nav('/finance/exceptions/review')} />
+        <StatCard label="Missing receipt" to="/finance/exceptions/review" of={(r) => r.exception_reason === 'Missing receipt'} value={num(n((r) => r.exception_reason === 'Missing receipt'))} icon={Receipt} />
+        <StatCard label="Policy limits" to="/finance/exceptions/review" of={(r) => r.exception_reason?.startsWith('Over')} value={num(n((r) => r.exception_reason?.startsWith('Over')))} icon={XCircle} tone="error" />
+        <StatCard label="Resolved this week" value={num(data?.resolved_week)} icon={CheckCircle2} tone="success" onClick={() => nav('/finance/exceptions/resolved')} />
       </StatGrid>
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
         <section className="min-w-0">
@@ -168,10 +168,10 @@ export function ExpensesOverview() {
     <>
       <PageHeader title="Expenses" description="Company-wide expense activity." />
       <StatGrid>
-        <StatCard label="Total (approved and paid)" to="/f/expenses/all" value={usd(c(['Approved', 'Auto-approved', 'Paid']).amount)} icon={Receipt} />
-        <StatCard label="Pending approval" value={num(c(['Pending approval']).count)} hint={usd(c(['Pending approval']).amount)} icon={Clock} tone="warning" onClick={() => nav('/f/exceptions/review')} />
-        <StatCard label="Approved, not paid" to="/f/payments/pending" value={num(c(['Approved', 'Auto-approved']).count)} icon={CheckCircle2} tone="success" />
-        <StatCard label="Paid" to="/f/payments/paid" value={num(c(['Paid']).count)} hint={usd(c(['Paid']).amount)} icon={Banknote} />
+        <StatCard label="Total (approved and paid)" to="/finance/expenses/all" value={usd(c(['Approved', 'Auto-approved', 'Paid']).amount)} icon={Receipt} />
+        <StatCard label="Pending approval" value={num(c(['Pending approval']).count)} hint={usd(c(['Pending approval']).amount)} icon={Clock} tone="warning" onClick={() => nav('/finance/exceptions/review')} />
+        <StatCard label="Approved, not paid" to="/finance/payments/pending" value={num(c(['Approved', 'Auto-approved']).count)} icon={CheckCircle2} tone="success" />
+        <StatCard label="Paid" to="/finance/payments/paid" value={num(c(['Paid']).count)} hint={usd(c(['Paid']).amount)} icon={Banknote} />
       </StatGrid>
       <DataTable loading={isLoading} rows={(data?.items ?? []).slice(0, 10)} columns={finExpenseCols} onRowClick={(r) => setOpen(r.id)} />
       <ExpenseDrawer id={open} onClose={() => setOpen(null)} financeMode />
@@ -201,7 +201,7 @@ export function ByDepartment() {
       <PageHeader title="Spend by department" description="Open a department to see its people and their receipts." />
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
         <ChartCard title="Total by department" data={(data?.items ?? []).map((r: any) => ({ name: r.department, value: r.total }))} kind="hbar" loading={isLoading} format={usd} />
-        <div className="min-w-0"><DataTable loading={isLoading} rows={data?.items} rowKey="department_id" exportName="spend-by-department" onRowClick={(r) => nav(`/f/expenses/by-department/${r.department_id}`)} columns={[
+        <div className="min-w-0"><DataTable loading={isLoading} rows={data?.items} rowKey="department_id" exportName="spend-by-department" onRowClick={(r) => nav(`/finance/expenses/by-department/${r.department_id}`)} columns={[
         { key: 'department', header: 'Department', className: 'font-medium', render: (r) => <span className="inline-flex items-center gap-1.5">{r.department}<ChevronRight aria-hidden className="h-3.5 w-3.5 text-ink-3" /></span> },
         { key: 'employees', header: 'Employees', align: 'right' }, { key: 'claims', header: 'Claims', align: 'right' },
         { key: 'total', header: 'Total', align: 'right', render: (r) => usd(r.total) }, { key: 'avg_per_employee', header: 'Avg per employee', align: 'right', render: (r) => usd(r.avg_per_employee) },
@@ -236,7 +236,7 @@ export function ByEmployee() {
   return (
     <>
       <PageHeader title="Spend by employee" description="Every employee. Open one to see their receipts month by month and review them." />
-      <DataTable loading={isLoading} rows={rows} searchKeys={['employee', 'department', 'email']} exportName="spend-by-employee" onRowClick={(r) => nav(`/f/expenses/by-employee/${r.id}`)} columns={peopleCols(true)} />
+      <DataTable loading={isLoading} rows={rows} searchKeys={['employee', 'department', 'email']} exportName="spend-by-employee" onRowClick={(r) => nav(`/finance/expenses/by-employee/${r.id}`)} columns={peopleCols(true)} />
     </>
   )
 }
@@ -249,19 +249,19 @@ export function DepartmentPeople({ id }: { id: string }) {
   return (
     <>
       <div className="mb-4 flex flex-wrap gap-4 text-[13px]">
-        <Link to={`/f/expenses/by-department/${id}`} className="link inline-flex items-center gap-1"><ArrowLeft aria-hidden className="h-3.5 w-3.5" />Department dashboard</Link>
-        <Link to="/f/expenses/by-department" className="link">All departments</Link>
+        <Link to={`/finance/expenses/by-department/${id}`} className="link inline-flex items-center gap-1"><ArrowLeft aria-hidden className="h-3.5 w-3.5" />Department dashboard</Link>
+        <Link to="/finance/expenses/by-department" className="link">All departments</Link>
       </div>
       <PageHeader title={data?.department?.name ?? 'Department'} description="People in this department. Open someone to see their receipts month by month." />
       {error && <Card><p className="text-sm text-error">{error.message}</p></Card>}
       <StatGrid>
         <StatCard label="People" value={num(rows.length)} hint={`${num(rows.filter((r) => r.claims > 0).length)} with claims`} />
-        <StatCard label="Claimed" to="/f/expenses/all" value={usd(sum('total'))} hint={`${num(sum('claims'))} claims`} />
-        <StatCard label="Receipts" to="/f/ocr/review" value={num(sum('receipts'))} hint={sum('unread_files') ? `${num(sum('unread_files'))} files not read yet` : undefined} />
-        <StatCard label="Waiting for review" to="/f/ocr/review" value={num(sum('waiting'))} tone={sum('waiting') ? 'warning' : undefined} />
+        <StatCard label="Claimed" to="/finance/expenses/all" value={usd(sum('total'))} hint={`${num(sum('claims'))} claims`} />
+        <StatCard label="Receipts" to="/finance/ocr/review" value={num(sum('receipts'))} hint={sum('unread_files') ? `${num(sum('unread_files'))} files not read yet` : undefined} />
+        <StatCard label="Waiting for review" to="/finance/ocr/review" value={num(sum('waiting'))} tone={sum('waiting') ? 'warning' : undefined} />
       </StatGrid>
       <DataTable loading={isLoading} rows={rows} searchKeys={['employee', 'email']} exportName={`department-${data?.department?.name ?? id}`} emptyTitle="Nobody in this department"
-        onRowClick={(r) => nav(`/f/expenses/by-employee/${r.id}`)} columns={peopleCols(false)} />
+        onRowClick={(r) => nav(`/finance/expenses/by-employee/${r.id}`)} columns={peopleCols(false)} />
     </>
   )
 }
@@ -342,10 +342,10 @@ export function Payments({ status }: { status: 'all' | 'pending' | 'paid' }) {
       {status === 'all' && (
         <>
           <StatGrid source={data?.items} dateOf={(r) => r.paid_at ?? r.created_at}>
-            <StatCard label="Due now" to="/f/payments/pending" of={(r) => r.status === 'Scheduled'} measure={(r) => r.amount} money value={usd(c.due)} hint={`${num(c.scheduled_count)} payments`} icon={Clock} tone="warning" />
-            <StatCard label="Paid this month" to="/f/payments/paid" of={(r) => r.status === 'Paid'} measure={(r) => r.amount} money value={usd(c.paid_month)} icon={CheckCircle2} tone="success" />
-            <StatCard label="Failed" to="/f/payments" of={(r) => r.status === 'Failed'} value={num(c.failed)} icon={XCircle} tone="error" />
-            <StatCard label="Payment queue" to="/f/payments/pending" of={(r) => r.status === 'Scheduled'} value={num(c.scheduled_count)} icon={Wallet} />
+            <StatCard label="Due now" to="/finance/payments/pending" of={(r) => r.status === 'Scheduled'} measure={(r) => r.amount} money value={usd(c.due)} hint={`${num(c.scheduled_count)} payments`} icon={Clock} tone="warning" />
+            <StatCard label="Paid this month" to="/finance/payments/paid" of={(r) => r.status === 'Paid'} measure={(r) => r.amount} money value={usd(c.paid_month)} icon={CheckCircle2} tone="success" />
+            <StatCard label="Failed" to="/finance/payments" of={(r) => r.status === 'Failed'} value={num(c.failed)} icon={XCircle} tone="error" />
+            <StatCard label="Payment queue" to="/finance/payments/pending" of={(r) => r.status === 'Scheduled'} value={num(c.scheduled_count)} icon={Wallet} />
           </StatGrid>
         </>
       )}
@@ -384,7 +384,7 @@ export function PettyCash() {
         <StatCard label="Waiting for final approval" of={(r) => r.status === 'Pending approval'} value={num(items.filter((r: any) => r.status === 'Pending approval').length)} icon={Clock} tone="warning" />
         <StatCard label="With approvers" of={(r) => r.status === 'Awaiting approver'} value={num(items.filter((r: any) => r.status === 'Awaiting approver').length)} icon={Users} />
         <StatCard label="Approved, not issued" of={(r) => r.status === 'Approved'} measure={(r) => r.amount} money value={usd(sum(['Approved']))} icon={CheckCircle2} />
-        <StatCard label="Issued" to="/f/payments/paid" of={(r) => r.status === 'Fulfilled'} measure={(r) => r.amount} money value={usd(sum(['Fulfilled']))} icon={Wallet} tone="success" />
+        <StatCard label="Issued" to="/finance/payments/paid" of={(r) => r.status === 'Fulfilled'} measure={(r) => r.amount} money value={usd(sum(['Fulfilled']))} icon={Wallet} tone="success" />
       </StatGrid>
       <Tabs label="Status" value={tab} onChange={setTab} tabs={tabs.map((t) => ({ value: t, label: t === 'Fulfilled' ? 'Issued' : t === 'Pending approval' ? 'Final approval' : t === 'Awaiting approver' ? 'With approver' : t, count: t === 'All' ? undefined : items.filter((r: any) => r.status === t).length }))} />
       <DataTable loading={isLoading} rows={tab === 'All' ? items : items.filter((r: any) => r.status === tab)} onRowClick={(r) => setParams({ open: r.id })} searchKeys={['reference', 'employee', 'title', 'approver', 'department']} exportName="petty-cash" columns={[
@@ -508,7 +508,7 @@ export function GarageInvoices() {
       <StatGrid source={items} dateOf={(r) => r.completed_at ?? r.opened_at}>
         <StatCard label="Pending review" of={(r) => r.invoice_status === 'Submitted'} measure={(r) => r.total} money value={usd(sum('Submitted'))} icon={Clock} tone="warning" />
         <StatCard label="Approved" of={(r) => r.invoice_status === 'Approved'} measure={(r) => r.total} money value={usd(sum('Approved'))} icon={CheckCircle2} />
-        <StatCard label="Paid" to="/f/payments/paid" of={(r) => r.invoice_status === 'Paid'} measure={(r) => r.total} money value={usd(sum('Paid'))} icon={Banknote} tone="success" />
+        <StatCard label="Paid" to="/finance/payments/paid" of={(r) => r.invoice_status === 'Paid'} measure={(r) => r.total} money value={usd(sum('Paid'))} icon={Banknote} tone="success" />
         <StatCard label="Total value" of={() => true} measure={(r) => r.total} money value={usd(items.reduce((a: number, r: any) => a + r.total, 0))} icon={FileCheck} />
       </StatGrid>
       <Tabs label="Status" value={tab} onChange={setTab} tabs={['Submitted', 'Approved', 'Paid', 'Disputed'].map((t) => ({ value: t, label: t === 'Submitted' ? 'Pending' : t, count: items.filter((r: any) => r.invoice_status === t).length }))} />
@@ -557,10 +557,10 @@ export function Stats() {
     <>
       <PageHeader title="Finance stats" description="Trends and category breakdown across all approved spend." />
       <StatGrid>
-        <StatCard label="Total spend" to="/f/expenses/all" value={usd(c.total)} icon={Receipt} />
-        <StatCard label="Claims" to="/f/expenses/all" value={num(c.claims)} icon={FileCheck} />
-        <StatCard label="Average claim" to="/f/expenses/by-employee" value={usd(c.average)} icon={Wallet} />
-        <StatCard label="Auto-processed" to="/f/exceptions" value={`${num(c.auto_pct)}%`} icon={Percent} tone="success" />
+        <StatCard label="Total spend" to="/finance/expenses/all" value={usd(c.total)} icon={Receipt} />
+        <StatCard label="Claims" to="/finance/expenses/all" value={num(c.claims)} icon={FileCheck} />
+        <StatCard label="Average claim" to="/finance/expenses/by-employee" value={usd(c.average)} icon={Wallet} />
+        <StatCard label="Auto-processed" to="/finance/exceptions" value={`${num(c.auto_pct)}%`} icon={Percent} tone="success" />
       </StatGrid>
       <ChartGrid>
         <ChartCard title="Spend trend" data={data?.monthly} xKey="month" series={[{ key: 'total', label: 'Total spend' }]} kind="line" loading={isLoading} format={usd} />
@@ -595,7 +595,7 @@ export function PaymentDrawer({ p, onClose }: { p: any | null; onClose: () => vo
   const openSource = () => {
     if (p.source_type === 'expense') setSource('expense')
     else if (p.source_type === 'petty_cash') setSource('request')
-    else nav('/f/garage-invoices')
+    else nav('/finance/garage-invoices')
   }
   return (
     <>

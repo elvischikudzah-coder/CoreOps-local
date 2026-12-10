@@ -106,3 +106,14 @@ pub fn req_str(v: &Option<String>, field: &str) -> AppResult<String> {
         _ => Err(bad(format!("{field} is required."))),
     }
 }
+
+/// 60000 → "60,000".
+pub fn thousands(n: i64) -> String {
+    let s = n.abs().to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 { out.push(','); }
+        out.push(c);
+    }
+    if n < 0 { format!("-{out}") } else { out }
+}

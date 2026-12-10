@@ -204,7 +204,7 @@ export function LunchSheets() {
       <div className="mb-3 flex flex-wrap items-center gap-3 text-[12px] text-ink-3">
         <CloudUpload aria-hidden className="h-4 w-4" />
         {m?.enabled ? (m.last_error ? <span className="text-warning-ink">Microsoft 365: {m.last_error}</span> : <span>Microsoft 365: kept up to date automatically{m.last_sync ? ` · last saved ${relative(m.last_sync)}` : ' · first save within a minute'}</span>)
-          : <span>Not connected to Microsoft 365 yet{data?.can_edit ? <> — <Link className="link" to="/k/settings">connect it in Kitchen settings</Link></> : ''}. The workbook can still be downloaded.</span>}
+          : <span>Not connected to Microsoft 365 yet{data?.can_edit ? <> — <Link className="link" to="/kitchen/settings">connect it in Kitchen settings</Link></> : ''}. The workbook can still be downloaded.</span>}
       </div>
       <div className="card overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line p-3">

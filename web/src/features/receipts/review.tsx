@@ -151,7 +151,7 @@ export function ReviewPeople() {
                     <TaskPill t={p} />
                     <span className="flex-1" />
                     <button className="btn-ghost btn-sm" onClick={() => setAssign(p)} disabled={p.active && !p.mine} title={p.active && !p.mine ? `${p.reviewer_name} is reviewing now` : 'Assign to a colleague'}><UserPlus aria-hidden className="h-3.5 w-3.5" />Assign</button>
-                    <button className="btn-primary btn-sm" onClick={() => nav(`/f/ocr/review/${p.id}`)}>{p.active && !p.mine ? <><Lock aria-hidden className="h-3.5 w-3.5" />View</> : <><ScanText aria-hidden className="h-3.5 w-3.5" />Review</>}</button>
+                    <button className="btn-primary btn-sm" onClick={() => nav(`/finance/ocr/review/${p.id}`)}>{p.active && !p.mine ? <><Lock aria-hidden className="h-3.5 w-3.5" />View</> : <><ScanText aria-hidden className="h-3.5 w-3.5" />Review</>}</button>
                   </div>
                 </li>
               )
@@ -262,13 +262,13 @@ export function ReviewPerson({ id, from = 'review' }: { id: string; from?: 'revi
       setOpen({ items: [r.receipt], index: 0 })
     } catch (e: any) { snack({ tone: 'error', message: e.message }) }
   }
-  const backTo = from === 'review' ? { to: '/f/ocr/review', label: 'All people' } : { to: '/f/expenses/by-employee', label: 'All employees' }
+  const backTo = from === 'review' ? { to: '/finance/ocr/review', label: 'All people' } : { to: '/finance/expenses/by-employee', label: 'All employees' }
 
   return (
     <>
       <div className="mb-4 flex flex-wrap items-center gap-3 text-[13px]">
         <Link to={backTo.to} className="link inline-flex items-center gap-1"><ArrowLeft aria-hidden className="h-3.5 w-3.5" />{backTo.label}</Link>
-        {from === 'employees' && person.department && person.department_id && <Link to={`/f/expenses/by-department/${person.department_id}`} className="link">{person.department} department</Link>}
+        {from === 'employees' && person.department && person.department_id && <Link to={`/finance/expenses/by-department/${person.department_id}`} className="link">{person.department} department</Link>}
       </div>
       <div className="mb-3"><UserAvatar id={person.id} name={person.name} avatar={person.avatar} head={person.is_head} size={56} /></div>
       <PageHeader title={person.name} description={[person.is_head ? 'Head of department' : null, person.job_title, person.department, person.email].filter(Boolean).join(' · ')}

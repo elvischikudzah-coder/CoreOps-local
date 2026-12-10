@@ -298,7 +298,7 @@ function ReceiptImage({ r }: { r: any }) {
   )
 }
 
-/** Review receipts (/e/ocr): add receipts, then check each one — receipt on the left, details on the
+/** Review receipts (/ocr): add receipts, then check each one — receipt on the left, details on the
  *  right, like New expense. Receipts to check sit side by side above; confirming one moves to the next. */
 export function ReceiptHub() {
   const qc = useQueryClient()
@@ -389,7 +389,7 @@ export function ReceiptHub() {
   )
 }
 
-/** Extracted receipts (/e/ocr/receipts): every reviewed receipt side by side; open one to see or edit it. */
+/** Extracted receipts (/ocr/receipts): every reviewed receipt side by side; open one to see or edit it. */
 export function ExtractedReceipts() {
   const [open, setOpen] = useState<any>(null)
   const [q, setQ] = useState('')

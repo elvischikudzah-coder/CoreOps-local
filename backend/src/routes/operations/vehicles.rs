@@ -299,13 +299,29 @@ async fn my_vehicle(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
         .bind(&id).bind(&u.tenant_id).bind(&u.id), &st.db).await?;
     let in_garage: Option<(String, String)> = sqlx::query_as("SELECT job_type, status FROM garage_jobs WHERE vehicle_id = ? AND status != 'Completed' ORDER BY opened_at DESC LIMIT 1")
         .bind(&id).fetch_optional(&st.db).await?;
+    // Ready for collection at a garage (and not collected yet).
+    let ready = one(sqlx::query(
+        "SELECT j.id, j.job_number, j.job_type, j.ready_at, j.work_summary, g.name AS garage, g.address, g.phone FROM garage_jobs j
+         LEFT JOIN garage_partners g ON g.id = j.garage_id
+         WHERE j.vehicle_id = ? AND j.ready_for_collection = 1 AND j.collected_at IS NULL ORDER BY j.ready_at DESC LIMIT 1").bind(&id), &st.db).await?;
     v["service"] = service_of(&st.db, &v).await;
     v["expiries"] = expiries(&v);
     Ok(Json(json!({
         "vehicle": v, "history": history, "documents": documents, "readings": readings, "issues": issues,
-        "in_garage": in_garage.map(|(t, s)| json!({"job_type": t, "status": s})),
+        "in_garage": in_garage.map(|(t, s)| json!({"job_type": t, "status": s})), "ready": ready,
         "options": {"categories": ISSUE_CATEGORIES, "severities": SEVERITIES},
     })))
+}
+
+/// The driver collected the vehicle from the garage.
+async fn collected(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
+    require_driver(&st, &u, &id).await?;
+    let r = sqlx::query("UPDATE garage_jobs SET collected_at = ? WHERE vehicle_id = ? AND tenant_id = ? AND ready_for_collection = 1 AND collected_at IS NULL")
+        .bind(now()).bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
+    if r.rows_affected() == 0 { return Err(bad("Nothing is waiting for collection.")); }
+    let reg: String = sqlx::query_scalar("SELECT registration FROM vehicles WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
+    u.audit(&st, "vehicle.collected", Some(&reg), None).await;
+    Ok(Json(json!({"ok": true})))
 }
 
 #[derive(Deserialize)]
@@ -370,7 +386,7 @@ async fn record_mileage(st: &AppState, u: &AuthUser, id: &str, reading: i64, rec
         notify::send(st, &u.tenant_id, &fleet, &Note {
             kind: "vehicle.mileage_flagged", title: format!("Mileage to check: {reg}"),
             body: format!("{} entered {reading} km. {}", u.name, flag.clone().unwrap_or_default()),
-            link: Some("/e/fleet/mileage".into()), dedupe: None,
+            link: Some("/fleet/mileage".into()), dedupe: None,
         }).await;
     }
     u.audit(st, "vehicle.mileage_submitted", Some(&reg), Some(&format!("{reading} km ({status})"))).await;
@@ -553,7 +569,7 @@ async fn report_issue(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
         kind: "vehicle.issue_reported",
         title: format!("{}{reg}: {title}", if safety { "Safety issue — " } else { "" }),
         body: format!("{} reported a {} {} issue ({reference}).", u.name, severity.to_lowercase(), category.to_lowercase()),
-        link: Some(format!("/e/fleet/issues?open={iid}")), dedupe: None,
+        link: Some(format!("/fleet/issues?open={iid}")), dedupe: None,
     }).await;
     u.audit(&st, "vehicle.issue_reported", Some(&reference), Some(&format!("{reg} · {severity} · {category}"))).await;
     Ok(Json(json!({"id": iid, "reference": reference})))
@@ -636,7 +652,7 @@ async fn comment_issue(State(st): State<AppState>, u: AuthUser, Path(id): Path<S
     let fleet = notify::people_with(&st.db, &u.tenant_id, "ops.fleet", "edit").await;
     notify::send(&st, &u.tenant_id, &fleet, &Note {
         kind: "vehicle.issue_comment", title: format!("New message on {reference}"), body: format!("{}: {}", u.name, msg.chars().take(140).collect::<String>()),
-        link: Some(format!("/e/fleet/issues?open={id}")), dedupe: None,
+        link: Some(format!("/fleet/issues?open={id}")), dedupe: None,
     }).await;
     Ok(Json(json!({"ok": true})))
 }
@@ -645,7 +661,9 @@ async fn comment_issue(State(st): State<AppState>, u: AuthUser, Path(id): Path<S
 
 async fn fleet_vehicle(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     u.require_any(&[("ops.fleet", "view"), ("gar.vehicles", "view")])?;
-    let mut v = one(sqlx::query("SELECT * FROM vehicles WHERE id = ? AND tenant_id = ?").bind(&id).bind(&u.tenant_id), &st.db).await?.ok_or(AppError::NotFound)?;
+    let g = crate::routes::garage::garage_of(&st, &u).await?;
+    let mut v = one(sqlx::query("SELECT * FROM vehicles WHERE id = ? AND tenant_id = ? AND (? IS NULL OR EXISTS (SELECT 1 FROM garage_jobs j WHERE j.vehicle_id = vehicles.id AND j.garage_id = ?))")
+        .bind(&id).bind(&u.tenant_id).bind(&g).bind(&g), &st.db).await?.ok_or(AppError::NotFound)?;
     v["service"] = service_of(&st.db, &v).await;
     v["expiries"] = expiries(&v);
     let fleet = u.perms.can("ops.fleet", "view");
@@ -695,6 +713,8 @@ struct VehicleEdit {
     service_interval_km: Option<i64>, service_interval_months: Option<i64>, last_service_date: Option<String>, last_service_km: Option<i64>,
     insurance_expiry: Option<String>, licence_expiry: Option<String>, inspection_expiry: Option<String>, fleet_contact: Option<String>,
     show_history: Option<bool>, show_documents: Option<bool>, show_costs: Option<bool>,
+    /// For the value estimate (Vehicle monitoring).
+    purchase_price: Option<f64>, purchase_date: Option<String>,
 }
 
 fn opt(s: &Option<String>) -> Option<String> {
@@ -714,6 +734,7 @@ async fn update_vehicle(State(st): State<AppState>, u: AuthUser, Path(id): Path<
     if b.mileage.is_some_and(|m| !(0..=2_000_000).contains(&m)) { return Err(bad("Enter the mileage in kilometres.")); }
     if b.service_interval_km.is_some_and(|m| !(0..=200_000).contains(&m)) { return Err(bad("Service interval (km) looks wrong.")); }
     if b.service_interval_months.is_some_and(|m| !(0..=60).contains(&m)) { return Err(bad("Service interval (months) looks wrong.")); }
+    if b.purchase_price.is_some_and(|p| !(0.0..=10_000_000.0).contains(&p)) { return Err(bad("The purchase price looks wrong.")); }
     if let Some(s) = opt(&b.status) {
         if !["Active", "In garage", "Off road", "Retired"].contains(&s.as_str()) { return Err(bad("Unknown vehicle status.")); }
     }
@@ -722,7 +743,8 @@ async fn update_vehicle(State(st): State<AppState>, u: AuthUser, Path(id): Path<
            colour = ?, vin = ?, fuel_type = ?, engine = ?, status = COALESCE(?, status), mileage = COALESCE(?, mileage), next_service = ?,
            service_interval_km = ?, service_interval_months = ?, last_service_date = ?, last_service_km = ?,
            insurance_expiry = ?, licence_expiry = ?, inspection_expiry = ?, fleet_contact = ?,
-           show_history = COALESCE(?, show_history), show_documents = COALESCE(?, show_documents), show_costs = COALESCE(?, show_costs)
+           show_history = COALESCE(?, show_history), show_documents = COALESCE(?, show_documents), show_costs = COALESCE(?, show_costs),
+           purchase_price = ?, purchase_date = ?
          WHERE id = ? AND tenant_id = ?")
         .bind(opt(&b.make)).bind(opt(&b.model)).bind(b.year).bind(opt(&b.vtype)).bind(opt(&b.department))
         .bind(opt(&b.colour)).bind(opt(&b.vin).map(|s| s.to_uppercase())).bind(opt(&b.fuel_type)).bind(opt(&b.engine)).bind(opt(&b.status)).bind(b.mileage)
@@ -732,6 +754,7 @@ async fn update_vehicle(State(st): State<AppState>, u: AuthUser, Path(id): Path<
         .bind(opt_date(&b.insurance_expiry, "Insurance expiry")?).bind(opt_date(&b.licence_expiry, "Licence expiry")?).bind(opt_date(&b.inspection_expiry, "Inspection expiry")?)
         .bind(opt(&b.fleet_contact))
         .bind(b.show_history.map(|v| v as i64)).bind(b.show_documents.map(|v| v as i64)).bind(b.show_costs.map(|v| v as i64))
+        .bind(b.purchase_price.filter(|p| *p > 0.0).map(to_cents)).bind(opt_date(&b.purchase_date, "Purchase date")?)
         .bind(&id).bind(&u.tenant_id)
         .execute(&st.db).await?;
     let reg = cur["registration"].as_str().unwrap_or_default();
@@ -761,7 +784,7 @@ async fn assign_driver(State(st): State<AppState>, u: AuthUser, Path(id): Path<S
     notify::send(&st, &u.tenant_id, &[who.clone()], &Note {
         kind: "vehicle.assigned", title: format!("Vehicle assigned: {reg}"),
         body: "You can now see it under My Vehicle: service status, documents, report issues and submit mileage.".into(),
-        link: Some(format!("/e/my-vehicle?v={id}")), dedupe: None,
+        link: Some(format!("/my-vehicle?v={id}")), dedupe: None,
     }).await;
     u.audit(&st, "vehicle.assigned", Some(&reg), Some(&name)).await;
     Ok(Json(json!({"ok": true})))
@@ -920,7 +943,7 @@ async fn update_issue(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
             kind: "vehicle.issue_update",
             title: match &status { Some(s) => format!("{reference} is now {s}"), None => format!("Reply on {reference}") },
             body: note.clone().unwrap_or_default().chars().take(160).collect(),
-            link: Some(format!("/e/my-vehicle/issues/{id}")), dedupe: None,
+            link: Some(format!("/my-vehicle/issues/{id}")), dedupe: None,
         }).await;
     }
     u.audit(&st, "vehicle.issue_updated", Some(&reference), Some(&format!("{}{}", status.as_deref().unwrap_or("message"), if internal { " (internal)" } else { "" }))).await;
@@ -961,7 +984,7 @@ async fn review_mileage(State(st): State<AppState>, u: AuthUser, Path(id): Path<
     notify::send(&st, &u.tenant_id, &[driver], &Note {
         kind: "vehicle.mileage_reviewed", title: format!("Mileage {} for {reg}", status.to_lowercase()),
         body: format!("Your reading of {reading} km was {}.{}", status.to_lowercase(), opt(&b.note).map(|n| format!(" {n}")).unwrap_or_default()),
-        link: Some(format!("/e/my-vehicle?v={vehicle}")), dedupe: None,
+        link: Some(format!("/my-vehicle?v={vehicle}")), dedupe: None,
     }).await;
     u.audit(&st, "vehicle.mileage_reviewed", Some(&reg), Some(&format!("{reading} km {status}"))).await;
     Ok(Json(json!({"ok": true})))
@@ -999,12 +1022,12 @@ pub async fn send_reminders(db: &SqlitePool) -> usize {
                 };
                 sent += notify::send_db(db, &t, &drivers, &Note {
                     kind: "vehicle.service_due", title: format!("Service {}: {reg}", status.to_lowercase()), body: detail.clone(),
-                    link: Some(format!("/e/my-vehicle?v={id}")), dedupe: Some(format!("svc:{id}:{status}:{point}")),
+                    link: Some(format!("/my-vehicle?v={id}")), dedupe: Some(format!("svc:{id}:{status}:{point}")),
                 }).await;
                 if status == "Overdue" {
                     sent += notify::send_db(db, &t, &fleet, &Note {
                         kind: "vehicle.service_due", title: format!("Service overdue: {reg}"), body: detail,
-                        link: Some("/e/fleet/vehicles".into()), dedupe: Some(format!("svc:{id}:{status}:{point}")),
+                        link: Some("/fleet/vehicles".into()), dedupe: Some(format!("svc:{id}:{status}:{point}")),
                     }).await;
                 }
             }
@@ -1019,7 +1042,7 @@ pub async fn send_reminders(db: &SqlitePool) -> usize {
                     kind: "vehicle.document_expiry",
                     title: format!("{label} {}: {reg}", if state == "Expired" { "expired" } else { "expires soon" }),
                     body: format!("{label} {} {}.", if state == "Expired" { "expired on" } else { "expires on" }, d.and_then(day).map(|x| x.format("%-d %b %Y").to_string()).unwrap_or_default()),
-                    link: Some(format!("/e/my-vehicle?v={id}")), dedupe: Some(format!("doc:{id}:{col}:{}:{state}", d.unwrap_or_default())),
+                    link: Some(format!("/my-vehicle?v={id}")), dedupe: Some(format!("doc:{id}:{col}:{}:{state}", d.unwrap_or_default())),
                 }).await;
             }
         }
@@ -1048,6 +1071,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/my-vehicle/issues/{id}/comments", post(comment_issue))
         .route("/api/my-vehicle/{id}", get(my_vehicle))
         .route("/api/my-vehicle/{id}/mileage", post(submit_mileage))
+        .route("/api/my-vehicle/{id}/collected", post(collected))
         .route("/api/my-vehicle/{id}/fuel", get(my_fuel).post(add_fuel))
         .route("/api/my-vehicle/{id}/fuel/read", post(super::fuel_read::read_photos))
         .route("/api/fleet/fuel", get(fleet_fuel))

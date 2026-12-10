@@ -87,14 +87,14 @@ export function ManagedPhones() {
   return (
     <>
       <PageHeader title="Managed phones" description="Company phones running the Vantora app as device manager (our own MDM). Phones send status only — location is collected only for a phone reported lost, after IT starts tracking it."
-        actions={can('ops.devices', 'manage') && <Link className="btn-primary" to="/e/it-assets/enroll"><QrCode aria-hidden className="h-4 w-4" />Enroll a phone</Link>} />
+        actions={can('ops.devices', 'manage') && <Link className="btn-primary" to="/it-assets/enroll"><QrCode aria-hidden className="h-4 w-4" />Enroll a phone</Link>} />
       <StatGrid>
         <StatCard label="Managed" value={num(c.managed)} icon={Smartphone} rows={[['Phones and tablets registered', num(c.phones)]]} />
         <StatCard label="Not checking in" value={num(c.offline)} icon={WifiOff} tone={c.offline ? 'warning' : undefined} />
         <StatCard label="To verify" value={num(c.verify)} icon={TriangleAlert} tone={c.verify ? 'warning' : undefined} />
-        <StatCard label="Reported lost" value={num(c.lost)} icon={ShieldAlert} tone={c.lost ? 'error' : undefined} to={can('ops.devices_track', 'view') ? '/e/it-assets/lost' : undefined} />
+        <StatCard label="Reported lost" value={num(c.lost)} icon={ShieldAlert} tone={c.lost ? 'error' : undefined} to={can('ops.devices_track', 'view') ? '/it-assets/lost' : undefined} />
       </StatGrid>
-      <DataTable loading={isLoading} rows={data?.items} onRowClick={(r) => nav(`/e/it-assets/phones/${r.id}`)} searchKeys={['asset_tag', 'serial', 'imei', 'model', 'assigned_name']} exportName="managed-phones"
+      <DataTable loading={isLoading} rows={data?.items} onRowClick={(r) => nav(`/it-assets/phones/${r.id}`)} searchKeys={['asset_tag', 'serial', 'imei', 'model', 'assigned_name']} exportName="managed-phones"
         emptyTitle="No phones enrolled yet" emptyText="Use Enroll a phone to show the QR code on a new or wiped phone." columns={[
           { key: 'asset_tag', header: 'Asset', render: (r) => r.asset_tag ? <span className="font-medium text-ink-strong">{r.asset_tag}</span> : <Badge tone="warning">Not linked</Badge> },
           { key: 'model', header: 'Phone', value: (r) => `${r.manufacturer ?? ''} ${r.model ?? ''}`.trim(), render: (r) => <span>{`${r.manufacturer ?? ''} ${r.model ?? ''}`.trim() || '—'}<span className="block text-[12px] text-ink-3">{r.serial ?? 'no serial'}</span></span> },
@@ -144,25 +144,25 @@ export function PhoneDetail({ id }: { id: string }) {
   const [tab, setTab] = useState<'activity' | 'commands' | 'enrollments'>('activity')
   const [link, setLink] = useState('')
   if (isLoading) return <Skeleton className="h-64" />
-  if (error || !data) return <EmptyState title="Phone not found" action={<Link className="btn-secondary" to="/e/it-assets/phones">Back</Link>} />
+  if (error || !data) return <EmptyState title="Phone not found" action={<Link className="btn-secondary" to="/it-assets/phones">Back</Link>} />
   const d = data.device
   const refresh = () => qc.invalidateQueries()
   const name = d.asset_tag ?? d.serial ?? 'this phone'
   const verify = async () => { if (await run(() => api(`/api/devices/${id}/verify`, { body: { asset_id: link } }), 'Phone linked to the asset.')) refresh() }
-  const retire = async () => { if (confirm('Retire this phone? It stops being managed and its secret is revoked. Wipe or reset it before giving it away.') && await run(() => api(`/api/devices/${id}/retire`, { method: 'POST' }), 'Phone retired.')) nav('/e/it-assets/phones') }
+  const retire = async () => { if (confirm('Retire this phone? It stops being managed and its secret is revoked. Wipe or reset it before giving it away.') && await run(() => api(`/api/devices/${id}/retire`, { method: 'POST' }), 'Phone retired.')) nav('/it-assets/phones') }
   const cancel = async (cid: string) => { if (await run(() => api(`/api/devices/commands/${cid}`, { method: 'DELETE' }), 'Command cancelled.')) refresh() }
   return (
     <>
-      <button className="btn-ghost btn-sm mb-2" onClick={() => nav('/e/it-assets/phones')}><ArrowLeft aria-hidden className="h-4 w-4" />Managed phones</button>
+      <button className="btn-ghost btn-sm mb-2" onClick={() => nav('/it-assets/phones')}><ArrowLeft aria-hidden className="h-4 w-4" />Managed phones</button>
       <PageHeader title={`${d.asset_tag ?? 'Unlinked phone'} · ${`${d.manufacturer ?? ''} ${d.model ?? ''}`.trim() || 'Phone'}`} description={`Serial ${d.serial ?? 'unknown'}${d.imei ? ` · IMEI ${d.imei}` : ''}`}
-        actions={d.lost ? <Link className="btn-primary" to={`/e/it-assets/lost/${data.lost_report?.id}`}><Radar aria-hidden className="h-4 w-4" />Open lost report</Link> : undefined} />
+        actions={d.lost ? <Link className="btn-primary" to={`/it-assets/lost/${data.lost_report?.id}`}><Radar aria-hidden className="h-4 w-4" />Open lost report</Link> : undefined} />
       {d.state === 'Needs verification' && data.can.manage && (
         <div className="mb-4"><Card title="Verify this phone" description="Its serial number didn't match a registered phone. Link it to the right IT asset.">
           <div className="flex flex-wrap items-end gap-3">
             <Field label="Registered phone" className="min-w-[280px] flex-1">{(fid) => <Select id={fid} className="input" value={link} onChange={(e) => setLink(e.target.value)}><option value="">Choose…</option>{data.candidates.map((a: any) => <option key={a.id} value={a.id}>{a.asset_tag} · {a.make} {a.model} · {a.serial}{a.assigned_name ? ` · ${a.assigned_name}` : ''}</option>)}</Select>}</Field>
             <button className="btn-primary" disabled={busy || !link} onClick={verify}><CircleCheck aria-hidden className="h-4 w-4" />Link</button>
           </div>
-          {!data.candidates.length && <p className="mt-2 text-[13px] text-ink-3">No unlinked phones in IT assets. <Link className="link" to="/e/it-assets/new">Add the phone</Link> first.</p>}
+          {!data.candidates.length && <p className="mt-2 text-[13px] text-ink-3">No unlinked phones in IT assets. <Link className="link" to="/it-assets/new">Add the phone</Link> first.</p>}
         </Card></div>
       )}
       {!d.device_owner && d.state === 'Enrolled' && <div className="mb-4"><Notice tone="warning">The Vantora app is not Device Owner on this phone, so lock, wipe and lost mode may not work. Re-enroll it from the QR code on a wiped phone.</Notice></div>}
@@ -240,7 +240,7 @@ export function EnrollPhone() {
             <li>Start the new or wiped phone. On the first welcome screen, <b>tap the screen 6 times</b>.</li>
             <li>Connect to Wi-Fi when asked, then <b>scan the QR code</b>.</li>
             <li>Android downloads the Vantora app and shows that the phone belongs to your organisation. Accept.</li>
-            <li>The phone enrolls by itself and appears in <Link className="link" to="/e/it-assets/phones">Managed phones</Link>. Phones whose serial matches a registered IT asset are linked automatically.</li>
+            <li>The phone enrolls by itself and appears in <Link className="link" to="/it-assets/phones">Managed phones</Link>. Phones whose serial matches a registered IT asset are linked automatically.</li>
           </ol>
           <p className="mt-3 text-[12px] text-ink-3">For testing on a phone without accounts: <code className="rounded bg-muted px-1">adb shell dpm set-device-owner co.coreops.app/.mdm.AdminReceiver</code>, then open the app and enter the server address and code.</p>
         </Card>
@@ -293,7 +293,7 @@ export function LostPhones() {
       <PageHeader title="Lost phones" description="A phone is located only after it is reported lost and you start tracking it. Tracking stops when the report is closed."
         actions={(can('ops.devices', 'manage') || can('ops.devices_track', 'manage')) && <button className="btn-primary" onClick={() => setReport(true)}><ShieldAlert aria-hidden className="h-4 w-4" />Report a phone lost</button>} />
       <div className="mb-4"><Tabs label="Which reports" value={scope} onChange={setScope} tabs={[{ value: 'open', label: 'Open' }, { value: 'all', label: 'All' }]} /></div>
-      <DataTable loading={isLoading} rows={data?.items} onRowClick={(r) => nav(`/e/it-assets/lost/${r.id}`)} searchKeys={['reference', 'asset_tag', 'assigned_name', 'last_place']} exportName="lost-phones"
+      <DataTable loading={isLoading} rows={data?.items} onRowClick={(r) => nav(`/it-assets/lost/${r.id}`)} searchKeys={['reference', 'asset_tag', 'assigned_name', 'last_place']} exportName="lost-phones"
         emptyTitle={scope === 'open' ? 'No phones reported lost' : 'No lost reports'} columns={[
           { key: 'reference', header: 'Report', className: 'font-medium' }, { key: 'asset_tag', header: 'Phone', render: (r) => <span>{r.asset_tag}<span className="block text-[12px] text-ink-3">{r.phone}</span></span> },
           { key: 'assigned_name', header: 'Assigned to' }, { key: 'reported_at', header: 'Reported', render: (r) => <span>{relative(r.reported_at)}<span className="block text-[12px] text-ink-3">by {r.reported_by_name}</span></span> },
@@ -317,7 +317,7 @@ function ReportLostModal({ open, onClose, assets }: { open: boolean; onClose: ()
   const list = (assets ?? data?.items ?? []).filter((a: any) => ['Phone', 'Tablet'].includes(a.device_type) && a.status !== 'Lost')
   const save = async () => {
     const r = await run(() => api<any>('/api/devices/lost', { body: f }), 'Reported. IT has been notified.')
-    if (r) { qc.invalidateQueries(); onClose(); if (!assets) nav(`/e/it-assets/lost/${r.id}`) }
+    if (r) { qc.invalidateQueries(); onClose(); if (!assets) nav(`/it-assets/lost/${r.id}`) }
   }
   return (
     <Modal open={open} onClose={onClose} title="Report a lost phone" footer={<><button className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy || !f.asset_id} onClick={save}>Report lost</button></>}>
@@ -341,7 +341,7 @@ export function LostPhone({ id }: { id: string }) {
   const [track, setTrack] = useState<string | null>(null)
   const [close, setClose] = useState<any>(null)
   if (isLoading) return <Skeleton className="h-64" />
-  if (error || !data) return <EmptyState title="Report not found" action={<Link className="btn-secondary" to="/e/it-assets/lost">Back</Link>} />
+  if (error || !data) return <EmptyState title="Report not found" action={<Link className="btn-secondary" to="/it-assets/lost">Back</Link>} />
   const r = data.report
   const open = ['Reported', 'Tracking'].includes(r.status)
   const refresh = () => qc.invalidateQueries()
@@ -350,7 +350,7 @@ export function LostPhone({ id }: { id: string }) {
   const last = data.trail[0]
   return (
     <>
-      <Link className="btn-ghost btn-sm mb-2" to="/e/it-assets/lost"><ArrowLeft aria-hidden className="h-4 w-4" />Lost phones</Link>
+      <Link className="btn-ghost btn-sm mb-2" to="/it-assets/lost"><ArrowLeft aria-hidden className="h-4 w-4" />Lost phones</Link>
       <PageHeader title={`${r.reference} · ${r.asset_tag} ${r.phone}`} description={`Assigned to ${r.assigned_name ?? 'nobody'} · reported ${dateTime(r.reported_at)} by ${r.reported_by_name}`}
         actions={<>
           {r.status === 'Tracking' ? <Badge tone="error" icon={Radar}>Tracking</Badge> : <StatusBadge status={r.status === 'Reported' ? 'Waiting' : r.status} />}

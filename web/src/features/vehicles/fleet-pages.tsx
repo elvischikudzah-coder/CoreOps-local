@@ -30,18 +30,18 @@ export function FleetOverview() {
     <>
       <PageHeader title="Fleet" description="Vehicle service and maintenance information only. No live GPS tracking or driver monitoring." />
       <StatGrid>
-        <StatCard label="Vehicles" to="/e/fleet/vehicles" value={num(items.length)} icon={Car} />
-        <StatCard label="Service due or overdue" to="/e/fleet/vehicles" value={num(due)} icon={Wrench} tone="warning" />
-        <StatCard label="Driver reports to answer" to="/e/fleet/issues" value={num(reports)} icon={AlertTriangle} />
-        <StatCard label="Service cost this month" to="/e/fleet/records" value={usd(costMonth)} icon={Car} />
+        <StatCard label="Vehicles" to="/fleet/vehicles" value={num(items.length)} icon={Car} />
+        <StatCard label="Service due or overdue" to="/fleet/vehicles" value={num(due)} icon={Wrench} tone="warning" />
+        <StatCard label="Driver reports to answer" to="/fleet/issues" value={num(reports)} icon={AlertTriangle} />
+        <StatCard label="Service cost this month" to="/fleet/records" value={usd(costMonth)} icon={Car} />
       </StatGrid>
       <div className="mb-6 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
         <ForYouCard />
         <ChartCard title="Service jobs over time" data={jobs?.over_time} loading={!jobs} />
       </div>
-      <div className="mb-3 flex items-center justify-between"><h2 className="text-lg font-semibold">Needs attention</h2><Link to="/e/fleet/vehicles" className="link text-[13px]">All vehicles</Link></div>
+      <div className="mb-3 flex items-center justify-between"><h2 className="text-lg font-semibold">Needs attention</h2><Link to="/fleet/vehicles" className="link text-[13px]">All vehicles</Link></div>
       <DataTable loading={isLoading} rows={items.filter((v: any) => ['Due soon', 'Due', 'Overdue'].includes(v.service_status) || (v.open_issues ?? 0) > 0)}
-        columns={fleetVehicleCols as any} onRowClick={(r: any) => nav(`/e/fleet/vehicles/${r.id}`)} emptyTitle="Nothing needs attention" emptyText="No service is due and no driver reports are open." />
+        columns={fleetVehicleCols as any} onRowClick={(r: any) => nav(`/fleet/vehicles/${r.id}`)} emptyTitle="Nothing needs attention" emptyText="No service is due and no driver reports are open." />
     </>
   )
 }
@@ -58,7 +58,7 @@ export function FleetVehicles() {
   return (
     <>
       <PageHeader title="Vehicles" actions={can('ops.fleet', 'create') && <button className="btn-primary" onClick={() => setOpen(true)}><Plus aria-hidden className="h-4 w-4" />Add vehicle</button>} />
-      <DataTable loading={isLoading} rows={data?.items} searchKeys={['registration', 'make', 'model', 'drivers']} exportName="vehicles" columns={fleetVehicleCols} onRowClick={(r) => nav(`/e/fleet/vehicles/${r.id}`)} />
+      <DataTable loading={isLoading} rows={data?.items} searchKeys={['registration', 'make', 'model', 'drivers']} exportName="vehicles" columns={fleetVehicleCols} onRowClick={(r) => nav(`/fleet/vehicles/${r.id}`)} />
       <Modal open={open} onClose={() => setOpen(false)} title="Add vehicle" footer={<><button className="btn-secondary" onClick={() => setOpen(false)}>Cancel</button><button className="btn-primary" disabled={busy || !f.registration || !f.make || !f.model} onClick={save}>Add</button></>}>
         <div className="grid grid-cols-2 gap-4">
           {[['registration', 'Registration', true], ['make', 'Make', true], ['model', 'Model', true], ['year', 'Year'], ['department', 'Department'], ['mileage', 'Mileage (km)']].map(([k, l, r]: any) => (

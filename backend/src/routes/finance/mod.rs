@@ -110,7 +110,7 @@ async fn decide_expense(State(st): State<AppState>, u: AuthUser, Path(id): Path<
     sqlx::query("INSERT INTO notifications (id, tenant_id, user_id, kind, title, body, link, created_at) VALUES (?,?,?,?,?,?,?,?)")
         .bind(new_id()).bind(&u.tenant_id).bind(&owner).bind(if status == "Approved" { "expense.approved" } else { "expense.rejected" })
         .bind(format!("Claim {reference} {}", if status == "Approved" { "approved — payment scheduled" } else { "rejected" }))
-        .bind(note.clone().unwrap_or_else(|| label.to_string())).bind(format!("/e/expenses?open={id}")).bind(now())
+        .bind(note.clone().unwrap_or_else(|| label.to_string())).bind(format!("/expenses?open={id}")).bind(now())
         .execute(&mut *tx).await?;
     for area in ["notifications", "expenses", "payments"] {
         crate::infra::outbox::enqueue_tx(&mut tx, "live.company", json!({"tenant": u.tenant_id, "area": area})).await?;
@@ -140,7 +140,7 @@ async fn decide_request(State(st): State<AppState>, u: AuthUser, Path(id): Path<
     }
     notify::send(&st, &u.tenant_id, &[owner.clone()], &Note {
         kind: "request.status", title: format!("{reference} {} by Finance", status.to_lowercase()),
-        body: note.clone().unwrap_or_default(), link: Some(if kind == "petty_cash" { "/e/petty-cash/mine".into() } else { "/e/requests/mine".into() }), dedupe: None,
+        body: note.clone().unwrap_or_default(), link: Some(if kind == "petty_cash" { "/petty-cash/mine".into() } else { "/requests/mine".into() }), dedupe: None,
     }).await;
     u.audit(&st, &format!("request.{}", b.decision), Some(&reference), note.as_deref()).await;
     Ok(Json(json!({"ok": true})))
@@ -354,7 +354,7 @@ async fn issue_to_department(State(st): State<AppState>, u: AuthUser, Json(b): J
         notify::send(&st, &t, &[uid.clone()], &Note {
             kind: "petty_cash.issued", title: format!("Petty cash: {currency} {:.2} for {purpose}", *cents as f64 / 100.0),
             body: if b.mode == "department" { format!("You hold {dept}'s float.") } else { format!("Your share of {dept}'s petty cash.") },
-            link: Some("/e/petty-cash/mine".into()), dedupe: None,
+            link: Some("/petty-cash/mine".into()), dedupe: None,
         }).await;
         refs.push(reference);
     }

@@ -118,7 +118,7 @@ async fn four_groups_see_only_their_features() {
     assert!(has(&me, "emp.expenses"));
     assert!(!has(&me, "fin.dashboard") && !has(&me, "ops.fleet") && !has(&me, "ops.compliance") && !has(&me, "adm.users"));
     assert_eq!(me["portals"], json!(["employee"]));
-    assert!(!nav_paths(&me).iter().any(|p| p.starts_with("/f/") || p.starts_with("/a/") || p.starts_with("/g/")));
+    assert!(!nav_paths(&me).iter().any(|p| p.starts_with("/finance/") || p.starts_with("/admin/") || p.starts_with("/garage/")));
     assert_eq!(c.req("GET", "/api/finance/dashboard", None).await.0, StatusCode::FORBIDDEN);
     assert_eq!(c.req("GET", "/api/fleet/vehicles", None).await.0, StatusCode::FORBIDDEN);
 
@@ -127,7 +127,7 @@ async fn four_groups_see_only_their_features() {
     let (_, me) = c.req("GET", "/api/me", None).await;
     assert!(has(&me, "fin.dashboard") && has(&me, "fin.payments"));
     assert!(!has(&me, "ops.fleet") && !has(&me, "adm.users"));
-    assert!(nav_paths(&me).contains(&"/f/dashboard".to_string()));
+    assert!(nav_paths(&me).contains(&"/finance/dashboard".to_string()));
     assert_eq!(c.req("GET", "/api/finance/dashboard", None).await.0, StatusCode::OK);
 
     // Fleet Managers
@@ -135,7 +135,7 @@ async fn four_groups_see_only_their_features() {
     let (_, me) = c.req("GET", "/api/me", None).await;
     assert!(has(&me, "ops.fleet"));
     assert!(!has(&me, "fin.dashboard") && !has(&me, "ops.compliance"));
-    assert!(nav_paths(&me).contains(&"/e/fleet".to_string()));
+    assert!(nav_paths(&me).contains(&"/fleet".to_string()));
 
     // Compliance Officers
     let (mut c, _) = Client::login(&app, "compliance@demo.co.zw", PW).await;
@@ -163,7 +163,7 @@ async fn removing_a_feature_from_a_group_revokes_menu_and_api() {
     let (_, me) = fleet.req("GET", "/api/me", None).await;
     assert!(me["perm_version"].as_i64().unwrap() > v1);
     assert!(!has(&me, "ops.fleet"));
-    assert!(!nav_paths(&me).contains(&"/e/fleet".to_string()));
+    assert!(!nav_paths(&me).contains(&"/fleet".to_string()));
     assert_eq!(fleet.req("GET", "/api/fleet/vehicles", None).await.0, StatusCode::FORBIDDEN);
 }
 
@@ -330,7 +330,7 @@ async fn module_access_adds_and_removes_single_modules() {
     assert_eq!(tariro.req("GET", "/api/compliance/locations", None).await.0, StatusCode::OK);
     assert_ne!(tariro.req("POST", "/api/compliance/locations/import", Some(json!({"items": [{"name": "x"}]}))).await.0, StatusCode::OK);
     let (_, me) = tariro.req("GET", "/api/me", None).await;
-    assert!(nav_paths(&me).contains(&"/e/compliance".to_string()));
+    assert!(nav_paths(&me).contains(&"/compliance".to_string()));
 
     // Take "Add locations" from one Compliance Officer; the rest of the group stays.
     let cid = id("compliance@demo.co.zw");
@@ -376,7 +376,7 @@ async fn my_vehicle_is_driver_only_and_server_checked() {
     // Tariro drives two vehicles (demo); Chipo drives none.
     let (mut t, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
     let (_, me) = t.req("GET", "/api/me", None).await;
-    assert!(has(&me, "emp.vehicle") && nav_paths(&me).contains(&"/e/my-vehicle".to_string()));
+    assert!(has(&me, "emp.vehicle") && nav_paths(&me).contains(&"/my-vehicle".to_string()));
     let (s, mine) = t.req("GET", "/api/my-vehicle", None).await;
     assert_eq!(s, StatusCode::OK);
     let items = mine["items"].as_array().unwrap();
@@ -386,7 +386,7 @@ async fn my_vehicle_is_driver_only_and_server_checked() {
 
     let (mut c, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
     let (_, me) = c.req("GET", "/api/me", None).await;
-    assert!(!has(&me, "emp.vehicle") && !nav_paths(&me).contains(&"/e/my-vehicle".to_string()));
+    assert!(!has(&me, "emp.vehicle") && !nav_paths(&me).contains(&"/my-vehicle".to_string()));
     assert_eq!(c.req("GET", &format!("/api/my-vehicle/{hilux}"), None).await.0, StatusCode::FORBIDDEN);
 
     // Another driver's vehicle looks like it doesn't exist.
@@ -440,7 +440,7 @@ async fn kitchen_portal_and_company_module_switch() {
     // Demo: the Head Cook is Kitchen Manager.
     let (mut k, _) = Client::login(&app, "kitchen@demo.co.zw", PW).await;
     let (_, me) = k.req("GET", "/api/me", None).await;
-    assert!(has(&me, "kit.dashboard") && nav_paths(&me).contains(&"/k/dashboard".to_string()) && nav_paths(&me).contains(&"/k/settings".to_string()));
+    assert!(has(&me, "kit.dashboard") && nav_paths(&me).contains(&"/kitchen/dashboard".to_string()) && nav_paths(&me).contains(&"/kitchen/settings".to_string()));
     assert_eq!(k.req("GET", "/api/kitchen/dashboard", None).await.0, StatusCode::OK);
     // An ordinary employee has no Kitchen portal.
     let (mut c, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
@@ -958,7 +958,7 @@ async fn fuel_fill_up_records_odometer_and_receipt() {
     let (_, receipts) = t.req("GET", "/api/receipts", None).await;
     assert_eq!(receipts["items"].as_array().unwrap().len(), 0);
     let (_, fuel) = t.req("GET", &format!("/api/my-vehicle/{id}/fuel"), None).await;
-    assert_eq!(fuel["items"].as_array().unwrap().len(), 1);
+    assert!(fuel["items"].as_array().unwrap().iter().any(|f| f["reading"] == json!(reading)));
     // Someone else's receipt is never found.
     let (s, _) = t.req("DELETE", "/api/receipts/not-mine", None).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
@@ -1115,4 +1115,89 @@ async fn finance_decision_is_all_or_nothing_and_its_events_go_through_the_outbox
     assert!(n >= 3);
     let waiting: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM event_outbox WHERE status = 'pending'").fetch_one(&st.db).await.unwrap();
     assert_eq!(waiting, 0);
+}
+
+/// Garages: the Fleet Manager adds a garage and a person with a temporary password; the garage
+/// records a service on a new plate (vehicle registered) and on a known plate (parts, next
+/// service, ready for collection → the driver is notified); it sees only its own jobs.
+/// Vehicle monitoring shows the schedule and the insights; Monitors can be added.
+#[tokio::test]
+async fn garage_partner_service_and_monitoring() {
+    let (app, _, st) = setup().await;
+    let (mut fleet, _) = Client::login(&app, "fleet@demo.co.zw", PW).await;
+    let (s, g) = fleet.req("POST", "/api/fleet/garages", Some(json!({"name": "Sakubva Motors", "phone": "+263 77 000 1111", "address": "1 Main Rd"}))).await;
+    assert_eq!(s, StatusCode::OK, "{g}");
+    let gid = g["id"].as_str().unwrap().to_string();
+    let (s, p) = fleet.req("POST", &format!("/api/fleet/garages/{gid}/people"), Some(json!({"name": "Farai Moyo", "email": "farai@sakubvamotors.co.zw", "temp_password": "Temp-Pass-2026!"}))).await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+
+    // The garage person must change the password first.
+    let (mut gar, s) = Client::login(&app, "farai@sakubvamotors.co.zw", "Temp-Pass-2026!").await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, me) = gar.req("GET", "/api/me", None).await;
+    assert_eq!(me["user"]["must_change_password"], json!(true), "{me}");
+    sqlx::query("UPDATE users SET must_change_password = 0 WHERE email = 'farai@sakubvamotors.co.zw'").execute(&st.db).await.unwrap();
+    let (mut gar, _) = Client::login(&app, "farai@sakubvamotors.co.zw", "Temp-Pass-2026!").await;
+
+    // A new plate: not found, then registered with the service.
+    let (_, look) = gar.req("GET", "/api/garage/lookup?plate=zz%209999", None).await;
+    assert_eq!(look["found"], json!(false));
+    let (s, r) = gar.req("POST", "/api/garage/services", Some(json!({"registration": "zz-9999", "make": "Honda", "model": "Fit", "vtype": "Car",
+        "job_type": "Service", "mileage_at_service": 45000, "work_summary": "Oil and filter", "parts": [{"part": "Oil filter", "unit_cost": 8}], "labour": 20, "next_service_km": 50000}))).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["created_vehicle"], json!(true));
+    let (_, look) = gar.req("GET", "/api/garage/lookup?plate=ZZ9999", None).await;
+    assert_eq!(look["vehicle"]["registration"], "ZZ 9999");
+    assert_eq!(look["vehicle"]["next_service_km"], json!(50000));
+
+    // A known plate with a driver: parts and ready for collection.
+    let (s, r) = gar.req("POST", "/api/garage/services", Some(json!({"registration": "aez4512", "job_type": "Repair", "mileage_at_service": 999999,
+        "work_summary": "Brake pads replaced", "parts": [{"part": "Front brake pads", "action": "Replaced", "quantity": 1, "unit_cost": 48}, {"part": "Wiper blades", "action": "Added"}],
+        "labour": 30, "ready_for_collection": true}))).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert!(r["notified"].as_i64().unwrap() >= 1);
+    let cats: Vec<String> = sqlx::query_scalar("SELECT category FROM garage_job_parts WHERE job_id = ? ORDER BY category").bind(r["id"].as_str().unwrap()).fetch_all(&st.db).await.unwrap();
+    assert_eq!(cats, vec!["Brake pads", "Wiper blades"]);
+    let (mut driver, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
+    let (_, notes) = driver.req("GET", "/api/notifications", None).await;
+    assert!(notes["items"].as_array().unwrap().iter().any(|n| n["kind"] == "vehicle.ready" && n["title"].as_str().unwrap().contains("AEZ 4512")), "{notes}");
+    // A lower odometer than an earlier service is refused.
+    let (s, _) = gar.req("POST", "/api/garage/services", Some(json!({"registration": "AEZ 4512", "mileage_at_service": 10, "work_summary": "x"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // The garage only sees its own jobs; another garage's job is not found.
+    let (_, jobs) = gar.req("GET", "/api/garage/jobs", None).await;
+    assert_eq!(jobs["items"].as_array().unwrap().len(), 2);
+    let other: String = sqlx::query_scalar("SELECT id FROM garage_jobs WHERE garage_id IS NOT ? LIMIT 1").bind(&gid).fetch_one(&st.db).await.unwrap();
+    let (s, _) = gar.req("POST", &format!("/api/garage/jobs/{other}/ready"), Some(json!({"ready": true}))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (_, vs) = gar.req("GET", "/api/fleet/vehicles", None).await;
+    assert_eq!(vs["items"].as_array().unwrap().len(), 2);
+
+    // Vehicle monitoring.
+    let (s, sched) = fleet.req("GET", "/api/fleet/schedule", None).await;
+    assert_eq!(s, StatusCode::OK);
+    let hilux = sched["items"].as_array().unwrap().iter().find(|v| v["registration"] == "AEZ 4512").unwrap().clone();
+    assert!(hilux["owner"].as_str().unwrap().contains("Tariro"));
+    assert!(hilux["km_left"].is_i64());
+    let vid = hilux["id"].as_str().unwrap();
+    let (s, ins) = fleet.req("GET", &format!("/api/fleet/vehicles/{vid}/insights?from=2020-01-01"), None).await;
+    assert_eq!(s, StatusCode::OK, "{ins}");
+    assert!(ins["fuel"]["months"].as_array().unwrap().len() > 12);
+    assert!(ins["fuel"]["totals"]["litres"].as_f64().unwrap() > 0.0);
+    assert!(ins["value"]["now"].as_f64().unwrap() > 0.0);
+    assert!(!ins["parts"].as_array().unwrap().is_empty());
+    assert!(!ins["risks"].as_array().unwrap().is_empty());
+
+    // The driver can't see it until added as a Monitor.
+    let (s, _) = driver.req("GET", "/api/fleet/schedule", None).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let tariro: String = sqlx::query_scalar("SELECT id FROM users WHERE email = 'tariro@demo.co.zw'").fetch_one(&st.db).await.unwrap();
+    let (s, _) = fleet.req("POST", "/api/fleet/monitors", Some(json!({"user_ids": [tariro]}))).await;
+    assert_eq!(s, StatusCode::OK);
+    let (mut driver, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
+    let (s, _) = driver.req("GET", "/api/fleet/schedule", None).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _) = driver.req("GET", "/api/fleet/garages", None).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
 }

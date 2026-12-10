@@ -170,7 +170,7 @@ async fn enroll(State(st): State<AppState>, Json(b): Json<EnrollBody>) -> AppRes
             kind: "device.enrolled",
             title: if reset { format!("Phone re-enrolled after a reset: {label}") } else { format!("New phone to verify: {label}") },
             body: if state == "Needs verification" { "Its serial number doesn't match a registered phone. Link it to an IT asset.".into() } else { "The asset and assignment were kept.".into() },
-            link: Some(format!("/e/it-assets/phones/{device}")), dedupe: None,
+            link: Some(format!("/it-assets/phones/{device}")), dedupe: None,
         }).await;
     }
     realtime::publish_company(&t, "devices");
@@ -511,7 +511,7 @@ async fn report_lost(State(st): State<AppState>, u: AuthUser, Json(b): Json<Lost
     notify::send(&st, &u.tenant_id, &trackers, &Note {
         kind: "device.lost", title: format!("Phone reported lost: {tag}"),
         body: format!("{} reported {label} lost.{}", u.name, if device.is_some() { " It is managed — you can start tracking." } else { " It is not enrolled, so it can't be tracked." }),
-        link: Some(format!("/e/it-assets/lost/{id}")), dedupe: None,
+        link: Some(format!("/it-assets/lost/{id}")), dedupe: None,
     }).await;
     u.audit(&st, "device.reported_lost", Some(&tag), Some(&reference)).await;
     Ok(Json(json!({"id": id, "reference": reference, "managed": device.is_some()})))
@@ -579,7 +579,7 @@ async fn start_tracking(State(st): State<AppState>, u: AuthUser, Path(id): Path<
     if let Some(o) = owner {
         notify::send(&st, &u.tenant_id, &[o], &Note {
             kind: "device.tracking", title: format!("IT is locating your lost phone ({tag})"),
-            body: "Location is collected only until the phone is found or the report is closed.".into(), link: Some("/e/my-assets".into()), dedupe: None,
+            body: "Location is collected only until the phone is found or the report is closed.".into(), link: Some("/my-assets".into()), dedupe: None,
         }).await;
     }
     u.audit(&st, "device.tracking_started", Some(&tag), Some(&format!("{reference}: {reason}"))).await;
@@ -610,7 +610,7 @@ async fn close_report(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
     if let Some(o) = owner {
         notify::send(&st, &u.tenant_id, &[o], &Note {
             kind: "device.lost_closed", title: format!("Lost phone {tag}: {}", outcome.to_lowercase()),
-            body: "Location tracking has stopped.".into(), link: Some("/e/my-assets".into()), dedupe: None,
+            body: "Location tracking has stopped.".into(), link: Some("/my-assets".into()), dedupe: None,
         }).await;
     }
     u.audit(&st, "device.lost_closed", Some(&tag), Some(&format!("{reference}: {outcome}"))).await;

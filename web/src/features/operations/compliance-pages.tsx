@@ -17,7 +17,6 @@ import { useMe } from '@/app/session'
 import { LocationCardBody, LocationsMap, MODES, MapSplit, PanelHeader, PanelSection, TypeAvatar, band, fmtKm, fmtMin, km, useHere, type Mode, type Trip } from '@/features/operations/map-split'
 import { TripCard } from '@/features/operations/trip-card'
 import { VoiceControls, useVoiceGuidance, useVoiceSettings } from '@/features/operations/voice'
-import { OfflinePanel } from '@/features/operations/offline-panel'
 import type { Progress } from '@/features/operations/navigation'
 import { StreetView, useStreetViewToken, type SvAt } from '@/features/operations/streetview'
 
@@ -39,7 +38,7 @@ export function LocationDetail({ id }: { id: string }) {
     try {
       await api('/api/compliance/locations/remove', { body: { ids: [id], reason: removeReason } })
       snackRm({ tone: 'success', message: 'Location removed from the map.' })
-      qcRm.invalidateQueries(); nav('/e/compliance')
+      qcRm.invalidateQueries(); nav('/compliance')
     } catch (e) { snackRm({ tone: 'error', message: (e as Error).message }) } finally { setRemoving(false) }
   }
   const [params, setParams] = useSearchParams()
@@ -100,13 +99,13 @@ export function LocationDetail({ id }: { id: string }) {
         <div className="mx-4 mt-4">
           <TripCard me={me.user} mode={mode} progress={progress} here={here} destination={{ name: l.name, lat: l.lat, lng: l.lng, place: `${l.loc_type} · ${l.province}` }} />
         </div>
-        <OfflinePanel routeId={progress?.route?.id ?? null} />
+        {/* The route's offline map is still saved in the background; the download card is hidden from users. */}
       </div>
       <div className="sticky bottom-0 z-10 border-t border-line bg-surface p-4"><button className="btn-secondary w-full" onClick={() => setNavigating(false)}><X aria-hidden className="h-4 w-4" />End navigation</button></div>
     </>
   ) : (
     <>
-      <PanelHeader title={l.name} back="/e/compliance" action={data.can_edit && <Link to={`/e/compliance/${id}/edit`} className="co-icon-btn" aria-label="Edit / new inspection" title="Edit / new inspection"><Pencil aria-hidden className="h-4 w-4" /></Link>} />
+      <PanelHeader title={l.name} back="/compliance" action={data.can_edit && <Link to={`/compliance/${id}/edit`} className="co-icon-btn" aria-label="Edit / new inspection" title="Edit / new inspection"><Pencil aria-hidden className="h-4 w-4" /></Link>} />
       <div className="px-4 pt-3">
         <p className="text-center text-[12px] text-ink-3">{l.loc_type} · {l.province}</p>
         <div className="mt-3 flex flex-wrap justify-center gap-1.5">
@@ -116,7 +115,7 @@ export function LocationDetail({ id }: { id: string }) {
         </div>
         <div className={`mt-4 grid gap-2 ${data.can_edit ? 'grid-cols-2' : 'grid-cols-1'}`}>
           <button className="btn-primary" onClick={startNav}><Navigation aria-hidden className="h-4 w-4" />Navigate</button>
-          {data.can_edit && <Link to={`/e/compliance/${id}/edit`} className="btn-secondary"><Pencil aria-hidden className="h-4 w-4" />Inspect</Link>}
+          {data.can_edit && <Link to={`/compliance/${id}/edit`} className="btn-secondary"><Pencil aria-hidden className="h-4 w-4" />Inspect</Link>}
         </div>
         <div className="-mx-4">{streetButton}</div>
         <div className="mt-4"><Tabs label="Sections" value={tab} onChange={setTab} tabs={[{ value: 'overview', label: 'Overview' }, { value: 'checklist', label: 'Checklist' }, { value: 'history', label: 'History', count: data.inspections.length }, { value: 'managers', label: 'Managers', count: data.managers.length }]} /></div>
@@ -266,9 +265,9 @@ export function LocationCapture({ id }: { id?: string }) {
       const body = { ...f, lat: pos.lat, lng: pos.lng, position_method: pos.method, manager_ids: managers, tellers: namedTellers.map((t) => ({ name: t.name.trim(), is_head: t.is_head })), answers }
       const r = id ? await api<any>(`/api/compliance/locations/${id}`, { method: 'PUT', body }) : await api<any>('/api/compliance/locations', { body })
       const target = id ?? r.id
-      snack({ tone: 'success', message: `${f.name} saved. Compliance score ${r.score ?? '—'}%`, action: { label: 'View', onClick: () => nav(`/e/compliance/${target}`) } })
+      snack({ tone: 'success', message: `${f.name} saved. Compliance score ${r.score ?? '—'}%`, action: { label: 'View', onClick: () => nav(`/compliance/${target}`) } })
       qc.invalidateQueries()
-      nav(`/e/compliance/${target}`)
+      nav(`/compliance/${target}`)
     } catch (e) {
       snack({ tone: 'error', message: (e as Error).message })
     } finally {
@@ -284,7 +283,7 @@ export function LocationCapture({ id }: { id?: string }) {
 
   const panel = (
     <>
-      <PanelHeader title={id ? `Edit ${f.name}` : 'Add location'} back={id ? `/e/compliance/${id}` : '/e/compliance'} />
+      <PanelHeader title={id ? `Edit ${f.name}` : 'Add location'} back={id ? `/compliance/${id}` : '/compliance'} />
       <div className="px-4 pt-3">
         <div className="flex items-center gap-3 text-[12px]">
           <span className="tabular text-ink-3"><b className="text-ink-strong">{answered}</b> of {allItems.length} answered</span>
@@ -430,7 +429,7 @@ export function Checklists() {
 
   const panel = (
     <>
-      <PanelHeader title="Checklists" back="/e/compliance" />
+      <PanelHeader title="Checklists" back="/compliance" />
       <div className="space-y-3 px-4 pt-4">
         <label className="relative block">
           <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-3" />
@@ -451,7 +450,7 @@ export function Checklists() {
               const l = locations.find((x) => x.id === i.location_id)
               return (
                 <li key={i.id} data-loc={i.location_id}>
-                  <button className={`flex w-full items-center gap-3 rounded-2xl px-2 py-2.5 text-left transition ${on ? 'bg-muted' : 'hover:bg-muted/60'}`} onClick={() => setSelected(i.location_id)} onDoubleClick={() => nav(`/e/compliance/${i.location_id}`)}>
+                  <button className={`flex w-full items-center gap-3 rounded-2xl px-2 py-2.5 text-left transition ${on ? 'bg-muted' : 'hover:bg-muted/60'}`} onClick={() => setSelected(i.location_id)} onDoubleClick={() => nav(`/compliance/${i.location_id}`)}>
                     <TypeAvatar type={i.loc_type} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[13px] font-semibold text-ink-strong">{i.location}</span>
@@ -476,7 +475,7 @@ export function Checklists() {
       <LocationsMap locations={locations} selected={selected} onSelect={setSelected} here={here} onLocate={locate}
         card={(l, info) => {
           const last = items.find((i) => i.location_id === l.id)
-          return <LocationCardBody l={l} {...info} more={() => nav(`/e/compliance/${l.id}`)} navigate={() => nav(`/e/compliance/${l.id}?navigate=1`)} headline={last ? `Inspected ${date(last.created_at)}` : 'No inspection yet'}
+          return <LocationCardBody l={l} {...info} more={() => nav(`/compliance/${l.id}`)} navigate={() => nav(`/compliance/${l.id}?navigate=1`)} headline={last ? `Inspected ${date(last.created_at)}` : 'No inspection yet'}
             bullets={last ? [`Submitted by ${last.submitted_by}.`, `${last.yes_count ?? '—'} met, ${last.no_count} not met, ${last.na_count ?? '—'} N/A.`] : undefined} />
         }} />
     } />

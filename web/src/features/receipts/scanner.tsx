@@ -88,7 +88,7 @@ export function OcrScan() {
     <>
       <PageHeader title="Receipt scanner" description="Upload photos or PDFs of till receipts. One PDF can hold many receipts — each one is found and read separately: shop, date, time, total and change."
         actions={<>
-          <Link to="/e/ocr/receipts" className="btn-secondary"><Receipt aria-hidden className="h-4 w-4" />Extracted receipts</Link>
+          <Link to="/ocr/receipts" className="btn-secondary"><Receipt aria-hidden className="h-4 w-4" />Extracted receipts</Link>
           <button className="btn-primary" disabled={!(recs.data?.items ?? []).length} onClick={() => setReviewing(true)}><Check aria-hidden className="h-4 w-4" />Review my receipts{toCheck ? ` (${toCheck})` : ''}</button>
         </>} />
 
@@ -132,7 +132,7 @@ export function OcrScan() {
         <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
           {items.map((d) => (
             <li key={d.id}>
-              <button onClick={() => nav(`/e/ocr/${d.id}`)} className="card group flex w-full cursor-pointer items-start gap-3 p-4 text-left transition-colors hover:border-ink-3/40">
+              <button onClick={() => nav(`/ocr/${d.id}`)} className="card group flex w-full cursor-pointer items-start gap-3 p-4 text-left transition-colors hover:border-ink-3/40">
                 <span className={`chip ${d.mime === 'application/pdf' ? 'bg-violet-tint text-violet' : 'bg-cyan-tint text-cyan'}`}>{d.mime === 'application/pdf' ? <FileText aria-hidden className="h-4 w-4" /> : <ImageIcon aria-hidden className="h-4 w-4" />}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium">{d.original_name}</span>
@@ -165,7 +165,7 @@ export function OcrDocument({ id }: { id: string }) {
   if (base.error) return <Notice tone="error">{base.error.message}</Notice>
   if (!base.data) return <Skeleton className="h-64" />
   const { document: d, receipts, can_edit } = base.data
-  const back = location.pathname.startsWith('/f/') ? '/f/ocr' : '/e/ocr'
+  const back = location.pathname.startsWith('/finance/') ? '/finance/ocr' : '/ocr'
   const refresh = () => qc.invalidateQueries()
   const retry = () => run(() => api(`/api/ocr/documents/${id}/retry`, { method: 'POST' }), 'Reading the file again.').then(refresh)
   const remove = async () => { if (!confirm('Delete this scan and its extracted receipts?')) return; const ok = await run(() => api(`/api/ocr/documents/${id}`, { method: 'DELETE' }), 'Scan deleted.'); if (ok) { refresh(); nav(back) } }
@@ -303,13 +303,13 @@ export function OcrReceipts({ scope = 'mine' }: { scope?: 'mine' | 'all' }) {
   const rows: any[] = data?.items ?? []
   const byCur = rows.reduce((m: Record<string, number>, r) => { if (r.total !== null) m[r.currency ?? '—'] = (m[r.currency ?? '—'] ?? 0) + r.total; return m }, {})
   const top = Object.entries(byCur).sort((a, b) => b[1] - a[1])[0]
-  const prefix = scope === 'all' ? '/f/ocr' : '/e/ocr'
+  const prefix = scope === 'all' ? '/finance/ocr' : '/ocr'
   return (
     <>
       <PageHeader title={scope === 'all' ? 'OCR results' : 'Extracted receipts'} description={scope === 'all' ? 'Every receipt read by the scanner across the company.' : 'Every receipt the scanner has read from your files.'}
         actions={<>
           <a className="btn-secondary" href={`/api/ocr/export.xlsx${qs({ scope })}`}><Download aria-hidden className="h-4 w-4" />Download Excel</a>
-          {scope === 'all' && can('fin.ocr', 'approve') && <Link to="/f/ocr/review" className="btn-primary"><ScanText aria-hidden className="h-4 w-4" />Review by person</Link>}
+          {scope === 'all' && can('fin.ocr', 'approve') && <Link to="/finance/ocr/review" className="btn-primary"><ScanText aria-hidden className="h-4 w-4" />Review by person</Link>}
         </>} />
       <ScannerDashboard rows={rows} loading={isLoading} />
       <DataTable loading={isLoading} error={error} onRetry={refetch} rows={rows} onRowClick={(r) => nav(`${prefix}/${r.document_id}`)} searchKeys={['shop_name', 'receipt_number', 'document', 'uploaded_by']} exportName="ocr-receipts"
@@ -411,9 +411,9 @@ export function ScannerDashboard({ rows, loading, feature }: { rows: any[]; load
           <section className="co-rise rounded-2xl bg-white p-4">
             <header className="mb-3 flex items-center justify-between px-1"><h2 className="font-sans text-base font-medium text-ink-strong">Scanner activity</h2><span className="rounded-full bg-bg px-3 py-1 text-xs text-ink-2">Last {days} days</span></header>
             <div className="co-stagger grid gap-2.5 sm:grid-cols-3">
-              <StatCard label="Receipts read" to={location.pathname.startsWith('/f/') ? '/f/ocr' : '/e/ocr/receipts'} value={num(rows.length)} period="day" trend={reads.cur} compare={reads.prev} rows={[['Last 14 days', num(sum(reads.cur))], ['Daily average', (sum(reads.cur) / days).toFixed(1)]]} />
-              <StatCard label="Value read" to={location.pathname.startsWith('/f/') ? '/f/ocr' : '/e/ocr/receipts'} value={money(rows.reduce((s, r) => s + (Number(r.total) || 0), 0))} period="day" trend={value.cur} compare={value.prev} rows={[['Last 14 days', money(sum(value.cur))], ['Previous 14', money(sum(value.prev))]]} />
-              <StatCard label="Change found" to={location.pathname.startsWith('/f/') ? '/f/ocr' : '/e/ocr/receipts'} value={num(rows.filter((r) => r.change_given).length)} period="day" trend={change.cur} compare={change.prev} rows={[['Printed', num(rows.filter((r) => r.change_given && !r.change_calculated).length)], ['Calculated', num(rows.filter((r) => r.change_given && r.change_calculated).length)]]} />
+              <StatCard label="Receipts read" to={location.pathname.startsWith('/finance/') ? '/finance/ocr' : '/ocr/receipts'} value={num(rows.length)} period="day" trend={reads.cur} compare={reads.prev} rows={[['Last 14 days', num(sum(reads.cur))], ['Daily average', (sum(reads.cur) / days).toFixed(1)]]} />
+              <StatCard label="Value read" to={location.pathname.startsWith('/finance/') ? '/finance/ocr' : '/ocr/receipts'} value={money(rows.reduce((s, r) => s + (Number(r.total) || 0), 0))} period="day" trend={value.cur} compare={value.prev} rows={[['Last 14 days', money(sum(value.cur))], ['Previous 14', money(sum(value.prev))]]} />
+              <StatCard label="Change found" to={location.pathname.startsWith('/finance/') ? '/finance/ocr' : '/ocr/receipts'} value={num(rows.filter((r) => r.change_given).length)} period="day" trend={change.cur} compare={change.prev} rows={[['Printed', num(rows.filter((r) => r.change_given && !r.change_calculated).length)], ['Calculated', num(rows.filter((r) => r.change_given && r.change_calculated).length)]]} />
             </div>
           </section>
           <section className="co-rise grid gap-4 rounded-2xl bg-white p-4 sm:grid-cols-2 sm:divide-x sm:divide-line">

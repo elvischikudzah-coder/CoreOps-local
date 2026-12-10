@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Check, Eye, EyeOff, FileText, Pencil, ShieldAlert, Trash2, Upload, UserRoundPlus, X } from 'lucide-react'
+import { Activity, ArrowLeft, Check, Eye, EyeOff, FileText, Pencil, ShieldAlert, Trash2, Upload, UserRoundPlus, X } from 'lucide-react'
 import { api } from '@/shared/lib/api'
 import {
   Badge, Card, DataTable, DetailList, Drawer, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, StatusBadge, Tabs, useApi, useMutate,
@@ -15,6 +15,11 @@ import { IssueThread, ServicePanel } from '@/features/vehicles/my-vehicle'
 import { DateInput, Select } from '@/shared/components/pickers'
 
 const km = (v?: number | null) => (v === null || v === undefined ? '—' : `${num(v)} km`)
+
+const EDIT_KEYS = ['make', 'model', 'year', 'vtype', 'department', 'colour', 'vin', 'fuel_type', 'engine', 'status', 'mileage', 'next_service', 'service_interval_km', 'service_interval_months',
+  'last_service_date', 'last_service_km', 'insurance_expiry', 'licence_expiry', 'inspection_expiry', 'fleet_contact', 'purchase_date']
+/** The vehicle's details as the update expects them (the server replaces every optional field). */
+const vehicleBody = (v: any) => ({ ...Object.fromEntries(EDIT_KEYS.map((k) => [k, v[k] ?? null])), purchase_price: v.purchase_price ? v.purchase_price / 100 : null })
 
 function Toggle({ label, hint, value, onChange, disabled }: { label: string; hint?: string; value: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   return (
@@ -40,17 +45,18 @@ export function FleetVehicle({ id }: { id: string }) {
   const [assign, setAssign] = useState(false)
   const [upload, setUpload] = useState(false)
   if (isLoading) return <div className="space-y-4"><Skeleton className="h-10 w-72" /><Skeleton className="h-48" /></div>
-  if (error || !data) return <EmptyState title="Vehicle not found" action={<Link className="btn-secondary" to="/e/fleet/vehicles">Back to vehicles</Link>} />
+  if (error || !data) return <EmptyState title="Vehicle not found" action={<Link className="btn-secondary" to="/fleet/vehicles">Back to vehicles</Link>} />
   const v = data.vehicle
   const refresh = () => qc.invalidateQueries()
-  const setVis = (k: string, val: boolean) => run(() => api(`/api/fleet/vehicles/${id}`, { method: 'PUT', body: { [k]: val } }), 'Saved.').then(refresh)
+  const setVis = (k: string, val: boolean) => run(() => api(`/api/fleet/vehicles/${id}`, { method: 'PUT', body: { ...vehicleBody(v), [k]: val } }), 'Saved.').then(refresh)
   const current = (data.drivers ?? []).filter((d: any) => !d.ended_at)
   const unassign = async (d: any) => { if (!confirm(`Return ${v.registration} from ${d.name}? They lose My Vehicle access to it.`)) return; await run(() => api(`/api/fleet/vehicles/${id}/drivers/${d.user_id}`, { method: 'DELETE' }), 'Driver removed.'); refresh() }
   return (
     <>
-      <button className="btn-ghost btn-sm mb-2" onClick={() => nav('/e/fleet/vehicles')}><ArrowLeft aria-hidden className="h-4 w-4" />Vehicles</button>
+      <button className="btn-ghost btn-sm mb-2" onClick={() => nav('/fleet/vehicles')}><ArrowLeft aria-hidden className="h-4 w-4" />Vehicles</button>
       <PageHeader title={`${v.registration} · ${v.make} ${v.model}`} description={[v.year, v.vtype, v.colour, v.department].filter(Boolean).join(' · ')}
         actions={edit && <>
+          <Link className="btn-secondary" to={`/monitor/${id}`}><Activity aria-hidden className="h-4 w-4" />Insights</Link>
           <button className="btn-secondary" onClick={() => setEditing(true)}><Pencil aria-hidden className="h-4 w-4" />Edit details</button>
           <button className="btn-primary" onClick={() => setAssign(true)}><UserRoundPlus aria-hidden className="h-4 w-4" />Assign driver</button>
         </>} />
@@ -136,12 +142,12 @@ export function FleetVehicle({ id }: { id: string }) {
 function EditVehicle({ v, onClose }: { v: any; onClose: () => void }) {
   const qc = useQueryClient()
   const { busy, run } = useMutate()
-  const keys = ['make', 'model', 'year', 'vtype', 'department', 'colour', 'vin', 'fuel_type', 'engine', 'status', 'mileage', 'next_service', 'service_interval_km', 'service_interval_months',
-    'last_service_date', 'last_service_km', 'insurance_expiry', 'licence_expiry', 'inspection_expiry', 'fleet_contact']
-  const [f, setF] = useState<any>(() => Object.fromEntries(keys.map((k) => [k, v[k] ?? ''])))
-  const nums = ['year', 'mileage', 'service_interval_km', 'service_interval_months', 'last_service_km']
+  const keys = [...EDIT_KEYS, 'purchase_price']
+  const [f, setF] = useState<any>(() => ({ ...Object.fromEntries(EDIT_KEYS.map((k) => [k, v[k] ?? ''])), purchase_price: v.purchase_price ? String(v.purchase_price / 100) : '' }))
+  const nums = ['year', 'mileage', 'service_interval_km', 'service_interval_months', 'last_service_km', 'purchase_price']
   const save = async () => {
-    const body = Object.fromEntries(keys.map((k) => [k, nums.includes(k) ? (f[k] === '' ? null : Number(f[k])) : f[k]]))
+    const body = { ...Object.fromEntries(keys.map((k) => [k, nums.includes(k) ? (f[k] === '' ? null : Number(f[k])) : f[k]])),
+      show_history: v.show_history === 1, show_documents: v.show_documents === 1, show_costs: v.show_costs === 1 }
     if (await run(() => api(`/api/fleet/vehicles/${v.id}`, { method: 'PUT', body }), 'Vehicle updated.')) { qc.invalidateQueries(); onClose() }
   }
   const input = (k: string, label: string, type = 'text') => (
@@ -167,6 +173,10 @@ function EditVehicle({ v, onClose }: { v: any; onClose: () => void }) {
           {input('insurance_expiry', 'Insurance', 'date')}{input('licence_expiry', 'Vehicle licence', 'date')}{input('inspection_expiry', 'Inspection / roadworthy', 'date')}
         </div>
         {input('fleet_contact', 'Fleet contact shown to drivers')}
+        <p className="text-[12px] font-medium uppercase tracking-wider text-ink-3">Purchase (for the value estimate in Vehicle monitoring)</p>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          {input('purchase_price', 'Purchase price (USD)')}{input('purchase_date', 'Purchase date', 'date')}
+        </div>
       </div>
     </Modal>
   )
@@ -232,7 +242,7 @@ function UploadDocument({ open, onClose, vehicleId, types }: { open: boolean; on
 
 function IssueTable({ rows, loading, onOpen }: { rows?: any[]; loading?: boolean; onOpen?: (r: any) => void }) {
   const nav = useNavigate()
-  return <DataTable rows={rows} loading={loading} onRowClick={(r) => (onOpen ? onOpen(r) : nav(`/e/fleet/issues?open=${r.id}`))} searchKeys={['reference', 'title', 'registration', 'reporter']} emptyTitle="No driver reports" exportName="vehicle-issues" columns={[
+  return <DataTable rows={rows} loading={loading} onRowClick={(r) => (onOpen ? onOpen(r) : nav(`/fleet/issues?open=${r.id}`))} searchKeys={['reference', 'title', 'registration', 'reporter']} emptyTitle="No driver reports" exportName="vehicle-issues" columns={[
     { key: 'reference', header: 'Reference', className: 'font-medium' },
     ...(rows?.some((r) => r.registration) ? [{ key: 'registration', header: 'Vehicle' }] : []),
     { key: 'title', header: 'Problem', render: (r: any) => <span className="flex items-center gap-2">{r.safety_risk ? <ShieldAlert aria-label="Safety risk" className="h-4 w-4 shrink-0 text-error" /> : null}{r.title}</span> },
@@ -276,7 +286,7 @@ function IssueDrawer({ id, statuses, onClose }: { id: string | null; statuses: s
       {!d ? <Skeleton className="h-64" /> : (
         <div className="space-y-6">
           <DetailList items={[
-            ['Vehicle', <Link key="v" className="link" to={`/e/fleet/vehicles/${d.vehicle_id}`}>{d.registration} · {d.vehicle}</Link>], ['Reported by', `${d.reporter} · ${dateTime(d.created_at)}`],
+            ['Vehicle', <Link key="v" className="link" to={`/fleet/vehicles/${d.vehicle_id}`}>{d.registration} · {d.vehicle}</Link>], ['Reported by', `${d.reporter} · ${dateTime(d.created_at)}`],
             ['Category', d.category], ['Can be driven', d.drivable ? 'Yes' : 'No'], ['Odometer', km(d.mileage)], ['Location', d.location ?? '—'],
             ['Garage job', d.job_number ? `${d.job_number} · ${d.job_status}` : '—'],
           ]} />
