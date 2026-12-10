@@ -3,6 +3,8 @@
 // every 15 minutes in the background (with the receipt sync). Each notification is shown once.
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -12,11 +14,19 @@ class PhoneAlerts {
   static final _plugin = FlutterLocalNotificationsPlugin();
   static bool _ready = false;
   static const _seenKey = 'alerted_notifications';
+  /// The link of a notification the person tapped in the shade; the app opens its page.
+  static final ValueNotifier<String?> tapped = ValueNotifier(null);
 
   static Future<void> init({bool askPermission = false}) async {
     if (!_ready) {
-      await _plugin.initialize(settings: const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')));
+      await _plugin.initialize(
+        settings: const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')),
+        onDidReceiveNotificationResponse: (r) => tapped.value = r.payload,
+      );
       _ready = true;
+      // The app was started by tapping one of its notifications.
+      final launch = await _plugin.getNotificationAppLaunchDetails();
+      if (launch?.didNotificationLaunchApp ?? false) tapped.value = launch?.notificationResponse?.payload;
     }
     if (askPermission) {
       await _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.requestNotificationsPermission();

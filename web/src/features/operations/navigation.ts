@@ -10,7 +10,7 @@ export type Maneuver = { type: string; modifier?: string; exit?: number }
 export type RouteStep = { text: string; name: string; km: number; min: number; startKm: number; at: LngLat; man: Maneuver }
 export type Route = { id: string; coords: LngLat[]; cum: number[]; km: number; min: number; steps: RouteStep[] }
 export type Progress = {
-  status: 'finding' | 'retrying' | 'rerouting' | 'on-route' | 'arrived' | 'off-route-offline'
+  status: 'finding' | 'retrying' | 'rerouting' | 'on-route' | 'arrived' | 'off-route-offline' | 'no-route'
   route: Route | null
   alongKm: number
   remainingKm: number

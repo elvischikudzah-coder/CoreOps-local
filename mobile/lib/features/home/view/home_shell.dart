@@ -15,6 +15,7 @@ import 'package:coreops/core/offline/storage.dart';
 import 'package:coreops/core/offline/company_wifi.dart';
 import 'package:coreops/features/auth/view/choose_department.dart';
 import 'package:coreops/features/home/view/open_link.dart';
+import 'package:coreops/core/notify/phone_alerts.dart';
 import 'package:coreops/core/api/api.dart';
 import 'package:coreops/core/ui/glass.dart';
 import 'package:coreops/core/ui/logo.dart';
@@ -55,6 +56,22 @@ class _HomeShellState extends State<HomeShell> {
     Api.warm();
     // On a company Wi-Fi network: Vantora may request lunch etc. (set by the Company Admin).
     CompanyWifi.i.start(onDone: (m) { if (mounted) toast(context, m, tone: ToastTone.success, title: 'Company Wi-Fi'); });
+    // A notification tapped in the phone's shade opens its page (also when it started the app).
+    PhoneAlerts.tapped.addListener(_openTapped);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _openTapped());
+  }
+
+  void _openTapped() {
+    final link = PhoneAlerts.tapped.value;
+    if (link == null || !mounted) return;
+    PhoneAlerts.tapped.value = null;
+    openLink(context, link);
+  }
+
+  @override
+  void dispose() {
+    PhoneAlerts.tapped.removeListener(_openTapped);
+    super.dispose();
   }
 
   /// The sheet that rises from the tab bar: null (closed), 'more' (all modules) or 'create' (the + list).

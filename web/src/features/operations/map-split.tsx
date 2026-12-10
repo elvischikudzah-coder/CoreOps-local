@@ -108,7 +108,14 @@ const ROUTERS: Record<Mode, string[]> = {
   walking: ['https://routing.openstreetmap.de/routed-foot/route/v1/driving'],
 }
 const KMH: Record<Mode, number> = { driving: 45, cycling: 15, walking: 4.8 }
-async function fetchRoute(mode: Mode, from: [number, number], to: { lat: number; lng: number }, signal: AbortSignal): Promise<{ rt: any; viaCar: boolean } | null> {
+/** Further than this in a straight line, no road trip is plausible (wrong location, another
+ *  continent): the route servers are not asked, so they aren't kept busy for nothing. */
+const MAX_ROUTE_KM = 2500
+
+/** A route, 'none' when every server answered that no road joins the two places, or null when
+ *  none could be reached (try again later). */
+async function fetchRoute(mode: Mode, from: [number, number], to: { lat: number; lng: number }, signal: AbortSignal): Promise<{ rt: any; viaCar: boolean } | 'none' | null> {
+  let answered = 0, noRoute = 0
   const bases = [...ROUTERS[mode].map((b) => ({ b, viaCar: false })), ...(mode === 'driving' ? [] : ROUTERS.driving.map((b) => ({ b, viaCar: true })))]
   for (const { b, viaCar } of bases) {
     try {
@@ -119,9 +126,11 @@ async function fetchRoute(mode: Mode, from: [number, number], to: { lat: number;
       const r = await fetch(`${b}/${from[1]},${from[0]};${to.lng},${to.lat}?overview=full&geometries=geojson&steps=true`, { signal: t.signal }).finally(() => { clearTimeout(timer); signal.removeEventListener('abort', stop) })
       const j = await r.json()
       if (j.routes?.[0]) return { rt: j.routes[0], viaCar }
+      answered++
+      if (j.code === 'NoRoute' || j.code === 'NoSegment') noRoute++
     } catch { if (signal.aborted) throw new Error('aborted') }
   }
-  return null
+  return answered > 0 && noRoute === answered ? 'none' : null
 }
 
 export type Step = RouteStep
@@ -456,10 +465,14 @@ export function LocationsMap({ locations, selected, onSelect, here = null, onLoc
       // Save the map along this journey, its turns and the destination for offline use.
       if (navigating) cacheJourney(savedKey, sel.name, mode, { id: sel.id, name: sel.name, lat: sel.lat, lng: sel.lng }, route).catch(() => {})
     }
+    const noRoute = () => { plan.current = null; drawRoute(m, null); setTrip(null); emit({ ...startProgress(null, 'no-route'), remainingKm: dist([from[1], from[0]], [sel.lng, sel.lat]) }) }
     ;(async () => {
       if (!navigator.onLine && await fromSaved()) return
+      if (dist([from[1], from[0]], [sel.lng, sel.lat]) > MAX_ROUTE_KM) { noRoute(); return }
       const res = await fetchRoute(mode, from, sel, ctl.signal).catch(() => null)
       if (ctl.signal.aborted) return
+      // No road joins the two places: say so once instead of asking again every few seconds.
+      if (res === 'none') { noRoute(); return }
       if (!res) {
         if (!navigator.onLine) markOffline()
         if (plan.current?.key !== key && await fromSaved()) return
