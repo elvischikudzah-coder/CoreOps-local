@@ -56,6 +56,14 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(networkFirst(req, APP, 5000)) // icons, sw-adjacent files, /map/local.json…
 })
 
+/** A proxy in front of the server (the Cloudflare tunnel) answers for it when it is down: 502/504
+ *  or 52x/530 with its own HTML page. Treat that like no connection. Our API's own JSON errors pass. */
+const unreachable = (r) => {
+  const s = r.status
+  if (!(s === 502 || s === 503 || s === 504 || (s >= 520 && s <= 530))) return false
+  return !(r.headers.get('content-type') || '').includes('application/json')
+}
+
 const offline = (msg) => new Response(JSON.stringify({ error: 'offline', message: msg }), {
   status: 503, headers: { 'Content-Type': 'application/json', 'X-CoreOps-Offline': '1' },
 })
@@ -65,6 +73,7 @@ async function shell(req) {
   const c = await caches.open(APP)
   try {
     const r = await timed(fetch(req), 4000)
+    if (unreachable(r)) throw new Error('unreachable')
     if (r.ok && (r.headers.get('content-type') || '').includes('text/html')) c.put('/__shell', r.clone()).catch(() => {})
     return r
   } catch {
@@ -81,6 +90,7 @@ async function data(req, url) {
   live.catch(() => {})
   try {
     const r = await timed(live, isJson ? 12000 : 30000)
+    if (unreachable(r)) throw new Error('unreachable')
     if (r.ok && r.status === 200 && !r.headers.get('content-range')) {
       c.put(req.url, r.clone()).then(() => trim(name, isJson ? MAX_DATA : MAX_FILES)).catch(() => {})
     }
@@ -93,7 +103,7 @@ async function data(req, url) {
       return new Response(hit.body, { status: hit.status, headers: h })
     }
     // Slow but connected, and nothing saved: keep waiting for the server.
-    try { return await live } catch { /* offline */ }
+    try { const r = await live; if (!unreachable(r)) return r } catch { /* offline */ }
     return offline("You're offline, and this hasn't been opened on this device yet.")
   }
 }
@@ -130,6 +140,7 @@ async function networkFirst(req, name, ms) {
   const c = await caches.open(name)
   try {
     const r = await timed(fetch(req), ms)
+    if (unreachable(r)) throw new Error('unreachable')
     if (r.ok) c.put(req.url, r.clone()).catch(() => {})
     return r
   } catch {
