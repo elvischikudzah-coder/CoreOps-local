@@ -125,13 +125,22 @@ class _NavigatePageState extends State<NavigatePage> {
     setState(() {});
   }
 
+  /// The speed limits along the route; tried again a few times when the service doesn't answer.
+  /// Shown at once, not only at the next GPS fix (a phone standing still sends almost none).
   Future<void> _loadLimits() async {
     final r = route;
-    if (r == null) return;
-    final l = await fetchSpeedLimits(r, widget.to);
-    if (!mounted || route != r) return;
-    limits = l;
-    setState(() {});
+    for (var tries = 0; r != null && tries < 4; tries++) {
+      if (tries > 0) await Future<void>.delayed(const Duration(seconds: 20));
+      if (!mounted || route != r) return;
+      final l = await fetchSpeedLimits(r, widget.to);
+      if (!mounted || route != r) return;
+      if (l != null) {
+        limits = l;
+        _checkSpeed(at);
+        setState(() {});
+        return;
+      }
+    }
   }
 
   /// Speed from the GPS (or from the last two fixes when the phone gives none), smoothed.
