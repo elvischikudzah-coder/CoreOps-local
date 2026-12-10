@@ -671,9 +671,39 @@ async fn lunch_today_only_marked_automatically_and_on_the_sheet() {
     let marked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM meal_entries WHERE user_id = ? AND meal_date = ?").bind(&chipo).bind(&today).fetch_one(&st.db).await.unwrap();
     assert_eq!(marked, 0);
 
-    // The kitchen orders for Farai (another department) on their behalf.
+    // Dishes: today and tomorrow only (no planning the whole week).
+    let after = (chrono::NaiveDate::parse_from_str(&today, "%Y-%m-%d").unwrap() + chrono::Duration::days(2)).to_string();
+    assert_eq!(k.req("POST", "/api/kitchen/dishes", Some(json!({"date": tomorrow, "name": "Beans and rice"}))).await.0, StatusCode::OK);
+    assert_eq!(k.req("POST", "/api/kitchen/dishes", Some(json!({"date": after, "name": "Too early"}))).await.0, StatusCode::BAD_REQUEST);
+
+    // The canteen orders for Farai (another department): a suggestion until Farai accepts it.
     let (s, r) = k.req("POST", "/api/meals/orders", Some(json!({"for": "employee", "user_id": farai}))).await;
     assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["suggested"], true);
+    let fid = r["id"].as_str().unwrap().to_string();
+    let lunches = "SELECT COUNT(*) FROM meal_orders WHERE for_user_id = ? AND order_date = ? AND status IN ('Ordered','Served')";
+    let not_yet: i64 = sqlx::query_scalar(lunches).bind(&farai).bind(&today).fetch_one(&st.db).await.unwrap();
+    assert_eq!(not_yet, 0);
+    let (mut f, _) = Client::login(&app, "finance@demo.co.zw", PW).await;
+    let (_, fnots) = f.req("GET", "/api/notifications", None).await;
+    assert!(fnots["items"].as_array().unwrap().iter().any(|x| x["kind"] == "meal.suggested"));
+    let (_, fo) = f.req("GET", "/api/meals/orders", None).await;
+    assert!(fo["orders"].as_array().unwrap().iter().any(|o| o["id"] == json!(fid) && o["status"] == "Suggested"));
+    // Only Farai answers; accepted, it is their lunch.
+    assert_eq!(t.req("POST", &format!("/api/meals/orders/{fid}/reply"), Some(json!({"accept": true}))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(f.req("POST", &format!("/api/meals/orders/{fid}/reply"), Some(json!({"accept": true}))).await.0, StatusCode::OK);
+    assert_eq!(f.req("POST", &format!("/api/meals/orders/{fid}/reply"), Some(json!({"accept": false}))).await.0, StatusCode::BAD_REQUEST);
+    let accepted: i64 = sqlx::query_scalar(lunches).bind(&farai).bind(&today).fetch_one(&st.db).await.unwrap();
+    assert_eq!(accepted, 1);
+    // Tomorrow's suggestion, rejected: the canteen is told; not two days ahead.
+    assert_eq!(k.req("POST", "/api/meals/orders", Some(json!({"for": "employee", "user_id": farai, "date": after}))).await.0, StatusCode::BAD_REQUEST);
+    let (s, r2) = k.req("POST", "/api/meals/orders", Some(json!({"for": "employee", "user_id": farai, "date": tomorrow}))).await;
+    assert_eq!(s, StatusCode::OK, "{r2}");
+    assert_eq!(f.req("POST", &format!("/api/meals/orders/{}/reply", r2["id"].as_str().unwrap()), Some(json!({"accept": false}))).await.0, StatusCode::OK);
+    let (_, knots) = k.req("GET", "/api/notifications", None).await;
+    assert!(knots["items"].as_array().unwrap().iter().any(|x| x["kind"] == "meal.declined"));
+    let (_, tk) = k.req("GET", &format!("/api/kitchen/orders?date={tomorrow}"), None).await;
+    assert!(tk["items"].as_array().unwrap().iter().all(|x| x["name"] != "Farai Moyo" || x["status"] != "Declined"));
     let (_, ko) = k.req("GET", &format!("/api/kitchen/orders?date={today}"), None).await;
     let items = ko["items"].as_array().unwrap();
     assert_eq!(items.len(), 3); // Tariro, Mr Dube, Farai

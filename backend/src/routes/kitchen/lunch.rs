@@ -86,7 +86,8 @@ async fn list_dishes(State(st): State<AppState>, u: AuthUser, Query(q): Query<Ra
     if to < from || (to - from).num_days() > 62 { return Err(bad("Choose up to two months.")); }
     let items = all(sqlx::query(
         "SELECT k.id, k.dish_date, k.name, k.description, k.created_at,
-                (SELECT COUNT(*) FROM meal_orders o WHERE o.dish_id = k.id AND o.status != 'Cancelled') AS orders
+                (SELECT COUNT(*) FROM meal_orders o WHERE o.dish_id = k.id AND o.status IN ('Ordered','Served')) AS orders,
+                (SELECT COUNT(*) FROM meal_orders o WHERE o.dish_id = k.id AND o.status = 'Suggested') AS suggested
          FROM kitchen_dishes k WHERE k.tenant_id = ? AND k.dish_date BETWEEN ? AND ? ORDER BY k.dish_date, k.created_at"
     ).bind(&u.tenant_id).bind(from.to_string()).bind(to.to_string()), &st.db).await?;
     Ok(Json(json!({"from": from.to_string(), "to": to.to_string(), "items": items, "can_edit": dishes_edit(&u)})))
@@ -102,9 +103,19 @@ fn dish_fields(b: &DishBody) -> AppResult<(String, Option<String>)> {
     Ok((name, desc))
 }
 
+/// Dishes can be added for today and tomorrow only. Pure, for tests.
+pub fn dish_day_ok(day: NaiveDate, today: NaiveDate) -> Result<(), String> {
+    if day < today { return Err("That day has passed.".into()); }
+    if day > today + chrono::Duration::days(1) { return Err("Add meals for today and tomorrow only.".into()); }
+    Ok(())
+}
+
 async fn add_dish(State(st): State<AppState>, u: AuthUser, Json(b): Json<DishBody>) -> AppResult<Json<Value>> {
     need(dishes_edit(&u))?;
     let day = date(&req_str(&b.date, "Date")?)?;
+    // Meals are planned a day ahead at most: today and tomorrow (company time).
+    let today = super::orders::company_today(&st.db, &u.tenant_id).await?;
+    dish_day_ok(day, today).map_err(bad)?;
     let (name, desc) = dish_fields(&b)?;
     let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM kitchen_dishes WHERE tenant_id = ? AND dish_date = ?").bind(&u.tenant_id).bind(day.to_string()).fetch_one(&st.db).await?;
     if n >= 100 { return Err(bad("That day already has 100 dishes.")); }
@@ -126,7 +137,7 @@ async fn edit_dish(State(st): State<AppState>, u: AuthUser, Path(id): Path<Strin
 
 async fn delete_dish(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     need(dishes_edit(&u))?;
-    let ordered: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM meal_orders WHERE dish_id = ? AND tenant_id = ? AND status != 'Cancelled'").bind(&id).bind(&u.tenant_id).fetch_one(&st.db).await?;
+    let ordered: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM meal_orders WHERE dish_id = ? AND tenant_id = ? AND status NOT IN ('Cancelled','Declined')").bind(&id).bind(&u.tenant_id).fetch_one(&st.db).await?;
     if ordered > 0 { return Err(bad(format!("{ordered} order(s) chose this dish. Rename it instead of deleting it."))); }
     let r = sqlx::query("DELETE FROM kitchen_dishes WHERE id = ? AND tenant_id = ?").bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
     if r.rows_affected() == 0 { return Err(AppError::NotFound); }
@@ -152,7 +163,7 @@ async fn requests_per_day(State(st): State<AppState>, u: AuthUser, Query(q): Que
     let today = super::orders::company_today(&st.db, &u.tenant_id).await?;
     let from = today - Duration::days(n - 1);
     let rows: Vec<(String, i64, i64)> = sqlx::query_as(
-        "SELECT order_date, COUNT(*), SUM(for_user_id IS NULL) FROM meal_orders WHERE tenant_id = ? AND status != 'Cancelled' AND order_date BETWEEN ? AND ? GROUP BY 1"
+        "SELECT order_date, COUNT(*), SUM(for_user_id IS NULL) FROM meal_orders WHERE tenant_id = ? AND status IN ('Ordered','Served') AND order_date BETWEEN ? AND ? GROUP BY 1"
     ).bind(&u.tenant_id).bind(from.to_string()).bind(today.to_string()).fetch_all(&st.db).await?;
     let by: BTreeMap<String, (i64, i64)> = rows.into_iter().map(|(d, a, g)| (d, (a, g))).collect();
     let days: Vec<Value> = (0..n).map(|i| {
@@ -232,7 +243,7 @@ pub async fn grid(db: &SqlitePool, tenant: &str, s: &Sheet) -> AppResult<(Vec<Na
         rows.push(Row { name, number, external: guest, department: dept.unwrap_or_default(), marks });
     }
     let guests: Vec<(Option<String>, Option<String>, String)> = sqlx::query_as(
-        "SELECT guest_name, guest_company, order_date FROM meal_orders WHERE tenant_id = ? AND for_user_id IS NULL AND status != 'Cancelled' AND order_date BETWEEN ? AND ?"
+        "SELECT guest_name, guest_company, order_date FROM meal_orders WHERE tenant_id = ? AND for_user_id IS NULL AND status IN ('Ordered','Served') AND order_date BETWEEN ? AND ?"
     ).bind(tenant).bind(&from).bind(&to).fetch_all(db).await?;
     let mut by_guest: BTreeMap<(String, String), HashSet<String>> = BTreeMap::new();
     for (g, co, d) in guests { by_guest.entry((g.unwrap_or_default(), co.unwrap_or_default())).or_default().insert(d); }

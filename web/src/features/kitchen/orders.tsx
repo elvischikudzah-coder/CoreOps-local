@@ -1,11 +1,12 @@
 // Lunch orders: employees order lunch for TODAY (until the cut-off) for themselves, a colleague in
 // their department, or a guest; the order marks them as having lunch straight away. The kitchen sees
-// the day's orders (with dietary needs and dishes), orders on someone's behalf and marks them served.
+// the day's orders (with dietary needs and dishes) and marks them served. The canteen can also order
+// for any employee for today or tomorrow: that arrives as a suggestion the employee accepts or rejects.
 import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { Check, ChefHat, Clock, Plus, Salad, UserRound, Users, UtensilsCrossed, X } from 'lucide-react'
+import { Check, ChefHat, Clock, HelpCircle, Plus, Salad, UserRound, Users, UtensilsCrossed, X } from 'lucide-react'
 import { api } from '@/shared/lib/api'
-import { Badge, Card, EmptyState, Field, Notice, PageHeader, Skeleton, StatCard, StatGrid, StatusBadge, useApi, useMutate, useSnack } from '@/shared/components/ui'
+import { Badge, Card, EmptyState, Field, Notice, PageHeader, Skeleton, StatCard, StatGrid, StatusBadge, useApi, useMutate, useOpenParam, useSnack } from '@/shared/components/ui'
 import { UserAvatar } from '@/shared/components/avatar'
 import { date, num, relative, todayISO } from '@/shared/lib/format'
 import { useMe } from '@/app/session'
@@ -25,6 +26,7 @@ export function OrderFood() {
   const [dish, setDish] = useState('')
   const [note, setNote] = useState('')
   const [dietOpen, setDietOpen] = useState(false)
+  const [openId] = useOpenParam()
   // First visit to the food portal: ask about dietary needs once.
   useEffect(() => { if (data && data.dietary_set === false) setDietOpen(true) }, [data?.dietary_set])
   if (isLoading || !data) return <Skeleton className="h-64" />
@@ -49,13 +51,35 @@ export function OrderFood() {
     if (ok) { setNote(''); setGuest({ name: '', company: '' }); setDish(''); qc.invalidateQueries() }
   }
   const cancel = async (id: string) => { if (await run(() => api(`/api/meals/orders/${id}`, { method: 'DELETE' }), 'Order cancelled.')) qc.invalidateQueries() }
+  const reply = async (id: string, accept: boolean) => {
+    if (await run(() => api(`/api/meals/orders/${id}/reply`, { body: { accept } }), accept ? 'Accepted. It’s your lunch order now.' : 'Rejected. The canteen has been told.')) qc.invalidateQueries()
+  }
+  // Lunches the canteen suggested for you (today or tomorrow), waiting for your answer.
+  const suggestions = data.orders.filter((o: any) => o.status === 'Suggested' && o.for_user_id === me.user.id)
   const ready = data.can_order && !data.open && (who !== 'colleague' || picked.length > 0) && (who !== 'guest' || guest.name.trim())
   const choice = (on: boolean) => `flex cursor-pointer items-center gap-2 rounded-xl border px-4 py-3 text-[13px] transition ${on ? 'border-ink-strong bg-muted font-medium text-ink-strong' : 'border-line bg-surface hover:border-ink-3'}`
-  const todays = data.orders.filter((o: any) => o.order_date === today)
+  const todays = data.orders.filter((o: any) => o.order_date === today && o.status !== 'Suggested')
   const myDiet = dietLabel(diet ? JSON.stringify(diet.items ?? []) : null, diet?.note)
   return (
     <>
       <PageHeader title="Order lunch" description={`Lunch for today, ${date(today)}. Orders close at ${data.cutoff}. You can order for yourself, colleagues in your department (several at once), or a guest.`} />
+      {suggestions.length > 0 && (
+        <Card title="Suggested by the canteen" description="The canteen has put you down for lunch. Accept it to make it your order, or reject it." className="mb-4">
+          <ul className="divide-y divide-line">
+            {suggestions.map((o: any) => (
+              <li key={o.id} className={`flex flex-wrap items-center gap-3 py-3 text-[13px] ${o.id === openId ? 'rounded-xl bg-primary-tint/40 px-2' : ''}`}>
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-muted text-ink-strong"><HelpCircle aria-hidden className="h-4 w-4" /></span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium text-ink-strong">Lunch {o.order_date === today ? 'today' : 'tomorrow'}{o.dish ? ` · ${o.dish}` : ''}</span>
+                  <span className="block text-[12px] text-ink-3">Suggested by {o.ordered_by_name}{o.note ? ` · ${o.note}` : ''}</span>
+                </span>
+                <button className="btn-secondary btn-sm" disabled={busy} onClick={() => reply(o.id, false)}><X aria-hidden className="h-4 w-4" />Reject</button>
+                <button className="btn-primary btn-sm" disabled={busy} onClick={() => reply(o.id, true)}><Check aria-hidden className="h-4 w-4" />Accept</button>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(300px,380px)]">
         <Card title="Today’s lunch" className="min-w-0" actions={<button className="link text-[13px]" onClick={() => setDietOpen(true)}>Dietary needs{myDiet ? `: ${myDiet}` : ''}</button>}>
           {data.open && <div className="mb-4"><Notice tone="warning">{data.open}</Notice></div>}
@@ -126,6 +150,8 @@ export function OrderFood() {
   )
 }
 
+const addDay = (iso: string, n: number) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10) }
+
 export function KitchenOrders() {
   const [day, setDay] = useState<string>(todayISO())
   const { data, isLoading } = useApi<any>(`/api/kitchen/orders?date=${day}`)
@@ -134,21 +160,44 @@ export function KitchenOrders() {
   const [onBehalf, setOnBehalf] = useState(false)
   const serve = async (id: string) => { if (await run(() => api(`/api/kitchen/orders/${id}/served`, { method: 'POST' }))) qc.invalidateQueries() }
   const cancel = async (id: string) => { if (await run(() => api(`/api/meals/orders/${id}`, { method: 'DELETE' }), 'Order cancelled.')) qc.invalidateQueries() }
-  const items: any[] = data?.items ?? []
-  const isToday = day === (data?.today ?? todayISO())
+  const all: any[] = data?.items ?? []
+  const items = all.filter((i) => i.status !== 'Suggested')
+  const waiting = all.filter((i) => i.status === 'Suggested')
+  const today = data?.today ?? todayISO()
+  const isToday = day === today
+  // The canteen orders for today and tomorrow.
+  const canPlace = day === today || day === addDay(today, 1)
   return (
     <>
-      <PageHeader title="Lunch orders" description="Every order marks the person as having lunch. Dietary needs are shown with each order."
+      <PageHeader title="Lunch orders" description="Every order marks the person as having lunch. Lunch you order for employees is sent to them as a suggestion to accept or reject."
         actions={<>
-          <DateInput aria-label="Day" className="input w-auto" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} />
-          {data?.can_order && isToday && <button className="btn-primary" onClick={() => setOnBehalf(true)}><Plus aria-hidden className="h-4 w-4" />Order for someone</button>}
+          <div role="radiogroup" aria-label="Day" className="seg border border-line">
+            <button role="radio" aria-checked={day === today} onClick={() => setDay(today)}>Today</button>
+            <button role="radio" aria-checked={day === addDay(today, 1)} onClick={() => setDay(addDay(today, 1))}>Tomorrow</button>
+          </div>
+          <DateInput aria-label="Other day" className="input w-auto" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} />
+          {data?.can_order && canPlace && <button className="btn-primary" onClick={() => setOnBehalf(true)}><Plus aria-hidden className="h-4 w-4" />Order for employees</button>}
         </>} />
       <StatGrid>
         <StatCard label={`Orders · ${date(day)}`} value={num(items.length)} icon={ChefHat} />
         <StatCard label="Served" value={num(items.filter((i) => i.status === 'Served').length)} icon={Check} />
         <StatCard label="Still to serve" value={num(items.filter((i) => i.status === 'Ordered').length)} icon={Clock} />
-        <StatCard label="Guests / external" value={num(items.filter((i) => i.guest).length)} icon={Users} />
+        <StatCard label="Waiting for a reply" value={num(waiting.length)} icon={Users} hint={`${num(items.filter((i) => i.guest).length)} guests / external`} />
       </StatGrid>
+      {waiting.length > 0 && (
+        <Card title={`Suggested · waiting for a reply · ${waiting.length}`} description="Not counted until the person accepts. You can withdraw a suggestion." className="mb-4">
+          <ul className="divide-y divide-line">
+            {waiting.map((o) => (
+              <li key={o.id} className="flex items-center gap-3 py-2.5 text-[13px]">
+                <UserAvatar id={o.user_id} name={o.name} avatar={o.avatar} size={30} />
+                <span className="min-w-0 flex-1"><span className="block font-medium text-ink-strong">{o.name}</span><span className="block text-[12px] text-ink-3">{[o.dish ? `Dish: ${o.dish}` : null, o.department, `suggested by ${o.ordered_by_name}`].filter(Boolean).join(' · ')}</span></span>
+                <Badge tone="warning">Waiting</Badge>
+                {data.can_order && canPlace && <button className="btn-ghost btn-sm px-2" aria-label={`Withdraw ${o.name}'s suggestion`} title="Withdraw" disabled={busy} onClick={() => cancel(o.id)}><X aria-hidden className="h-4 w-4" /></button>}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
       {(data?.by_dish ?? []).length > 0 && (
         <div className="mb-4 flex flex-wrap gap-2">
           {data.by_dish.map((d: any) => <span key={d.name} className="rounded-full border border-line bg-surface px-3 py-1.5 text-[12px] text-ink-body"><b className="text-ink-strong">{d.value}</b> × {d.name}</span>)}
@@ -169,8 +218,8 @@ export function KitchenOrders() {
                   </span>
                   {o.status === 'Served' ? <span className="text-[12px] text-success">Served {relative(o.served_at)}</span>
                     : <>
-                      {data.can_serve && <button className="btn-secondary btn-sm" disabled={busy} onClick={() => serve(o.id)}><Check aria-hidden className="h-4 w-4" />Served</button>}
-                      {data.can_order && isToday && <button className="btn-ghost btn-sm px-2" aria-label={`Cancel ${o.name}'s order`} title="Cancel order" disabled={busy} onClick={() => cancel(o.id)}><X aria-hidden className="h-4 w-4" /></button>}
+                      {data.can_serve && isToday && <button className="btn-secondary btn-sm" disabled={busy} onClick={() => serve(o.id)}><Check aria-hidden className="h-4 w-4" />Served</button>}
+                      {data.can_order && canPlace && <button className="btn-ghost btn-sm px-2" aria-label={`Cancel ${o.name}'s order`} title="Cancel order" disabled={busy} onClick={() => cancel(o.id)}><X aria-hidden className="h-4 w-4" /></button>}
                       {!data.can_serve && <Badge>Ordered</Badge>}
                     </>}
                 </li>

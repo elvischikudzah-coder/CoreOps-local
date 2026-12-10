@@ -2,6 +2,7 @@
 // down to the kitchen's cut-off (or shows you're set), the week with today picked out, and a white
 // sheet listing today's lunches. "+" opens a full-screen flow of dashed choices — who it's for,
 // then the dish — with a round cancel button. Same rules as the web (checked on the server).
+// Lunch the canteen suggested for you (today or tomorrow) shows at the top, to accept or reject.
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -50,6 +51,17 @@ class _FoodTabState extends State<FoodTab> {
     }
   }
 
+  /// Answer a canteen suggestion: accepted, it becomes your lunch order.
+  Future<void> _reply(String id, bool accept) async {
+    try {
+      await Api.post('/api/meals/orders/$id/reply', {'accept': accept});
+      await _load();
+      if (mounted) toast(context, accept ? 'Accepted. It’s your lunch order now.' : 'Rejected. The canteen has been told.', tone: ToastTone.success);
+    } on ApiError catch (e) {
+      if (mounted) toast(context, e.message, tone: ToastTone.error);
+    }
+  }
+
   Future<void> _add() async {
     final done = await Navigator.push<bool>(context, PageRouteBuilder(
       opaque: false,
@@ -66,8 +78,10 @@ class _FoodTabState extends State<FoodTab> {
     final c = C.of(context);
     final first = Session.i.name.split(' ').first;
     final closed = d?['open'] as String?;
-    final todays = d == null ? const [] : ((d['orders'] as List?) ?? const []).where((o) => o['order_date'] == d['today']).toList();
     final me = Session.i.me?['user']?['id'];
+    final all = d == null ? const [] : ((d['orders'] as List?) ?? const []);
+    final todays = all.where((o) => o['order_date'] == d!['today'] && o['status'] != 'Suggested').toList();
+    final suggested = all.where((o) => o['status'] == 'Suggested' && o['for_user_id'] == me).toList();
     final mine = todays.where((o) => o['for_user_id'] == me && o['guest_name'] == null && o['status'] != 'Cancelled').toList();
     final today = DateTime.tryParse('${d?['today']}') ?? DateTime.now();
     final canOrder = d != null && closed == null && d['can_order'] != false;
@@ -146,6 +160,15 @@ class _FoodTabState extends State<FoodTab> {
                 if (d == null)
                   error != null ? _SheetRow(title: 'Couldn’t load lunch', subtitle: error!) : const Padding(padding: EdgeInsets.symmetric(vertical: 30), child: Center(child: LogoLoader(size: 44)))
                 else ...[
+                  for (final o in suggested) ...[
+                    _Suggestion(
+                      title: 'Lunch ${o['order_date'] == d['today'] ? 'today' : 'tomorrow'}${o['dish'] != null ? '  ·  ${o['dish']}' : ''}',
+                      subtitle: 'Suggested by ${o['ordered_by_name'] ?? 'the canteen'}${o['note'] != null ? ' · ${o['note']}' : ''}',
+                      onAccept: () => _reply(o['id'] as String, true),
+                      onReject: () => _reply(o['id'] as String, false),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
                   for (final o in todays) ...[
                     _SheetRow(
                       title: 'Lunch${o['dish'] != null ? '  ·  ${o['dish']}' : ''}',
@@ -171,6 +194,37 @@ class _FoodTabState extends State<FoodTab> {
           ]),
         ),
       ),
+    );
+  }
+}
+
+/// Lunch the canteen suggested: accept or reject.
+class _Suggestion extends StatelessWidget {
+  final String title, subtitle;
+  final VoidCallback onAccept, onReject;
+  const _Suggestion({required this.title, required this.subtitle, required this.onAccept, required this.onReject});
+  @override
+  Widget build(BuildContext context) {
+    final c = C.of(context);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+      decoration: BoxDecoration(color: c.primaryTint, borderRadius: BorderRadius.circular(18), border: Border.all(color: c.primary.withValues(alpha: .35))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Icon(Icons.restaurant_rounded, size: 18, color: c.primary),
+          const SizedBox(width: 8),
+          Text('Suggested by the canteen', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.primary)),
+        ]),
+        const SizedBox(height: 6),
+        Text(title, style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: c.inkStrong)),
+        Text(subtitle, style: TextStyle(fontSize: 12.5, color: c.ink2)),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(child: OutlinedButton.icon(onPressed: onReject, icon: const Icon(Icons.close_rounded, size: 18), label: const Text('Reject'))),
+          const SizedBox(width: 10),
+          Expanded(child: FilledButton.icon(onPressed: onAccept, icon: const Icon(Icons.check_rounded, size: 18), label: const Text('Accept'))),
+        ]),
+      ]),
     );
   }
 }

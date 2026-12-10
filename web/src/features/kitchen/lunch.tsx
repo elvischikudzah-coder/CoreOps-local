@@ -3,14 +3,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { CalendarDays, ChevronLeft, ChevronRight, CloudUpload, Download, ExternalLink, Pencil, Plus, RefreshCw, Salad, Trash2, UserRound, UtensilsCrossed } from 'lucide-react'
+import { CalendarDays, CloudUpload, Download, ExternalLink, Pencil, Plus, RefreshCw, Salad, Trash2, UserRound, UtensilsCrossed, X } from 'lucide-react'
 import { api } from '@/shared/lib/api'
-import { Badge, Card, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, useApi, useMutate } from '@/shared/components/ui'
+import { Badge, Card, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, useApi, useMutate, useSnack } from '@/shared/components/ui'
 import { DateInput, Select } from '@/shared/components/pickers'
 import { date, dateTime, num, relative, todayISO } from '@/shared/lib/format'
 
 const addDays = (iso: string, n: number) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10) }
-const monday = (iso: string) => { const d = new Date(iso + 'T12:00:00'); return addDays(iso, -((d.getDay() + 6) % 7)) }
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 export const dietLabel = (raw?: string | null, note?: string | null) => {
   let items: string[] = []
@@ -80,9 +79,9 @@ export function RequestsPerDayCard({ className = '' }: { className?: string }) {
 // ------------------------------------------------------------------ daily dishes
 
 export function KitchenDishes() {
-  const [week, setWeek] = useState(monday(todayISO()))
-  const days = Array.from({ length: 7 }, (_, i) => addDays(week, i))
-  const { data, isLoading } = useApi<any>(`/api/kitchen/dishes?from=${days[0]}&to=${days[6]}`)
+  // Meals are added for today and tomorrow only.
+  const days = [todayISO(), addDays(todayISO(), 1)]
+  const { data, isLoading } = useApi<any>(`/api/kitchen/dishes?from=${days[0]}&to=${days[1]}`)
   const qc = useQueryClient()
   const { busy, run } = useMutate()
   const [draft, setDraft] = useState<Record<string, { name: string; description: string }>>({})
@@ -97,26 +96,20 @@ export function KitchenDishes() {
   const saveEdit = async () => { if (editing && await run(() => api(`/api/kitchen/dishes/${editing.id}`, { method: 'PUT', body: editing }), 'Dish updated.')) { setEditing(null); qc.invalidateQueries() } }
   return (
     <>
-      <PageHeader title="Daily dishes" description="What the kitchen serves for lunch each day. Add as many dishes as you like; people can pick one when they order."
-        actions={<div className="flex items-center gap-2">
-          <button className="co-icon-btn border border-line bg-surface" aria-label="Previous week" onClick={() => setWeek(addDays(week, -7))}><ChevronLeft aria-hidden className="h-4 w-4" /></button>
-          <span className="min-w-[150px] text-center text-[13px] font-medium text-ink-strong">{date(days[0])} – {date(days[6])}</span>
-          <button className="co-icon-btn border border-line bg-surface" aria-label="Next week" onClick={() => setWeek(addDays(week, 7))}><ChevronRight aria-hidden className="h-4 w-4" /></button>
-          <button className="btn-secondary btn-sm" onClick={() => setWeek(monday(todayISO()))}>This week</button>
-        </div>} />
+      <PageHeader title="Daily dishes" description="What the kitchen serves for lunch today and tomorrow. Add as many dishes as you like; people pick one when they order or accept a suggestion." />
       {isLoading ? <Skeleton className="h-64" /> : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {days.map((d) => {
             const list = items.filter((i) => i.dish_date === d)
             const isToday = d === todayISO()
             return (
-              <Card key={d} title={<span className="flex items-center gap-2">{new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' })}{isToday && <Badge tone="blue">Today</Badge>}</span>}
+              <Card key={d} title={<span className="flex items-center gap-2">{new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' })}<Badge tone="blue">{isToday ? 'Today' : 'Tomorrow'}</Badge></span>}
                 description={`${list.length} dish${list.length === 1 ? '' : 'es'}`}>
                 <ul className="space-y-2">
                   {list.map((i) => (
                     <li key={i.id} className="flex items-start gap-2 rounded-xl border border-line px-3 py-2">
                       <Salad aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-ink-3" />
-                      <span className="min-w-0 flex-1"><span className="block text-[13px] font-medium text-ink-strong">{i.name}</span>{i.description && <span className="block text-[12px] text-ink-3">{i.description}</span>}{i.orders > 0 && <span className="block text-[11px] text-ink-3">{i.orders} ordered</span>}</span>
+                      <span className="min-w-0 flex-1"><span className="block text-[13px] font-medium text-ink-strong">{i.name}</span>{i.description && <span className="block text-[12px] text-ink-3">{i.description}</span>}{(i.orders > 0 || i.suggested > 0) && <span className="block text-[11px] text-ink-3">{[i.orders > 0 && `${i.orders} ordered`, i.suggested > 0 && `${i.suggested} waiting for a reply`].filter(Boolean).join(' · ')}</span>}</span>
                       {data?.can_edit && <>
                         <button className="co-icon-btn" aria-label={`Edit ${i.name}`} title="Edit" onClick={() => setEditing({ id: i.id, name: i.name, description: i.description ?? '' })}><Pencil aria-hidden className="h-3.5 w-3.5" /></button>
                         <button className="co-icon-btn" aria-label={`Remove ${i.name}`} title="Remove" disabled={busy} onClick={() => remove(i.id)}><Trash2 aria-hidden className="h-3.5 w-3.5" /></button>
@@ -302,36 +295,71 @@ export function M365Settings() {
   )
 }
 
-// ------------------------------------------------------------------ kitchen: order on someone's behalf
+// ------------------------------------------------------------------ canteen: order for employees
 
+/** The canteen orders lunch for employees (several at once) for today or tomorrow. Each one gets
+ *  it as a suggestion to accept or reject; guests are ordered straight away. */
 export function OrderOnBehalf({ open, onClose, day }: { open: boolean; onClose: () => void; day: string }) {
   const { data: people } = useApi<any>(open ? '/api/kitchen/people' : null)
   const { data: dishes } = useApi<any>(open ? `/api/kitchen/dishes?from=${day}&to=${day}` : null)
   const { busy, run } = useMutate()
+  const snack = useSnack()
   const qc = useQueryClient()
   const [who, setWho] = useState<'employee' | 'guest'>('employee')
-  const [user, setUser] = useState('')
+  const [users, setUsers] = useState<string[]>([])
   const [guest, setGuest] = useState({ name: '', company: '' })
   const [dish, setDish] = useState('')
   const [note, setNote] = useState('')
-  useEffect(() => { if (open) { setUser(''); setGuest({ name: '', company: '' }); setDish(''); setNote('') } }, [open])
-  const person = (people?.items ?? []).find((p: any) => p.id === user)
+  const [sending, setSending] = useState(false)
+  useEffect(() => { if (open) { setUsers([]); setGuest({ name: '', company: '' }); setDish(''); setNote('') } }, [open])
+  const all: any[] = people?.items ?? []
+  const nameOf = (id: string) => all.find((p) => p.id === id)?.name ?? 'Employee'
+  const when = day === todayISO() ? 'today' : `on ${date(day)}`
   const place = async () => {
-    const ok = await run(() => api('/api/meals/orders', { body: { date: day, for: who, user_id: user, guest_name: guest.name, guest_company: guest.company, dish_id: dish || null, note } }), 'Lunch ordered.')
+    if (who === 'guest') {
+      const ok = await run(() => api('/api/meals/orders', { body: { date: day, for: 'guest', guest_name: guest.name, guest_company: guest.company, dish_id: dish || null, note } }), 'Guest lunch ordered.')
+      if (ok) { qc.invalidateQueries(); onClose() }
+      return
+    }
+    // One suggestion per employee; any that can't be sent are reported by name.
+    setSending(true)
+    let ok = 0
+    const failed: string[] = []
+    for (const id of users) {
+      try { await api('/api/meals/orders', { body: { date: day, for: 'employee', user_id: id, dish_id: dish || null, note } }); ok++ }
+      catch (e: any) { failed.push(`${nameOf(id)}: ${e.message}`) }
+    }
+    setSending(false)
+    if (ok) snack({ tone: 'success', message: ok === 1 ? `Lunch suggested to ${nameOf(users[0])}. They can accept or reject it.` : `Lunch suggested to ${ok} employees. Each can accept or reject it.` })
+    if (failed.length) snack({ tone: 'warning', title: failed.length === 1 ? 'One wasn’t sent' : `${failed.length} weren’t sent`, message: failed.join(' · ') })
     if (ok) { qc.invalidateQueries(); onClose() }
   }
-  const options = (people?.items ?? []).map((p: any) => ({ value: p.id, label: `${p.name}${p.employee_number ? ` · ${p.employee_number}` : ''}${p.department ? ` · ${p.department}` : ''}` }))
+  const options = all.filter((p) => !users.includes(p.id)).map((p) => ({ value: p.id, label: `${p.name}${p.employee_number ? ` · ${p.employee_number}` : ''}${p.department ? ` · ${p.department}` : ''}` }))
+  const diets = users.map((id) => all.find((p) => p.id === id)).filter((p) => p && dietLabel(p.dietary, p.dietary_note))
   return (
-    <Modal open={open} onClose={onClose} title="Order lunch for someone"
-      footer={<><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy || (who === 'employee' ? !user : !guest.name.trim())} onClick={place}>Order lunch</button></>}>
+    <Modal open={open} onClose={onClose} title={`Order lunch ${when}`}
+      footer={<><button className="btn-ghost" onClick={onClose}>Cancel</button>
+        <button className="btn-primary" disabled={busy || sending || (who === 'employee' ? !users.length : !guest.name.trim())} onClick={place}>
+          {who === 'employee' ? (users.length > 1 ? `Suggest to ${users.length} employees` : 'Suggest lunch') : 'Order lunch'}</button></>}>
       <div role="radiogroup" aria-label="Who is it for" className="seg mb-4 grid w-full grid-cols-2 border border-line">
-        <button role="radio" aria-checked={who === 'employee'} className="flex items-center justify-center gap-1.5" onClick={() => setWho('employee')}><UserRound aria-hidden className="h-4 w-4" />Employee</button>
+        <button role="radio" aria-checked={who === 'employee'} className="flex items-center justify-center gap-1.5" onClick={() => setWho('employee')}><UserRound aria-hidden className="h-4 w-4" />Employees</button>
         <button role="radio" aria-checked={who === 'guest'} className="flex items-center justify-center gap-1.5" onClick={() => setWho('guest')}><UtensilsCrossed aria-hidden className="h-4 w-4" />Guest / external</button>
       </div>
       <div className="space-y-3">
         {who === 'employee' ? <>
-          <Field label="Employee" required>{(id) => <Select id={id} value={user} onValue={setUser} options={options} placeholder="Search by name or employee number" />}</Field>
-          {person && dietLabel(person.dietary, person.dietary_note) && <Notice tone="blue">Dietary: {dietLabel(person.dietary, person.dietary_note)}</Notice>}
+          <Notice tone="blue">Each employee gets this as a suggestion and accepts or rejects it. It counts as their lunch once accepted.</Notice>
+          <Field label="Add employees" required>{(id) => <Select id={id} value="" onValue={(v) => v && setUsers([...users, v])} options={options} placeholder="Search by name or employee number" />}</Field>
+          {users.length > 0 && (
+            <ul className="flex flex-wrap gap-2" aria-label="Employees chosen">
+              {users.map((id) => (
+                <li key={id} className="flex items-center gap-1 rounded-full border border-line bg-muted py-1 pl-3 pr-1 text-[12.5px] text-ink-strong">
+                  {nameOf(id)}
+                  <button className="co-icon-btn h-6 w-6" aria-label={`Remove ${nameOf(id)}`} onClick={() => setUsers(users.filter((x) => x !== id))}><X aria-hidden className="h-3.5 w-3.5" /></button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {diets.length > 0 && <Notice tone="blue">Dietary: {diets.map((p: any) => `${p.name}: ${dietLabel(p.dietary, p.dietary_note)}`).join(' · ')}</Notice>}
         </> : <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="Guest name" required>{(id) => <input id={id} className="input" value={guest.name} onChange={(e) => setGuest({ ...guest, name: e.target.value })} />}</Field>
           <Field label="Company">{(id) => <input id={id} className="input" value={guest.company} onChange={(e) => setGuest({ ...guest, company: e.target.value })} />}</Field>

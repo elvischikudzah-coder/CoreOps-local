@@ -654,7 +654,7 @@ async fn my_meals(State(st): State<AppState>, u: AuthUser, Query(q): Query<Month
          FROM meal_entries e
          LEFT JOIN users mk ON mk.id = e.marked_by
          LEFT JOIN meal_orders o ON o.id = (SELECT o2.id FROM meal_orders o2 WHERE o2.tenant_id = e.tenant_id AND o2.for_user_id = e.user_id
-                                            AND o2.order_date = e.meal_date AND o2.status <> 'Cancelled' ORDER BY o2.created_at DESC LIMIT 1)
+                                            AND o2.order_date = e.meal_date AND o2.status IN ('Ordered','Served') ORDER BY o2.created_at DESC LIMIT 1)
          LEFT JOIN users ob ON ob.id = o.ordered_by
          LEFT JOIN users sv ON sv.id = o.served_by
          LEFT JOIN kitchen_dishes d ON d.id = o.dish_id
