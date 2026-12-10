@@ -110,7 +110,7 @@ async fn decide_expense(State(st): State<AppState>, u: AuthUser, Path(id): Path<
     sqlx::query("INSERT INTO notifications (id, tenant_id, user_id, kind, title, body, link, created_at) VALUES (?,?,?,?,?,?,?,?)")
         .bind(new_id()).bind(&u.tenant_id).bind(&owner).bind(if status == "Approved" { "expense.approved" } else { "expense.rejected" })
         .bind(format!("Claim {reference} {}", if status == "Approved" { "approved — payment scheduled" } else { "rejected" }))
-        .bind(note.clone().unwrap_or_else(|| label.to_string())).bind(format!("/expenses?open={id}")).bind(now())
+        .bind(note.clone().unwrap_or_else(|| label.to_string())).bind(format!("/expenses/all?open={id}")).bind(now())
         .execute(&mut *tx).await?;
     for area in ["notifications", "expenses", "payments"] {
         crate::infra::outbox::enqueue_tx(&mut tx, "live.company", json!({"tenant": u.tenant_id, "area": area})).await?;
@@ -140,7 +140,7 @@ async fn decide_request(State(st): State<AppState>, u: AuthUser, Path(id): Path<
     }
     notify::send(&st, &u.tenant_id, &[owner.clone()], &Note {
         kind: "request.status", title: format!("{reference} {} by Finance", status.to_lowercase()),
-        body: note.clone().unwrap_or_default(), link: Some(if kind == "petty_cash" { "/petty-cash/mine".into() } else { "/requests/mine".into() }), dedupe: None,
+        body: note.clone().unwrap_or_default(), link: Some(if kind == "petty_cash" { format!("/petty-cash/mine?open={id}") } else { format!("/requests/mine?open={id}") }), dedupe: None,
     }).await;
     u.audit(&st, &format!("request.{}", b.decision), Some(&reference), note.as_deref()).await;
     Ok(Json(json!({"ok": true})))
@@ -255,6 +255,7 @@ async fn mark_paid(State(st): State<AppState>, u: AuthUser, Path(id): Path<Strin
         }
         _ => {
             sqlx::query("UPDATE garage_jobs SET invoice_status = 'Paid' WHERE id = ? AND tenant_id = ?").bind(&sid).bind(&u.tenant_id).execute(&st.db).await?;
+            crate::routes::garage::notify_garage(&st, &u.tenant_id, &sid, "garage.invoice", format!("Invoice paid ({reference})"), "Finance marked it paid.".into(), "/garage/invoices").await;
         }
     }
     u.audit(&st, "payment.paid", Some(&reference), None).await;
@@ -354,7 +355,7 @@ async fn issue_to_department(State(st): State<AppState>, u: AuthUser, Json(b): J
         notify::send(&st, &t, &[uid.clone()], &Note {
             kind: "petty_cash.issued", title: format!("Petty cash: {currency} {:.2} for {purpose}", *cents as f64 / 100.0),
             body: if b.mode == "department" { format!("You hold {dept}'s float.") } else { format!("Your share of {dept}'s petty cash.") },
-            link: Some("/petty-cash/mine".into()), dedupe: None,
+            link: Some(format!("/petty-cash/mine?open={id}")), dedupe: None,
         }).await;
         refs.push(reference);
     }
@@ -381,6 +382,11 @@ async fn decide_invoice(State(st): State<AppState>, u: AuthUser, Path(id): Path<
     if r.rows_affected() == 0 { return Err(AppError::NotFound); }
     if status == "Approved" { schedule_payment(&st, &u.tenant_id, "garage_invoice", &id).await?; }
     u.audit(&st, &format!("garage_invoice.{}", b.decision), Some(&id), b.note.as_deref()).await;
+    let num: String = sqlx::query_scalar("SELECT job_number FROM garage_jobs WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
+    crate::routes::garage::notify_garage(&st, &u.tenant_id, &id, "garage.invoice",
+        if status == "Approved" { format!("Invoice {num} approved — payment scheduled") } else { format!("Invoice {num} disputed by Finance") },
+        b.note.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| if status == "Approved" { "Finance approved it.".into() } else { "Check it and submit it again.".into() }),
+        "/garage/invoices").await;
     Ok(Json(json!({"ok": true})))
 }
 

@@ -58,6 +58,10 @@ async fn create_job(State(st): State<AppState>, u: AuthUser, Json(b): Json<JobBo
         .bind(&id).bind(&u.tenant_id).bind(&num).bind(&vid).bind(&jt).bind(req_str(&b.description, "Reported issue")?)
         .bind(b.technician.filter(|s| !s.is_empty())).bind(now()).bind(b.due_at.filter(|s| !s.is_empty())).bind(&g).bind(&u.id).execute(&st.db).await?;
     u.audit(&st, "job.created", Some(&num), None).await;
+    if u.role != "garage" {
+        let reg: String = sqlx::query_scalar("SELECT registration FROM vehicles WHERE id = ?").bind(&vid).fetch_one(&st.db).await?;
+        super::notify_garage(&st, &u.tenant_id, &id, "garage.job", format!("New job {num}: {jt} for {reg}"), format!("Opened by {}.", u.name), "/garage/jobs").await;
+    }
     Ok(Json(json!({"id": id, "job_number": num})))
 }
 
@@ -101,6 +105,13 @@ async fn submit_invoice(State(st): State<AppState>, u: AuthUser, Path(id): Path<
         .bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
     if r.rows_affected() == 0 { return Err(bad("Complete the job and add parts or labour before submitting the invoice.")); }
     u.audit(&st, "garage_invoice.submitted", Some(&id), None).await;
+    let (num, reg, total): (String, String, i64) = sqlx::query_as("SELECT j.job_number, v.registration, j.parts_total + j.labour_total FROM garage_jobs j JOIN vehicles v ON v.id = j.vehicle_id WHERE j.id = ?")
+        .bind(&id).fetch_one(&st.db).await?;
+    let finance = crate::notify::people_with(&st.db, &u.tenant_id, "fin.garage_invoices", "approve").await;
+    crate::notify::send(&st, &u.tenant_id, &finance, &crate::notify::Note {
+        kind: "garage.invoice_submitted", title: format!("Garage invoice {num} to review"),
+        body: format!("{reg} · USD {:.2}", total as f64 / 100.0), link: Some(format!("/finance/garage-invoices?open={id}")), dedupe: None,
+    }).await;
     Ok(Json(json!({"ok": true})))
 }
 

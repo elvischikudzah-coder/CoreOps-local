@@ -14,6 +14,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:coreops/core/offline/storage.dart';
 import 'package:coreops/core/offline/company_wifi.dart';
 import 'package:coreops/features/auth/view/choose_department.dart';
+import 'package:coreops/features/home/view/open_link.dart';
 import 'package:coreops/core/api/api.dart';
 import 'package:coreops/core/ui/glass.dart';
 import 'package:coreops/core/ui/logo.dart';
@@ -106,24 +107,20 @@ class _HomeShellState extends State<HomeShell> {
               // Offline / waiting to send (hidden when everything is sent). Home shows it inside its
               // navy header instead, so the header runs up under the status bar.
               if (tab != 'home') const SafeArea(bottom: false, child: SyncBanner()),
-              // Tabs cross-fade (each keeps its place); only the visible one takes touches and ticks.
+              // Only the open tab is shown (the others are hidden at once, keeping their place, so
+              // pages never show over each other); it fades in. Hidden tabs take no touches or ticks.
               Expanded(child: Stack(fit: StackFit.expand, children: [
                 for (final id in ids)
-                  IgnorePointer(
+                  Offstage(
                     key: ValueKey(id),
-                    ignoring: id != tab,
+                    offstage: id != tab,
                     child: TickerMode(
                       enabled: id == tab,
                       child: AnimatedOpacity(
                         opacity: id == tab ? 1 : 0,
-                        duration: const Duration(milliseconds: 220),
+                        duration: Duration(milliseconds: id == tab ? 220 : 0),
                         curve: Curves.easeOut,
-                        child: AnimatedSlide(
-                          offset: id == tab ? Offset.zero : const Offset(0, .015),
-                          duration: const Duration(milliseconds: 220),
-                          curve: Curves.easeOut,
-                          child: id == tab || opened.contains(id) ? page(id) : const SizedBox.shrink(),
-                        ),
+                        child: id == tab || opened.contains(id) ? page(id) : const SizedBox.shrink(),
                       ),
                     ),
                   ),
@@ -747,7 +744,7 @@ class ActivityTab extends StatelessWidget {
                     title: '${n['title']}',
                     subtitle: '${n['body'] ?? ''}',
                     trailing: Text(niceDate(n['created_at'] as String?).split(',').first, style: TextStyle(fontSize: 11.5, color: c.ink3)),
-                    onTap: () => home.read('${n['id']}'),
+                    onTap: () { home.read('${n['id']}'); openLink(context, n['link'] as String?, title: '${n['title']}'); },
                   ),
               ]),
             ),

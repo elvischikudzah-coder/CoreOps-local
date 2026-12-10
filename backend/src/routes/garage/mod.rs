@@ -38,6 +38,18 @@ pub(crate) async fn own_job(st: &AppState, u: &AuthUser, job: &str) -> AppResult
     if n == 0 { Err(AppError::NotFound) } else { Ok(()) }
 }
 
+/// Tells the garage a job belongs to. Its notification opens the job in the garage portal
+/// (`page` is "/garage/jobs" or "/garage/invoices"). Outside garages hear only about their own
+/// jobs; the company's own garage staff (no garage set) hear about every job.
+pub(crate) async fn notify_garage(st: &AppState, tenant: &str, job: &str, kind: &str, title: String, body: String, page: &str) {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT u.id FROM users u JOIN garage_jobs j ON j.id = ? AND j.tenant_id = u.tenant_id
+         WHERE u.tenant_id = ? AND u.role = 'garage' AND u.status = 'active' AND (u.garage_id IS NULL OR u.garage_id = j.garage_id)",
+    )
+    .bind(job).bind(tenant).fetch_all(&st.db).await.unwrap_or_default();
+    crate::notify::send(st, tenant, &ids, &crate::notify::Note { kind, title, body, link: Some(format!("{page}?open={job}")), dedupe: None }).await;
+}
+
 /// JOB-0101, JOB-0102, … (one more than the highest number used in the company).
 pub(crate) async fn next_job_number(st: &AppState, tenant: &str) -> AppResult<String> {
     let max: Option<i64> = sqlx::query_scalar("SELECT MAX(CAST(substr(job_number, 5) AS INTEGER)) FROM garage_jobs WHERE tenant_id = ? AND job_number LIKE 'JOB-%'")

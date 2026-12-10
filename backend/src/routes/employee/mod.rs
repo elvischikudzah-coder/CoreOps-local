@@ -626,7 +626,7 @@ async fn approver_decision(State(st): State<AppState>, u: AuthUser, Path(id): Pa
         kind: "petty_cash.status",
         title: if status == "Rejected" { format!("{} rejected {reference}", u.name) } else { format!("{} approved {reference}", u.name) },
         body: if status == "Rejected" { note.clone().unwrap_or_default() } else { "It has gone to Finance for final approval.".into() },
-        link: Some("/petty-cash/mine".into()), dedupe: None,
+        link: Some(format!("/petty-cash/mine?open={id}")), dedupe: None,
     }).await;
     u.audit(&st, &format!("request.approver_{}", b.decision), Some(&reference), note.as_deref()).await;
     Ok(Json(json!({"ok": true})))

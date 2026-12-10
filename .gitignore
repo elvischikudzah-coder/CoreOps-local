@@ -50,3 +50,6 @@ desktop.ini
 __pycache__/
 *.pyc
 ocr-worker/models/
+
+# Cloudflare tunnel program (downloaded, not committed)
+tools/cloudflared/

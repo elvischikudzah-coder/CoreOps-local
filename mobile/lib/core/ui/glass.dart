@@ -29,6 +29,16 @@ const kListCard = EdgeInsets.symmetric(horizontal: Space.card, vertical: 6);
 /// Home's page, so they get a page (Material) of their own here — otherwise text has no style.
 Widget asPage(Widget w) => Scaffold(backgroundColor: Colors.transparent, body: w);
 
+/// A page transition whose page paints the backdrop itself. Screens are transparent (they sit
+/// on the app's gradient), so without this the page underneath shows through a new one.
+class BackedTransitions extends PageTransitionsBuilder {
+  final PageTransitionsBuilder inner;
+  const BackedTransitions(this.inner);
+  @override
+  Widget buildTransitions<T>(PageRoute<T> route, BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation, Widget child) =>
+      inner.buildTransitions(route, context, animation, secondaryAnimation, route.opaque ? Backdrop(child: child) : child);
+}
+
 /// The gradient behind every screen (set once in MaterialApp.builder).
 class Backdrop extends StatelessWidget {
   final Widget child;

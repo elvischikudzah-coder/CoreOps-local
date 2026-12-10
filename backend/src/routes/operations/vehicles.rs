@@ -316,11 +316,14 @@ async fn my_vehicle(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
 /// The driver collected the vehicle from the garage.
 async fn collected(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     require_driver(&st, &u, &id).await?;
-    let r = sqlx::query("UPDATE garage_jobs SET collected_at = ? WHERE vehicle_id = ? AND tenant_id = ? AND ready_for_collection = 1 AND collected_at IS NULL")
-        .bind(now()).bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
-    if r.rows_affected() == 0 { return Err(bad("Nothing is waiting for collection.")); }
+    let jobs: Vec<String> = sqlx::query_scalar("UPDATE garage_jobs SET collected_at = ? WHERE vehicle_id = ? AND tenant_id = ? AND ready_for_collection = 1 AND collected_at IS NULL RETURNING id")
+        .bind(now()).bind(&id).bind(&u.tenant_id).fetch_all(&st.db).await?;
+    if jobs.is_empty() { return Err(bad("Nothing is waiting for collection.")); }
     let reg: String = sqlx::query_scalar("SELECT registration FROM vehicles WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
     u.audit(&st, "vehicle.collected", Some(&reg), None).await;
+    for job in &jobs {
+        crate::routes::garage::notify_garage(&st, &u.tenant_id, job, "garage.collected", format!("{reg} was collected"), format!("{} picked it up.", u.name), "/garage/jobs").await;
+    }
     Ok(Json(json!({"ok": true})))
 }
 
@@ -799,7 +802,7 @@ async fn unassign_driver(State(st): State<AppState>, u: AuthUser, Path((id, who)
     if r.rows_affected() == 0 { return Err(AppError::NotFound); }
     crate::routes::admin::bump_perm_version(&st, &u.tenant_id).await?;
     notify::send(&st, &u.tenant_id, &[who.clone()], &Note {
-        kind: "vehicle.unassigned", title: format!("Vehicle returned: {reg}"), body: "This vehicle is no longer assigned to you.".into(), link: None, dedupe: None,
+        kind: "vehicle.unassigned", title: format!("Vehicle returned: {reg}"), body: "This vehicle is no longer assigned to you.".into(), link: Some("/my-vehicle".into()), dedupe: None,
     }).await;
     let name: Option<String> = sqlx::query_scalar("SELECT name FROM users WHERE id = ?").bind(&who).fetch_optional(&st.db).await?;
     u.audit(&st, "vehicle.unassigned", Some(&reg), name.as_deref()).await;
@@ -919,14 +922,14 @@ async fn update_issue(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
     if want_job {
         let jt = opt(&b.job_type).unwrap_or_else(|| "Repair".into());
         if !["Service", "Repair", "Inspection", "Accident"].contains(&jt.as_str()) { return Err(bad("Choose a job type.")); }
-        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM garage_jobs WHERE tenant_id = ?").bind(&u.tenant_id).fetch_one(&st.db).await?;
         let jid = new_id();
-        let num = format!("JOB-{:04}", n + 101);
+        let num = crate::routes::garage::next_job_number(&st, &u.tenant_id).await?;
         sqlx::query("INSERT INTO garage_jobs (id, tenant_id, job_number, vehicle_id, job_type, description, status, opened_at) VALUES (?,?,?,?,?,?, 'Open', ?)")
             .bind(&jid).bind(&u.tenant_id).bind(&num).bind(&vehicle).bind(&jt).bind(format!("{reference}: {title} — {description}")).bind(now())
             .execute(&st.db).await?;
         sqlx::query("UPDATE vehicle_issues SET garage_job_id = ? WHERE id = ?").bind(&jid).bind(&id).execute(&st.db).await?;
         u.audit(&st, "job.created", Some(&num), Some(&format!("from {reference}"))).await;
+        crate::routes::garage::notify_garage(&st, &u.tenant_id, &jid, "garage.job", format!("New job {num}: {jt}"), format!("{reference}: {title}"), "/garage/jobs").await;
         job_number = Some(num);
     }
     let note = match (&msg, &job_number) {
@@ -1027,7 +1030,7 @@ pub async fn send_reminders(db: &SqlitePool) -> usize {
                 if status == "Overdue" {
                     sent += notify::send_db(db, &t, &fleet, &Note {
                         kind: "vehicle.service_due", title: format!("Service overdue: {reg}"), body: detail,
-                        link: Some("/fleet/vehicles".into()), dedupe: Some(format!("svc:{id}:{status}:{point}")),
+                        link: Some(format!("/fleet/vehicles/{id}")), dedupe: Some(format!("svc:{id}:{status}:{point}")),
                     }).await;
                 }
             }

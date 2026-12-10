@@ -8,6 +8,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:workmanager/workmanager.dart';
 
 import 'package:coreops/core/api/api.dart';
+import 'package:coreops/core/notify/phone_alerts.dart';
 import 'package:coreops/core/offline/offline_store.dart';
 import 'package:coreops/core/offline/storage.dart';
 import 'package:coreops/core/ui/glass.dart';
@@ -28,7 +29,10 @@ import 'package:coreops/features/sync/bloc/sync_cubit.dart';
 void callbackDispatcher() {
   Workmanager().executeTask((task, _) async {
     WidgetsFlutterBinding.ensureInitialized();
-    if (task == 'sync-receipts') return backgroundSync();
+    if (task == 'sync-receipts') {
+      await PhoneAlerts.backgroundCheck();
+      return backgroundSync();
+    }
     return true;
   });
 }
@@ -37,6 +41,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Small on the device: image memory capped, old temporary files and excess cache removed.
   unawaited(DeviceStorage.startup());
+  unawaited(PhoneAlerts.init(askPermission: true));
   runApp(MultiBlocProvider(
     providers: [
       BlocProvider(create: (_) => AuthCubit(Session.i)..start(registerBackground: () => registerReceiptSync(callbackDispatcher))),

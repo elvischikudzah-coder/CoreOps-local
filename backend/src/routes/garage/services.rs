@@ -206,7 +206,7 @@ pub(super) async fn notify_ready(st: &AppState, tenant: &str, job: &str) -> usiz
         let fleet = notify::people_with(&st.db, tenant, "ops.fleet", "edit").await;
         return notify::send_db(&st.db, tenant, &fleet, &Note {
             kind: "vehicle.ready", title: format!("{reg} is ready for collection (no driver assigned)"), body,
-            link: Some(format!("/monitor/{vid}")), dedupe: Some(format!("ready:{job}")),
+            link: Some(format!("/fleet/vehicles/{vid}")), dedupe: Some(format!("ready:{job}")),
         }).await;
     }
     let ids: Vec<String> = drivers.iter().map(|d| d.0.clone()).collect();

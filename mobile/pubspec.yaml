@@ -57,6 +57,7 @@ dependencies:
   opencv_dart: ^2.3.3
   flutter_tts: ^4.2.5
   network_info_plus: ^8.2.2
+  flutter_local_notifications: ^23.0.4
 
 dev_dependencies:
   flutter_test:

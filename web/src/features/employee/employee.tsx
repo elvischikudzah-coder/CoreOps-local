@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { CalendarDays, CheckCircle2, ChevronRight, Clock, FilePlus2, Laptop, Plus, Printer, Receipt, ScanLine, Search, ShieldCheck, Upload, Users, Utensils, Wallet, XCircle } from 'lucide-react'
 import { api, isQueued } from '@/shared/lib/api'
 import { ChartCard, Progress } from '@/shared/components/charts'
-import { Card, Column, DataTable, DetailList, Drawer, EmptyState, Field, Notice, PageHeader, Skeleton, Spinner, StatCard, StatGrid, StatusBadge, Tabs, useApi, useSnack } from '@/shared/components/ui'
+import { Card, Column, DataTable, DetailList, Drawer, EmptyState, Field, Notice, PageHeader, Skeleton, Spinner, StatCard, StatGrid, StatusBadge, Tabs, useApi, useOpenParam, useSnack } from '@/shared/components/ui'
 import { UserAvatar } from '@/shared/components/avatar'
 import { ChangePasswordForm } from '@/shared/components/auth-pages'
 import { date, dateTime, money, num, relative, roleLabel, todayISO } from '@/shared/lib/format'
@@ -98,7 +98,7 @@ export function ExpensesOverview() {
   const { data: list, isLoading: l2 } = useApi<any>('/api/expenses')
   const can = useCan()
   const nav = useNavigate()
-  const [open, setOpen] = useState<string | null>(null)
+  const [open, setOpen] = useOpenParam()
   const card = (n: string) => data?.cards?.find((c: any) => c.name === n) ?? { count: 0, amount: 0 }
   const month = todayISO().slice(0, 7)
   const thisMonth = (list?.items ?? []).filter((e: any) => e.expense_date.startsWith(month) && !['Draft', 'Cancelled', 'Rejected'].includes(e.status)).reduce((s: number, e: any) => s + e.amount, 0)
@@ -127,7 +127,7 @@ const LIST_META: Record<string, { title: string; description: string }> = {
 
 export function ExpenseList({ status }: { status: string }) {
   const { data, isLoading, error, refetch } = useApi<any>(`/api/expenses?status=${status}`)
-  const [open, setOpen] = useState<string | null>(null)
+  const [open, setOpen] = useOpenParam()
   const extra: Column<any>[] = status === 'rejected'
     ? [{ key: 'decided_by', header: 'Rejected by' }, { key: 'decision_note', header: 'Reason' }]
     : status === 'pending' ? [{ key: 'exception_reason', header: 'Waiting on', render: (r) => r.exception_reason ? `Finance review — ${r.exception_reason}` : 'Finance approval' }]
@@ -385,7 +385,7 @@ export function RequestsOverview({ kind }: { kind: 'general' | 'petty_cash' }) {
   const k = KIND[kind]
   const can = useCan()
   const { data, isLoading } = useApi<any>(`/api/requests?kind=${kind}`)
-  const [open, setOpen] = useState<string | null>(null)
+  const [open, setOpen] = useOpenParam()
   const items = data?.items ?? []
   const cnt = (f: (r: any) => boolean) => items.filter(f).length
   const sum = (f: (r: any) => boolean) => items.filter(f).reduce((s: number, r: any) => s + (r.amount ?? 0), 0)
@@ -416,7 +416,7 @@ export function RequestList({ kind }: { kind: 'general' | 'petty_cash' }) {
   const can = useCan()
   const { data, isLoading, error, refetch } = useApi<any>(`/api/requests?kind=${kind}`)
   const [tab, setTab] = useState('All')
-  const [open, setOpen] = useState<string | null>(null)
+  const [open, setOpen] = useOpenParam()
   const items = data?.items ?? []
   const tabs = ['All', 'Pending approval', 'Approved', 'Rejected', 'Draft']
   const shown = tab === 'All' ? items : items.filter((r: any) => (tab === 'Approved' ? ['Approved', 'Fulfilled'].includes(r.status) : r.status === tab))

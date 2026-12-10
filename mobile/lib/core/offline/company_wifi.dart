@@ -24,7 +24,13 @@ class CompanyWifi with WidgetsBindingObserver {
     this.onDone = onDone;
     if (_sub != null) return;
     WidgetsBinding.instance.addObserver(this);
-    _sub = Connectivity().onConnectivityChanged.listen((r) { if (r.contains(ConnectivityResult.wifi)) check(); else _last = ''; });
+    _sub = Connectivity().onConnectivityChanged.listen((r) {
+      if (r.contains(ConnectivityResult.wifi)) {
+        check();
+      } else {
+        _last = '';
+      }
+    });
     check();
   }
 

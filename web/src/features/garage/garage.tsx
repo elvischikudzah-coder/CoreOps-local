@@ -1,10 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { BellRing, CheckCircle2, Clock, FileText, Plus, Wrench } from 'lucide-react'
 import { api } from '@/shared/lib/api'
 import { ChartCard, ChartGrid } from '@/shared/components/charts'
-import { Badge, DataTable, DetailList, Drawer, Field, Modal, Notice, PageHeader, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate } from '@/shared/components/ui'
+import { Badge, DataTable, DetailList, Drawer, Field, Modal, Notice, PageHeader, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate, useOpenParam } from '@/shared/components/ui'
 import { date, money, num, relative } from '@/shared/lib/format'
 import { useCan } from '@/app/session'
 import { DateInput, Select } from '@/shared/components/pickers'
@@ -94,8 +94,9 @@ export function JobsOverview() {
   const can = useCan()
   const nav = useNavigate()
   const [open, setOpen] = useState(false)
-  const [sel, setSel] = useState<any>(null)
+  const [openId, setOpenId] = useOpenParam()
   const items = data?.items ?? []
+  const sel = items.find((j: any) => j.id === openId) ?? null
   const n = (s: string) => items.filter((j: any) => j.status === s).length
   const month = new Date().toISOString().slice(0, 7)
   return (
@@ -111,23 +112,24 @@ export function JobsOverview() {
         <ForYouCard />
         <ChartCard title="Jobs over time" data={data?.over_time} loading={isLoading} />
       </div>
-      <DataTable loading={isLoading} rows={items.filter((j: any) => j.status !== 'Completed')} columns={jobCols} onRowClick={setSel} emptyTitle="No active jobs" />
+      <DataTable loading={isLoading} rows={items.filter((j: any) => j.status !== 'Completed')} columns={jobCols} onRowClick={(r: any) => setOpenId(r.id)} emptyTitle="No active jobs" />
       <NewJob open={open} onClose={() => setOpen(false)} />
-      <JobDrawer job={sel} onClose={() => setSel(null)} />
+      <JobDrawer job={sel} onClose={() => setOpenId(null)} />
     </>
   )
 }
 
 export function JobList({ status }: { status: string }) {
   const { data, isLoading } = useApi<any>(`/api/garage/jobs?status=${status}`)
-  const [sel, setSel] = useState<any>(null)
+  const [openId, setOpenId] = useOpenParam()
+  const sel = (data?.items ?? []).find((j: any) => j.id === openId) ?? null
   const title = { open: 'Open jobs', 'in-progress': 'Jobs in progress', completed: 'Completed jobs' }[status]
   const cols = status === 'completed' ? [...jobCols.slice(0, 5), { key: 'completed_at', header: 'Completed', render: (r: any) => date(r.completed_at) }, { key: 'invoice_status', header: 'Invoice', render: (r: any) => <StatusBadge status={r.invoice_status} /> }, jobCols[9]] : jobCols
   return (
     <>
       <PageHeader title={title ?? 'Jobs'} />
-      <DataTable loading={isLoading} rows={data?.items} columns={cols} onRowClick={setSel} searchKeys={['job_number', 'registration', 'description']} exportName={`jobs-${status}`} />
-      <JobDrawer job={sel} onClose={() => setSel(null)} />
+      <DataTable loading={isLoading} rows={data?.items} columns={cols} searchKeys={['job_number', 'registration', 'description']} exportName={`jobs-${status}`} onRowClick={(r: any) => setOpenId(r.id)} />
+      <JobDrawer job={sel} onClose={() => setOpenId(null)} />
     </>
   )
 }
@@ -153,8 +155,10 @@ export function Vehicles() {
 export function Invoices() {
   const { data, isLoading } = useApi<any>('/api/garage/jobs?status=completed')
   const [tab, setTab] = useState('Draft')
-  const [sel, setSel] = useState<any>(null)
+  const [openId, setOpenId] = useOpenParam()
   const items = data?.items ?? []
+  const sel = items.find((j: any) => j.id === openId) ?? null
+  useEffect(() => { if (sel?.invoice_status) setTab(sel.invoice_status) }, [sel?.id, sel?.invoice_status])
   const sum = (s: string) => items.filter((j: any) => j.invoice_status === s).reduce((a: number, j: any) => a + j.total, 0)
   return (
     <>
@@ -166,12 +170,12 @@ export function Invoices() {
         <StatCard label="Paid" to="/garage/jobs/completed" of={(j) => j.invoice_status === 'Paid'} measure={(j) => j.total} money value={usd(sum('Paid'))} icon={CheckCircle2} tone="success" />
       </StatGrid>
       <Tabs label="Invoice status" value={tab} onChange={setTab} tabs={['Draft', 'Submitted', 'Approved', 'Paid', 'Disputed'].map((t) => ({ value: t, label: t, count: items.filter((j: any) => j.invoice_status === t).length }))} />
-      <DataTable loading={isLoading} rows={items.filter((j: any) => j.invoice_status === tab)} onRowClick={setSel} columns={[
+      <DataTable loading={isLoading} rows={items.filter((j: any) => j.invoice_status === tab)} onRowClick={(r: any) => setOpenId(r.id)} columns={[
         { key: 'job_number', header: 'Job', className: 'font-medium' }, { key: 'registration', header: 'Vehicle' }, { key: 'parts', header: 'Parts', align: 'right', render: (r) => usd(r.parts) },
         { key: 'labour', header: 'Labour', align: 'right', render: (r) => usd(r.labour) }, { key: 'total', header: 'Total', align: 'right', render: (r) => <b>{usd(r.total)}</b> },
         { key: 'invoice_status', header: 'Status', render: (r) => <StatusBadge status={r.invoice_status} /> },
       ]} />
-      <JobDrawer job={sel} onClose={() => setSel(null)} />
+      <JobDrawer job={sel} onClose={() => setOpenId(null)} />
     </>
   )
 }

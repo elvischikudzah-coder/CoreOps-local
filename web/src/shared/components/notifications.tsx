@@ -7,15 +7,18 @@ import { Bell, CarFront, CheckCheck, FileWarning, Gauge, MessageSquare, Triangle
 import { api } from '@/shared/lib/api'
 import { useApi } from '@/shared/components/ui'
 import { relative } from '@/shared/lib/format'
+import { portalOfLink, useMe } from '@/app/session'
 
 const ICON: Record<string, any> = {
   'vehicle.assigned': CarFront, 'vehicle.unassigned': CarFront, 'vehicle.issue_reported': TriangleAlert, 'vehicle.issue_update': MessageSquare,
   'vehicle.issue_comment': MessageSquare, 'vehicle.mileage_flagged': Gauge, 'vehicle.mileage_reviewed': Gauge, 'vehicle.service_due': Wrench,
-  'vehicle.document_expiry': FileWarning,
+  'vehicle.document_expiry': FileWarning, 'vehicle.ready': CarFront, 'garage.service': Wrench, 'garage.job': Wrench, 'garage.collected': CarFront,
+  'garage.invoice': FileWarning, 'garage.invoice_submitted': FileWarning,
 }
 
 export function NotificationBell({ className }: { className: string }) {
   const { data } = useApi<any>('/api/notifications')
+  const me = useMe()
   const [open, setOpen] = useState(false)
   const qc = useQueryClient()
   const nav = useNavigate()
@@ -58,7 +61,7 @@ export function NotificationBell({ className }: { className: string }) {
                     <span className="min-w-0 flex-1">
                       <span className={`block text-[13px] ${n.read_at ? 'text-ink-body' : 'font-semibold text-ink-strong'}`}>{n.title}</span>
                       {n.body && <span className="line-clamp-2 block text-[12px] text-ink-2">{n.body}</span>}
-                      <span className="mt-0.5 block text-[11px] text-ink-3">{relative(n.created_at)}</span>
+                      <span className="mt-0.5 block text-[11px] text-ink-3">{relative(n.created_at)}{me.nav.length > 1 && portalOfLink(me, n.link) ? ` · ${portalOfLink(me, n.link)!.name}` : ''}</span>
                     </span>
                     {!n.read_at && <span aria-label="Unread" className="mt-2 h-2 w-2 shrink-0 rounded-full bg-primary" />}
                   </button>

@@ -1,7 +1,7 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useIsFetching, useIsMutating, useQuery } from '@tanstack/react-query'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   AlertTriangle, ArrowDown, ArrowUp, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Columns3, Download, Eye, EyeOff, GripVertical, Info, Inbox, RefreshCw, RotateCcw, Search, X, XCircle,
 } from 'lucide-react'
@@ -19,6 +19,18 @@ export function useApi<T = any>(path: string | null, opts: { refetchInterval?: n
     enabled: !!path,
     refetchInterval: opts.refetchInterval,
   })
+}
+
+/** The item open in a page's drawer, kept in the address (?open=…), so a notification or a
+ *  shared link opens that very item, and Back closes it. */
+export function useOpenParam(): [string | null, (id: string | null) => void] {
+  const [params, setParams] = useSearchParams()
+  const set = useCallback((id: string | null) => setParams((p) => {
+    const n = new URLSearchParams(p)
+    if (id) n.set('open', id); else n.delete('open')
+    return n
+  }), [setParams])
+  return [params.get('open'), set]
 }
 
 // ------------------------------------------------------------------ layout bits

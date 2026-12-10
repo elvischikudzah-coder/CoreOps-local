@@ -77,9 +77,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       final bytes = await f.readAsBytes();
       final quality = await compute(measureQuality, {'bytes': bytes, 'frame': _frame});
       final cropped = await compute(cropToFrame, {'bytes': bytes, 'frame': _frame});
-      setState(() { shot = cropped; q = quality; });
+      if (mounted) setState(() { shot = cropped; q = quality; });
     } catch (e) {
-      toast(context, 'Could not take the photo: $e');
+      if (mounted) toast(context, 'Could not take the photo: $e');
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -287,7 +287,7 @@ class _AnalyzingPageState extends State<AnalyzingPage> with SingleTickerProvider
     final c = C.of(context);
     return AnimatedBuilder(
       animation: Receipts.i,
-      builder: (_, __) {
+      builder: (_, _) {
         final s = widget.scan;
         final reading = s.status == 'Reading';
         return Scaffold(
@@ -304,7 +304,7 @@ class _AnalyzingPageState extends State<AnalyzingPage> with SingleTickerProvider
                     child: LayoutBuilder(builder: (_, box) => Stack(fit: StackFit.expand, children: [
                       Padding(padding: const EdgeInsets.all(16), child: Image.memory(widget.image, fit: BoxFit.contain)),
                       if (reading)
-                        AnimatedBuilder(animation: line, builder: (_, __) => Positioned(
+                        AnimatedBuilder(animation: line, builder: (_, _) => Positioned(
                           top: 16 + Curves.easeInOut.transform(line.value) * (box.maxHeight - 32), left: 12, right: 12,
                           child: Container(height: 3, decoration: BoxDecoration(color: c.primary, borderRadius: BorderRadius.circular(2),
                               boxShadow: [BoxShadow(color: c.primary.withValues(alpha: .6), blurRadius: 14, spreadRadius: 2)])),

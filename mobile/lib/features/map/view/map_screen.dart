@@ -427,8 +427,10 @@ class _LocationPageState extends State<LocationPage> {
     if (r == null || !mounted) return; // offline and not planned before: the straight-line distance is shown
     planned = r;
     setState(() { km = r.km; minutes = r.min; });
-    await c.addLine(LineOptions(geometry: r.coords, lineColor: Theme.of(context).brightness == Brightness.dark ? '#FFFFFF' : '#111111', lineWidth: 5, lineJoin: 'round'));
-    await c.addCircle(CircleOptions(geometry: me!, circleRadius: 7, circleColor: Theme.of(context).brightness == Brightness.dark ? '#FFFFFF' : '#111111', circleStrokeColor: '#ffffff', circleStrokeWidth: 3));
+    // Read the theme before awaiting again (the screen may be closed by then).
+    final ink = Theme.of(context).brightness == Brightness.dark ? '#FFFFFF' : '#111111';
+    await c.addLine(LineOptions(geometry: r.coords, lineColor: ink, lineWidth: 5, lineJoin: 'round'));
+    await c.addCircle(CircleOptions(geometry: me!, circleRadius: 7, circleColor: ink, circleStrokeColor: '#ffffff', circleStrokeWidth: 3));
     final la = [...r.coords.map((p) => p.latitude)], lo = [...r.coords.map((p) => p.longitude)];
     c.animateCamera(CameraUpdate.newLatLngBounds(LatLngBounds(southwest: LatLng(la.reduce(math.min), lo.reduce(math.min)), northeast: LatLng(la.reduce(math.max), lo.reduce(math.max))),
         left: 50, top: 110, right: 50, bottom: 40));

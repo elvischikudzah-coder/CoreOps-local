@@ -1,8 +1,11 @@
 // Home: the summary cards, recent activity and notifications (with the unread count).
+import 'dart:async';
+
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:coreops/core/api/api.dart';
+import 'package:coreops/core/notify/phone_alerts.dart';
 
 class HomeState extends Equatable {
   final Map<String, dynamic>? home;
@@ -24,7 +27,17 @@ class HomeState extends Equatable {
 }
 
 class HomeCubit extends Cubit<HomeState> {
-  HomeCubit() : super(const HomeState());
+  HomeCubit() : super(const HomeState()) {
+    // New notifications reach the phone's notification shade while the app is open.
+    _poll = Timer.periodic(const Duration(minutes: 1), (_) { if (Session.i.signedIn) loadNotifications(); });
+  }
+  Timer? _poll;
+
+  @override
+  Future<void> close() {
+    _poll?.cancel();
+    return super.close();
+  }
 
   Future<void> load() async {
     await Future.wait([loadHome(), loadNotifications()]);
@@ -38,6 +51,7 @@ class HomeCubit extends Cubit<HomeState> {
     try {
       final items = (await Api.get('/api/notifications'))['items'] as List;
       emit(state.copyWith(notifications: items, notificationsLoading: false));
+      await PhoneAlerts.showNew(items);
     } catch (_) {
       emit(state.copyWith(notificationsLoading: false));
     }

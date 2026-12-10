@@ -37,6 +37,13 @@ export function allowedPaths(me: Me) {
   return s
 }
 
+/** The portal a notification's page is in (its link's path, without ?…); null if none of the
+ *  person's portals has that page (no link, or a page they can no longer open). */
+export function portalOfLink(me: Me, link?: string | null): PortalNav | null {
+  if (!link) return null
+  return locate(me, link.split(/[?#]/)[0])?.portal ?? null
+}
+
 /** Find the portal, section and submenu for a path (for breadcrumb and sidebar state). */
 export function locate(me: Me, path: string) {
   let best: { portal: PortalNav; item: NavItem; child?: NavChild; score: number } | null = null

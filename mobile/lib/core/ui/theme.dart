@@ -3,6 +3,8 @@
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 
+import 'package:coreops/core/ui/glass.dart' show BackedTransitions;
+
 class C {
   final Color page, frame, bg, surface, muted, inkStrong, ink, inkBody, ink2, ink3, line, primary, primaryDeep, primaryTint, secondary, success, warning, error, onPrimary;
   /// The base colour of cards/buttons (white in light mode, near-black in dark) and their edge.
@@ -112,9 +114,10 @@ ThemeData buildTheme(Brightness brightness) {
     dividerColor: c.line,
     progressIndicatorTheme: ProgressIndicatorThemeData(color: c.primary),
     // Every page opens and closes the same smooth way (slide with a fade; swipe back on iOS).
+    // Each page paints its own backdrop, so the page beneath never shows through.
     pageTransitionsTheme: const PageTransitionsTheme(builders: {
-      TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
-      TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+      TargetPlatform.android: BackedTransitions(FadeForwardsPageTransitionsBuilder()),
+      TargetPlatform.iOS: BackedTransitions(CupertinoPageTransitionsBuilder()),
     }),
   );
 }

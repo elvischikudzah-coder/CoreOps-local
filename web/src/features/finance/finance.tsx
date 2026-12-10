@@ -1,10 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, ArrowLeft, Banknote, Building2, Users, ExternalLink, FileText, ChevronRight, CheckCircle2, Clock, Download, FileCheck, Gauge, Percent, Receipt, Wallet, XCircle } from 'lucide-react'
 import { api, qs } from '@/shared/lib/api'
 import { ChartCard, ChartGrid } from '@/shared/components/charts'
-import { Badge, Card, Column, DataTable, DetailList, Drawer, Field, Modal, Notice, PageHeader, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate } from '@/shared/components/ui'
+import { Badge, Card, Column, DataTable, DetailList, Drawer, Field, Modal, Notice, PageHeader, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate, useOpenParam } from '@/shared/components/ui'
 import { date, dateTime, money, num, relative, todayISO } from '@/shared/lib/format'
 import { useCan, useMe } from '@/app/session'
 import { ExpenseDrawer, ReceiptPanel, ReceiptPreview, RequestDrawer } from '@/features/common/shared'
@@ -496,7 +496,11 @@ export function GarageInvoices() {
   const qc = useQueryClient()
   const { busy, run } = useMutate()
   const [tab, setTab] = useState('Submitted')
+  const [openId, setOpenId] = useOpenParam()
   const items = data?.items ?? []
+  // Opened from a notification: only that invoice, in its own tab.
+  const one = items.find((r: any) => r.id === openId)
+  useEffect(() => { if (one?.invoice_status) setTab(one.invoice_status) }, [one?.id, one?.invoice_status])
   const decide = async (id: string, decision: string) => {
     const ok = await run(() => api(`/api/finance/garage-invoices/${id}/decision`, { body: { decision } }), decision === 'approve' ? 'Invoice approved and queued for payment.' : 'Invoice disputed. The garage can respond.')
     if (ok) qc.invalidateQueries()
@@ -512,7 +516,8 @@ export function GarageInvoices() {
         <StatCard label="Total value" of={() => true} measure={(r) => r.total} money value={usd(items.reduce((a: number, r: any) => a + r.total, 0))} icon={FileCheck} />
       </StatGrid>
       <Tabs label="Status" value={tab} onChange={setTab} tabs={['Submitted', 'Approved', 'Paid', 'Disputed'].map((t) => ({ value: t, label: t === 'Submitted' ? 'Pending' : t, count: items.filter((r: any) => r.invoice_status === t).length }))} />
-      <DataTable loading={isLoading} rows={items.filter((r: any) => r.invoice_status === tab)} exportName="garage-invoices" columns={[
+      {one && <div className="mb-3"><Notice>Showing invoice {one.job_number} ({one.registration}). <button className="link" onClick={() => setOpenId(null)}>Show all invoices</button></Notice></div>}
+      <DataTable loading={isLoading} rows={one ? [one] : items.filter((r: any) => r.invoice_status === tab)} exportName="garage-invoices" columns={[
         { key: 'job_number', header: 'Job', className: 'font-medium' }, { key: 'registration', header: 'Vehicle' }, { key: 'job_type', header: 'Type' },
         { key: 'parts', header: 'Parts', align: 'right', render: (r) => usd(r.parts) }, { key: 'labour', header: 'Labour', align: 'right', render: (r) => usd(r.labour) },
         { key: 'total', header: 'Total', align: 'right', render: (r) => <b>{usd(r.total)}</b> }, { key: 'completed_at', header: 'Completed', render: (r) => date(r.completed_at) },
