@@ -3,6 +3,8 @@
 // turning with you, the next turn on top and the time, distance and arrival time at the bottom.
 // Leaving the route plans a new one (when there's a connection); arriving says so. The route and
 // the map around the locations are kept on the phone, so this also works without a connection.
+// Your speed shows in a circle with the road's speed limit beside it; above the limit the road
+// ahead turns red and a message gives the limit until you are back under it.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -15,6 +17,9 @@ import 'package:coreops/features/map/data/routing.dart';
 import 'package:coreops/features/map/data/voice.dart';
 
 const _route = '#FFFFFF';
+const _speeding = '#E5484D';
+/// km/h over the limit before it counts as speeding (GPS speed wobbles a little).
+const _tolerance = 3;
 
 IconData maneuverIcon(Maneuver m) {
   final mod = m.modifier ?? '';
@@ -57,17 +62,32 @@ class _NavigatePageState extends State<NavigatePage> {
   DateTime lastReroute = DateTime.fromMillisecondsSinceEpoch(0);
   final voice = VoiceGuide();
   bool spoke = false, saidArrived = false;
+  SpeedLimits? limits;
+  /// Your speed (km/h, smoothed) and the limit where you are (null: not known / off the route).
+  double? kmh;
+  int? limit;
+  bool usual = false, over = false;
+  Position? lastFix;
+  ScaffoldMessengerState? messenger;
 
   @override
   void initState() {
     super.initState();
     route = widget.route;
+    if (route != null) _loadLimits();
     voice.init().then((_) { if (mounted) setState(() {}); if (route != null) { voice.start(route!); spoke = true; } });
     _start();
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    messenger = ScaffoldMessenger.maybeOf(context);
+  }
+
+  @override
   void dispose() {
+    if (over) messenger?.hideCurrentSnackBar();
     sub?.cancel();
     voice.dispose();
     super.dispose();
@@ -96,6 +116,8 @@ class _NavigatePageState extends State<NavigatePage> {
       route = r;
       noRoute = false;
       if (!spoke) { voice.start(r); spoke = true; }
+      limits = null;
+      _loadLimits();
       await _draw();
     } else if (route == null) {
       noRoute = true;
@@ -103,9 +125,77 @@ class _NavigatePageState extends State<NavigatePage> {
     setState(() {});
   }
 
+  Future<void> _loadLimits() async {
+    final r = route;
+    if (r == null) return;
+    final l = await fetchSpeedLimits(r, widget.to);
+    if (!mounted || route != r) return;
+    limits = l;
+    setState(() {});
+  }
+
+  /// Speed from the GPS (or from the last two fixes when the phone gives none), smoothed.
+  void _speed(Position p) {
+    double? s = p.speed >= 0 ? p.speed * 3.6 : null;
+    final prev = lastFix;
+    if (s == null && prev != null) {
+      final secs = p.timestamp.difference(prev.timestamp).inMilliseconds / 1000;
+      if (secs > 0.5) s = distKm(LatLng(prev.latitude, prev.longitude), LatLng(p.latitude, p.longitude)) / secs * 3600;
+    }
+    lastFix = p;
+    if (s == null) return;
+    kmh = kmh == null ? s : kmh! * .4 + s * .6;
+    if (kmh! < 2) kmh = 0;
+  }
+
+  /// Over the limit: the road ahead turns red and a message gives the limit; back under it, both go.
+  void _checkSpeed(Located? l) {
+    final onRoute = l != null && l.offKm < 0.05 && !arrived;
+    limit = onRoute ? limits?.at(l.alongKm) : null;
+    usual = onRoute && (limits?.usualAt(l.alongKm) ?? false);
+    final lim = limit, v = kmh;
+    final now = lim != null && v != null && (over ? v > lim : v > lim + _tolerance);
+    if (now == over) {
+      if (now && _shownLimit != lim) _showSpeeding(lim); // a new limit while still too fast
+      return;
+    }
+    over = now;
+    if (ahead != null) ctl?.updateLine(ahead!, LineOptions(lineColor: over ? _speeding : _route));
+    if (over) {
+      _showSpeeding(lim!);
+      if (voice.on) voice.say('Slow down. The speed limit is $lim.');
+    } else {
+      _shownLimit = null;
+      messenger?.hideCurrentSnackBar();
+    }
+  }
+
+  int? _shownLimit;
+  void _showSpeeding(int lim) {
+    _shownLimit = lim;
+    final m = messenger;
+    if (m == null) return;
+    m.hideCurrentSnackBar();
+    m.showSnackBar(SnackBar(
+      duration: const Duration(days: 1),
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: const Color(0xFFD93036),
+      margin: EdgeInsets.fromLTRB(14, 0, 14, MediaQuery.sizeOf(context).height * .2 + 150),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      content: Row(children: [
+        const Icon(Icons.speed_rounded, color: Colors.white),
+        const SizedBox(width: 10),
+        Expanded(child: Text('Too fast. The speed limit here is $lim km/h.', style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700))),
+      ]),
+    ));
+  }
+
   Future<void> _fix(Position p) async {
+    _speed(p);
     me = LatLng(p.latitude, p.longitude);
     if (route == null) {
+      _checkSpeed(null);
+      if (mounted) setState(() {});
       if (!rerouting) await _plan(me!);
       return;
     }
@@ -123,6 +213,7 @@ class _NavigatePageState extends State<NavigatePage> {
       offCount = 0;
       _plan(me!);
     }
+    _checkSpeed(l);
     _updateLines(l);
     if (following) _chase(l.offKm < 0.05 ? l.point : me!, l.heading);
     if (mounted) setState(() {});
@@ -141,7 +232,7 @@ class _NavigatePageState extends State<NavigatePage> {
     await c.clearCircles();
     done = await c.addLine(LineOptions(geometry: [r.coords.first, r.coords.first], lineColor: '#7A7A7A', lineWidth: 7, lineOpacity: .8, lineJoin: 'round'));
     await c.addLine(LineOptions(geometry: r.coords, lineColor: '#000000', lineWidth: 11, lineJoin: 'round'));
-    ahead = await c.addLine(LineOptions(geometry: r.coords, lineColor: _route, lineWidth: 7, lineJoin: 'round'));
+    ahead = await c.addLine(LineOptions(geometry: r.coords, lineColor: over ? _speeding : _route, lineWidth: 7, lineJoin: 'round'));
     await c.addCircle(CircleOptions(geometry: widget.to, circleRadius: 10, circleColor: '#2E9E6A', circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
     if (at != null) _updateLines(at!);
   }
@@ -254,6 +345,15 @@ class _NavigatePageState extends State<NavigatePage> {
               )),
           ]),
         )),
+        // ------------------------------------------------ speed and the speed limit
+        Positioned(
+          left: 14, bottom: MediaQuery.sizeOf(context).height * .2 + 14,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            if (limit != null) _LimitSign(kmh: limit!, usual: usual),
+            if (limit != null) const SizedBox(height: 10),
+            _SpeedCircle(kmh: kmh, over: over),
+          ]),
+        ),
         // ------------------------------------------------ map buttons
         Positioned(
           right: 14, bottom: MediaQuery.sizeOf(context).height * .2 + 14,
@@ -308,6 +408,63 @@ class _NavigatePageState extends State<NavigatePage> {
       ]),
     );
   }
+}
+
+/// Your speed, in a circle: red when over the limit.
+class _SpeedCircle extends StatelessWidget {
+  final double? kmh;
+  final bool over;
+  const _SpeedCircle({required this.kmh, required this.over});
+  @override
+  Widget build(BuildContext context) {
+    final c = C.of(context);
+    final fg = over ? Colors.white : c.inkStrong;
+    return Semantics(
+      label: kmh == null ? 'Speed not known yet' : 'Speed ${kmh!.round()} kilometres per hour${over ? ', over the limit' : ''}',
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 250),
+        width: 78, height: 78,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: over ? const Color(0xFFD93036) : c.sheet,
+          border: Border.all(color: over ? Colors.white : c.line, width: 3),
+          boxShadow: const [BoxShadow(color: Color(0x40000000), blurRadius: 14, offset: Offset(0, 5))],
+        ),
+        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Text(kmh == null ? '–' : '${kmh!.round()}', style: TextStyle(fontSize: 27, height: 1, fontWeight: FontWeight.w800, color: fg, fontFeatures: const [FontFeature.tabularFigures()])),
+          const SizedBox(height: 2),
+          Text('km/h', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: fg.withValues(alpha: .75))),
+        ]),
+      ),
+    );
+  }
+}
+
+/// The road's speed limit, as the road sign (white disc, red ring). "Usual" when no limit is
+/// mapped for the road and the usual one for its kind is shown.
+class _LimitSign extends StatelessWidget {
+  final int kmh;
+  final bool usual;
+  const _LimitSign({required this.kmh, required this.usual});
+  @override
+  Widget build(BuildContext context) => Semantics(
+        label: 'Speed limit $kmh${usual ? ', usual for this road' : ''}',
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            width: 62, height: 62, alignment: Alignment.center,
+            decoration: BoxDecoration(shape: BoxShape.circle, color: Colors.white, border: Border.all(color: const Color(0xFFD93036), width: 6),
+                boxShadow: const [BoxShadow(color: Color(0x40000000), blurRadius: 12, offset: Offset(0, 4))]),
+            child: Text('$kmh', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Colors.black, height: 1)),
+          ),
+          if (usual)
+            Container(
+              margin: const EdgeInsets.only(top: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(color: const Color(0xCC000000), borderRadius: BorderRadius.circular(99)),
+              child: const Text('usual', style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w600)),
+            ),
+        ]),
+      );
 }
 
 class _MapButton extends StatelessWidget {

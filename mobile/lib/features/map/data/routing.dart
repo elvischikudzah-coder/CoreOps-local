@@ -157,3 +157,71 @@ int nextStep(NavRoute r, double alongKm) {
 
 String fmtKm(double km) => km < 1 ? '${(km * 1000 / 10).round() * 10} m' : '${km.toStringAsFixed(km < 10 ? 1 : 0)} km';
 String fmtMin(double m) => m < 60 ? '${math.max(1, m.round())} min' : '${m ~/ 60} h ${(m % 60).round()} min';
+
+/// Speed limits along a route: for each stretch, where it ends (km from the start) and its limit.
+/// From OpenStreetMap (the FOSSGIS Valhalla server matches the planned route to the roads; only the
+/// route is sent, never your live position). Roads with no limit mapped get Zimbabwe's usual
+/// limits: 60 km/h in town and on residential streets, 80 on smaller roads, 120 on main roads.
+class SpeedLimits {
+  final List<double> endKm;
+  final List<int> kmh;
+  /// The limit is the usual one for that kind of road (none is mapped).
+  final List<bool> usual;
+  const SpeedLimits(this.endKm, this.kmh, this.usual);
+
+  /// The stretch at [km] along the route (null past the end).
+  int? _index(double km) {
+    for (var i = 0; i < endKm.length; i++) {
+      if (km <= endKm[i]) return i;
+    }
+    return null;
+  }
+
+  int? at(double km) { final i = _index(km); return i == null ? null : kmh[i]; }
+  bool usualAt(double km) { final i = _index(km); return i != null && usual[i]; }
+}
+
+int usualLimit(String? roadClass, num? density) {
+  const town = {'residential', 'service_other', 'service', 'living_street'};
+  if (town.contains(roadClass) || (density ?? 0) >= 6) return 60;
+  if (const {'motorway', 'trunk', 'primary'}.contains(roadClass)) return 120;
+  return 80;
+}
+
+SpeedLimits _limits(List edges, double routeKm) {
+  final total = edges.fold<double>(0, (a, e) => a + ((e['length'] as num?)?.toDouble() ?? 0));
+  final scale = total > 0 ? routeKm / total : 1.0;
+  final ends = <double>[], kmh = <int>[], usual = <bool>[];
+  var km = 0.0;
+  for (final e in edges) {
+    km += ((e['length'] as num?)?.toDouble() ?? 0) * scale;
+    final mapped = (e['speed_limit'] as num?)?.toInt();
+    final ok = mapped != null && mapped > 0 && mapped < 200;
+    ends.add(km);
+    kmh.add(ok ? mapped : usualLimit(e['road_class'] as String?, e['density'] as num?));
+    usual.add(!ok);
+  }
+  return SpeedLimits(ends, kmh, usual);
+}
+
+/// The speed limits along [r] (kept on the phone with the route, so they work offline too).
+Future<SpeedLimits?> fetchSpeedLimits(NavRoute r, LatLng to) async {
+  final key = '${_key(to)}/${r.km.toStringAsFixed(2)}';
+  try {
+    // Every point is needed for the roads to be matched; very long routes are thinned.
+    final step = math.max(1, (r.coords.length / 4000).ceil());
+    final shape = [for (var i = 0; i < r.coords.length; i += step) {'lat': r.coords[i].latitude, 'lon': r.coords[i].longitude}];
+    if (step > 1) shape.add({'lat': r.coords.last.latitude, 'lon': r.coords.last.longitude});
+    final res = await http.post(Uri.parse('https://valhalla1.openstreetmap.de/trace_attributes'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'shape': shape, 'costing': 'auto', 'shape_match': 'map_snap',
+          'filters': {'attributes': ['edge.speed_limit', 'edge.length', 'edge.road_class', 'edge.density'], 'action': 'include'}})).timeout(const Duration(seconds: 25));
+    final edges = (jsonDecode(res.body) as Map)['edges'] as List?;
+    if (edges != null && edges.isNotEmpty) {
+      ReadCache.put('limits', key, edges);
+      return _limits(edges, r.km);
+    }
+  } catch (_) {/* offline: the saved copy */}
+  final saved = await ReadCache.get('limits', key);
+  return saved == null ? null : _limits(saved.$1 as List, r.km);
+}
