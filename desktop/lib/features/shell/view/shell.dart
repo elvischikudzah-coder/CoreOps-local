@@ -19,6 +19,7 @@ import 'package:vantora_desktop/core/data/settings.dart';
 import 'package:vantora_desktop/features/notifications/data/notify.dart';
 import 'package:vantora_desktop/features/shell/bloc/shell_cubit.dart';
 import 'package:vantora_desktop/features/shell/data/page_scripts.dart';
+import 'package:vantora_desktop/features/shell/data/receipt_reader.dart';
 
 class Shell extends StatelessWidget {
   final String server;
@@ -287,6 +288,8 @@ class _ShellState extends State<_ShellView> {
                 ctl.addJavaScriptHandler(handlerName: 'desktopKey', callback: (args) { if (args.isNotEmpty) _key(args.first.toString()); return null; });
                 // The page says when Vantora stops or starts answering (it keeps working from what it saved).
                 ctl.addJavaScriptHandler(handlerName: 'desktopNet', callback: (args) { cubit.serverReachable(args.isNotEmpty && args.first == true); return null; });
+                // Receipt photos are read on this PC (Windows' own text reader), like the phone reads its own.
+                ctl.addJavaScriptHandler(handlerName: 'readReceipt', callback: (args) => ReceiptReader.read(args.isEmpty ? null : args.first));
               },
               onProgressChanged: (_, p) => cubit.progress(p / 100),
               onTitleChanged: (_, t) { if (t != null) cubit.title(t); },

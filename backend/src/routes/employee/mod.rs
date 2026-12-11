@@ -343,7 +343,8 @@ async fn upload_receipt(State(st): State<AppState>, u: AuthUser, headers: axum::
         files.push((name, data));
     }
     let single = files.len() == 1;
-    let source = if reading.is_some() { "mobile" } else { client_of(&headers) };
+    // A reading comes from a Vantora app: the phone, or the Windows app (which says so).
+    let source = match client_of(&headers) { "web" if reading.is_some() => "mobile", c => c };
     for (name, data) in files {
         let (id, status, dup) = store_receipt(&st, &u, &name, &data, reading.clone(), source).await?;
         if let (true, Some(e)) = (single, &enhanced) {
@@ -358,17 +359,18 @@ async fn upload_receipt(State(st): State<AppState>, u: AuthUser, headers: axum::
     Ok(Json(json!({"items": out})))
 }
 
-/// "mobile" when the request came from the Vantora app (it says so; older versions are known by
-/// their HTTP client), else "web".
+/// "mobile" when the request came from the Vantora phone app (it says so; older versions are known by
+/// their HTTP client), "desktop" from the Windows app, else "web".
 pub(crate) fn client_of(h: &axum::http::HeaderMap) -> &'static str {
     let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).unwrap_or("");
-    if get("x-vantora-client").eq_ignore_ascii_case("mobile") || get("user-agent").starts_with("Dart/") { "mobile" } else { "web" }
+    if get("x-vantora-client").eq_ignore_ascii_case("mobile") || get("user-agent").starts_with("Dart/") { "mobile" }
+    else if get("user-agent").contains("VantoraDesktop/") { "desktop" } else { "web" }
 }
 
 /// Keeps one receipt file for the signed-in person and reads it in the background (it then shows
 /// in their Receipts and, once claimed, to Finance). The original is never changed.
 /// Returns (receipt id, status, looks like a duplicate). Used by receipt uploads and fuel fill-ups.
-/// `source`: where it was uploaded from ("web" or "mobile").
+/// `source`: where it was uploaded from ("web", "mobile" or "desktop").
 pub(crate) async fn store_receipt(st: &AppState, u: &AuthUser, name: &str, data: &[u8], reading: Option<String>, source: &str) -> AppResult<(String, &'static str, bool)> {
     let (mime, ext) = sniff(data).ok_or_else(|| bad(format!("{name}: only JPEG, PNG or PDF files are accepted.")))?;
     if data.len() > 10 * 1024 * 1024 { return Err(bad(format!("{name} is larger than 10 MB."))); }

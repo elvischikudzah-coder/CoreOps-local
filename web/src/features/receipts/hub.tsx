@@ -6,7 +6,7 @@
 // side by side (or by date) and can be opened and edited. Uploads continue while you browse.
 import { FormEvent, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, CloudOff, ExternalLink, FileText, ImageIcon, LayoutGrid, List, ScanText, Search, ShieldCheck, Smartphone, Sparkles, Upload, UserCheck } from 'lucide-react'
+import { AlertTriangle, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, CloudOff, ExternalLink, FileText, ImageIcon, LayoutGrid, List, Monitor, ScanText, Search, ShieldCheck, Smartphone, Sparkles, Upload, UserCheck } from 'lucide-react'
 import { api, isQueued } from '@/shared/lib/api'
 import { useOutbox } from '@/shared/lib/outbox'
 import { Badge, Card, DataTable, Drawer, EmptyState, Field, Notice, PageHeader, Spinner, StatusBadge, useApi, useSnack } from '@/shared/components/ui'
@@ -16,24 +16,38 @@ import { UserAvatar } from '@/shared/components/avatar'
 import { ReceiptPanel, ReceiptPreview, ExpenseDrawer } from '@/features/common/shared'
 import { dateTime, money, todayISO } from '@/shared/lib/format'
 import { useCan } from '@/app/session'
+import { readOnThisDevice, readsOnThisDevice } from './device-reading'
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
 // ------------------------------------------------------------------ uploads that outlive the page
 
-type UploadState = { busy: boolean; done: number; total: number; failed: string[] }
+type UploadState = { busy: boolean; done: number; total: number; failed: string[]; reading?: boolean }
 let uploadState: UploadState = { busy: false, done: 0, total: 0, failed: [] }
 const subs = new Set<() => void>()
 const setUpload = (s: Partial<UploadState>) => { uploadState = { ...uploadState, ...s }; subs.forEach((f) => f()) }
 const useUploads = () => useSyncExternalStore((cb) => { subs.add(cb); return () => subs.delete(cb) }, () => uploadState)
 
-/** Sends files in small batches (≤5 files, ≤35 MB); a failed batch is retried file by file. */
+/**
+ * Sends files in small batches (≤5 files, ≤35 MB); a failed batch is retried file by file.
+ * In the Windows app, photos are first read on the PC and each is sent alone with its reading.
+ */
 async function uploadAll(files: File[], onDone: (added: any[], failed: string[], kept: number) => void) {
   if (!files.length || uploadState.busy) return
-  const batches: File[][] = []
+  const readings = new Map<File, string>()
+  if (readsOnThisDevice()) {
+    setUpload({ busy: true, done: 0, total: files.length, failed: [], reading: true })
+    let n = 0
+    for (const f of files) {
+      const r = await readOnThisDevice(f)
+      if (r) readings.set(f, r)
+      setUpload({ done: ++n })
+    }
+  }
+  const batches: File[][] = files.filter((f) => readings.has(f)).map((f) => [f])
   let cur: File[] = [], size = 0
-  for (const f of files) {
+  for (const f of files.filter((f) => !readings.has(f))) {
     if (cur.length && (cur.length >= 5 || size + f.size > 35 * 1024 * 1024)) { batches.push(cur); cur = []; size = 0 }
     cur.push(f); size += f.size
   }
@@ -42,11 +56,13 @@ async function uploadAll(files: File[], onDone: (added: any[], failed: string[],
   let kept = 0
   const send = async (b: File[]) => {
     const fd = new FormData(); b.forEach((f) => fd.append('file', f))
+    const reading = b.length === 1 ? readings.get(b[0]) : undefined
+    if (reading) fd.append('reading', reading)
     const r = await api<any>('/api/receipts', { form: fd })
     if (isQueued(r)) { kept += b.length; return [] }
     return r.items as any[]
   }
-  setUpload({ busy: true, done: 0, total: files.length, failed: [] })
+  setUpload({ busy: true, done: 0, total: files.length, failed: [], reading: false })
   const added: any[] = [], failed: string[] = []
   let done = 0
   for (const b of batches) {
@@ -100,6 +116,11 @@ function Thumb({ r, onOpen, who, selected }: { r: any; onOpen: () => void; who?:
       <span className="relative block h-44 w-full shrink-0 overflow-hidden rounded-xl bg-[linear-gradient(160deg,rgb(var(--c-bg)),rgb(var(--c-muted)))]">
         {pdf ? <span className="flex h-full items-center justify-center text-ink-3"><FileText aria-hidden className="h-8 w-8" /></span>
           : <img src={thumb(r)} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-contain p-1.5 drop-shadow-sm transition duration-300 group-hover:scale-[1.03]" />}
+        {r.source === 'desktop' && (
+          <span title="Uploaded and read in the Vantora Windows app" className="absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-full border border-white/70 bg-surface/90 px-1.5 py-0.5 text-[10.5px] font-medium text-primary shadow backdrop-blur">
+            <Monitor aria-hidden className="h-3 w-3" />Windows
+          </span>
+        )}
         {r.source === 'mobile' && (
           <span title="Uploaded from the Vantora mobile app" className="absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-full border border-white/70 bg-surface/90 px-1.5 py-0.5 text-[10.5px] font-medium text-primary shadow backdrop-blur">
             <Smartphone aria-hidden className="h-3 w-3" />Mobile
@@ -338,7 +359,7 @@ export function ReceiptHub() {
       <div className="-mx-1 mb-6 flex gap-3 overflow-x-auto px-1 pb-2 pt-1">
         <label {...drop} className={`flex h-auto w-40 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-2xl border-2 border-dashed text-center text-xs transition-colors ${drag ? 'border-primary bg-primary-tint' : 'border-line hover:border-primary hover:bg-primary-tint'}`}>
           <Upload aria-hidden className="h-5 w-5 text-primary" />
-          <span className="font-medium text-ink-strong">{up.busy ? `${up.done} / ${up.total}` : 'Add receipts'}</span>
+          <span className="font-medium text-ink-strong">{up.busy ? `${up.reading ? 'Reading ' : ''}${up.done} / ${up.total}` : 'Add receipts'}</span>
           {up.busy && <span className="h-1 w-16 overflow-hidden rounded-full bg-muted"><span className="block h-full bg-primary" style={{ width: `${(up.done / Math.max(up.total, 1)) * 100}%` }} /></span>}
           {input}
         </label>

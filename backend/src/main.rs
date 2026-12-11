@@ -234,7 +234,7 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("Files are kept in {}", files.place);
     let st = AppState { db: pool, cfg, files };
 
-    if env("SEED_DEMO", "true") == "true" {
+    if env("SEED_DEMO", "false") == "true" {
         seed::demo(&st).await?;
     }
     seed::bootstrap(&st, &env("SUPERADMIN_EMAIL", "superadmin@vantora.local")).await?;

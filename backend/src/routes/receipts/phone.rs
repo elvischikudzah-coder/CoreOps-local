@@ -1,7 +1,8 @@
-//! The phone's reading of a receipt (sent with the upload by the Vantora app).
+//! A device's reading of a receipt (sent with the upload by a Vantora app).
 //!
-//! The Vantora app reads every receipt photo on the phone (Google ML Kit, works offline) and
-//! sends what it found with the upload. That reading is kept exactly as it is: the server does
+//! The Vantora phone app reads every receipt photo on the phone (Google ML Kit, works offline),
+//! and the Windows app reads photos on the PC (Windows' own text reader); each sends what it
+//! found with the upload. That reading is kept exactly as it is: the server does
 //! not read phone photos again (each device reads its own receipts).
 
 use serde::Deserialize;

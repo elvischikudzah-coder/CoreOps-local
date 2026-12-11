@@ -10,7 +10,8 @@
 # The sites are published on this computer only (127.0.0.1):
 #   Company app       http://localhost:8080
 #   Operator console  http://localhost:8090   (Super Admin + local email inbox at /mailbox)
-# Images and documents are kept in Cloudflare R2 and emails are sent with Resend (keys in .env).
+# Images and documents go to Cloudflare R2 and emails are sent with Resend once their keys are in
+# .env; until then files stay in the app-data volume and emails only in the local inbox.
 
 name: vantora
 
@@ -40,8 +41,9 @@ services:
     environment:
       OCR_WORKER_BIND: 0.0.0.0:8300
       OCR_WORKER_TOKEN: ${OCR_WORKER_TOKEN:-}
+      OCR_WORKER_ROOTS: /data/ocr-work # the only folder it may read and write
     volumes:
-      - ocr-work:/work
+      - ocr-work:/data/ocr-work # shared with the server at the same path
 
   # The Vantora server: company app, operator console and the web app it serves.
   app:
@@ -63,7 +65,6 @@ services:
       SUPERADMIN_EMAIL: ${SUPERADMIN_EMAIL:-superadmin@vantora.local}
       SEED_DEMO: ${SEED_DEMO:-false}
       DATA_DIR: /data
-      OCR_WORK_DIR: /work
       OCR_WORKER_URL: http://ocr-worker:8300
       OCR_WORKER_TOKEN: ${OCR_WORKER_TOKEN:-}
       # Images and documents: Cloudflare R2 when its keys are set, else the app-data volume.
@@ -77,7 +78,7 @@ services:
       GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
     volumes:
       - app-data:/data
-      - ocr-work:/work
+      - ocr-work:/data/ocr-work
     ports:
       - "127.0.0.1:${APP_PORT:-8080}:8080"
       - "127.0.0.1:${CONSOLE_PORT:-8090}:8090"

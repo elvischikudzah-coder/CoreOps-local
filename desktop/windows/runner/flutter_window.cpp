@@ -1,8 +1,29 @@
 #include "flutter_window.h"
 
+#include <flutter/standard_method_codec.h>
+
 #include <optional>
+#include <string>
+#include <thread>
+#include <vector>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "receipt_reader.h"
+
+namespace {
+
+// Posted to the window when a receipt read finishes; lparam is the OcrJob.
+constexpr UINT kReceiptReadDone = WM_APP + 0x51;
+
+struct OcrJob {
+  std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result;
+  std::vector<uint8_t> image;
+  bool ok = false;
+  std::vector<std::string> lines;
+  std::string error;
+};
+
+}  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -25,6 +46,28 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+
+  receipt_reader_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "vantora/receipt_reader",
+      &flutter::StandardMethodCodec::GetInstance());
+  receipt_reader_->SetMethodCallHandler([this](const auto& call, auto result) {
+    if (call.method_name() != "read") {
+      result->NotImplemented();
+      return;
+    }
+    const auto* bytes = call.arguments() ? std::get_if<std::vector<uint8_t>>(call.arguments()) : nullptr;
+    if (!bytes || bytes->empty()) {
+      result->Error("bad_args", "Expected the image bytes");
+      return;
+    }
+    auto* job = new OcrJob{std::move(result), *bytes};
+    HWND window = GetHandle();
+    std::thread([job, window]() {
+      job->ok = ReadReceiptText(job->image.data(), job->image.size(), &job->lines, &job->error);
+      job->image.clear();
+      if (!PostMessage(window, kReceiptReadDone, 0, reinterpret_cast<LPARAM>(job))) delete job;
+    }).detach();
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -40,6 +83,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  receipt_reader_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -51,6 +95,18 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == kReceiptReadDone) {
+    std::unique_ptr<OcrJob> job(reinterpret_cast<OcrJob*>(lparam));
+    if (job->ok) {
+      flutter::EncodableList lines;
+      for (auto& line : job->lines) lines.emplace_back(std::move(line));
+      job->result->Success(flutter::EncodableValue(std::move(lines)));
+    } else {
+      job->result->Error("unreadable", job->error);
+    }
+    return 0;
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

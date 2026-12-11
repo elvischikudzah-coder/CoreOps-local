@@ -1,0 +1,18 @@
+# Keep the Docker build context small: only sources go in.
+.git
+**/node_modules
+**/target
+**/build
+**/.dart_tool
+**/dist
+**/.venv
+**/__pycache__
+backend/data
+mobile
+desktop
+tools
+docs
+*.apk
+*.log
+.env
+**/.env
