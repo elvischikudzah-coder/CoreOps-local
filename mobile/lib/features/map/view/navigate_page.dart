@@ -6,6 +6,7 @@
 // Your speed shows in a circle with the road's speed limit beside it; above the limit the road
 // ahead turns red and a message gives the limit until you are back under it.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
@@ -18,6 +19,9 @@ import 'package:coreops/features/map/data/voice.dart';
 
 const _route = '#FFFFFF';
 const _speeding = '#E5484D';
+/// You: a green dot. The destination: a dark pin with a white ring.
+const _you = '#2E9E6A';
+const _dest = '#111827';
 /// km/h over the limit before it counts as speeding (GPS speed wobbles a little).
 const _tolerance = 3;
 
@@ -68,6 +72,9 @@ class _NavigatePageState extends State<NavigatePage> {
   int? limit;
   bool usual = false, over = false;
   Position? lastFix;
+  Circle? youDot;
+  Timer? still;
+  bool firstFix = true;
   ScaffoldMessengerState? messenger;
 
   @override
@@ -77,6 +84,14 @@ class _NavigatePageState extends State<NavigatePage> {
     if (route != null) _loadLimits();
     voice.init().then((_) { if (mounted) setState(() {}); if (route != null) { voice.start(route!); spoke = true; } });
     _start();
+    // No new fix for a few seconds (a phone standing still sends none): you are not moving.
+    still = Timer.periodic(const Duration(seconds: 2), (_) {
+      final f = lastFix;
+      if (f == null || (kmh ?? 0) == 0 || DateTime.now().difference(f.timestamp).inSeconds < 5) return;
+      kmh = 0;
+      _checkSpeed(at);
+      if (mounted) setState(() {});
+    });
   }
 
   @override
@@ -89,6 +104,7 @@ class _NavigatePageState extends State<NavigatePage> {
   void dispose() {
     if (over) messenger?.hideCurrentSnackBar();
     sub?.cancel();
+    still?.cancel();
     voice.dispose();
     super.dispose();
   }
@@ -100,6 +116,11 @@ class _NavigatePageState extends State<NavigatePage> {
       if (mounted) setState(() => noRoute = true);
       return;
     }
+    // Start at once from where the phone last knew it was (if recent); live fixes follow.
+    try {
+      final last = await Geolocator.getLastKnownPosition();
+      if (last != null && me == null && DateTime.now().difference(last.timestamp).inMinutes < 5) await _fix(last);
+    } catch (_) {}
     sub = Geolocator.getPositionStream(locationSettings: const LocationSettings(accuracy: LocationAccuracy.bestForNavigation, distanceFilter: 4))
         .listen(_fix, onError: (_) {});
   }
@@ -146,6 +167,9 @@ class _NavigatePageState extends State<NavigatePage> {
   /// Speed from the GPS (or from the last two fixes when the phone gives none), smoothed.
   void _speed(Position p) {
     double? s = p.speed >= 0 ? p.speed * 3.6 : null;
+    // GPS speed while standing still wobbles a few km/h: below walking pace, or no surer than
+    // its own error, it counts as not moving.
+    if (s != null && (s < 4 || (p.speedAccuracy > 0 && p.speed < p.speedAccuracy))) s = 0;
     final prev = lastFix;
     if (s == null && prev != null) {
       final secs = p.timestamp.difference(prev.timestamp).inMilliseconds / 1000;
@@ -154,7 +178,7 @@ class _NavigatePageState extends State<NavigatePage> {
     lastFix = p;
     if (s == null) return;
     kmh = kmh == null ? s : kmh! * .4 + s * .6;
-    if (kmh! < 2) kmh = 0;
+    if (kmh! < 4) kmh = 0;
   }
 
   /// Over the limit: the road ahead turns red and a message gives the limit; back under it, both go.
@@ -200,10 +224,23 @@ class _NavigatePageState extends State<NavigatePage> {
   }
 
   Future<void> _fix(Position p) async {
+    final fix = LatLng(p.latitude, p.longitude);
+    // Standing still the GPS position drifts (tens of metres where the signal is weak): a small
+    // shift without real speed is ignored, so the dot stays where you are.
+    final prev = me;
+    if (prev != null && p.speed < 1.5 && distKm(prev, fix) * 1000 < math.max(12, p.accuracy * .8)) {
+      lastFix = p;
+      kmh = 0;
+      _checkSpeed(at);
+      if (mounted) setState(() {});
+      return;
+    }
     _speed(p);
-    me = LatLng(p.latitude, p.longitude);
+    me = fix;
     if (route == null) {
       _checkSpeed(null);
+      _moveYou(me!);
+      if (following) _chase(me!, 0);
       if (mounted) setState(() {});
       if (!rerouting) await _plan(me!);
       return;
@@ -216,6 +253,10 @@ class _NavigatePageState extends State<NavigatePage> {
       final ni = nextStep(route!, l.alongKm);
       voice.progress(route!, ni, (route!.steps[ni].startKm - l.alongKm) * 1000);
     }
+    // A saved route planned from somewhere else: plan it again from where you are now.
+    final wasFirst = firstFix;
+    firstFix = false;
+    if (wasFirst && l.offKm > 0.15 && !rerouting && !arrived) _plan(me!);
     // Off the road route for a few fixes: plan again (not more than every 15 s).
     offCount = l.offKm > 0.06 ? offCount + 1 : 0;
     if (offCount >= 3 && !rerouting && !arrived && DateTime.now().difference(lastReroute).inSeconds > 15) {
@@ -224,6 +265,7 @@ class _NavigatePageState extends State<NavigatePage> {
     }
     _checkSpeed(l);
     _updateLines(l);
+    _moveYou(l.offKm < 0.05 ? l.point : me!);
     if (following) _chase(l.offKm < 0.05 ? l.point : me!, l.heading);
     if (mounted) setState(() {});
   }
@@ -242,8 +284,23 @@ class _NavigatePageState extends State<NavigatePage> {
     done = await c.addLine(LineOptions(geometry: [r.coords.first, r.coords.first], lineColor: '#7A7A7A', lineWidth: 7, lineOpacity: .8, lineJoin: 'round'));
     await c.addLine(LineOptions(geometry: r.coords, lineColor: '#000000', lineWidth: 11, lineJoin: 'round'));
     ahead = await c.addLine(LineOptions(geometry: r.coords, lineColor: over ? _speeding : _route, lineWidth: 7, lineJoin: 'round'));
-    await c.addCircle(CircleOptions(geometry: widget.to, circleRadius: 10, circleColor: '#2E9E6A', circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
+    await c.addCircle(CircleOptions(geometry: widget.to, circleRadius: 10, circleColor: _dest, circleStrokeColor: '#FFFFFF', circleStrokeWidth: 4));
+    youDot = null;
     if (at != null) _updateLines(at!);
+    final m = me;
+    if (m != null) _moveYou(at != null && at!.offKm < 0.05 ? at!.point : m);
+  }
+
+  /// The green dot: where you are (on the road when you're on the route).
+  Future<void> _moveYou(LatLng p) async {
+    final c = ctl;
+    if (c == null) return;
+    final d = youDot;
+    if (d != null) {
+      await c.updateCircle(d, CircleOptions(geometry: p));
+    } else {
+      youDot = await c.addCircle(CircleOptions(geometry: p, circleRadius: 9, circleColor: _you, circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
+    }
   }
 
   Future<void> _updateLines(Located l) async {
@@ -289,10 +346,8 @@ class _NavigatePageState extends State<NavigatePage> {
       body: Stack(children: [
         MapLibreMap(
           styleString: coreOpsStyle(dark: true),
-          initialCameraPosition: CameraPosition(target: widget.to, zoom: 15, tilt: 58),
-          myLocationEnabled: true,
-          myLocationTrackingMode: MyLocationTrackingMode.none, // the camera follows the route (see _chase)
-          myLocationRenderMode: MyLocationRenderMode.gps,
+          // Opens where the trip starts (not at the destination); you are the green dot.
+          initialCameraPosition: CameraPosition(target: me ?? widget.route?.coords.first ?? widget.to, zoom: 15, tilt: 58),
           compassEnabled: false,
           attributionButtonPosition: AttributionButtonPosition.bottomLeft,
           onMapCreated: (m) => ctl = m,
