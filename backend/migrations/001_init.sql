@@ -1,4 +1,4 @@
--- CoreOps local schema (SQLite). Every tenant-owned table carries tenant_id.
+-- Vantora local schema (SQLite). Every tenant-owned table carries tenant_id.
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS platform_users (

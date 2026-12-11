@@ -13,7 +13,7 @@ export const MARK_O = MARK_ACCENT
 
 
 /** The mark on its tile (black in light mode, white in dark mode). */
-export function CoreOpsMark({ className = 'h-9 w-9', round = 12 }: { className?: string; round?: number }) {
+export function VantoraMark({ className = 'h-9 w-9', round = 12 }: { className?: string; round?: number }) {
   const id = `vt-g-${useId().replace(/:/g, '')}`
   return (
     <svg aria-hidden viewBox="0 0 48 48" className={className}>
@@ -23,7 +23,6 @@ export function CoreOpsMark({ className = 'h-9 w-9', round = 12 }: { className?:
     </svg>
   )
 }
-export const VantoraMark = CoreOpsMark
 
 /** Small loading mark for buttons, badges and panels: the V draws itself, over and over. */
 export function LogoSpin({ className = 'h-4 w-4', label = 'Loading' }: { className?: string; label?: string }) {

@@ -1,6 +1,6 @@
-# coreops
+# vantora
 
-CoreOps mobile app
+Vantora mobile app
 
 ## Getting Started
 

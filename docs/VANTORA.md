@@ -1,4 +1,4 @@
-# CoreOps — Master Specification
+# Vantora — Master Specification
 
 Multi-tenant SaaS for company operations: expenses, petty cash, fleet and garage jobs, canteen meals, branch/booth compliance, and IT assets.
 Items marked **(decision pending)** or **(proposed)** are not yet confirmed.
@@ -7,7 +7,7 @@ Items marked **(decision pending)** or **(proposed)** are not yet confirmed.
 
 | File | Contents |
 |---|---|
-| `COREOPS.md` (this file) | Master specification: goals, portals, modules, access, security, stack, build stages |
+| `VANTORA.md` (this file) | Master specification: goals, portals, modules, access, security, stack, build stages |
 | `DESIGN.md` | Design system: blue brand colours, Inter font, icons, side navigation, snackbars, map design, location capture screen |
 | `SCREENS.md` | Content of every navigation item and submenu: cards, graphs, tables, filters, actions, forms |
 
@@ -294,7 +294,7 @@ Missing values remain null/unknown. The system must never guess, infer or silent
 8. All processing, retries, corrections, overrides and decisions are tenant-scoped and auditable.
 ## FINAL — Reference Design Integration
 
-The supplied Stitch reference is a visual and interaction reference for the Employee request and petty-cash experience. Adapt its useful patterns to CoreOps; do not reproduce its product branding, exact wording, or every screen literally.
+The supplied Stitch reference is a visual and interaction reference for the Employee request and petty-cash experience. Adapt its useful patterns to Vantora; do not reproduce its product branding, exact wording, or every screen literally.
 
 ### Request experience
 - Use a persistent, role-aware left navigation on desktop, with the active destination clearly highlighted and secondary destinations grouped beneath their parent module.
@@ -310,4 +310,4 @@ The supplied Stitch reference is a visual and interaction reference for the Empl
 
 ### Dribbble-inspired location discovery
 - For Branches, Booths, compliance visits and other location-based workflows, use the previously selected OutletBuddy reference as an interaction pattern: synchronised map and result list, prominent search/filter controls, selectable markers, selected-result details and a mobile bottom sheet.
-- Use CoreOps blue tokens and CoreOps typography. The map pattern is for location-oriented workflows; it should not be forced into ordinary expense, finance or request pages.
+- Use Vantora blue tokens and Vantora typography. The map pattern is for location-oriented workflows; it should not be forced into ordinary expense, finance or request pages.

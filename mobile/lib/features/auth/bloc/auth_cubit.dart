@@ -7,9 +7,9 @@ import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:workmanager/workmanager.dart';
 
-import 'package:coreops/core/api/api.dart';
-import 'package:coreops/features/auth/view/signin.dart' show canUseBiometrics;
-import 'package:coreops/features/receipts/data/receipt_store.dart';
+import 'package:vantora/core/api/api.dart';
+import 'package:vantora/features/auth/view/signin.dart' show canUseBiometrics;
+import 'package:vantora/features/receipts/data/receipt_store.dart';
 
 enum AuthStage { starting, onboarding, signedOut, changePassword, locked, ready }
 

@@ -12,7 +12,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
-import 'package:coreops/core/offline/storage.dart';
+import 'package:vantora/core/offline/storage.dart';
 
 Future<Directory> _dir(String name) async {
   final d = Directory('${(await getApplicationSupportDirectory()).path}${Platform.pathSeparator}$name');

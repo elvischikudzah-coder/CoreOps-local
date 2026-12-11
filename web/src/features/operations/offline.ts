@@ -66,7 +66,7 @@ export function registerMapWorker() {
 
 function db(): Promise<IDBDatabase> {
   return new Promise((res, rej) => {
-    const r = indexedDB.open('coreops-offline', 1)
+    const r = indexedDB.open('vantora-offline', 1)
     r.onupgradeneeded = () => { const s = r.result.createObjectStore('routes', { keyPath: 'id' }); s.createIndex('key', 'key') }
     r.onsuccess = () => res(r.result)
     r.onerror = () => rej(r.error)

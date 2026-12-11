@@ -2,9 +2,9 @@
 // title, a frosted preview of the feature, Skip / Next).
 import 'package:flutter/material.dart';
 
-import 'package:coreops/core/ui/glass.dart';
-import 'package:coreops/core/ui/logo.dart';
-import 'package:coreops/core/ui/theme.dart';
+import 'package:vantora/core/ui/glass.dart';
+import 'package:vantora/core/ui/logo.dart';
+import 'package:vantora/core/ui/theme.dart';
 
 class Onboarding extends StatefulWidget {
   final VoidCallback onDone;
@@ -84,7 +84,7 @@ class _OnboardingState extends State<Onboarding> {
               itemBuilder: (ctx, i) {
                 final s = _slides[i];
                 return ListView(padding: const EdgeInsets.fromLTRB(28, 40, 28, 16), children: [
-                  if (i == 0) const Center(child: CoreOpsMark(size: 54)),
+                  if (i == 0) const Center(child: VantoraMark(size: 54)),
                   if (i == 0) const SizedBox(height: 22),
                   Text(s.title, textAlign: TextAlign.center, style: TextStyle(fontSize: 38, height: 1.12, fontWeight: FontWeight.w300, color: c.inkStrong, letterSpacing: -.6)),
                   const SizedBox(height: 14),

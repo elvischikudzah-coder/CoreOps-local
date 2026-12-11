@@ -1,4 +1,4 @@
-/** CoreOps design tokens — v6: the "Finity" dashboard reference everywhere. Dark is the main look
+/** Vantora design tokens — v6: the "Finity" dashboard reference everywhere. Dark is the main look
  *  (black frame, charcoal cards, violet accent, cyan and pink secondaries); light mode is the same
  *  layout on a pale canvas. Every colour is a CSS variable (RGB channels, see styles.css), so the
  *  whole app switches between themes with one attribute: <html data-theme="dark|light">. */

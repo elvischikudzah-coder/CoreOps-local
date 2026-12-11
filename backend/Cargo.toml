@@ -1,5 +1,5 @@
 [package]
-name = "coreops-api"
+name = "vantora-api"
 version = "0.1.0"
 edition = "2024"
 

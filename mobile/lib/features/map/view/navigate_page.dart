@@ -12,10 +12,10 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 
-import 'package:coreops/core/ui/theme.dart';
-import 'package:coreops/features/map/data/mapstyle.dart';
-import 'package:coreops/features/map/data/routing.dart';
-import 'package:coreops/features/map/data/voice.dart';
+import 'package:vantora/core/ui/theme.dart';
+import 'package:vantora/features/map/data/mapstyle.dart';
+import 'package:vantora/features/map/data/routing.dart';
+import 'package:vantora/features/map/data/voice.dart';
 
 const _route = '#FFFFFF';
 const _speeding = '#E5484D';
@@ -345,7 +345,7 @@ class _NavigatePageState extends State<NavigatePage> {
       backgroundColor: c.page,
       body: Stack(children: [
         MapLibreMap(
-          styleString: coreOpsStyle(dark: true),
+          styleString: vantoraStyle(dark: true),
           // Opens where the trip starts (not at the destination); you are the green dot.
           initialCameraPosition: CameraPosition(target: me ?? widget.route?.coords.first ?? widget.to, zoom: 15, tilt: 58),
           compassEnabled: false,

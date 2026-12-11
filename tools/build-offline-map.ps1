@@ -1,5 +1,5 @@
-# Builds CoreOps' offline map of Zimbabwe: map tiles + label fonts in backend\data\maps.
-# CoreOps then serves the map itself, so maps work with no internet for everyone on this server.
+# Builds Vantora' offline map of Zimbabwe: map tiles + label fonts in backend\data\maps.
+# Vantora then serves the map itself, so maps work with no internet for everyone on this server.
 #
 #   powershell -ExecutionPolicy Bypass -File tools\build-offline-map.ps1
 #
@@ -10,7 +10,7 @@
 #   • Zimbabwe OpenStreetMap extract from Geofabrik (checksum-verified), © OpenStreetMap contributors (ODbL)
 #   • tilemaker v2.4.0 (Windows build) turns it into vector tiles in the OpenMapTiles schema
 #   • Noto Sans fonts for map labels from OpenFreeMap
-# Re-run monthly to pick up new roads and places. Restart CoreOps afterwards.
+# Re-run monthly to pick up new roads and places. Restart Vantora afterwards.
 param(
   [string]$Work = (Join-Path $PSScriptRoot 'offline-map-work'),
   [string]$MapDir = (Join-Path (Split-Path $PSScriptRoot -Parent) 'backend\data\maps')
@@ -50,11 +50,11 @@ $res = Join-Path $tm 'resources'
 #    (Zimbabwe is landlocked).
 $cfg = Get-Content -Raw (Join-Path $res 'config-openmaptiles.json') | ConvertFrom-Json
 foreach ($k in 'ocean', 'urban_areas', 'ice_shelf', 'glacier') { $cfg.layers.PSObject.Properties.Remove($k) }
-$cfg.settings.name = 'CoreOps Zimbabwe offline map'
+$cfg.settings.name = 'Vantora Zimbabwe offline map'
 $cfg.settings.filemetadata.tiles = @('/map/tiles/{z}/{x}/{y}.pbf')
 $cfg.settings.filemetadata | Add-Member -Force NoteProperty built (Get-Date -Format 'yyyy-MM-dd')
 $cfg.settings.filemetadata | Add-Member -Force NoteProperty attribution '© OpenStreetMap contributors'
-$cfgFile = Join-Path $res 'config-coreops.json'
+$cfgFile = Join-Path $res 'config-vantora.json'
 $cfg | ConvertTo-Json -Depth 20 | Set-Content -Encoding utf8 $cfgFile
 
 # 4. Build the tiles (a few minutes), then swap the new file in.
@@ -84,4 +84,4 @@ foreach ($font in 'Noto Sans Regular', 'Noto Sans Bold') {
 $size = [math]::Round((Get-Item (Join-Path $MapDir 'zimbabwe.mbtiles')).Length / 1MB, 1)
 Write-Host ""
 Write-Host "Done: $MapDir\zimbabwe.mbtiles ($size MB) and label fonts."
-Write-Host 'Restart CoreOps. Maps now load from this server, with or without internet.'
+Write-Host 'Restart Vantora. Maps now load from this server, with or without internet.'

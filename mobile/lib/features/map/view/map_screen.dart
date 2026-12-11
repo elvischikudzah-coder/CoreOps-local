@@ -13,14 +13,14 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 
-import 'package:coreops/core/api/api.dart';
-import 'package:coreops/core/ui/glass.dart';
-import 'package:coreops/core/ui/logo.dart';
-import 'package:coreops/core/ui/theme.dart';
-import 'package:coreops/features/map/data/mapstyle.dart';
-import 'package:coreops/features/map/data/offline_maps.dart';
-import 'package:coreops/features/map/data/routing.dart';
-import 'package:coreops/features/map/view/navigate_page.dart';
+import 'package:vantora/core/api/api.dart';
+import 'package:vantora/core/ui/glass.dart';
+import 'package:vantora/core/ui/logo.dart';
+import 'package:vantora/core/ui/theme.dart';
+import 'package:vantora/features/map/data/mapstyle.dart';
+import 'package:vantora/features/map/data/offline_maps.dart';
+import 'package:vantora/features/map/data/routing.dart';
+import 'package:vantora/features/map/view/navigate_page.dart';
 
 // The app's own colours (core/ui/theme.dart), so these screens look like every other one.
 
@@ -351,7 +351,7 @@ class _LocationsMapState extends State<LocationsMap> {
     return Scaffold(
       body: Stack(children: [
         MapLibreMap(
-          styleString: coreOpsStyle(dark: dark),
+          styleString: vantoraStyle(dark: dark),
           initialCameraPosition: CameraPosition(target: widget.me ?? const LatLng(-19.0, 29.85), zoom: widget.me == null ? 5.6 : 10),
           cameraTargetBounds: CameraTargetBounds(LatLngBounds(southwest: LatLng(zimSouthWest[0], zimSouthWest[1]), northeast: LatLng(zimNorthEast[0], zimNorthEast[1]))),
           minMaxZoomPreference: const MinMaxZoomPreference(5.3, 18),
@@ -453,7 +453,7 @@ class _LocationPageState extends State<LocationPage> {
           SizedBox(
             height: h * .42,
             child: MapLibreMap(
-              styleString: coreOpsStyle(dark: dark),
+              styleString: vantoraStyle(dark: dark),
               initialCameraPosition: CameraPosition(target: at, zoom: 13),
               rotateGesturesEnabled: false, tiltGesturesEnabled: false, compassEnabled: false,
               attributionButtonPosition: AttributionButtonPosition.bottomLeft,

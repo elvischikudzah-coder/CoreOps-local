@@ -7,9 +7,9 @@
 import { ReactNode, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, Building2, CalendarCheck, ChevronLeft, ChevronRight, House, Layers, LocateFixed, Minus, Navigation, Plus, Route as RouteIcon, ShieldCheck, Store, Users, X } from 'lucide-react'
-import { CoreOpsMark } from '@/shared/components/logo'
+import { VantoraMark } from '@/shared/components/logo'
 import { date } from '@/shared/lib/format'
-import { MAP_BOX_STYLE, OfflineNote, maplibregl, useCoreOpsMap, type MLMap } from '@/shared/lib/maplibre'
+import { MAP_BOX_STYLE, OfflineNote, maplibregl, useVantoraMap, type MLMap } from '@/shared/lib/maplibre'
 import { PinStatusToggle, pinElement, usePinStatus } from '@/features/operations/map'
 import { useTheme } from '@/shared/lib/theme'
 import { cacheJourney, fmtBytes, markOffline, markOnline, registerMapWorker, savedRouteFor, useOfflineStatus } from '@/features/operations/offline'
@@ -214,7 +214,7 @@ export function PanelHeader({ title, back, action }: { title: string; back?: str
     <div className="sticky top-0 z-10 flex items-center gap-3 bg-surface px-4 pb-3 pt-4">
       <button className="co-icon-btn" aria-label="Back" title="Back" onClick={() => (typeof back === 'string' ? nav(back) : back ? back() : nav(-1))}><ArrowLeft aria-hidden className="h-4 w-4" /></button>
       <div className="flex min-w-0 flex-1 items-center justify-center gap-2">
-        <CoreOpsMark className="h-7 w-7" round={9} />
+        <VantoraMark className="h-7 w-7" round={9} />
         <h1 className="truncate text-[15px] font-semibold text-ink-strong">{title}</h1>
       </div>
       <div className="flex min-w-8 justify-end">{action}</div>
@@ -282,7 +282,7 @@ export function LocationsMap({ locations, selected, onSelect, here = null, onLoc
   }
   const [theme] = useTheme()
   const startAt = pick && pick.lat != null && pick.lng != null ? { center: [pick.lng, pick.lat] as [number, number], zoom: 15 } : {}
-  const { map, ready, offline } = useCoreOpsMap(box, { satellite, onStyle: (m) => drawRoute(m), look: navigating && theme === 'dark' ? 'nav' : null, controls: false, ...startAt })
+  const { map, ready, offline } = useVantoraMap(box, { satellite, onStyle: (m) => drawRoute(m), look: navigating && theme === 'dark' ? 'nav' : null, controls: false, ...startAt })
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null)
   const [trip, setTripState] = useState<Trip | null>(null)
   const tripCb = useRef(onTrip)

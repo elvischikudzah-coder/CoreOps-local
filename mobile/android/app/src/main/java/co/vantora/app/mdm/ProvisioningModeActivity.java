@@ -1,6 +1,6 @@
-package co.coreops.app.mdm;
+package co.vantora.app.mdm;
 
-import co.coreops.app.R;
+import co.vantora.app.R;
 
 import android.app.Activity;
 import android.app.admin.DevicePolicyManager;

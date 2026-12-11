@@ -3,11 +3,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-import 'package:coreops/core/offline/offline_store.dart';
-import 'package:coreops/core/ui/glass.dart';
-import 'package:coreops/core/ui/logo.dart';
-import 'package:coreops/core/ui/theme.dart';
-import 'package:coreops/features/sync/bloc/sync_cubit.dart';
+import 'package:vantora/core/offline/offline_store.dart';
+import 'package:vantora/core/ui/glass.dart';
+import 'package:vantora/core/ui/logo.dart';
+import 'package:vantora/core/ui/theme.dart';
+import 'package:vantora/features/sync/bloc/sync_cubit.dart';
 
 class SyncBanner extends StatelessWidget {
   const SyncBanner({super.key});

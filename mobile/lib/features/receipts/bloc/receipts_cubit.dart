@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-import 'package:coreops/features/receipts/data/receipt_store.dart';
+import 'package:vantora/features/receipts/data/receipt_store.dart';
 
 class ReceiptsState extends Equatable {
   final List<Scan> scans;

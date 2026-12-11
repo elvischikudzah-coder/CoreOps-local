@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS kitchen_m365 (
   client_secret TEXT,
   target_kind TEXT NOT NULL DEFAULT 'onedrive',   -- onedrive | sharepoint
   target TEXT,                                    -- owner's email (OneDrive) or site URL (SharePoint)
-  folder TEXT NOT NULL DEFAULT 'CoreOps',
+  folder TEXT NOT NULL DEFAULT 'Vantora',
   file_name TEXT NOT NULL DEFAULT 'Lunch register.xlsx',
   enabled INTEGER NOT NULL DEFAULT 0,
   dirty INTEGER NOT NULL DEFAULT 1,

@@ -6,7 +6,7 @@ import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:http/http.dart' as http;
 
-import 'package:coreops_desktop/core/data/settings.dart';
+import 'package:vantora_desktop/core/data/settings.dart';
 
 class ConnectState extends Equatable {
   final bool busy;

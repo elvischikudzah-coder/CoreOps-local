@@ -9,7 +9,7 @@ import 'dart:math' as math;
 import 'package:http/http.dart' as http;
 import 'package:maplibre_gl/maplibre_gl.dart';
 
-import 'package:coreops/core/offline/offline_store.dart';
+import 'package:vantora/core/offline/offline_store.dart';
 
 const _routers = [
   'https://routing.openstreetmap.de/routed-car/route/v1/driving',

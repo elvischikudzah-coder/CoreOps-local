@@ -3,9 +3,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-import 'package:coreops/core/ui/glass.dart';
-import 'package:coreops/core/ui/theme.dart';
-import 'package:coreops/features/modules/bloc/modules_cubit.dart';
+import 'package:vantora/core/ui/glass.dart';
+import 'package:vantora/core/ui/theme.dart';
+import 'package:vantora/features/modules/bloc/modules_cubit.dart';
 
 class CustomiseTabsScreen extends StatelessWidget {
   const CustomiseTabsScreen({super.key});

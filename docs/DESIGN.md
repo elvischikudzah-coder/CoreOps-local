@@ -1,29 +1,29 @@
-# CoreOps — DESIGN.md
+# Vantora — DESIGN.md
 
-Unified design system and master UI prompt for all CoreOps portals (web) and the mobile app.
-Items marked **(proposed)** are suggested defaults to confirm against the Google Stitch screens. Everything else comes from the project brief. Functional requirements live in `COREOPS.md`.
+Unified design system and master UI prompt for all Vantora portals (web) and the mobile app.
+Items marked **(proposed)** are suggested defaults to confirm against the Google Stitch screens. Everything else comes from the project brief. Functional requirements live in `VANTORA.md`.
 
 ## 1. Project overview
 
-CoreOps is a professional multi-tenant SaaS operations platform covering:
+Vantora is a professional multi-tenant SaaS operations platform covering:
 - Employee requests, expenses, petty cash and receipts
 - Finance and financial reporting
 - Garage repair and maintenance, fleet service records
 - Compliance (branches, booths, lite branches), canteen, IT assets (optional modules)
 - Company administration and platform super administration
 
-The design must be modern, professional, clean, spacious, trustworthy and consistent across all portals and devices. CoreOps is one visual ecosystem: no competing palettes, inconsistent icon styles, unrelated layouts or different branding between modules.
+The design must be modern, professional, clean, spacious, trustworthy and consistent across all portals and devices. Vantora is one visual ecosystem: no competing palettes, inconsistent icon styles, unrelated layouts or different branding between modules.
 
 ## 2. Design references
 
 - **CarePlus Healthcare SaaS:** clean layouts, spacious interfaces, modern typography, balanced cards, professional dashboard composition, minimal clutter.
 - **OutletBuddy Interactive Map:** map interaction patterns, map-to-sidebar composition, search/filter toolbar, marker selection, result cards, and a synchronised map/list experience.
 
-Do not copy their branding or colour schemes. CoreOps has its own identity, defined by the blue system below.
+Do not copy their branding or colour schemes. Vantora has its own identity, defined by the blue system below.
 
 ## 3. Colour system
 
-CoreOps uses a **blue-based design system**. All portals share the same tokens.
+Vantora uses a **blue-based design system**. All portals share the same tokens.
 
 ### Primary blue palette
 | Token | Value |
@@ -61,7 +61,7 @@ CoreOps uses a **blue-based design system**. All portals share the same tokens.
 - **Light Blue and Blue Tint:** subtle highlights, selected cards, information panels, soft backgrounds.
 - **Dark Navy:** important headings or high-emphasis text where appropriate.
 - White cards over light neutral backgrounds.
-- **No orange anywhere** as a CoreOps brand colour.
+- **No orange anywhere** as a Vantora brand colour.
 - Do not use blue for every element. Keep the interface restrained and balanced.
 - Success, warning and error stay distinct from the brand blue.
 - Text on warning and error backgrounds uses Primary Text or a darker shade of the semantic colour so contrast holds **(proposed)**.
@@ -118,7 +118,7 @@ Monochromatic **Lucide-style outline icons**, one consistent size and stroke wei
 ### 7.1 Side navigation bar
 
 **Structure (top to bottom)**
-1. **Header:** CoreOps logo and the portal name. For users with access to more than one portal, a switcher below it (cross-portal links, shown only when their group grants them).
+1. **Header:** Vantora logo and the portal name. For users with access to more than one portal, a switcher below it (cross-portal links, shown only when their group grants them).
 2. **Company block:** company name and logo (client portals only; the Super Admin portal shows "Platform").
 3. **Navigation groups:** small section labels (Secondary Text, uppercase **(proposed)**) with items under each.
 4. **Footer:** Help, Settings, collapse/expand control, and the user card (avatar, name, role) with a menu containing Profile and Sign out.
@@ -503,7 +503,7 @@ One shared design system, separate portal layouts.
 
 ## 15. Final design requirement
 
-CarePlus defines the clean, spacious aesthetic. OutletBuddy defines the interactive map experience. The CoreOps blue system defines the brand. All portals, dashboards, forms, tables, maps and mobile interfaces follow these same rules, so the product looks and feels like one professionally designed enterprise SaaS platform.
+CarePlus defines the clean, spacious aesthetic. OutletBuddy defines the interactive map experience. The Vantora blue system defines the brand. All portals, dashboards, forms, tables, maps and mobile interfaces follow these same rules, so the product looks and feels like one professionally designed enterprise SaaS platform.
 
 ## 16. Open items
 
@@ -515,7 +515,7 @@ CarePlus defines the clean, spacious aesthetic. OutletBuddy defines the interact
 
 ## 17. OCR and receipt intelligence design
 
-The receipt experience must feel like a guided, trustworthy review process rather than a technical OCR console. It uses the existing CoreOps blue design system, Inter typography, shared components and portal permissions. No orange brand colour is introduced.
+The receipt experience must feel like a guided, trustworthy review process rather than a technical OCR console. It uses the existing Vantora blue design system, Inter typography, shared components and portal permissions. No orange brand colour is introduced.
 
 ### 17.1 Capture and upload
 - Provide clear actions for camera capture, gallery selection, image upload, PDF upload and batch upload where the user's role permits it.
@@ -618,14 +618,14 @@ Company Admin screens expose only tenant-authorised settings, such as permitted 
 6. Desktop supports efficient side-by-side review; mobile supports clear stacked/tabbed review.
 ## 19. FINAL — Stitch Reference Layout Adaptation
 
-The supplied Stitch screenshot is a collage of request-list, new petty-cash request, request-detail, receipt/OCR and approval views. Treat it as a layout reference for these CoreOps workflows. The uploaded images show the same composition twice; they do not establish additional independent screens.
+The supplied Stitch screenshot is a collage of request-list, new petty-cash request, request-detail, receipt/OCR and approval views. Treat it as a layout reference for these Vantora workflows. The uploaded images show the same composition twice; they do not establish additional independent screens.
 
 ### 19.1 Shared application shell
-- Desktop: persistent left navigation, compact organisation/product header and a clear content canvas. The active navigation item uses a strong CoreOps-blue highlight; inactive items remain quiet and legible.
+- Desktop: persistent left navigation, compact organisation/product header and a clear content canvas. The active navigation item uses a strong Vantora-blue highlight; inactive items remain quiet and legible.
 - Keep navigation labels and grouping consistent across portals, while showing only destinations the signed-in role is allowed to access.
 - Use a restrained page header with breadcrumb/context, title, short supporting description and one visually dominant primary action.
 - Maintain a calm blue-and-white surface system with subtle blue-tinted panels, thin neutral borders and restrained shadows. Do not copy the reference's brand, logo, exact labels or colour values.
-- Keep CoreOps blue as the only primary brand direction. Do not introduce orange. Semantic warning/error colours may still be used where necessary and must always have text labels.
+- Keep Vantora blue as the only primary brand direction. Do not introduce orange. Semantic warning/error colours may still be used where necessary and must always have text labels.
 
 ### 19.2 Request list and dashboard
 - Place a compact row of summary cards below the page header. Cards should communicate a small set of useful metrics, not become oversized dashboard tiles.
@@ -654,11 +654,11 @@ The supplied Stitch screenshot is a collage of request-list, new petty-cash requ
 - Show the approval timeline as a chronological, vertically scannable component with stage, actor/role, timestamp, outcome and pending action. Keep comments and send-back reasons close to the relevant stage.
 - Finance-only payment and reconciliation actions must never appear in the Employee or Garage portal unless explicitly granted by policy.
 
-### 19.6 Dribbble OutletBuddy interaction applied to CoreOps
+### 19.6 Dribbble OutletBuddy interaction applied to Vantora
 - Retain the previously specified OutletBuddy-inspired map-to-list experience for Branches, Booths and compliance/location workflows: map with a synchronised results panel, prominent search and filters, result count, selectable markers, selected-result details and contextual actions.
 - On mobile, turn the result panel into a draggable bottom sheet over the map.
 - Selecting a map marker and selecting its result card must remain synchronised. Filtering and map movement should update the visible results and count.
-- Use the CoreOps blue palette, existing semantic status tokens and Lucide icon style. Do not copy OutletBuddy branding or force its map layout onto finance/request pages.
+- Use the Vantora blue palette, existing semantic status tokens and Lucide icon style. Do not copy OutletBuddy branding or force its map layout onto finance/request pages.
 
 ### 19.7 Responsive and accessibility rules
 - Desktop is optimised for efficient side-by-side review and multi-column data entry; tablet may reduce columns; mobile uses stacked sections and touch-friendly controls.

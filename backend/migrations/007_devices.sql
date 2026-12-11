@@ -1,4 +1,4 @@
--- 007: CoreOps' own MDM (IT Asset Management). Additive only.
+-- 007: Vantora' own MDM (IT Asset Management). Additive only.
 
 -- One row per managed phone. Linked to the IT asset once matched (serial/IMEI) or verified by IT.
 CREATE TABLE IF NOT EXISTS devices (
@@ -130,7 +130,7 @@ CREATE TABLE IF NOT EXISTS device_settings (
   lost_message TEXT NOT NULL DEFAULT 'This phone belongs to {company} and has been reported lost. Please call IT support.',
   support_phone TEXT,
   block_factory_reset INTEGER NOT NULL DEFAULT 1,
-  server_url TEXT,                     -- address phones use to reach CoreOps (QR code)
+  server_url TEXT,                     -- address phones use to reach Vantora (QR code)
   updated_by TEXT,
   updated_at TEXT
 );

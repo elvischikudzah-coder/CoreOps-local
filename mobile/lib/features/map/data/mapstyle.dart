@@ -7,7 +7,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
-import 'package:coreops/core/api/api.dart';
+import 'package:vantora/core/api/api.dart';
 
 const zimSouthWest = [-22.9, 24.6]; // lat, lng
 const zimNorthEast = [-15.1, 33.7];
@@ -40,7 +40,7 @@ const _palettes = {
     'rail': '#52605a', 'border': '#7b8882', 'label': '#d4dcd7', 'label2': '#a9b5ae', 'halo': '#36423c'},
 };
 
-String coreOpsStyle({required bool dark, MapLook? look}) {
+String vantoraStyle({required bool dark, MapLook? look}) {
   final c = _palettes[look ?? (dark ? MapLook.dark : MapLook.light)]!;
   final local = LocalMap.available == true;
   final server = Session.i.server;

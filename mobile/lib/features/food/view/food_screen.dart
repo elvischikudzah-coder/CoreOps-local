@@ -7,11 +7,11 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import 'package:coreops/core/api/api.dart';
-import 'package:coreops/core/ui/glass.dart';
-import 'package:coreops/core/ui/logo.dart';
-import 'package:coreops/core/ui/theme.dart';
-import 'package:coreops/features/food/view/lunch_calendar.dart';
+import 'package:vantora/core/api/api.dart';
+import 'package:vantora/core/ui/glass.dart';
+import 'package:vantora/core/ui/logo.dart';
+import 'package:vantora/core/ui/theme.dart';
+import 'package:vantora/features/food/view/lunch_calendar.dart';
 
 const _days = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

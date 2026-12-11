@@ -2,12 +2,12 @@
 // item on the phone. Pages that are only on the web and desktop say so.
 import 'package:flutter/material.dart';
 
-import 'package:coreops/core/ui/glass.dart';
-import 'package:coreops/features/expenses/view/expenses_screen.dart';
-import 'package:coreops/features/food/view/food_screen.dart';
-import 'package:coreops/features/modules/view/desktop_only.dart';
-import 'package:coreops/features/requests/view/requests_screen.dart';
-import 'package:coreops/features/vehicle/view/vehicle_screen.dart';
+import 'package:vantora/core/ui/glass.dart';
+import 'package:vantora/features/expenses/view/expenses_screen.dart';
+import 'package:vantora/features/food/view/food_screen.dart';
+import 'package:vantora/features/modules/view/desktop_only.dart';
+import 'package:vantora/features/requests/view/requests_screen.dart';
+import 'package:vantora/features/vehicle/view/vehicle_screen.dart';
 
 /// The phone screen for a notification link, or null when it has no link.
 Widget? pageForLink(String? link, {String title = 'This page'}) {

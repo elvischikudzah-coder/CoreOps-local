@@ -11,7 +11,7 @@ import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:coreops/features/map/data/mapstyle.dart';
+import 'package:vantora/features/map/data/mapstyle.dart';
 
 class OfflineMaps {
   static bool _busy = false;
@@ -23,7 +23,7 @@ class OfflineMaps {
     final f = File('${(await getApplicationSupportDirectory()).path}${Platform.pathSeparator}offline-style.json');
     final was = LocalMap.available;
     LocalMap.available = false;
-    try { await f.writeAsString(coreOpsStyle(dark: false)); } finally { LocalMap.available = was; }
+    try { await f.writeAsString(vantoraStyle(dark: false)); } finally { LocalMap.available = was; }
     return Uri.file(f.path).toString();
   }
 

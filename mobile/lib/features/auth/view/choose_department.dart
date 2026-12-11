@@ -3,10 +3,10 @@
 // Company Admin allows are listed; afterwards only an admin can change it.
 import 'package:flutter/material.dart';
 
-import 'package:coreops/core/api/api.dart';
-import 'package:coreops/core/ui/glass.dart';
-import 'package:coreops/core/ui/logo.dart';
-import 'package:coreops/core/ui/theme.dart';
+import 'package:vantora/core/api/api.dart';
+import 'package:vantora/core/ui/glass.dart';
+import 'package:vantora/core/ui/logo.dart';
+import 'package:vantora/core/ui/theme.dart';
 
 class ChooseDepartmentScreen extends StatefulWidget {
   const ChooseDepartmentScreen({super.key});

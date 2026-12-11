@@ -6,8 +6,8 @@
 ///    page never reach Flutter.
 const pageScript = r'''
 (() => {
-  if (window.__coreopsDesktop) return;
-  window.__coreopsDesktop = true;
+  if (window.__vantoraDesktop) return;
+  window.__vantoraDesktop = true;
   document.documentElement.dataset.desktop = '1';
   const revoke = URL.revokeObjectURL.bind(URL);
   URL.revokeObjectURL = (u) => setTimeout(() => revoke(u), 120000);

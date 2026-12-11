@@ -2,7 +2,7 @@
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-import 'package:coreops/core/api/api.dart';
+import 'package:vantora/core/api/api.dart';
 
 class RequestsState extends Equatable {
   final List mine, toApprove;

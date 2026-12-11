@@ -27,7 +27,7 @@ class Settings {
   static Future<void> setZoom(double z) => _p.setDouble('zoom', z);
 }
 
-/// "coreops.company.co.zw" → "https://coreops.company.co.zw"; "localhost:8080" → "http://localhost:8080".
+/// "vantora.company.co.zw" → "https://vantora.company.co.zw"; "localhost:8080" → "http://localhost:8080".
 String normalizeServer(String input) {
   var s = input.trim();
   while (s.endsWith('/')) {

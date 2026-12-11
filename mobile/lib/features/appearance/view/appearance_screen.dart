@@ -2,9 +2,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-import 'package:coreops/core/ui/glass.dart';
-import 'package:coreops/core/ui/theme.dart';
-import 'package:coreops/features/appearance/bloc/appearance_cubit.dart';
+import 'package:vantora/core/ui/glass.dart';
+import 'package:vantora/core/ui/theme.dart';
+import 'package:vantora/features/appearance/bloc/appearance_cubit.dart';
 
 class AppearanceScreen extends StatelessWidget {
   const AppearanceScreen({super.key});

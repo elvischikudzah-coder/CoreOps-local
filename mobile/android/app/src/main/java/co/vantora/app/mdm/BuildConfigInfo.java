@@ -1,6 +1,6 @@
-package co.coreops.app.mdm;
+package co.vantora.app.mdm;
 
-import co.coreops.app.R;
+import co.vantora.app.R;
 
 /** Keep in step with versionName in app/build.gradle.kts. */
 final class BuildConfigInfo {

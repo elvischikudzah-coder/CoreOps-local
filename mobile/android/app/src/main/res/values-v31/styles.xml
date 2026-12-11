@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Android 12+ system splash: light grey with the navy CoreOps mark. -->
+    <!-- Android 12+ system splash: light grey with the navy Vantora mark. -->
     <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
-        <item name="android:windowSplashScreenBackground">@color/coreops_frame</item>
+        <item name="android:windowSplashScreenBackground">@color/vantora_frame</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
         <item name="android:windowSplashScreenIconBackgroundColor">#FF111111</item>
         <item name="android:windowBackground">@drawable/launch_background</item>
     </style>
     <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
-        <item name="android:windowBackground">@color/coreops_frame</item>
+        <item name="android:windowBackground">@color/vantora_frame</item>
     </style>
 </resources>

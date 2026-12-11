@@ -1,8 +1,8 @@
 // A module that isn't on the phone (it's desk work, e.g. reports): says so in the app's design.
 import 'package:flutter/material.dart';
 
-import 'package:coreops/core/ui/glass.dart';
-import 'package:coreops/core/ui/theme.dart';
+import 'package:vantora/core/ui/glass.dart';
+import 'package:vantora/core/ui/theme.dart';
 
 class DesktopOnly extends StatelessWidget {
   final String title;

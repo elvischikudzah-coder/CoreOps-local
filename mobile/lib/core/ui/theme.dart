@@ -3,7 +3,7 @@
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 
-import 'package:coreops/core/ui/glass.dart' show BackedTransitions;
+import 'package:vantora/core/ui/glass.dart' show BackedTransitions;
 
 class C {
   final Color page, frame, bg, surface, muted, inkStrong, ink, inkBody, ink2, ink3, line, primary, primaryDeep, primaryTint, secondary, success, warning, error, onPrimary;

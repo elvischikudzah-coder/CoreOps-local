@@ -197,7 +197,7 @@ pub async fn bootstrap(st: &AppState, email: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub const DEMO_PASSWORD: &str = "CoreOps2026!";
+pub const DEMO_PASSWORD: &str = "Vantora2026!";
 
 struct Rng(u64);
 impl Rng {

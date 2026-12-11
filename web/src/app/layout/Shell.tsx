@@ -20,8 +20,8 @@ import NotFound from '@/features/common/NotFound'
 const initials = (n: string) => n.split(' ').map((s) => s[0]).slice(0, 2).join('').toUpperCase()
 
 /** Vantora mark: violet tile with the white Vantora arcs. */
-export { CoreOpsMark as Mark } from '@/shared/components/logo'
-import { CoreOpsMark as Mark, PageLoader } from '@/shared/components/logo'
+export { VantoraMark as Mark } from '@/shared/components/logo'
+import { VantoraMark as Mark, PageLoader } from '@/shared/components/logo'
 import { OfflineBar } from '@/shared/components/offline-bar'
 import { EMBED } from '@/shared/lib/embed'
 import { outboxItems } from '@/shared/lib/outbox'

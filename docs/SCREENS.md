@@ -1,8 +1,8 @@
-# CoreOps — SCREENS.md
+# Vantora — SCREENS.md
 
 Content specification for **every navigation item and submenu** in each portal: what data each screen shows (cards, graphs, tables), the table columns, filters, actions, and detail views or forms.
 
-Companion files: `DESIGN.md` (visual rules, sidebar, section page layout in 7.3) and `COREOPS.md` (functional rules). Everything here is **proposed** and should be checked against the Google Stitch screens.
+Companion files: `DESIGN.md` (visual rules, sidebar, section page layout in 7.3) and `VANTORA.md` (functional rules). Everything here is **proposed** and should be checked against the Google Stitch screens.
 
 ## 0. Shared definitions
 
@@ -789,7 +789,7 @@ These screens extend the Employee, Finance, Company Admin, Garage and Platform S
 - OCR confidence, validation, reconciliation, duplicate/integrity status and expense approval are separate concepts.
 ## 9. FINAL — Reference-Based Screen Layout Additions
 
-These additions adapt the supplied Stitch reference to the existing CoreOps screen inventory. They refine layout and interaction; they do not remove any previously specified fields, workflows, permissions or OCR requirements.
+These additions adapt the supplied Stitch reference to the existing Vantora screen inventory. They refine layout and interaction; they do not remove any previously specified fields, workflows, permissions or OCR requirements.
 
 ### 9.1 Employee — My Requests
 **Layout order**

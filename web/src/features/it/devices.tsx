@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { MAP_BOX_STYLE, OfflineNote, maplibregl, useCoreOpsMap, type MLMap } from '@/shared/lib/maplibre'
+import { MAP_BOX_STYLE, OfflineNote, maplibregl, useVantoraMap, type MLMap } from '@/shared/lib/maplibre'
 import {
   ArrowLeft, BatteryMedium, BellRing, CircleCheck, Crosshair, Lock, MapPin, MessageSquare, QrCode, Radar, ShieldAlert, Smartphone, Trash2, TriangleAlert, WifiOff, X,
 } from 'lucide-react'
@@ -38,7 +38,7 @@ function TrackMap({ trail, className = 'h-[420px] w-full' }: { trail: any[]; cla
       m.addLayer({ id: 'trail-dots', type: 'circle', source: 'trail-dots', paint: { 'circle-radius': 3, 'circle-color': '#FFFFFF', 'circle-stroke-color': '#111114', 'circle-stroke-width': 1 } })
     }
   }
-  const { map, ready, offline } = useCoreOpsMap(box, { onStyle: draw, ...(last ? { center: [last.lng, last.lat], zoom: 16 } : {}) })
+  const { map, ready, offline } = useVantoraMap(box, { onStyle: draw, ...(last ? { center: [last.lng, last.lat], zoom: 16 } : {}) })
   const me = useRef<maplibregl.Marker | null>(null)
   const fitted = useRef(0)
   useEffect(() => {
@@ -242,7 +242,7 @@ export function EnrollPhone() {
             <li>Android downloads the Vantora app and shows that the phone belongs to your organisation. Accept.</li>
             <li>The phone enrolls by itself and appears in <Link className="link" to="/it-assets/phones">Managed phones</Link>. Phones whose serial matches a registered IT asset are linked automatically.</li>
           </ol>
-          <p className="mt-3 text-[12px] text-ink-3">For testing on a phone without accounts: <code className="rounded bg-muted px-1">adb shell dpm set-device-owner co.coreops.app/.mdm.AdminReceiver</code>, then open the app and enter the server address and code.</p>
+          <p className="mt-3 text-[12px] text-ink-3">For testing on a phone without accounts: <code className="rounded bg-muted px-1">adb shell dpm set-device-owner co.vantora.app/.mdm.AdminReceiver</code>, then open the app and enter the server address and code.</p>
         </Card>
       </div>
       <div className="mt-4 grid grid-cols-1 items-start gap-6 xl:grid-cols-2">

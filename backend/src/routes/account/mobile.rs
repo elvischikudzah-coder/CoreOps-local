@@ -60,7 +60,7 @@ async fn issue(st: &AppState, h: &HeaderMap, tenant: &str, user: &str, by: &str,
         .bind(new_id()).bind(tenant).bind(user).bind(sha256_hex(normalise(&code).as_bytes())).bind(by).bind(now()).bind(&expires)
         .execute(&st.db).await?;
     let server = server_url(st, h);
-    let payload = json!({"coreops": "signin", "server": server, "code": code}).to_string();
+    let payload = json!({"vantora": "signin", "server": server, "code": code}).to_string();
     let qr = qrcode::QrCode::new(payload.as_bytes()).map_err(|e| AppError::Internal(anyhow::anyhow!("qr: {e}")))?
         .render::<qrcode::render::svg::Color>().min_dimensions(240, 240).quiet_zone(true).build();
     Ok(json!({"code": code, "server": server, "expires_at": expires, "qr_svg": qr}))

@@ -1,11 +1,11 @@
-# CoreOps — ARCHITECTURE.md
+# Vantora — ARCHITECTURE.md
 
-System architecture for the whole CoreOps platform. Companion to `COREOPS.md` (what the system does), `DESIGN.md` (how it looks) and `SCREENS.md` (what each screen shows).
+System architecture for the whole Vantora platform. Companion to `VANTORA.md` (what the system does), `DESIGN.md` (how it looks) and `SCREENS.md` (what each screen shows).
 Items marked **(proposed)** are recommendations; items marked **(decision pending)** need your choice before building.
 
 ## 1. Architecture at a glance
 
-CoreOps is a **multi-tenant SaaS** built as a **modular monolith** in Rust, with a separate Python OCR service, a PostgreSQL database, object storage for files, a cache and job queue, and web and mobile clients.
+Vantora is a **multi-tenant SaaS** built as a **modular monolith** in Rust, with a separate Python OCR service, a PostgreSQL database, object storage for files, a cache and job queue, and web and mobile clients.
 
 ```
  Users: Employees · Finance · Company Admins · Garage staff · Provincial Managers · Kitchen · Super Admin
@@ -175,7 +175,7 @@ The result is cached per user and invalidated when groups, roles, overrides or m
 - TLS in transit; encryption at rest for database, backups and storage; secrets in a secrets manager.
 - Input validation, parameterised queries, output encoding, rate limiting, WAF rules.
 - Support access by platform staff is time-limited, requires a reason, and is fully logged.
-- **Location privacy:** ETA is calculated on the user's own device from their own position; the position is not sent to or stored on CoreOps servers. A device position is saved only when a user deliberately captures a location (flagged GPS-verified). There is no live vehicle tracking, employee tracking or driver monitoring.
+- **Location privacy:** ETA is calculated on the user's own device from their own position; the position is not sent to or stored on Vantora servers. A device position is saved only when a user deliberately captures a location (flagged GPS-verified). There is no live vehicle tracking, employee tracking or driver monitoring.
 - Audit log is append-only and visible to authorised admins.
 
 ## 8. Asynchronous processing
@@ -235,7 +235,7 @@ WebSocket or server-sent events for notification counts, status changes (approva
 
 ### 11.3 Map and navigation
 1. The client loads the map with Google's SDK and requests locations for the visible area (bounding box and filters) from the API.
-2. When the user taps a location, the client gets the device position locally and asks Google Routes for distance and ETA. Nothing about the position goes to CoreOps.
+2. When the user taps a location, the client gets the device position locally and asks Google Routes for distance and ETA. Nothing about the position goes to Vantora.
 3. "Navigate" opens turn-by-turn directions in the Google Maps app.
 
 ### 11.4 Kitchen daily marking and Excel download
@@ -285,8 +285,8 @@ WebSocket or server-sent events for notification counts, status changes (approva
 ## 15. Repository layout (proposed)
 
 ```
-coreops/
-├─ docs/            COREOPS.md · DESIGN.md · SCREENS.md · ARCHITECTURE.md
+vantora/
+├─ docs/            VANTORA.md · DESIGN.md · SCREENS.md · ARCHITECTURE.md
 ├─ backend/         Rust workspace
 │  ├─ crates/api/           HTTP server, routing, middleware
 │  ├─ crates/worker/        background jobs
@@ -302,7 +302,7 @@ coreops/
 ```
 
 ## 16. Build order and architecture
-Follows the stages in `COREOPS.md` section 14:
+Follows the stages in `VANTORA.md` section 14:
 1. **Foundation:** workspace, database with row-level security, auth, tenancy, access engine, audit log, CI, front-end shell.
 2. **Admin layer:** tenants, modules, users, groups, policies, guests.
 3. **Expenses and receipts:** storage, job queue, OCR service, exceptions.

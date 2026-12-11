@@ -4,8 +4,8 @@ import 'dart:async';
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-import 'package:coreops/core/api/api.dart';
-import 'package:coreops/core/notify/phone_alerts.dart';
+import 'package:vantora/core/api/api.dart';
+import 'package:vantora/core/notify/phone_alerts.dart';
 
 class HomeState extends Equatable {
   final Map<String, dynamic>? home;

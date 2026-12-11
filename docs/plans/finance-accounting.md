@@ -4,7 +4,7 @@ Status: **assessment and plan — awaiting go-ahead.** Scope excludes sales, mar
 
 ## 1. What exists today (inspected)
 
-| Brief area | Today in CoreOps | Gap |
+| Brief area | Today in Vantora | Gap |
 |---|---|---|
 | Finance portal, permissions | Finance portal; features `fin.dashboard, exceptions, expenses, receipts, payments, petty_cash, garage_invoices, reports, stats, ocr, budgets`; groups + per-person overrides; server checks on every endpoint; module switch | Finer roles (Administrator / Officer / Manager / Department Manager) as groups; new `fin.*` features per area; banking-detail permission |
 | Finance Overview | Dashboard (`/api/finance/dashboard`), Finance Stats, department dashboards | Brief's 12 cards + 10 charts + filters (supplier, source, cost centre) |

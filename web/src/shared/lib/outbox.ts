@@ -15,7 +15,7 @@ export type OutboxItem = {
   user?: string
 }
 
-const DB = 'coreops-outbox'
+const DB = 'vantora-outbox'
 function open(): Promise<IDBDatabase> {
   return new Promise((res, rej) => {
     const r = indexedDB.open(DB, 1)
@@ -81,7 +81,7 @@ export async function enqueue(it: Omit<OutboxItem, 'created' | 'attempts' | 'lab
   const item: OutboxItem = { ...it, label: it.label ?? labelFor(it.method, it.path), created: Date.now(), attempts: 0, user: user ?? undefined }
   await run('readwrite', (s) => s.put(item))
   await reload()
-  window.dispatchEvent(new CustomEvent('coreops:queued', { detail: item }))
+  window.dispatchEvent(new CustomEvent('vantora:queued', { detail: item }))
 }
 
 export const formParts = (fd: FormData): FormPart[] =>
@@ -110,7 +110,7 @@ export async function flush(): Promise<number> {
   let sent = 0
   try {
     for (const it of todo) {
-      const init: RequestInit = { method: it.method, credentials: 'same-origin', headers: { 'Idempotency-Key': it.key, 'X-CoreOps-Outbox': '1' } }
+      const init: RequestInit = { method: it.method, credentials: 'same-origin', headers: { 'Idempotency-Key': it.key, 'X-Vantora-Outbox': '1' } }
       if (it.form) {
         const fd = new FormData()
         for (const p of it.form) typeof p.value === 'string' ? fd.append(p.name, p.value) : fd.append(p.name, p.value, p.filename)
@@ -121,7 +121,7 @@ export async function flush(): Promise<number> {
       }
       let res: Response
       try { res = await fetch(it.path, init) } catch { break } // still offline
-      if (res.headers.get('x-coreops-offline')) break // the service worker answered: no server
+      if (res.headers.get('x-vantora-offline')) break // the service worker answered: no server
       // Busy, in progress or a server fault: try again later, in order.
       if (res.status === 409 && (await res.clone().json().catch(() => null))?.error === 'in_progress') break
       if (res.status === 429 || res.status >= 500) break
@@ -137,7 +137,7 @@ export async function flush(): Promise<number> {
     sending = false
     await reload()
   }
-  if (sent) window.dispatchEvent(new CustomEvent('coreops:synced', { detail: sent }))
+  if (sent) window.dispatchEvent(new CustomEvent('vantora:synced', { detail: sent }))
   return sent
 }
 

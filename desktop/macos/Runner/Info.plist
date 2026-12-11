@@ -29,12 +29,12 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSLocationUsageDescription</key>
-	<string>CoreOps uses your location on the map to show where you are and to give directions to locations.</string>
+	<string>Vantora uses your location on the map to show where you are and to give directions to locations.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>CoreOps uses your location on the map to show where you are and to give directions to locations.</string>
+	<string>Vantora uses your location on the map to show where you are and to give directions to locations.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>CoreOps uses the camera to photograph receipts.</string>
+	<string>Vantora uses the camera to photograph receipts.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>CoreOps uses the microphone only when a page asks to record audio.</string>
+	<string>Vantora uses the microphone only when a page asks to record audio.</string>
 </dict>
 </plist>

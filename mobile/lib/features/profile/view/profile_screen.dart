@@ -1,20 +1,20 @@
 // Profile, this device (company device management) and sign out.
 import 'package:flutter/material.dart';
 
-import 'package:coreops/core/offline/offline_store.dart';
-import 'package:coreops/core/offline/storage.dart';
-import 'package:coreops/features/appearance/view/appearance_screen.dart';
+import 'package:vantora/core/offline/offline_store.dart';
+import 'package:vantora/core/offline/storage.dart';
+import 'package:vantora/features/appearance/view/appearance_screen.dart';
 
-import 'package:coreops/features/modules/view/customise_tabs.dart';
+import 'package:vantora/features/modules/view/customise_tabs.dart';
 import 'package:flutter/services.dart';
 
-import 'package:coreops/core/api/api.dart';
-import 'package:coreops/features/receipts/data/receipt_store.dart';
-import 'package:coreops/core/ui/glass.dart';
-import 'package:coreops/core/ui/theme.dart';
-import 'package:coreops/features/auth/view/signin.dart';
+import 'package:vantora/core/api/api.dart';
+import 'package:vantora/features/receipts/data/receipt_store.dart';
+import 'package:vantora/core/ui/glass.dart';
+import 'package:vantora/core/ui/theme.dart';
+import 'package:vantora/features/auth/view/signin.dart';
 
-const _mdm = MethodChannel('coreops/mdm');
+const _mdm = MethodChannel('vantora/mdm');
 
 class MoreTab extends StatefulWidget {
   const MoreTab({super.key});

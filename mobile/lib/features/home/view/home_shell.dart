@@ -11,27 +11,27 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:image_picker/image_picker.dart';
 
-import 'package:coreops/core/offline/storage.dart';
-import 'package:coreops/core/offline/company_wifi.dart';
-import 'package:coreops/features/auth/view/choose_department.dart';
-import 'package:coreops/features/home/view/open_link.dart';
-import 'package:coreops/core/notify/phone_alerts.dart';
-import 'package:coreops/core/api/api.dart';
-import 'package:coreops/core/ui/glass.dart';
-import 'package:coreops/core/ui/logo.dart';
-import 'package:coreops/core/ui/theme.dart';
-import 'package:coreops/features/sync/view/sync_banner.dart';
-import 'package:coreops/features/expenses/view/expenses_screen.dart';
-import 'package:coreops/features/food/view/food_screen.dart';
-import 'package:coreops/features/home/bloc/home_cubit.dart';
-import 'package:coreops/features/modules/bloc/modules_cubit.dart';
-import 'package:coreops/features/modules/data/modules.dart';
-import 'package:coreops/features/map/view/map_screen.dart';
-import 'package:coreops/features/profile/view/profile_screen.dart';
-import 'package:coreops/features/receipts/bloc/receipts_cubit.dart';
-import 'package:coreops/features/receipts/view/receipts_screen.dart';
-import 'package:coreops/features/receipts/view/scan_page.dart';
-import 'package:coreops/features/requests/view/requests_screen.dart';
+import 'package:vantora/core/offline/storage.dart';
+import 'package:vantora/core/offline/company_wifi.dart';
+import 'package:vantora/features/auth/view/choose_department.dart';
+import 'package:vantora/features/home/view/open_link.dart';
+import 'package:vantora/core/notify/phone_alerts.dart';
+import 'package:vantora/core/api/api.dart';
+import 'package:vantora/core/ui/glass.dart';
+import 'package:vantora/core/ui/logo.dart';
+import 'package:vantora/core/ui/theme.dart';
+import 'package:vantora/features/sync/view/sync_banner.dart';
+import 'package:vantora/features/expenses/view/expenses_screen.dart';
+import 'package:vantora/features/food/view/food_screen.dart';
+import 'package:vantora/features/home/bloc/home_cubit.dart';
+import 'package:vantora/features/modules/bloc/modules_cubit.dart';
+import 'package:vantora/features/modules/data/modules.dart';
+import 'package:vantora/features/map/view/map_screen.dart';
+import 'package:vantora/features/profile/view/profile_screen.dart';
+import 'package:vantora/features/receipts/bloc/receipts_cubit.dart';
+import 'package:vantora/features/receipts/view/receipts_screen.dart';
+import 'package:vantora/features/receipts/view/scan_page.dart';
+import 'package:vantora/features/requests/view/requests_screen.dart';
 
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
@@ -492,7 +492,7 @@ class HomeTab extends StatelessWidget {
                 child: Row(children: [
                   DecoratedBox(
                     decoration: BoxDecoration(borderRadius: BorderRadius.circular(11), border: Border.all(color: Colors.white.withValues(alpha: .45))),
-                    child: const CoreOpsMark(size: 34),
+                    child: const VantoraMark(size: 34),
                   ),
                   const SizedBox(width: 10),
                   Expanded(child: Text(s.company ?? 'Vantora', maxLines: 1, overflow: TextOverflow.ellipsis,

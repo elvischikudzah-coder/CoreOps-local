@@ -13,12 +13,12 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-import 'package:coreops_desktop/core/ui/logo.dart';
-import 'package:coreops_desktop/core/ui/theme.dart';
-import 'package:coreops_desktop/core/data/settings.dart';
-import 'package:coreops_desktop/features/notifications/data/notify.dart';
-import 'package:coreops_desktop/features/shell/bloc/shell_cubit.dart';
-import 'package:coreops_desktop/features/shell/data/page_scripts.dart';
+import 'package:vantora_desktop/core/ui/logo.dart';
+import 'package:vantora_desktop/core/ui/theme.dart';
+import 'package:vantora_desktop/core/data/settings.dart';
+import 'package:vantora_desktop/features/notifications/data/notify.dart';
+import 'package:vantora_desktop/features/shell/bloc/shell_cubit.dart';
+import 'package:vantora_desktop/features/shell/data/page_scripts.dart';
 
 class Shell extends StatelessWidget {
   final String server;
@@ -274,7 +274,7 @@ class _ShellState extends State<_ShellView> {
                 useOnDownloadStart: true,
                 javaScriptCanOpenWindowsAutomatically: true,
                 supportMultipleWindows: true,
-                applicationNameForUserAgent: 'CoreOpsDesktop/1.0',
+                applicationNameForUserAgent: 'VantoraDesktop/1.0',
                 // Laptop input: touchpad pinch-zoom, two-finger swipe back/forward, right-click menu.
                 supportZoom: true,
                 disableContextMenu: false,
@@ -368,7 +368,7 @@ class _Toolbar extends StatelessWidget {
             btn(Icons.arrow_forward, 'Forward', canForward ? onForward : null),
             btn(Icons.refresh, 'Reload', onReload),
             const SizedBox(width: 6),
-            InkWell(onTap: onHome, borderRadius: BorderRadius.circular(8), child: const Padding(padding: EdgeInsets.all(4), child: CoreOpsMark(size: 24))),
+            InkWell(onTap: onHome, borderRadius: BorderRadius.circular(8), child: const Padding(padding: EdgeInsets.all(4), child: VantoraMark(size: 24))),
             const SizedBox(width: 10),
             Expanded(child: Text(title, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.inkStrong))),
             Container(

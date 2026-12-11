@@ -1,13 +1,13 @@
-package co.coreops.app.mdm;
+package co.vantora.app.mdm;
 
-import co.coreops.app.R;
+import co.vantora.app.R;
 
 import android.app.admin.DeviceAdminReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.os.PersistableBundle;
 
-/** Device admin component. CoreOps Device is set as Device Owner through it. */
+/** Device admin component. Vantora Device is set as Device Owner through it. */
 public class AdminReceiver extends DeviceAdminReceiver {
     @Override
     public void onProfileProvisioningComplete(Context c, Intent intent) {

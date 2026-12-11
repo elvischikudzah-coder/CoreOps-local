@@ -3,8 +3,8 @@
 // the server's checks (permissions, required reasons, policies) apply unchanged.
 import 'package:flutter/material.dart';
 
-import 'package:coreops/core/ui/glass.dart';
-import 'package:coreops/features/modules/native/records.dart';
+import 'package:vantora/core/ui/glass.dart';
+import 'package:vantora/features/modules/native/records.dart';
 
 String _s(Item m, String k) => '${pick(m, k) ?? ''}';
 String _join(List<String?> parts) => parts.where((p) => p != null && p.isNotEmpty && p != 'null').join(' · ');

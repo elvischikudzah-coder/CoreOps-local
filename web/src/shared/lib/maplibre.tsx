@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react'
 import maplibregl, { type Map as MLMap } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
-import { ZIMBABWE, ZIMBABWE_MAX, coreOpsStyle } from '@/shared/lib/mapstyle'
+import { ZIMBABWE, ZIMBABWE_MAX, vantoraStyle } from '@/shared/lib/mapstyle'
 import { useTheme } from '@/shared/lib/theme'
 
 export { maplibregl }
@@ -27,7 +27,7 @@ type Opts = {
   controls?: boolean
 }
 
-export function useCoreOpsMap(box: React.RefObject<HTMLDivElement>, opts: Opts = {}) {
+export function useVantoraMap(box: React.RefObject<HTMLDivElement>, opts: Opts = {}) {
   const [theme] = useTheme()
   const map = useRef<MLMap | null>(null)
   const [ready, setReady] = useState(false)
@@ -46,7 +46,7 @@ export function useCoreOpsMap(box: React.RefObject<HTMLDivElement>, opts: Opts =
   useEffect(() => {
     if (!box.current || map.current) return
     const m = new maplibregl.Map({
-      container: box.current, style: coreOpsStyle(opts.look ?? theme),
+      container: box.current, style: vantoraStyle(opts.look ?? theme),
       ...(opts.center ? { center: opts.center, zoom: opts.zoom ?? 14 } : { bounds: ZIMBABWE, fitBoundsOptions: { padding: 24 } }),
       maxBounds: ZIMBABWE_MAX, attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false, interactive: opts.interactive ?? true,
     })
@@ -75,7 +75,7 @@ export function useCoreOpsMap(box: React.RefObject<HTMLDivElement>, opts: Opts =
     const m = map.current
     if (!m || !ready) return
     // A full reload (not a diff) so 'style.load' fires and our route / car / layers are redrawn.
-    m.setStyle(coreOpsStyle(opts.look ?? theme), { diff: false })
+    m.setStyle(vantoraStyle(opts.look ?? theme), { diff: false })
     m.once('style.load', () => { addSatellite(m); onStyle.current?.(m) })
   }, [theme, opts.look])
 

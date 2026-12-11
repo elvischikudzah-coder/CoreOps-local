@@ -58,7 +58,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
     throw new ApiError(0, 'network', "You're offline or Vantora can't be reached.")
   }
   // The service worker answers with a saved copy (or a 503 "offline") when the server can't be reached.
-  const fromCache = res.headers.get('x-coreops-offline')
+  const fromCache = res.headers.get('x-vantora-offline')
   setReachable(!fromCache)
   if (fromCache && res.status === 503 && key && canWait(method, path)) return (await keep(key, method, path, opts)) as T
   const text = await res.text()

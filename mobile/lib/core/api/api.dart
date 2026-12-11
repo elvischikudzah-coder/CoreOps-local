@@ -8,8 +8,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:coreops/core/offline/offline_store.dart';
-import 'package:coreops/features/map/data/offline_maps.dart';
+import 'package:vantora/core/offline/offline_store.dart';
+import 'package:vantora/features/map/data/offline_maps.dart';
 
 class ApiError implements Exception {
   final int status;
@@ -133,7 +133,7 @@ class Session extends ChangeNotifier {
 class Api {
   static Map<String, String> _headers() => {
         'Content-Type': 'application/json',
-        'X-CoreOps-Client': 'mobile',
+        'X-Vantora-Client': 'mobile',
         if (Session.i.token != null) 'Authorization': 'Bearer ${Session.i.token}',
       };
 
@@ -237,7 +237,7 @@ class Api {
     final req = http.MultipartRequest('POST', Uri.parse('${Session.i.server}$path'));
     if (key != null) req.headers['Idempotency-Key'] = key;
     req.fields.addAll(fields);
-    req.headers['X-CoreOps-Client'] = 'mobile'; // the server marks receipts as uploaded from the app
+    req.headers['X-Vantora-Client'] = 'mobile'; // the server marks receipts as uploaded from the app
     if (Session.i.token != null) req.headers['Authorization'] = 'Bearer ${Session.i.token}';
     for (final f in files) {
       req.files.add(await http.MultipartFile.fromPath(field, f.path, filename: f.uri.pathSegments.last));

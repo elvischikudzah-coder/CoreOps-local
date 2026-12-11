@@ -1,10 +1,10 @@
-// CoreOps service worker: the app keeps working when CoreOps can't be reached.
+// Vantora service worker: the app keeps working when Vantora can't be reached.
 //
 //   • The app itself (every script, style, font and image of the build, listed in
 //     /asset-manifest.json) is saved when the worker installs; pages open from the saved copy
 //     when the server doesn't answer.
 //   • Data (GET /api/…): fresh from the server when it answers, saved for next time; without a
-//     connection the last saved copy is returned (marked with X-CoreOps-Offline), so every page
+//     connection the last saved copy is returned (marked with X-Vantora-Offline), so every page
 //     already seen opens offline. Receipt photos and other files are kept too, up to a limit.
 //   • Changes are not handled here: the app keeps them in its outbox (IndexedDB) and sends them
 //     when the connection is back.
@@ -65,7 +65,7 @@ const unreachable = (r) => {
 }
 
 const offline = (msg) => new Response(JSON.stringify({ error: 'offline', message: msg }), {
-  status: 503, headers: { 'Content-Type': 'application/json', 'X-CoreOps-Offline': '1' },
+  status: 503, headers: { 'Content-Type': 'application/json', 'X-Vantora-Offline': '1' },
 })
 
 /** Pages: the server's copy when it answers within a few seconds, else the saved app. */
@@ -77,7 +77,7 @@ async function shell(req) {
     if (r.ok && (r.headers.get('content-type') || '').includes('text/html')) c.put('/__shell', r.clone()).catch(() => {})
     return r
   } catch {
-    return (await c.match('/__shell')) || new Response('<h1>CoreOps is offline</h1><p>Open CoreOps once while connected so it can be used offline.</p>', { status: 503, headers: { 'Content-Type': 'text/html' } })
+    return (await c.match('/__shell')) || new Response('<h1>Vantora is offline</h1><p>Open Vantora once while connected so it can be used offline.</p>', { status: 503, headers: { 'Content-Type': 'text/html' } })
   }
 }
 
@@ -99,7 +99,7 @@ async function data(req, url) {
     const hit = await c.match(req.url)
     if (hit) {
       const h = new Headers(hit.headers)
-      h.set('X-CoreOps-Offline', hit.headers.get('date') || '1')
+      h.set('X-Vantora-Offline', hit.headers.get('date') || '1')
       return new Response(hit.body, { status: hit.status, headers: h })
     }
     // Slow but connected, and nothing saved: keep waiting for the server.

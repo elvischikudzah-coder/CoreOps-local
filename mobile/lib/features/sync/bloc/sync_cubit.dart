@@ -7,8 +7,8 @@ import 'package:equatable/equatable.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-import 'package:coreops/core/api/api.dart';
-import 'package:coreops/core/offline/offline_store.dart';
+import 'package:vantora/core/api/api.dart';
+import 'package:vantora/core/offline/offline_store.dart';
 
 class SyncState extends Equatable {
   final bool online, sending;

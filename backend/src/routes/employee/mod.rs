@@ -362,7 +362,7 @@ async fn upload_receipt(State(st): State<AppState>, u: AuthUser, headers: axum::
 /// their HTTP client), else "web".
 pub(crate) fn client_of(h: &axum::http::HeaderMap) -> &'static str {
     let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).unwrap_or("");
-    if get("x-coreops-client").eq_ignore_ascii_case("mobile") || get("user-agent").starts_with("Dart/") { "mobile" } else { "web" }
+    if get("x-vantora-client").eq_ignore_ascii_case("mobile") || get("user-agent").starts_with("Dart/") { "mobile" } else { "web" }
 }
 
 /// Keeps one receipt file for the signed-in person and reads it in the background (it then shows

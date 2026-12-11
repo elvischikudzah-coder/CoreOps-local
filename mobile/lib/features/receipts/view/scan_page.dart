@@ -11,11 +11,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
-import 'package:coreops/core/offline/storage.dart';
+import 'package:vantora/core/offline/storage.dart';
 
-import 'package:coreops/features/receipts/data/receipt_store.dart';
-import 'package:coreops/core/ui/glass.dart';
-import 'package:coreops/core/ui/theme.dart';
+import 'package:vantora/features/receipts/data/receipt_store.dart';
+import 'package:vantora/core/ui/glass.dart';
+import 'package:vantora/core/ui/theme.dart';
 
 /// Guide frame as fractions of the photo (portrait): a tall receipt shape in the middle.
 const _frame = [0.12, 0.10, 0.76, 0.80];

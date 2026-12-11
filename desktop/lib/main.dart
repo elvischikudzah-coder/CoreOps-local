@@ -11,13 +11,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:window_manager/window_manager.dart';
 
-import 'package:coreops_desktop/core/data/settings.dart';
-import 'package:coreops_desktop/core/ui/glass.dart';
-import 'package:coreops_desktop/core/ui/theme.dart';
-import 'package:coreops_desktop/features/connect/view/connect_screen.dart';
-import 'package:coreops_desktop/features/notifications/data/notify.dart';
-import 'package:coreops_desktop/features/server/bloc/server_cubit.dart';
-import 'package:coreops_desktop/features/shell/view/shell.dart';
+import 'package:vantora_desktop/core/data/settings.dart';
+import 'package:vantora_desktop/core/ui/glass.dart';
+import 'package:vantora_desktop/core/ui/theme.dart';
+import 'package:vantora_desktop/features/connect/view/connect_screen.dart';
+import 'package:vantora_desktop/features/notifications/data/notify.dart';
+import 'package:vantora_desktop/features/server/bloc/server_cubit.dart';
+import 'package:vantora_desktop/features/shell/view/shell.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -31,11 +31,11 @@ Future<void> main() async {
   );
   await Settings.load();
   await DesktopNotifications.init();
-  runApp(const CoreOpsDesktop());
+  runApp(const VantoraDesktop());
 }
 
-class CoreOpsDesktop extends StatelessWidget {
-  const CoreOpsDesktop({super.key});
+class VantoraDesktop extends StatelessWidget {
+  const VantoraDesktop({super.key});
 
   @override
   Widget build(BuildContext context) {

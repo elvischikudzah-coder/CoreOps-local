@@ -19,7 +19,7 @@ use crate::{
 const PW: &str = seed::DEMO_PASSWORD;
 
 async fn setup() -> (Router, Router, AppState) {
-    let dir = std::env::temp_dir().join(format!("coreops-test-{}", uuid::Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("vantora-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let pool = db::connect(&dir.join("t.db")).await.unwrap();
     let st = AppState {
@@ -36,7 +36,7 @@ async fn setup() -> (Router, Router, AppState) {
         },
     };
     seed::demo(&st).await.unwrap();
-    seed::bootstrap(&st, "superadmin@coreops.local").await.unwrap();
+    seed::bootstrap(&st, "superadmin@vantora.local").await.unwrap();
     (app_router(st.clone()), console_router(st.clone()), st)
 }
 
@@ -493,7 +493,7 @@ async fn phone_req(app: &Router, method: &str, path: &str, token: Option<&str>, 
 #[tokio::test]
 async fn mdm_enroll_then_track_only_when_lost() {
     let (app, _, st) = setup().await;
-    let apk = st.cfg.data_dir.join("coreops-device.apk");
+    let apk = st.cfg.data_dir.join("vantora-device.apk");
     std::fs::write(&apk, b"PK fake apk for tests").unwrap();
     unsafe { std::env::set_var("DEVICE_APK", &apk); }
 
@@ -1003,16 +1003,16 @@ async fn company_admins_dont_see_super_admin_changes() {
         .unwrap_or(sqlx::query_scalar::<_, String>("SELECT tenant_id FROM users WHERE email = 'admin@demo.co.zw'").fetch_one(&st.db).await.unwrap());
     let uid: String = sqlx::query_scalar("SELECT id FROM users WHERE email = 'admin@demo.co.zw'").fetch_one(&st.db).await.unwrap();
     // A Super Admin change about this company and this admin, and a change the company made itself.
-    crate::infra::audit::log(&st.db, Some(&tenant), "platform", Some("op-1"), Some("operator@coreops.local"), "tenant.admin_temporary_password_set", Some(&uid), None).await;
+    crate::infra::audit::log(&st.db, Some(&tenant), "platform", Some("op-1"), Some("operator@vantora.local"), "tenant.admin_temporary_password_set", Some(&uid), None).await;
     crate::infra::audit::log(&st.db, Some(&tenant), "user", Some(&uid), Some("admin@demo.co.zw"), "group.updated", Some("admin@demo.co.zw"), None).await;
 
     let (s, log) = adm.req("GET", "/api/admin/audit", None).await;
     assert_eq!(s, StatusCode::OK);
     let text = log.to_string();
     assert!(text.contains("group.updated"), "the company's own changes are listed");
-    assert!(!text.contains("tenant.admin_temporary_password_set") && !text.contains("operator@coreops.local"), "Super Admin changes are not");
+    assert!(!text.contains("tenant.admin_temporary_password_set") && !text.contains("operator@vantora.local"), "Super Admin changes are not");
     let (_, sum) = adm.req("GET", "/api/admin/summary", None).await;
-    assert!(!sum.to_string().contains("operator@coreops.local"));
+    assert!(!sum.to_string().contains("operator@vantora.local"));
     let (_, user) = adm.req("GET", &format!("/api/admin/users/{uid}"), None).await;
     assert!(!user.to_string().contains("tenant.admin_temporary_password_set"));
     // The platform's own log still has it.
@@ -1099,7 +1099,7 @@ async fn first_sign_in_asks_for_a_department_and_gives_its_groups() {
 async fn company_wifi_is_recognised_and_runs_once_a_day() {
     let (app, _console, _st) = setup().await;
     let (mut adm, _) = Client::login(&app, "admin@demo.co.zw", PW).await;
-    let (s, _) = adm.req("POST", "/api/admin/wifi", Some(json!({"ssid": "CoreOps-HQ", "label": "Head office", "auto_lunch": true}))).await;
+    let (s, _) = adm.req("POST", "/api/admin/wifi", Some(json!({"ssid": "Vantora-HQ", "label": "Head office", "auto_lunch": true}))).await;
     assert_eq!(s, StatusCode::OK);
     let (_, list) = adm.req("GET", "/api/admin/wifi", None).await;
     assert_eq!(list["items"].as_array().unwrap().len(), 1);
@@ -1107,11 +1107,11 @@ async fn company_wifi_is_recognised_and_runs_once_a_day() {
     let (s, r) = c.req("POST", "/api/wifi/here", Some(json!({"ssid": "Cafe Free WiFi"}))).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(r["company"], false);
-    let (_, r) = c.req("POST", "/api/wifi/here", Some(json!({"ssid": "\"CoreOps-HQ\""}))).await;
+    let (_, r) = c.req("POST", "/api/wifi/here", Some(json!({"ssid": "\"Vantora-HQ\""}))).await;
     assert_eq!(r["company"], true);
     assert_eq!(r["name"], "Head office");
     // Second time today: nothing runs again.
-    let (_, r2) = c.req("POST", "/api/wifi/here", Some(json!({"ssid": "CoreOps-HQ"}))).await;
+    let (_, r2) = c.req("POST", "/api/wifi/here", Some(json!({"ssid": "Vantora-HQ"}))).await;
     assert!(r2["done"].as_array().unwrap().is_empty());
     // Employees can't change the list.
     let (s, _) = c.req("POST", "/api/admin/wifi", Some(json!({"ssid": "X"}))).await;

@@ -4,7 +4,7 @@
 //   PickerMap   — click or drag the pin to set a position
 import { useEffect, useRef, useState } from 'react'
 import { complianceBand } from '@/shared/components/ui'
-import { MAP_BOX_STYLE, OfflineNote, maplibregl, useCoreOpsMap, type MLMap } from '@/shared/lib/maplibre'
+import { MAP_BOX_STYLE, OfflineNote, maplibregl, useVantoraMap, type MLMap } from '@/shared/lib/maplibre'
 import { useTheme } from '@/shared/lib/theme'
 
 const GLYPH: Record<string, string> = {
@@ -68,7 +68,7 @@ export function LocationMap({ locations, selected, onSelect, layer = 'map', clas
   const [status, setStatus] = usePinStatus()
   const box = useRef<HTMLDivElement>(null)
   const single = locations.length === 1 ? locations[0] : null
-  const { map, ready, offline } = useCoreOpsMap(box, { satellite: layer === 'satellite', ...(single ? { center: [single.lng, single.lat], zoom: 15 } : {}) })
+  const { map, ready, offline } = useVantoraMap(box, { satellite: layer === 'satellite', ...(single ? { center: [single.lng, single.lat], zoom: 15 } : {}) })
   const markers = useRef<maplibregl.Marker[]>([])
   const fitted = useRef(false)
   const cb = useRef(onSelect)
@@ -109,7 +109,7 @@ const valid = (lat?: number | null, lng?: number | null) => lat != null && lng !
 
 export function PickerMap({ lat, lng, onPick, layer = 'map' }: PickerProps) {
   const box = useRef<HTMLDivElement>(null)
-  const { map, ready, offline } = useCoreOpsMap(box, { satellite: layer === 'satellite', ...(valid(lat, lng) ? { center: [lng!, lat!], zoom: 15 } : {}) })
+  const { map, ready, offline } = useVantoraMap(box, { satellite: layer === 'satellite', ...(valid(lat, lng) ? { center: [lng!, lat!], zoom: 15 } : {}) })
   const pin = useRef<maplibregl.Marker | null>(null)
   const cb = useRef(onPick)
   cb.current = onPick

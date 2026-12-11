@@ -24,8 +24,8 @@ use crate::{
     util::*,
 };
 
-pub const USER_COOKIE: &str = "coreops_session";
-pub const CONSOLE_COOKIE: &str = "coreops_console";
+pub const USER_COOKIE: &str = "vantora_session";
+pub const CONSOLE_COOKIE: &str = "vantora_console";
 const SESSION_HOURS: i64 = 12;
 const LINK_HOURS: i64 = 24;
 const MAX_FAILED: i64 = 5;

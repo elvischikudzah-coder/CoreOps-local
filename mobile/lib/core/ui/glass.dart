@@ -5,8 +5,8 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-import 'package:coreops/core/ui/theme.dart';
-import 'package:coreops/features/appearance/bloc/appearance_cubit.dart';
+import 'package:vantora/core/ui/theme.dart';
+import 'package:vantora/features/appearance/bloc/appearance_cubit.dart';
 
 /// One spacing scale for every screen, so edges line up: page gutters, card insets, gaps.
 abstract final class Space {
@@ -403,7 +403,7 @@ enum ToastTone { info, success, warning, error }
 /// What a message is about, from its words (most callers just pass the text).
 ToastTone toneOf(String msg) {
   final s = msg.toLowerCase();
-  if (s.contains('offline') || s.contains('saved on this') || s.contains('waiting') || s.contains('when coreops can be reached')) return ToastTone.warning;
+  if (s.contains('offline') || s.contains('saved on this') || s.contains('waiting') || s.contains('when vantora can be reached')) return ToastTone.warning;
   if (RegExp(r"could not|couldn.t|can.t|cannot|failed|error|not available|refused|aren.t|isn.t|must |denied|too large|invalid|wrong").hasMatch(s)) return ToastTone.error;
   if (RegExp(r'saved|added|submitted|approved|sent|done|cancelled|rejected|updated|deleted|removed|copied|enrolled').hasMatch(s)) return ToastTone.success;
   return ToastTone.info;

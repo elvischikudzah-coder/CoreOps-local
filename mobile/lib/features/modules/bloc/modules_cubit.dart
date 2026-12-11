@@ -4,8 +4,8 @@ import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:coreops/core/api/api.dart';
-import 'package:coreops/features/modules/data/modules.dart';
+import 'package:vantora/core/api/api.dart';
+import 'package:vantora/features/modules/data/modules.dart';
 
 class ModulesState extends Equatable {
   final List<Module> all;

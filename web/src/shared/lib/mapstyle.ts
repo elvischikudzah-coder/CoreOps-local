@@ -31,7 +31,7 @@ const NAV: P = {
 const FONT = ['Noto Sans Regular']
 const BOLD = ['Noto Sans Bold']
 
-export function coreOpsStyle(theme: 'dark' | 'light' | 'nav'): StyleSpecification {
+export function vantoraStyle(theme: 'dark' | 'light' | 'nav'): StyleSpecification {
   const c = theme === 'nav' ? NAV : theme === 'dark' ? DARK : LIGHT
   const road = (id: string, classes: string[], color: string, w: [number, number, number, number]) => ({
     id, type: 'line' as const, source: 'osm', 'source-layer': 'transportation',

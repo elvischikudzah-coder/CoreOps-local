@@ -4,7 +4,7 @@ Status: **Phase 1 implemented.** Kitchen portal `/k/dashboard`, `/k/staff`, `/k/
 
 ## 1. Reuse (no duplicates)
 
-| Need | Existing CoreOps piece reused |
+| Need | Existing Vantora piece reused |
 |---|---|
 | Module on/off per company | `tenant_modules` (`kitchen`) — the platform makes it available; **new:** the Company Admin switches it on/off (`tenant_module_settings`). Turning it off hides navigation, blocks pages and APIs (permission engine), keeps all data. |
 | Roles and permissions | Permission engine: features + groups + per-person overrides. Kitchen roles are **groups** (Kitchen Manager, Supervisor, Staff, Inventory Officer, Procurement Officer) holding `kit.*` features. |

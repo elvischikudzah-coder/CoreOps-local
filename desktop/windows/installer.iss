@@ -1,14 +1,14 @@
-; Inno Setup script: makes build\CoreOps-Setup.exe from the release build (see build-windows.bat).
+; Inno Setup script: makes build\Vantora-Setup.exe from the release build (see build-windows.bat).
 [Setup]
-AppName=CoreOps
+AppName=Vantora
 AppVersion=1.0.0
-AppPublisher=CoreOps
-DefaultDirName={autopf}\CoreOps
-DefaultGroupName=CoreOps
+AppPublisher=Vantora
+DefaultDirName={autopf}\Vantora
+DefaultGroupName=Vantora
 OutputDir=..\build
-OutputBaseFilename=CoreOps-Setup
+OutputBaseFilename=Vantora-Setup
 SetupIconFile=runner\resources\app_icon.ico
-UninstallDisplayIcon={app}\coreops_desktop.exe
+UninstallDisplayIcon={app}\vantora_desktop.exe
 Compression=lzma2
 SolidCompression=yes
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -18,11 +18,11 @@ PrivilegesRequiredOverridesAllowed=dialog
 Source: "..\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [Icons]
-Name: "{group}\CoreOps"; Filename: "{app}\coreops_desktop.exe"
-Name: "{autodesktop}\CoreOps"; Filename: "{app}\coreops_desktop.exe"; Tasks: desktopicon
+Name: "{group}\Vantora"; Filename: "{app}\vantora_desktop.exe"
+Name: "{autodesktop}\Vantora"; Filename: "{app}\vantora_desktop.exe"; Tasks: desktopicon
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [Run]
-Filename: "{app}\coreops_desktop.exe"; Description: "Open CoreOps"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\vantora_desktop.exe"; Description: "Open Vantora"; Flags: nowait postinstall skipifsilent

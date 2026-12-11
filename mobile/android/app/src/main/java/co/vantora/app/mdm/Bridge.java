@@ -1,4 +1,4 @@
-package co.coreops.app.mdm;
+package co.vantora.app.mdm;
 
 import android.content.Context;
 

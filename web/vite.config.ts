@@ -6,7 +6,7 @@ import type { Plugin } from 'vite'
 /** Lists every file of the build in asset-manifest.json, so the service worker can save the whole
  *  app for offline use on the first visit (pages not opened yet included). */
 const assetManifest = (): Plugin => ({
-  name: 'coreops-asset-manifest',
+  name: 'vantora-asset-manifest',
   apply: 'build',
   generateBundle(_, bundle) {
     const files = Object.keys(bundle).filter((f) => !f.endsWith('.map') && f !== 'index.html').map((f) => `/${f}`)

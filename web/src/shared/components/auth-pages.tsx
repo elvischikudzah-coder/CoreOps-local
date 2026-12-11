@@ -1,4 +1,4 @@
-import { CoreOpsMark } from '@/shared/components/logo'
+import { VantoraMark } from '@/shared/components/logo'
 import { FormEvent, ReactNode, useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, Check, Eye, EyeOff, KeyRound, Lock, Mail, Moon, Sun, X } from 'lucide-react'
@@ -10,7 +10,7 @@ export type AuthVariant = { base: string; product: string; tagline: string; emai
 
 /** Vantora mark: teal tile with the white Vantora arcs. */
 function MarkTile({ className = 'h-8 w-8' }: { className?: string }) {
-  return <CoreOpsMark className={className} round={12} />
+  return <VantoraMark className={className} round={12} />
 }
 
 export function Logo({ light }: { light?: boolean }) {

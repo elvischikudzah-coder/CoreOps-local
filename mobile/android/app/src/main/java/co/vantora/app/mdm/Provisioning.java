@@ -1,6 +1,6 @@
-package co.coreops.app.mdm;
+package co.vantora.app.mdm;
 
-import co.coreops.app.R;
+import co.vantora.app.R;
 
 import android.content.Context;
 import android.os.PersistableBundle;
@@ -22,7 +22,7 @@ final class Provisioning {
                     return;
                 } catch (Exception e) {
                     new Store(app).setError(e.getMessage());
-                    Log.w("CoreOpsDevice", "enrollment attempt failed", e);
+                    Log.w("VantoraDevice", "enrollment attempt failed", e);
                     try { Thread.sleep(30_000); } catch (InterruptedException ignored) { return; }
                 }
             }

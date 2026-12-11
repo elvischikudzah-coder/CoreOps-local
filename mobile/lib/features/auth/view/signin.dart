@@ -7,10 +7,10 @@ import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
-import 'package:coreops/core/api/api.dart';
-import 'package:coreops/core/ui/glass.dart';
-import 'package:coreops/core/ui/logo.dart';
-import 'package:coreops/core/ui/theme.dart';
+import 'package:vantora/core/api/api.dart';
+import 'package:vantora/core/ui/glass.dart';
+import 'package:vantora/core/ui/logo.dart';
+import 'package:vantora/core/ui/theme.dart';
 
 class SignIn extends StatefulWidget {
   final VoidCallback onSignedIn;
@@ -50,7 +50,7 @@ class _SignInState extends State<SignIn> {
       backgroundColor: Colors.transparent,
       body: SafeArea(
         child: ListView(padding: const EdgeInsets.fromLTRB(24, 40, 24, 24), children: [
-          const Center(child: CoreOpsMark(size: 64)),
+          const Center(child: VantoraMark(size: 64)),
           const SizedBox(height: 26),
           Text('Welcome back', textAlign: TextAlign.center, style: TextStyle(fontSize: 34, fontWeight: FontWeight.w300, color: c.inkStrong, letterSpacing: -.5)),
           const SizedBox(height: 8),
@@ -70,7 +70,7 @@ class _SignInState extends State<SignIn> {
             if (showServer) ...[
               const SizedBox(height: 12),
               TextField(controller: server, keyboardType: TextInputType.url, autocorrect: false,
-                  decoration: const InputDecoration(labelText: 'Vantora address', hintText: 'coreops.yourcompany.co.zw', prefixIcon: Icon(Icons.dns_outlined))),
+                  decoration: const InputDecoration(labelText: 'Vantora address', hintText: 'vantora.yourcompany.co.zw', prefixIcon: Icon(Icons.dns_outlined))),
             ],
           ]))),
           const SizedBox(height: 20),
@@ -122,7 +122,7 @@ class _CodeSignInState extends State<CodeSignIn> {
     if (raw == null) return;
     try {
       final j = jsonDecode(raw) as Map<String, dynamic>;
-      if (j['coreops'] != 'signin') throw const FormatException();
+      if (j['vantora'] != 'signin') throw const FormatException();
       server.text = j['server'] as String;
       code.text = j['code'] as String;
       await _go(server.text, code.text);
@@ -214,7 +214,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(child: ListView(padding: const EdgeInsets.fromLTRB(24, 40, 24, 24), children: [
-        const Center(child: CoreOpsMark(size: 56)),
+        const Center(child: VantoraMark(size: 56)),
         const SizedBox(height: 22),
         Text('Choose your password', textAlign: TextAlign.center, style: TextStyle(fontSize: 30, fontWeight: FontWeight.w300, color: c.inkStrong)),
         const SizedBox(height: 8),
@@ -272,7 +272,7 @@ class _LockScreenState extends State<LockScreen> {
       backgroundColor: Colors.transparent,
       body: SafeArea(child: Padding(padding: const EdgeInsets.all(24), child: SizedBox(width: double.infinity, child: Column(children: [
         const Spacer(),
-        const CoreOpsMark(size: 64),
+        const VantoraMark(size: 64),
         const SizedBox(height: 22),
         Text('Vantora is locked', textAlign: TextAlign.center, style: TextStyle(fontSize: 30, fontWeight: FontWeight.w300, color: c.inkStrong)),
         const SizedBox(height: 8),

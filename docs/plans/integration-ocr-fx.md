@@ -13,7 +13,7 @@ Status: **assessment and plan — awaiting go-ahead.** No sales / marketing / bo
 | Chronological gallery | Receipts listed by upload date mostly | Register ordered by **transaction date + time**, newest/oldest toggle, filters (date, business, number, currency, status), same order on web and app |
 | Duplicates | File hash duplicates flagged | Field-based rules (business + number + date; number + total; business + date + currency + amount) as **warnings** with a resolve workflow |
 | Exchange rates | None (amounts kept in original currency) | Provider-based rate service, historical rates, conversions stored with the receipt |
-| Mobile | New CoreOps app: camera capture, guide frame, blur / light rejection, on-device reading offline, sync | Gallery upload, rotate / crop before submit, field review on the phone, conversion display |
+| Mobile | New Vantora app: camera capture, guide frame, blur / light rejection, on-device reading offline, sync | Gallery upload, rotate / crop before submit, field review on the phone, conversion display |
 | Integration | Notification centre, live updates, audit log, permission engine shared by all modules; My Vehicle ↔ Fleet ↔ Garage jobs; MDM ↔ IT assets ↔ employees | Shared approval / workflow engine, document store, global search across modules, internal events with retries; Garage ↔ Finance per vehicle; Kitchen ↔ procurement ↔ Finance |
 
 ## 2. Historical ZiG exchange rates — sources (checked)
@@ -45,5 +45,5 @@ Conversion: `USD = ZiG ÷ (ZiG per USD)`, `ZiG = USD × (ZiG per USD)`; integer 
 ## 5. Decisions needed from you
 
 1. **Rate source:** RBZ rates entered/imported by Finance with second-person approval (recommended) — or a paid provider you choose?
-2. **Real-phone testing on your Wi-Fi:** CoreOps must listen on the PC's network address (not just this computer). That's a change to how the server is exposed on your network, so I need your explicit OK (and Windows Firewall will ask to allow the port on *Private* networks). I'll keep sign-in required for everything, as now.
+2. **Real-phone testing on your Wi-Fi:** Vantora must listen on the PC's network address (not just this computer). That's a change to how the server is exposed on your network, so I need your explicit OK (and Windows Firewall will ask to allow the port on *Private* networks). I'll keep sign-in required for everything, as now.
 3. PaddleOCR as a second engine (larger install, often better on faded thermal receipts) — add now or later?

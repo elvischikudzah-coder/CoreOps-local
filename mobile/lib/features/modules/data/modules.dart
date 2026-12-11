@@ -7,17 +7,17 @@
 // app inside Vantora (same sign-in), so the whole of Vantora is available on the phone.
 import 'package:flutter/material.dart';
 
-import 'package:coreops/core/ui/glass.dart';
+import 'package:vantora/core/ui/glass.dart';
 
-import 'package:coreops/features/expenses/view/expenses_screen.dart';
-import 'package:coreops/features/food/view/food_screen.dart';
-import 'package:coreops/features/map/view/map_screen.dart';
-import 'package:coreops/features/receipts/view/receipts_screen.dart';
-import 'package:coreops/features/requests/view/requests_screen.dart';
-import 'package:coreops/features/vehicle/view/vehicle_screen.dart';
-import 'package:coreops/features/modules/native/records.dart';
-import 'package:coreops/features/modules/native/specs.dart';
-import 'package:coreops/features/modules/view/desktop_only.dart';
+import 'package:vantora/features/expenses/view/expenses_screen.dart';
+import 'package:vantora/features/food/view/food_screen.dart';
+import 'package:vantora/features/map/view/map_screen.dart';
+import 'package:vantora/features/receipts/view/receipts_screen.dart';
+import 'package:vantora/features/requests/view/requests_screen.dart';
+import 'package:vantora/features/vehicle/view/vehicle_screen.dart';
+import 'package:vantora/features/modules/native/records.dart';
+import 'package:vantora/features/modules/native/specs.dart';
+import 'package:vantora/features/modules/view/desktop_only.dart';
 
 class Module {
   final String key, label, icon, path, portal, portalName, group;

@@ -15,11 +15,11 @@ import { Field, Modal, useApi, useMutate, useSnack } from '@/shared/components/u
 import { provinceBounds, showProvinces } from '@/features/operations/provinces'
 import { api } from '@/shared/lib/api'
 import { useQueryClient } from '@tanstack/react-query'
-import { CoreOpsMark } from '@/shared/components/logo'
+import { VantoraMark } from '@/shared/components/logo'
 import { qs } from '@/shared/lib/api'
 import { date } from '@/shared/lib/format'
 import { useTheme } from '@/shared/lib/theme'
-import { ZIMBABWE, ZIMBABWE_MAX, coreOpsStyle } from '@/shared/lib/mapstyle'
+import { ZIMBABWE, ZIMBABWE_MAX, vantoraStyle } from '@/shared/lib/mapstyle'
 import { useCan } from '@/app/session'
 import { Select } from '@/shared/components/pickers'
 
@@ -123,7 +123,7 @@ export function ComplianceMap() {
   useEffect(() => {
     if (!box.current || map.current) return
     const m = new maplibregl.Map({
-      container: box.current, style: coreOpsStyle(theme), bounds: ZIMBABWE, fitBoundsOptions: { padding: 24 },
+      container: box.current, style: vantoraStyle(theme), bounds: ZIMBABWE, fitBoundsOptions: { padding: 24 },
       maxBounds: ZIMBABWE_MAX, attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false,
     })
     // Map credit (OpenStreetMap's licence needs it): just the ⓘ button; tapping it shows the text.
@@ -146,7 +146,7 @@ export function ComplianceMap() {
     const m = map.current
     if (!m || !ready) return
     // Full reload (not a diff) so the colours always change and the route is redrawn after it.
-    m.setStyle(coreOpsStyle(theme), { diff: false })
+    m.setStyle(vantoraStyle(theme), { diff: false })
     m.once('style.load', () => drawRoute())
   }, [theme, ready])
 
@@ -251,7 +251,7 @@ export function ComplianceMap() {
           <div className="flex items-center gap-3 px-4 pt-4">
             <button className="co-icon-btn" aria-label="Back" title="Back" onClick={() => nav(-1)}><ArrowLeft aria-hidden className="h-4 w-4" /></button>
             <div className="flex min-w-0 flex-1 items-center justify-center gap-2">
-              <CoreOpsMark className="h-7 w-7" round={9} />
+              <VantoraMark className="h-7 w-7" round={9} />
               <h1 className="truncate text-[15px] font-semibold text-ink-strong">Booths &amp; Branches</h1>
             </div>
             <div className="relative">

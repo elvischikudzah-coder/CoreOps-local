@@ -5,7 +5,7 @@
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:coreops/features/map/data/routing.dart';
+import 'package:vantora/features/map/data/routing.dart';
 
 const _ord = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth'];
 

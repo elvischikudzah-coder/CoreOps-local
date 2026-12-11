@@ -1,6 +1,6 @@
-package co.coreops.app.mdm;
+package co.vantora.app.mdm;
 
-import co.coreops.app.R;
+import co.vantora.app.R;
 
 import android.annotation.SuppressLint;
 import android.app.Notification;
@@ -31,12 +31,12 @@ import java.util.Locale;
 import java.util.TimeZone;
 
 /**
- * Lost mode. Runs only while CoreOps says IT is tracking this phone (reported lost). Shows a
+ * Lost mode. Runs only while Vantora says IT is tracking this phone (reported lost). Shows a
  * permanent notification, reports location at the company's interval, and checks in at the
  * same time so IT's commands (ring, wipe) arrive quickly. Stops as soon as tracking ends.
  */
 public class LostModeService extends Service implements LocationListener {
-    private static final String TAG = "CoreOpsDevice";
+    private static final String TAG = "VantoraDevice";
     private static final String CHANNEL = "lost-mode";
     private static final int NOTE_ID = 7;
 
@@ -62,7 +62,7 @@ public class LostModeService extends Service implements LocationListener {
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Lost mode", NotificationManager.IMPORTANCE_HIGH));
         Store s = new Store(this);
         String company = s.company() == null ? "your company" : s.company();
-        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, co.coreops.app.MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, co.vantora.app.MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle("Lost mode: this phone is being located")

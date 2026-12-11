@@ -48,15 +48,14 @@ class _MarkPainter extends CustomPainter {
 }
 
 /// The mark on its white tile (the same in light and dark mode).
-class CoreOpsMark extends StatelessWidget {
+class VantoraMark extends StatelessWidget {
   final double size;
-  const CoreOpsMark({super.key, this.size = 40});
+  const VantoraMark({super.key, this.size = 40});
   @override
   Widget build(BuildContext context) =>
       SizedBox(width: size, height: size, child: CustomPaint(painter: _MarkPainter(dark: Theme.of(context).brightness == Brightness.dark)));
 }
 
-typedef VantoraMark = CoreOpsMark;
 
 /// Loading: the V draws itself, fills with the gradient, the cut appears; the tile breathes.
 class LogoLoader extends StatefulWidget {

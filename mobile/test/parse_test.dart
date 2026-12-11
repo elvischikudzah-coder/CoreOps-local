@@ -1,4 +1,4 @@
-import 'package:coreops/features/receipts/data/receipt_parser.dart';
+import 'package:vantora/features/receipts/data/receipt_parser.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

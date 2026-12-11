@@ -1,6 +1,6 @@
 # Plan — Organisational Units, Security Groups & Dynamic Access Control
 
-Status: **assessment and plan — awaiting go-ahead.** Approach: extend CoreOps' existing permission engine (it already works the Entra ID way: permissions come from group membership), not replace it.
+Status: **assessment and plan — awaiting go-ahead.** Approach: extend Vantora' existing permission engine (it already works the Entra ID way: permissions come from group membership), not replace it.
 
 ## 1. What exists today (inspected)
 
@@ -31,4 +31,4 @@ Status: **assessment and plan — awaiting go-ahead.** Approach: extend CoreOps'
 
 ## 3. Decision needed
 
-Keep **deny exceptions** (remove one module from one person even though their group has it)? The brief describes additive groups only; CoreOps uses deny today for "Compliance Officers minus Add locations". Proposal: keep them, shown clearly as exceptions with a reason.
+Keep **deny exceptions** (remove one module from one person even though their group has it)? The brief describes additive groups only; Vantora uses deny today for "Compliance Officers minus Add locations". Proposal: keep them, shown clearly as exceptions with a reason.

@@ -1,4 +1,4 @@
--- 008: CoreOps mobile app sign-in, food orders. Additive only.
+-- 008: Vantora mobile app sign-in, food orders. Additive only.
 
 -- One-time codes to sign in to the mobile app (QR on the web portal, or typed). Hash only.
 CREATE TABLE IF NOT EXISTS app_signin_codes (

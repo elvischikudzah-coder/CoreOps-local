@@ -167,7 +167,7 @@ async fn main() -> anyhow::Result<()> {
         port: env("SMTP_PORT", "587").parse().unwrap_or(587),
         user: env("SMTP_USER", ""),
         pass: env("SMTP_PASS", ""),
-        from: env("SMTP_FROM", "Vantora <no-reply@coreops.local>"),
+        from: env("SMTP_FROM", "Vantora <no-reply@vantora.local>"),
     });
     let cfg = Config {
         app_url: env("APP_URL", &format!("http://localhost:{}", app_bind.port())),
@@ -179,8 +179,8 @@ async fn main() -> anyhow::Result<()> {
         google_maps_key: std::env::var("GOOGLE_MAPS_API_KEY").ok().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()),
         ocr: routes::receipts::ocr::detect_tools(),
     };
-    let pool = db::connect(&data_dir.join("coreops.db")).await?;
-    // Maintenance: `coreops-api --restore-access` gives every account its matching groups and
+    let pool = db::connect(&data_dir.join("vantora.db")).await?;
+    // Maintenance: `vantora-api --restore-access` gives every account its matching groups and
     // department again (after data was cleared), then exits.
     // Maintenance before publishing: list (--demo-passwords) or suspend (--lock-demo-passwords, keeping
     // the emails given after it) the accounts that still use the shared demo password.
@@ -236,7 +236,7 @@ async fn main() -> anyhow::Result<()> {
     if env("SEED_DEMO", "true") == "true" {
         seed::demo(&st).await?;
     }
-    seed::bootstrap(&st, &env("SUPERADMIN_EMAIL", "superadmin@coreops.local")).await?;
+    seed::bootstrap(&st, &env("SUPERADMIN_EMAIL", "superadmin@vantora.local")).await?;
     // One company per installation: any other company left in an older database is switched off
     // (suspended, not deleted — its users can no longer sign in).
     let off = sqlx::query("UPDATE tenants SET status = 'suspended' WHERE status = 'active' AND id <> (SELECT id FROM tenants ORDER BY rowid LIMIT 1)")

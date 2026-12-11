@@ -1,6 +1,6 @@
-package co.coreops.app.mdm;
+package co.vantora.app.mdm;
 
-import co.coreops.app.R;
+import co.vantora.app.R;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -19,12 +19,12 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 /**
- * App state. The device secret (issued by CoreOps at enrollment) is encrypted with an AES key
+ * App state. The device secret (issued by Vantora at enrollment) is encrypted with an AES key
  * that lives in the Android Keystore and never leaves it; only the ciphertext is in preferences.
  */
 final class Store {
-    private static final String PREFS = "coreops";
-    private static final String KEY_ALIAS = "coreops-device-secret";
+    private static final String PREFS = "vantora";
+    private static final String KEY_ALIAS = "vantora-device-secret";
 
     private final SharedPreferences p;
 

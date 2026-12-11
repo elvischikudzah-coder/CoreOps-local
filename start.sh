@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CoreOps — local start (macOS / Linux)
+# Vantora — local start (macOS / Linux)
 set -e
 cd "$(dirname "$0")"
 command -v cargo >/dev/null || { echo "Install Rust from https://rustup.rs"; exit 1; }

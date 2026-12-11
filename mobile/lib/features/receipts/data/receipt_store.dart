@@ -19,11 +19,11 @@ import 'package:flutter/foundation.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
-import 'package:coreops/features/receipts/data/enhance.dart';
-import 'package:coreops/features/receipts/data/receipt_parser.dart';
+import 'package:vantora/features/receipts/data/enhance.dart';
+import 'package:vantora/features/receipts/data/receipt_parser.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:coreops/core/api/api.dart';
+import 'package:vantora/core/api/api.dart';
 
 // ------------------------------------------------------------------ photo quality (pure, isolate)
 

@@ -1,6 +1,6 @@
-package co.coreops.app.mdm;
+package co.vantora.app.mdm;
 
-import co.coreops.app.R;
+import co.vantora.app.R;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
@@ -16,9 +16,9 @@ import android.util.Log;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Talks to CoreOps: enrollment, check-ins and commands. Call from background threads. */
+/** Talks to Vantora: enrollment, check-ins and commands. Call from background threads. */
 final class Sync {
-    private static final String TAG = "CoreOpsDevice";
+    private static final String TAG = "VantoraDevice";
     private static final Object LOCK = new Object();
 
     // ---------------------------------------------------------------- identity

@@ -6,14 +6,14 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-import 'package:coreops/core/ui/glass.dart';
-import 'package:coreops/core/ui/logo.dart';
-import 'package:coreops/core/ui/theme.dart';
-import 'package:coreops/features/home/view/home_shell.dart' show importReceipts;
-import 'package:coreops/features/receipts/bloc/receipts_cubit.dart';
-import 'package:coreops/features/receipts/data/receipt_store.dart';
-import 'package:coreops/features/receipts/view/receipt_edit.dart';
-import 'package:coreops/features/receipts/view/scan_page.dart';
+import 'package:vantora/core/ui/glass.dart';
+import 'package:vantora/core/ui/logo.dart';
+import 'package:vantora/core/ui/theme.dart';
+import 'package:vantora/features/home/view/home_shell.dart' show importReceipts;
+import 'package:vantora/features/receipts/bloc/receipts_cubit.dart';
+import 'package:vantora/features/receipts/data/receipt_store.dart';
+import 'package:vantora/features/receipts/view/receipt_edit.dart';
+import 'package:vantora/features/receipts/view/scan_page.dart';
 
 const _months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const _days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
