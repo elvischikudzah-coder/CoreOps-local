@@ -16,7 +16,7 @@ use crate::{auth::AuthUser, error::{AppError, AppResult, bad}, state::AppState, 
 
 async fn list(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("adm.settings", "view")?;
-    let items = crate::db::all(sqlx::query("SELECT id, ssid, label, auto_lunch, auto_sync, created_at FROM company_wifi WHERE tenant_id = ? ORDER BY ssid").bind(&u.tenant_id), &st.db).await?;
+    let items = crate::db::all(crate::db::query("SELECT id, ssid, label, auto_lunch, auto_sync, created_at FROM company_wifi WHERE tenant_id = ? ORDER BY ssid").bind(&u.tenant_id), &st.db).await?;
     Ok(Json(json!({ "items": items })))
 }
 
@@ -28,7 +28,7 @@ async fn add(State(st): State<AppState>, u: AuthUser, Json(b): Json<WifiBody>) -
     let ssid = req_str(&b.ssid, "Wi-Fi name (SSID)")?;
     if ssid.chars().count() > 32 { return Err(bad("A Wi-Fi name is at most 32 characters.")); }
     let id = new_id();
-    sqlx::query("INSERT INTO company_wifi (id, tenant_id, ssid, label, auto_lunch, auto_sync, created_at) VALUES (?,?,?,?,?,?,?)
+    crate::db::query("INSERT INTO company_wifi (id, tenant_id, ssid, label, auto_lunch, auto_sync, created_at) VALUES (?,?,?,?,?,?,?)
                  ON CONFLICT (tenant_id, ssid) DO UPDATE SET label = excluded.label, auto_lunch = excluded.auto_lunch, auto_sync = excluded.auto_sync")
         .bind(&id).bind(&u.tenant_id).bind(&ssid).bind(b.label.as_deref().map(str::trim).filter(|s| !s.is_empty()))
         .bind(b.auto_lunch.unwrap_or(true) as i64).bind(b.auto_sync.unwrap_or(true) as i64).bind(now()).execute(&st.db).await?;
@@ -38,9 +38,9 @@ async fn add(State(st): State<AppState>, u: AuthUser, Json(b): Json<WifiBody>) -
 
 async fn remove(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     u.require("adm.settings", "manage")?;
-    let ssid: Option<String> = sqlx::query_scalar("SELECT ssid FROM company_wifi WHERE id = ? AND tenant_id = ?").bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
+    let ssid: Option<String> = crate::db::query_scalar("SELECT ssid FROM company_wifi WHERE id = ? AND tenant_id = ?").bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
     let Some(ssid) = ssid else { return Err(AppError::NotFound) };
-    sqlx::query("DELETE FROM company_wifi WHERE id = ?").bind(&id).execute(&st.db).await?;
+    crate::db::query("DELETE FROM company_wifi WHERE id = ?").bind(&id).execute(&st.db).await?;
     u.audit(&st, "wifi.removed", Some(&ssid), None).await;
     Ok(Json(json!({ "ok": true })))
 }
@@ -53,7 +53,7 @@ struct Here { ssid: String }
 /// "I'm on this Wi-Fi": runs what the admin chose for it, at most once a day per person.
 async fn here(State(st): State<AppState>, u: AuthUser, Json(b): Json<Here>) -> AppResult<Json<Value>> {
     let ssid = b.ssid.trim().trim_matches('"').to_string();
-    let row: Option<(String, Option<String>, i64, i64)> = sqlx::query_as(
+    let row: Option<(String, Option<String>, i64, i64)> = crate::db::query_as(
         "SELECT ssid, label, auto_lunch, auto_sync FROM company_wifi WHERE tenant_id = ? AND ssid = ?")
         .bind(&u.tenant_id).bind(&ssid).fetch_optional(&st.db).await?;
     let Some((ssid, label, lunch, sync)) = row else { return Ok(Json(json!({ "company": false }))) };
@@ -70,7 +70,7 @@ async fn here(State(st): State<AppState>, u: AuthUser, Json(b): Json<Here>) -> A
 
 /// Marks the action as done for today; false if it already ran.
 async fn first_today(st: &AppState, user: &str, day: &str, action: &str) -> AppResult<bool> {
-    let r = sqlx::query("INSERT OR IGNORE INTO wifi_runs (user_id, day, action, at) VALUES (?,?,?,?)")
+    let r = crate::db::query("INSERT INTO wifi_runs (user_id, day, action, at) VALUES (?,?,?,?) ON CONFLICT DO NOTHING")
         .bind(user).bind(day).bind(action).bind(now()).execute(&st.db).await?;
     Ok(r.rows_affected() == 1)
 }

@@ -167,9 +167,9 @@ pub fn to_crop_fractions(fields: &mut Value, crop: (i32, i32, i32, i32)) {
 /// Records what a person did to each field: "corrected" (value changed, old → new) or, when
 /// they confirm, "verified". Updates the field statuses and writes the audit trail
 /// (ocr_field_history: who, when, old and new value). `new` uses the review form's values.
-pub async fn record_review(c: &mut sqlx::SqliteConnection, receipt_id: &str, user_id: &str, new: &[(&str, Option<String>)], verify: bool, now: &str) -> sqlx::Result<()> {
+pub async fn record_review(c: &mut sqlx::PgConnection, receipt_id: &str, user_id: &str, new: &[(&str, Option<String>)], verify: bool, now: &str) -> sqlx::Result<()> {
     type Row = (String, Option<String>, Option<String>, Option<String>, Option<String>, Option<i64>, Option<String>, Option<String>);
-    let Some(row): Option<Row> = sqlx::query_as("SELECT tenant_id, shop_name, receipt_date, receipt_time, currency, total, receipt_number, fields FROM ocr_receipts WHERE id = ?")
+    let Some(row): Option<Row> = crate::db::query_as("SELECT tenant_id, shop_name, receipt_date, receipt_time, currency, total, receipt_number, fields FROM ocr_receipts WHERE id = ?")
         .bind(receipt_id).fetch_optional(&mut *c).await? else { return Ok(()) };
     let old: [(&str, Option<String>); 6] = [
         ("shop", row.1), ("date", row.2), ("time", row.3), ("currency", row.4),
@@ -182,7 +182,7 @@ pub async fn record_review(c: &mut sqlx::SqliteConnection, receipt_id: &str, use
         let norm = |v: &Option<String>| v.as_deref().map(|s| s.trim().to_uppercase()).filter(|s| !s.is_empty());
         let changed = norm(&before) != norm(after);
         let action = if changed { "corrected" } else if verify && after.is_some() { "verified" } else { continue };
-        sqlx::query("INSERT INTO ocr_field_history (id, tenant_id, receipt_id, field, old_value, new_value, action, engine, confidence, user_id, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+        crate::db::query("INSERT INTO ocr_field_history (id, tenant_id, receipt_id, field, old_value, new_value, action, engine, confidence, user_id, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
             .bind(crate::util::new_id()).bind(&row.0).bind(receipt_id).bind(key).bind(&before).bind(after).bind(action)
             .bind(fields[key]["engine"].as_str()).bind(fields[key]["confidence"].as_f64()).bind(user_id).bind(now)
             .execute(&mut *c).await?;
@@ -192,7 +192,7 @@ pub async fn record_review(c: &mut sqlx::SqliteConnection, receipt_id: &str, use
         f["by"] = json!(user_id);
         f["at"] = json!(now);
     }
-    sqlx::query("UPDATE ocr_receipts SET fields = ? WHERE id = ?").bind(fields.to_string()).bind(receipt_id).execute(&mut *c).await?;
+    crate::db::query("UPDATE ocr_receipts SET fields = ? WHERE id = ?").bind(fields.to_string()).bind(receipt_id).execute(&mut *c).await?;
     Ok(())
 }
 

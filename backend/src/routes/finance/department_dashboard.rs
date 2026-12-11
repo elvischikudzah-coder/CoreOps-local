@@ -46,24 +46,24 @@ fn shift_month(first: NaiveDate, back: i32) -> String {
 }
 
 async fn tenant_currency(st: &AppState, tenant: &str) -> AppResult<String> {
-    Ok(sqlx::query_scalar("SELECT currency FROM tenants WHERE id = ?").bind(tenant).fetch_one(&st.db).await?)
+    Ok(crate::db::query_scalar("SELECT currency FROM tenants WHERE id = ?").bind(tenant).fetch_one(&st.db).await?)
 }
 
 async fn department_name(st: &AppState, u: &AuthUser, id: &str) -> AppResult<String> {
     if id == "none" { return Ok("Unassigned".into()); }
-    let n: Option<String> = sqlx::query_scalar("SELECT name FROM departments WHERE id = ? AND tenant_id = ?").bind(id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
+    let n: Option<String> = crate::db::query_scalar("SELECT name FROM departments WHERE id = ? AND tenant_id = ?").bind(id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
     n.ok_or(AppError::NotFound)
 }
 
 /// Members with their allocation and processed / pending amounts (cents) for one month.
 async fn members(st: &AppState, tenant: &str, dept: &str, month: &str, cur: &str) -> AppResult<Vec<(String, String, Option<String>, Option<i64>, &'static str, i64, i64)>> {
-    let rows: Vec<(String, String, Option<String>, Option<i64>, Option<i64>, i64, i64)> = sqlx::query_as(&format!(
+    let rows: Vec<(String, String, Option<String>, Option<i64>, Option<i64>, i64, i64)> = crate::db::query_as(&format!(
         "SELECT u.id, u.name, u.job_title,
             (SELECT amount FROM budget_allocations b WHERE b.tenant_id = u.tenant_id AND b.kind = 'user' AND b.subject_id = u.id),
             (SELECT MAX(gp.monthly_limit) FROM group_members gm JOIN group_policies gp ON gp.group_id = gm.group_id WHERE gm.user_id = u.id),
-            IFNULL((SELECT SUM(e.amount) FROM expenses e WHERE e.user_id = u.id AND e.status IN {PROCESSED} AND substr(e.expense_date,1,7) = ? AND e.currency = ?), 0),
-            IFNULL((SELECT SUM(e.amount) FROM expenses e WHERE e.user_id = u.id AND e.status IN {PENDING} AND substr(e.expense_date,1,7) = ? AND e.currency = ?), 0)
-         FROM users u WHERE u.tenant_id = ? AND IFNULL(u.department_id,'none') = ? AND u.status != 'invited'"
+            COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE e.user_id = u.id AND e.status IN {PROCESSED} AND substr(e.expense_date,1,7) = ? AND e.currency = ?), 0),
+            COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE e.user_id = u.id AND e.status IN {PENDING} AND substr(e.expense_date,1,7) = ? AND e.currency = ?), 0)
+         FROM users u WHERE u.tenant_id = ? AND COALESCE(u.department_id,'none') = ? AND u.status != 'invited'"
     )).bind(month).bind(cur).bind(month).bind(cur).bind(tenant).bind(dept).fetch_all(&st.db).await?;
     Ok(rows.into_iter().map(|(id, name, title, own, policy, p, q)| {
         let (alloc, src) = match (own, policy) { (Some(a), _) => (Some(a), "user"), (None, Some(a)) => (Some(a), "policy"), _ => (None, "none") };
@@ -73,7 +73,7 @@ async fn members(st: &AppState, tenant: &str, dept: &str, month: &str, cur: &str
 
 /// Department allocation (cents) and where it comes from.
 async fn dept_allocation(st: &AppState, tenant: &str, dept: &str, member_allocs: &[Option<i64>]) -> AppResult<(Option<i64>, &'static str)> {
-    let own: Option<i64> = sqlx::query_scalar("SELECT amount FROM budget_allocations WHERE tenant_id = ? AND kind = 'department' AND subject_id = ?")
+    let own: Option<i64> = crate::db::query_scalar("SELECT amount FROM budget_allocations WHERE tenant_id = ? AND kind = 'department' AND subject_id = ?")
         .bind(tenant).bind(dept).fetch_optional(&st.db).await?;
     if let Some(a) = own { return Ok((Some(a), "department")); }
     let set: Vec<i64> = member_allocs.iter().flatten().copied().collect();
@@ -82,12 +82,12 @@ async fn dept_allocation(st: &AppState, tenant: &str, dept: &str, member_allocs:
 
 /// Processed (cents) per department for two months, company-wide (for the comparison slide).
 async fn dept_totals(st: &AppState, tenant: &str, cur: &str, a: &str, b: &str) -> AppResult<Vec<(String, String, i64, i64)>> {
-    Ok(sqlx::query_as(&format!(
-        "SELECT IFNULL(d.id,'none'), IFNULL(d.name,'Unassigned'),
-            IFNULL(SUM(CASE WHEN substr(e.expense_date,1,7) = ? THEN e.amount END), 0),
-            IFNULL(SUM(CASE WHEN substr(e.expense_date,1,7) = ? THEN e.amount END), 0)
+    Ok(crate::db::query_as(&format!(
+        "SELECT COALESCE(d.id,'none'), COALESCE(d.name,'Unassigned'),
+            COALESCE(SUM(CASE WHEN substr(e.expense_date,1,7) = ? THEN e.amount END), 0),
+            COALESCE(SUM(CASE WHEN substr(e.expense_date,1,7) = ? THEN e.amount END), 0)
          FROM expenses e JOIN users u ON u.id = e.user_id LEFT JOIN departments d ON d.id = u.department_id
-         WHERE e.tenant_id = ? AND e.status IN {PROCESSED} AND e.currency = ? GROUP BY 1 ORDER BY 3 DESC"
+         WHERE e.tenant_id = ? AND e.status IN {PROCESSED} AND e.currency = ? GROUP BY 1, 2 ORDER BY 3 DESC"
     )).bind(a).bind(b).bind(tenant).bind(cur).fetch_all(&st.db).await?)
 }
 
@@ -115,7 +115,7 @@ async fn dashboard(State(st): State<AppState>, u: AuthUser, Path(id): Path<Strin
         "processed": c2f(*p), "pending": c2f(*q),
         "difference": a.map(|a| c2f(a - p)),
     })).collect();
-    let pics: Vec<(String, Option<String>, bool)> = sqlx::query_as("SELECT u.id, u.avatar, EXISTS (SELECT 1 FROM departments hd WHERE hd.head_user_id = u.id) AS is_head FROM users u WHERE u.tenant_id = ? AND IFNULL(u.department_id,'none') = ?")
+    let pics: Vec<(String, Option<String>, bool)> = crate::db::query_as("SELECT u.id, u.avatar, EXISTS (SELECT 1 FROM departments hd WHERE hd.head_user_id = u.id) AS is_head FROM users u WHERE u.tenant_id = ? AND COALESCE(u.department_id,'none') = ?")
         .bind(t).bind(&id).fetch_all(&st.db).await?;
     for x in users.iter_mut() {
         if let Some(p) = pics.iter().find(|p| Some(p.0.as_str()) == x["id"].as_str()) { x["avatar"] = json!(p.1); x["is_head"] = json!(p.2); }
@@ -125,10 +125,10 @@ async fn dashboard(State(st): State<AppState>, u: AuthUser, Path(id): Path<Strin
 
     let cat_sql = format!(
         "SELECT e.category, SUM(e.amount), COUNT(*) FROM expenses e JOIN users u ON u.id = e.user_id
-         WHERE e.tenant_id = ? AND IFNULL(u.department_id,'none') = ? AND e.status IN {PROCESSED} AND substr(e.expense_date,1,7) = ? AND e.currency = ?
+         WHERE e.tenant_id = ? AND COALESCE(u.department_id,'none') = ? AND e.status IN {PROCESSED} AND substr(e.expense_date,1,7) = ? AND e.currency = ?
          GROUP BY e.category ORDER BY 2 DESC");
-    let cats: Vec<(String, i64, i64)> = sqlx::query_as(&cat_sql).bind(t).bind(&id).bind(&month).bind(&cur).fetch_all(&st.db).await?;
-    let prev_cats: Vec<(String, i64, i64)> = sqlx::query_as(&cat_sql).bind(t).bind(&id).bind(&prev).bind(&cur).fetch_all(&st.db).await?;
+    let cats: Vec<(String, i64, i64)> = crate::db::query_as(&cat_sql).bind(t).bind(&id).bind(&month).bind(&cur).fetch_all(&st.db).await?;
+    let prev_cats: Vec<(String, i64, i64)> = crate::db::query_as(&cat_sql).bind(t).bind(&id).bind(&prev).bind(&cur).fetch_all(&st.db).await?;
     let categories: Vec<Value> = cats.iter().map(|(c, a, n)| {
         let before = prev_cats.iter().find(|x| &x.0 == c).map(|x| x.1).unwrap_or(0);
         json!({"category": c, "amount": c2f(*a), "claims": n, "pct": if processed > 0 { (*a as f64) * 100.0 / processed as f64 } else { 0.0 }, "previous": c2f(before)})
@@ -136,9 +136,9 @@ async fn dashboard(State(st): State<AppState>, u: AuthUser, Path(id): Path<Strin
 
     // Last 12 months of processed spending (oldest first) for the trend slide.
     let since = shift_month(first, 11);
-    let trend_rows: Vec<(String, i64)> = sqlx::query_as(&format!(
+    let trend_rows: Vec<(String, i64)> = crate::db::query_as(&format!(
         "SELECT substr(e.expense_date,1,7) AS m, SUM(e.amount) FROM expenses e JOIN users u ON u.id = e.user_id
-         WHERE e.tenant_id = ? AND IFNULL(u.department_id,'none') = ? AND e.status IN {PROCESSED} AND e.currency = ? AND m BETWEEN ? AND ?
+         WHERE e.tenant_id = ? AND COALESCE(u.department_id,'none') = ? AND e.status IN {PROCESSED} AND e.currency = ? AND substr(e.expense_date,1,7) BETWEEN ? AND ?
          GROUP BY m"
     )).bind(t).bind(&id).bind(&cur).bind(&since).bind(&month).fetch_all(&st.db).await?;
     let trend: Vec<Value> = (0..12).rev().map(|k| {
@@ -150,12 +150,12 @@ async fn dashboard(State(st): State<AppState>, u: AuthUser, Path(id): Path<Strin
         .map(|(did, dn, a, b)| json!({"id": did, "name": dn, "current": c2f(a), "previous": c2f(b), "selected": did == id})).collect();
 
     // Receipts the scanner read for the department's people (by time read).
-    let rec_sql = "SELECT COUNT(*), IFNULL(SUM(CASE WHEN IFNULL(r.currency, ?) = ? THEN r.total END), 0),
-            SUM(r.status IN ('Approved','Rejected')), SUM(r.total IS NOT NULL AND IFNULL(r.currency, ?) = ?)
+    let rec_sql = "SELECT COUNT(*), COALESCE(SUM(CASE WHEN COALESCE(r.currency, ?) = ? THEN r.total END), 0),
+            SUM(r.status IN ('Approved','Rejected')), SUM(r.total IS NOT NULL AND COALESCE(r.currency, ?) = ?)
          FROM ocr_receipts r JOIN ocr_documents d ON d.id = r.document_id JOIN users u ON u.id = r.user_id
-         WHERE r.tenant_id = ? AND IFNULL(u.department_id,'none') = ? AND substr(COALESCE(d.processed_at, r.created_at),1,7) = ?";
-    let rec_now: (i64, i64, Option<i64>, Option<i64>) = sqlx::query_as(rec_sql).bind(&cur).bind(&cur).bind(&cur).bind(&cur).bind(t).bind(&id).bind(&month).fetch_one(&st.db).await?;
-    let rec_prev: (i64, i64, Option<i64>, Option<i64>) = sqlx::query_as(rec_sql).bind(&cur).bind(&cur).bind(&cur).bind(&cur).bind(t).bind(&id).bind(&prev).fetch_one(&st.db).await?;
+         WHERE r.tenant_id = ? AND COALESCE(u.department_id,'none') = ? AND substr(COALESCE(d.processed_at, r.created_at),1,7) = ?";
+    let rec_now: (i64, i64, Option<i64>, Option<i64>) = crate::db::query_as(rec_sql).bind(&cur).bind(&cur).bind(&cur).bind(&cur).bind(t).bind(&id).bind(&month).fetch_one(&st.db).await?;
+    let rec_prev: (i64, i64, Option<i64>, Option<i64>) = crate::db::query_as(rec_sql).bind(&cur).bind(&cur).bind(&cur).bind(&cur).bind(t).bind(&id).bind(&prev).fetch_one(&st.db).await?;
     let valued = rec_now.3.unwrap_or(0);
     let receipts = json!({
         "count": rec_now.0, "value": c2f(rec_now.1), "average": if valued > 0 { Some(c2f(rec_now.1) / valued as f64) } else { None },
@@ -163,22 +163,22 @@ async fn dashboard(State(st): State<AppState>, u: AuthUser, Path(id): Path<Strin
         "previous_count": rec_prev.0, "previous_value": c2f(rec_prev.1),
     });
 
-    let recent = all(sqlx::query(
-        "SELECT r.id, r.user_id, u.name, u.avatar, EXISTS (SELECT 1 FROM departments hd WHERE hd.head_user_id = u.id) AS is_head, r.shop_name, r.total/100.0 AS total, r.currency, r.status, r.confidence,
+    let recent = all(crate::db::query(
+        "SELECT r.id, r.user_id, u.name, u.avatar, EXISTS (SELECT 1 FROM departments hd WHERE hd.head_user_id = u.id) AS is_head, r.shop_name, r.total/100.0::float8 AS total, r.currency, r.status, r.confidence,
                 COALESCE(d.processed_at, r.created_at) AS processed_at
          FROM ocr_receipts r JOIN ocr_documents d ON d.id = r.document_id JOIN users u ON u.id = r.user_id
-         WHERE r.tenant_id = ? AND IFNULL(u.department_id,'none') = ?
+         WHERE r.tenant_id = ? AND COALESCE(u.department_id,'none') = ?
          ORDER BY COALESCE(d.processed_at, r.created_at) DESC, r.seq LIMIT 12",
     ).bind(t).bind(&id), &st.db).await?;
 
-    let claims: (i64, i64) = sqlx::query_as(&format!(
+    let claims: (i64, i64) = crate::db::query_as(&format!(
         "SELECT SUM(e.status IN {PROCESSED}), SUM(e.status IN {PENDING}) FROM expenses e JOIN users u ON u.id = e.user_id
-         WHERE e.tenant_id = ? AND IFNULL(u.department_id,'none') = ? AND substr(e.expense_date,1,7) = ? AND e.currency = ?"
+         WHERE e.tenant_id = ? AND COALESCE(u.department_id,'none') = ? AND substr(e.expense_date,1,7) = ? AND e.currency = ?"
     )).bind(t).bind(&id).bind(&month).bind(&cur).fetch_optional(&st.db).await?.map(|(a, b): (Option<i64>, Option<i64>)| (a.unwrap_or(0), b.unwrap_or(0))).unwrap_or((0, 0));
-    let other_currency: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM expenses e JOIN users u ON u.id = e.user_id WHERE e.tenant_id = ? AND IFNULL(u.department_id,'none') = ? AND substr(e.expense_date,1,7) = ? AND e.currency != ?",
+    let other_currency: i64 = crate::db::query_scalar(
+        "SELECT COUNT(*) FROM expenses e JOIN users u ON u.id = e.user_id WHERE e.tenant_id = ? AND COALESCE(u.department_id,'none') = ? AND substr(e.expense_date,1,7) = ? AND e.currency != ?",
     ).bind(t).bind(&id).bind(&month).bind(&cur).fetch_one(&st.db).await?;
-    let departments = all(sqlx::query("SELECT id, name FROM departments WHERE tenant_id = ? ORDER BY name").bind(t), &st.db).await?;
+    let departments = all(crate::db::query("SELECT id, name FROM departments WHERE tenant_id = ? ORDER BY name").bind(t), &st.db).await?;
 
     Ok(Json(json!({
         "department": {"id": id, "name": name},
@@ -213,13 +213,13 @@ async fn chart(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, 
     let (alloc, _) = dept_allocation(&st, t, &id, &people.iter().map(|p| p.3).collect::<Vec<_>>()).await?;
 
     let by_day = |m: &str| format!(
-        "SELECT CAST(substr(e.expense_date,9,2) AS INTEGER), SUM(e.amount) FROM expenses e JOIN users u ON u.id = e.user_id
-         WHERE e.tenant_id = ? AND IFNULL(u.department_id,'none') = ? AND e.status IN {PROCESSED} AND e.currency = ? AND substr(e.expense_date,1,7) = '{m}' GROUP BY 1");
+        "SELECT CAST(substr(e.expense_date,9,2) AS BIGINT), SUM(e.amount) FROM expenses e JOIN users u ON u.id = e.user_id
+         WHERE e.tenant_id = ? AND COALESCE(u.department_id,'none') = ? AND e.status IN {PROCESSED} AND e.currency = ? AND substr(e.expense_date,1,7) = '{m}' GROUP BY 1");
     let by_month = |y: i32| format!(
-        "SELECT CAST(substr(e.expense_date,6,2) AS INTEGER), SUM(e.amount) FROM expenses e JOIN users u ON u.id = e.user_id
-         WHERE e.tenant_id = ? AND IFNULL(u.department_id,'none') = ? AND e.status IN {PROCESSED} AND e.currency = ? AND substr(e.expense_date,1,4) = '{y}' GROUP BY 1");
+        "SELECT CAST(substr(e.expense_date,6,2) AS BIGINT), SUM(e.amount) FROM expenses e JOIN users u ON u.id = e.user_id
+         WHERE e.tenant_id = ? AND COALESCE(u.department_id,'none') = ? AND e.status IN {PROCESSED} AND e.currency = ? AND substr(e.expense_date,1,4) = '{y}' GROUP BY 1");
     let fetch = |sql: String| { let st = st.clone(); let t = t.clone(); let id = id.clone(); let cur = cur.clone(); async move {
-        sqlx::query_as::<_, (i64, i64)>(&sql).bind(&t).bind(&id).bind(&cur).fetch_all(&st.db).await
+        crate::db::query_as::<_, (i64, i64)>(&sql).bind(&t).bind(&id).bind(&cur).fetch_all(&st.db).await
     } };
 
     let (points, total, previous_total, label, cumulative) = match period.as_str() {
@@ -262,20 +262,20 @@ async fn set_allocation(State(st): State<AppState>, u: AuthUser, Json(b): Json<A
     u.require("fin.budgets", "manage")?;
     let exists: i64 = match b.kind.as_str() {
         "department" if b.subject_id == "none" => 1,
-        "department" => sqlx::query_scalar("SELECT COUNT(*) FROM departments WHERE id = ? AND tenant_id = ?").bind(&b.subject_id).bind(&u.tenant_id).fetch_one(&st.db).await?,
-        "user" => sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE id = ? AND tenant_id = ?").bind(&b.subject_id).bind(&u.tenant_id).fetch_one(&st.db).await?,
+        "department" => crate::db::query_scalar("SELECT COUNT(*) FROM departments WHERE id = ? AND tenant_id = ?").bind(&b.subject_id).bind(&u.tenant_id).fetch_one(&st.db).await?,
+        "user" => crate::db::query_scalar("SELECT COUNT(*) FROM users WHERE id = ? AND tenant_id = ?").bind(&b.subject_id).bind(&u.tenant_id).fetch_one(&st.db).await?,
         _ => return Err(bad("Unknown allocation type.")),
     };
     if exists == 0 { return Err(AppError::NotFound); }
     match b.amount {
         Some(a) if !(0.0..=1_000_000_000.0).contains(&a) => return Err(bad("Enter an amount of 0 or more.")),
         Some(a) => {
-            sqlx::query("INSERT INTO budget_allocations (tenant_id, kind, subject_id, amount, updated_by, updated_at) VALUES (?,?,?,?,?,?)
+            crate::db::query("INSERT INTO budget_allocations (tenant_id, kind, subject_id, amount, updated_by, updated_at) VALUES (?,?,?,?,?,?)
                          ON CONFLICT (tenant_id, kind, subject_id) DO UPDATE SET amount = excluded.amount, updated_by = excluded.updated_by, updated_at = excluded.updated_at")
                 .bind(&u.tenant_id).bind(&b.kind).bind(&b.subject_id).bind(to_cents(a)).bind(&u.id).bind(now()).execute(&st.db).await?;
         }
         None => {
-            sqlx::query("DELETE FROM budget_allocations WHERE tenant_id = ? AND kind = ? AND subject_id = ?").bind(&u.tenant_id).bind(&b.kind).bind(&b.subject_id).execute(&st.db).await?;
+            crate::db::query("DELETE FROM budget_allocations WHERE tenant_id = ? AND kind = ? AND subject_id = ?").bind(&u.tenant_id).bind(&b.kind).bind(&b.subject_id).execute(&st.db).await?;
         }
     }
     u.audit(&st, "budget.allocation_set", Some(&b.subject_id), Some(&format!("{} {}", b.kind, b.amount.map(|a| format!("{a:.2}")).unwrap_or_else(|| "cleared".into())))).await;

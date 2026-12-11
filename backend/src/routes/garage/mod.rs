@@ -26,14 +26,14 @@ pub fn routes() -> Router<AppState> {
 /// The garage a garage account belongs to (None for company staff, who see every garage).
 pub async fn garage_of(st: &AppState, u: &AuthUser) -> AppResult<Option<String>> {
     if u.role != "garage" { return Ok(None); }
-    let g: Option<String> = sqlx::query_scalar("SELECT garage_id FROM users WHERE id = ?").bind(&u.id).fetch_one(&st.db).await?;
+    let g: Option<String> = crate::db::query_scalar("SELECT garage_id FROM users WHERE id = ?").bind(&u.id).fetch_one(&st.db).await?;
     Ok(g)
 }
 
 /// Not found unless the job is in the person's company and, for a garage account, their garage's.
 pub(crate) async fn own_job(st: &AppState, u: &AuthUser, job: &str) -> AppResult<()> {
     let g = garage_of(st, u).await?;
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM garage_jobs WHERE id = ? AND tenant_id = ? AND (? IS NULL OR garage_id = ?)")
+    let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM garage_jobs WHERE id = ? AND tenant_id = ? AND (? IS NULL OR garage_id = ?)")
         .bind(job).bind(&u.tenant_id).bind(&g).bind(&g).fetch_one(&st.db).await?;
     if n == 0 { Err(AppError::NotFound) } else { Ok(()) }
 }
@@ -42,7 +42,7 @@ pub(crate) async fn own_job(st: &AppState, u: &AuthUser, job: &str) -> AppResult
 /// (`page` is "/garage/jobs" or "/garage/invoices"). Outside garages hear only about their own
 /// jobs; the company's own garage staff (no garage set) hear about every job.
 pub(crate) async fn notify_garage(st: &AppState, tenant: &str, job: &str, kind: &str, title: String, body: String, page: &str) {
-    let ids: Vec<String> = sqlx::query_scalar(
+    let ids: Vec<String> = crate::db::query_scalar(
         "SELECT u.id FROM users u JOIN garage_jobs j ON j.id = ? AND j.tenant_id = u.tenant_id
          WHERE u.tenant_id = ? AND u.role = 'garage' AND u.status = 'active' AND (u.garage_id IS NULL OR u.garage_id = j.garage_id)",
     )
@@ -52,7 +52,7 @@ pub(crate) async fn notify_garage(st: &AppState, tenant: &str, job: &str, kind: 
 
 /// JOB-0101, JOB-0102, … (one more than the highest number used in the company).
 pub(crate) async fn next_job_number(st: &AppState, tenant: &str) -> AppResult<String> {
-    let max: Option<i64> = sqlx::query_scalar("SELECT MAX(CAST(substr(job_number, 5) AS INTEGER)) FROM garage_jobs WHERE tenant_id = ? AND job_number LIKE 'JOB-%'")
+    let max: Option<i64> = crate::db::query_scalar("SELECT MAX(CAST(substr(job_number, 5) AS BIGINT)) FROM garage_jobs WHERE tenant_id = ? AND job_number ILIKE 'JOB-%'")
         .bind(tenant).fetch_one(&st.db).await?;
     Ok(format!("JOB-{:04}", max.unwrap_or(100).max(100) + 1))
 }

@@ -19,7 +19,7 @@ use crate::{
 pub(super) async fn read_photos(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, mut mp: Multipart) -> AppResult<Json<Value>> {
     super::vehicles::require_driver(&st, &u, &id).await?;
     u.require("emp.vehicle", "create")?;
-    let last: Option<i64> = sqlx::query_scalar("SELECT mileage FROM vehicles WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
+    let last: Option<i64> = crate::db::query_scalar("SELECT mileage FROM vehicles WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
     let work = st.cfg.data_dir.join("ocr-work").join(format!("fuel-{}", new_id()));
     tokio::fs::create_dir_all(&work).await.map_err(anyhow::Error::from)?;
     // Removed however the request ends (also when the browser gives up waiting).

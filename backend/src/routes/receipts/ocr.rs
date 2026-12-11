@@ -130,7 +130,7 @@ async fn upload(State(st): State<AppState>, u: AuthUser, mut mp: Multipart) -> A
         }
         if data.len() > MAX_BYTES { return Err(bad(format!("{name} is larger than {} MB. Split the PDF and try again.", MAX_BYTES / 1024 / 1024))); }
         let hash = sha256_hex(&data);
-        let existing: Option<String> = sqlx::query_scalar("SELECT id FROM ocr_documents WHERE tenant_id = ? AND sha256 = ? AND status != 'Failed' ORDER BY created_at LIMIT 1")
+        let existing: Option<String> = crate::db::query_scalar("SELECT id FROM ocr_documents WHERE tenant_id = ? AND sha256 = ? AND status != 'Failed' ORDER BY created_at LIMIT 1")
             .bind(&u.tenant_id).bind(&hash).fetch_optional(&st.db).await?;
         if let Some(prev) = existing {
             out.push(json!({"id": prev, "name": name, "duplicate": true}));
@@ -141,7 +141,7 @@ async fn upload(State(st): State<AppState>, u: AuthUser, mut mp: Multipart) -> A
         let path = st.cfg.data_dir.join(&key);
         tokio::fs::create_dir_all(path.parent().unwrap()).await.map_err(anyhow::Error::from)?;
         tokio::fs::write(&path, &data).await.map_err(anyhow::Error::from)?;
-        sqlx::query("INSERT INTO ocr_documents (id, tenant_id, user_id, file_key, original_name, mime, size, sha256, status, created_at) VALUES (?,?,?,?,?,?,?,?, 'Queued', ?)")
+        crate::db::query("INSERT INTO ocr_documents (id, tenant_id, user_id, file_key, original_name, mime, size, sha256, status, created_at) VALUES (?,?,?,?,?,?,?,?, 'Queued', ?)")
             .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(&key).bind(&name).bind(mime).bind(data.len() as i64).bind(&hash).bind(now())
             .execute(&st.db).await?;
         u.audit(&st, "ocr.uploaded", Some(&id), Some(&name)).await;
@@ -158,9 +158,9 @@ struct ScopeQ { scope: Option<String> }
 async fn documents(State(st): State<AppState>, u: AuthUser, Query(q): Query<ScopeQ>) -> AppResult<Json<Value>> {
     require_any_ocr(&u)?;
     let everyone = sees_all(&u, q.scope.as_deref());
-    let items = all(sqlx::query(
+    let items = all(crate::db::query(
         "SELECT d.id, d.original_name, d.mime, d.size, d.status, d.pages, d.receipt_count, d.error, d.created_at, d.processed_at, u.name AS uploaded_by,
-           (SELECT SUM(total)/100.0 FROM ocr_receipts r WHERE r.document_id = d.id) AS total_sum,
+           (SELECT SUM(total)/100.0::float8 FROM ocr_receipts r WHERE r.document_id = d.id) AS total_sum,
            (SELECT COUNT(*) FROM ocr_receipts r WHERE r.document_id = d.id AND r.status = 'Confirmed') AS confirmed
          FROM ocr_documents d JOIN users u ON u.id = d.user_id
          WHERE d.tenant_id = ? AND (? OR d.user_id = ?) AND d.source_receipt_id IS NULL ORDER BY d.created_at DESC LIMIT 300",
@@ -176,17 +176,17 @@ pub const RECEIPT_COLS: &str = "r.id, r.document_id, r.seq, r.page, r.shop_name,
 async fn document(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     require_any_ocr(&u)?;
     let finance = u.perms.can("fin.ocr", "view");
-    let d = one(sqlx::query(
+    let d = one(crate::db::query(
         "SELECT d.*, u.name AS uploaded_by FROM ocr_documents d JOIN users u ON u.id = d.user_id WHERE d.id = ? AND d.tenant_id = ? AND (d.user_id = ? OR ?)",
     ).bind(&id).bind(&u.tenant_id).bind(&u.id).bind(finance), &st.db).await?.ok_or(AppError::NotFound)?;
-    let receipts = all(sqlx::query(&format!("SELECT {RECEIPT_COLS} FROM ocr_receipts r WHERE r.document_id = ? ORDER BY r.seq")).bind(&id), &st.db).await?;
+    let receipts = all(crate::db::query(&format!("SELECT {RECEIPT_COLS} FROM ocr_receipts r WHERE r.document_id = ? ORDER BY r.seq")).bind(&id), &st.db).await?;
     Ok(Json(json!({"document": d, "receipts": receipts, "can_edit": d["user_id"].as_str() == Some(&u.id) && u.perms.can("emp.ocr", "create")})))
 }
 
 async fn document_file(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Response> {
     u.require_any(&[("emp.ocr", "view"), ("fin.ocr", "view"), ("fin.expenses", "view")])?;
     let finance = u.perms.can("fin.ocr", "view") || u.perms.can("fin.expenses", "view");
-    let row: Option<(String, String)> = sqlx::query_as("SELECT file_key, mime FROM ocr_documents WHERE id = ? AND tenant_id = ? AND (user_id = ? OR ?)")
+    let row: Option<(String, String)> = crate::db::query_as("SELECT file_key, mime FROM ocr_documents WHERE id = ? AND tenant_id = ? AND (user_id = ? OR ?)")
         .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(finance).fetch_optional(&st.db).await?;
     let Some((key, mime)) = row else { return Err(AppError::NotFound) };
     let bytes = tokio::fs::read(st.cfg.data_dir.join(key)).await.map_err(|_| AppError::NotFound)?;
@@ -200,14 +200,14 @@ async fn document_file(State(st): State<AppState>, u: AuthUser, Path(id): Path<S
 
 async fn own_document(st: &AppState, u: &AuthUser, id: &str) -> AppResult<()> {
     u.require("emp.ocr", "create")?;
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM ocr_documents WHERE id = ? AND tenant_id = ? AND user_id = ?")
+    let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM ocr_documents WHERE id = ? AND tenant_id = ? AND user_id = ?")
         .bind(id).bind(&u.tenant_id).bind(&u.id).fetch_one(&st.db).await?;
     if n == 0 { Err(AppError::NotFound) } else { Ok(()) }
 }
 
 /// Reading a file again or deleting it would throw away Finance's decisions on its receipts.
 async fn not_reviewed(st: &AppState, id: &str, what: &str) -> AppResult<()> {
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM ocr_receipts WHERE document_id = ? AND status IN ('Approved', 'Rejected')")
+    let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM ocr_receipts WHERE document_id = ? AND status IN ('Approved', 'Rejected')")
         .bind(id).fetch_one(&st.db).await?;
     if n > 0 {
         return Err(AppError::Conflict(format!("Finance has already reviewed {n} receipt{} from this file, so it can't be {what}. Ask Finance to move them back to waiting first.", if n == 1 { "" } else { "s" })));
@@ -218,11 +218,11 @@ async fn not_reviewed(st: &AppState, id: &str, what: &str) -> AppResult<()> {
 async fn retry(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     own_document(&st, &u, &id).await?;
     if st.cfg.ocr.is_none() { return Err(bad("The receipt scanner is not set up (Tesseract was not found).")); }
-    let status: String = sqlx::query_scalar("SELECT status FROM ocr_documents WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
+    let status: String = crate::db::query_scalar("SELECT status FROM ocr_documents WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
     if status == "Queued" || status == "Processing" { return Err(AppError::Conflict("This file is being read right now.".into())); }
     not_reviewed(&st, &id, "read again").await?;
-    sqlx::query("DELETE FROM ocr_receipts WHERE document_id = ?").bind(&id).execute(&st.db).await?;
-    sqlx::query("UPDATE ocr_documents SET status = 'Queued', error = NULL, receipt_count = 0 WHERE id = ?").bind(&id).execute(&st.db).await?;
+    crate::db::query("DELETE FROM ocr_receipts WHERE document_id = ?").bind(&id).execute(&st.db).await?;
+    crate::db::query("UPDATE ocr_documents SET status = 'Queued', error = NULL, receipt_count = 0 WHERE id = ?").bind(&id).execute(&st.db).await?;
     spawn(st.clone(), id);
     Ok(Json(json!({"ok": true})))
 }
@@ -230,9 +230,9 @@ async fn retry(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) 
 async fn delete_document(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     own_document(&st, &u, &id).await?;
     not_reviewed(&st, &id, "deleted").await?;
-    let (key, source): (String, Option<String>) = sqlx::query_as("SELECT file_key, source_receipt_id FROM ocr_documents WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
+    let (key, source): (String, Option<String>) = crate::db::query_as("SELECT file_key, source_receipt_id FROM ocr_documents WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
     if source.is_some() { return Err(bad("This file is a receipt attached to an expense claim. Remove it from the claim instead.")); }
-    sqlx::query("DELETE FROM ocr_documents WHERE id = ?").bind(&id).execute(&st.db).await?;
+    crate::db::query("DELETE FROM ocr_documents WHERE id = ?").bind(&id).execute(&st.db).await?;
     let _ = tokio::fs::remove_file(st.cfg.data_dir.join(key)).await;
     let _ = tokio::fs::remove_dir_all(st.cfg.data_dir.join(format!("ocr/{}/{}", u.tenant_id, id))).await;
     u.audit(&st, "ocr.deleted", Some(&id), None).await;
@@ -242,7 +242,7 @@ async fn delete_document(State(st): State<AppState>, u: AuthUser, Path(id): Path
 async fn receipts(State(st): State<AppState>, u: AuthUser, Query(q): Query<ScopeQ>) -> AppResult<Json<Value>> {
     require_any_ocr(&u)?;
     let everyone = sees_all(&u, q.scope.as_deref());
-    let items = all(sqlx::query(&format!(
+    let items = all(crate::db::query(&format!(
         "SELECT {RECEIPT_COLS}, d.original_name AS document, u.name AS uploaded_by FROM ocr_receipts r
          JOIN ocr_documents d ON d.id = r.document_id JOIN users u ON u.id = r.user_id
          WHERE r.tenant_id = ? AND (? OR r.user_id = ?) ORDER BY r.receipt_date DESC, r.receipt_time DESC LIMIT 2000"
@@ -271,7 +271,7 @@ fn clean(s: &Option<String>) -> Option<String> {
 
 async fn edit_receipt(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<EditReceipt>) -> AppResult<Json<Value>> {
     u.require("emp.ocr", "create")?;
-    let cur: Option<String> = sqlx::query_scalar("SELECT status FROM ocr_receipts WHERE id = ? AND tenant_id = ? AND user_id = ?")
+    let cur: Option<String> = crate::db::query_scalar("SELECT status FROM ocr_receipts WHERE id = ? AND tenant_id = ? AND user_id = ?")
         .bind(&id).bind(&u.tenant_id).bind(&u.id).fetch_optional(&st.db).await?;
     let cur = cur.ok_or(AppError::NotFound)?;
     if cur == "Approved" || cur == "Rejected" { return Err(AppError::Conflict(format!("Finance has {} this receipt, so it can't be changed.", cur.to_lowercase()))); }
@@ -289,7 +289,7 @@ async fn edit_receipt(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
         ("total", b.total.map(|t| format!("{t:.2}"))), ("number", clean(&b.receipt_number)),
     ], b.confirm.unwrap_or(false), &now()).await?;
     drop(c);
-    sqlx::query("UPDATE ocr_receipts SET shop_name=?, receipt_date=?, receipt_time=?, currency=?, total=?, amount_tendered=?, change_given=?, change_calculated=0,
+    crate::db::query("UPDATE ocr_receipts SET shop_name=?, receipt_date=?, receipt_time=?, currency=?, total=?, amount_tendered=?, change_given=?, change_calculated=0,
                  payment_method=?, receipt_number=?, category=?, status=?, updated_at=? WHERE id=?")
         .bind(clean(&b.shop_name)).bind(date).bind(time).bind(clean(&b.currency).map(|c| c.to_uppercase()))
         .bind(b.total.map(to_cents)).bind(b.amount_tendered.map(to_cents)).bind(b.change_given.map(to_cents))
@@ -302,10 +302,10 @@ async fn edit_receipt(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
 /// Who verified or corrected each field of a receipt, and when (the owner and Finance).
 async fn field_history(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     require_any_ocr(&u)?;
-    let owner: Option<String> = sqlx::query_scalar("SELECT user_id FROM ocr_receipts WHERE id = ? AND tenant_id = ?").bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
+    let owner: Option<String> = crate::db::query_scalar("SELECT user_id FROM ocr_receipts WHERE id = ? AND tenant_id = ?").bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
     let owner = owner.ok_or(AppError::NotFound)?;
     if owner != u.id && !sees_all(&u, Some("all")) { return Err(AppError::NotFound); }
-    let items = crate::db::all(sqlx::query("SELECT h.field, h.old_value, h.new_value, h.action, h.engine, h.confidence, h.created_at, u.name AS by_name
+    let items = crate::db::all(crate::db::query("SELECT h.field, h.old_value, h.new_value, h.action, h.engine, h.confidence, h.created_at, u.name AS by_name
         FROM ocr_field_history h LEFT JOIN users u ON u.id = h.user_id WHERE h.receipt_id = ? AND h.tenant_id = ? ORDER BY h.created_at DESC").bind(&id).bind(&u.tenant_id), &st.db).await?;
     Ok(Json(json!({"items": items})))
 }
@@ -314,7 +314,7 @@ async fn export(State(st): State<AppState>, u: AuthUser, Query(q): Query<ScopeQ>
     require_any_ocr(&u)?;
     let everyone = sees_all(&u, q.scope.as_deref());
     type Row = (String, i64, Option<i64>, Option<String>, Option<String>, Option<String>, Option<String>, Option<i64>, Option<i64>, Option<i64>, i64, Option<String>, Option<String>, Option<String>, String, String);
-    let rows: Vec<Row> = sqlx::query_as(
+    let rows: Vec<Row> = crate::db::query_as(
         "SELECT d.original_name, r.seq, r.page, r.shop_name, r.receipt_date, r.receipt_time, r.currency, r.total, r.amount_tendered, r.change_given, r.change_calculated,
                 r.payment_method, r.receipt_number, r.confidence, r.status, u.name
          FROM ocr_receipts r JOIN ocr_documents d ON d.id = r.document_id JOIN users u ON u.id = r.user_id
@@ -357,7 +357,7 @@ async fn export(State(st): State<AppState>, u: AuthUser, Query(q): Query<ScopeQ>
 /// Finance can compare it with the claim. The scan uses the receipt's own stored file.
 pub async fn queue_claim_receipt(st: &AppState, receipt_id: &str) {
     let Some(tools) = st.cfg.ocr.as_ref() else { return };
-    let row: Option<(String, String, String, String, String, i64, String)> = sqlx::query_as(
+    let row: Option<(String, String, String, String, String, i64, String)> = crate::db::query_as(
         "SELECT tenant_id, user_id, file_key, original_name, mime, size, sha256 FROM receipts r
          WHERE r.id = ? AND NOT EXISTS (SELECT 1 FROM ocr_documents d WHERE d.source_receipt_id = r.id)",
     ).bind(receipt_id).fetch_optional(&st.db).await.ok().flatten();
@@ -365,7 +365,7 @@ pub async fn queue_claim_receipt(st: &AppState, receipt_id: &str) {
     if mime == "application/pdf" && tools.pdftoppm.is_none() { return; }
     if !st.cfg.data_dir.join(&key).exists() { return; }
     let id = new_id();
-    let ok = sqlx::query("INSERT INTO ocr_documents (id, tenant_id, user_id, file_key, original_name, mime, size, sha256, status, created_at, source_receipt_id)
+    let ok = crate::db::query("INSERT INTO ocr_documents (id, tenant_id, user_id, file_key, original_name, mime, size, sha256, status, created_at, source_receipt_id)
                           SELECT ?,?,?,?,?,?,?,?, 'Queued', created_at, id FROM receipts WHERE id = ?")
         .bind(&id).bind(&tenant).bind(&user).bind(&key).bind(&name).bind(&mime).bind(size).bind(&sha).bind(receipt_id)
         .execute(&st.db).await.is_ok();
@@ -375,7 +375,7 @@ pub async fn queue_claim_receipt(st: &AppState, receipt_id: &str) {
 /// Claim receipts uploaded before the scanner read them (runs at start; only the missing ones).
 pub async fn backfill_claim_receipts(st: &AppState) {
     if st.cfg.ocr.is_none() { return; }
-    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM receipts r WHERE NOT EXISTS (SELECT 1 FROM ocr_documents d WHERE d.source_receipt_id = r.id) ORDER BY created_at")
+    let ids: Vec<String> = crate::db::query_scalar("SELECT id FROM receipts r WHERE NOT EXISTS (SELECT 1 FROM ocr_documents d WHERE d.source_receipt_id = r.id) ORDER BY created_at")
         .fetch_all(&st.db).await.unwrap_or_default();
     if !ids.is_empty() { tracing::info!("Receipt scanner: reading {} claim receipt(s) for Finance review", ids.len()); }
     for id in ids { queue_claim_receipt(st, &id).await; }
@@ -383,7 +383,7 @@ pub async fn backfill_claim_receipts(st: &AppState) {
 
 pub async fn resume(st: &AppState) {
     if st.cfg.ocr.is_none() { return; }
-    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM ocr_documents WHERE status IN ('Queued','Processing')")
+    let ids: Vec<String> = crate::db::query_scalar("SELECT id FROM ocr_documents WHERE status IN ('Queued','Processing')")
         .fetch_all(&st.db).await.unwrap_or_default();
     for id in ids { spawn(st.clone(), id); }
 }
@@ -406,15 +406,15 @@ fn spawn(st: AppState, id: String) {
         let _done = Done(id.clone());
         let _permit = slots().acquire().await;
         // Never read a document more than twice (the first read and one retry, restarts included).
-        let tries: i64 = sqlx::query_scalar("SELECT attempts FROM ocr_documents WHERE id = ?").bind(&id).fetch_optional(&st.db).await.ok().flatten().unwrap_or(0);
+        let tries: i64 = crate::db::query_scalar("SELECT attempts FROM ocr_documents WHERE id = ?").bind(&id).fetch_optional(&st.db).await.ok().flatten().unwrap_or(0);
         if tries >= MAX_READS {
-            let _ = sqlx::query("UPDATE ocr_documents SET status = 'Failed', error = ?, processed_at = ? WHERE id = ? AND status IN ('Queued','Processing')")
+            let _ = crate::db::query("UPDATE ocr_documents SET status = 'Failed', error = ?, processed_at = ? WHERE id = ? AND status IN ('Queued','Processing')")
                 .bind("This receipt was already read twice. Fill in the details by hand.").bind(now()).bind(&id).execute(&st.db).await;
             return;
         }
-        let _ = sqlx::query("UPDATE ocr_documents SET status = 'Processing', attempts = attempts + 1 WHERE id = ?").bind(&id).execute(&st.db).await;
+        let _ = crate::db::query("UPDATE ocr_documents SET status = 'Processing', attempts = attempts + 1 WHERE id = ?").bind(&id).execute(&st.db).await;
         // Live updates: the uploader's screen (and Finance's) shows "Reading…", then the receipts.
-        let tenant: Option<String> = sqlx::query_scalar("SELECT tenant_id FROM ocr_documents WHERE id = ?").bind(&id).fetch_optional(&st.db).await.ok().flatten();
+        let tenant: Option<String> = crate::db::query_scalar("SELECT tenant_id FROM ocr_documents WHERE id = ?").bind(&id).fetch_optional(&st.db).await.ok().flatten();
         if let Some(t) = &tenant { crate::realtime::publish_company(t, "ocr"); }
         let result = process(&st, &id).await;
         if let Ok(mut m) = progress_map().lock() { m.remove(&id); }
@@ -422,7 +422,7 @@ fn spawn(st: AppState, id: String) {
             Ok(_) => ("Done", None),
             Err(e) => { tracing::warn!("OCR {id} failed: {e}"); ("Failed", Some(e.clone())) }
         };
-        let _ = sqlx::query("UPDATE ocr_documents SET status = ?, error = ?, processed_at = ? WHERE id = ?")
+        let _ = crate::db::query("UPDATE ocr_documents SET status = ?, error = ?, processed_at = ? WHERE id = ?")
             .bind(status).bind(error).bind(now()).bind(&id).execute(&st.db).await;
         if let Some(t) = &tenant { crate::realtime::publish_company(t, "ocr"); }
         // An uploaded claim receipt that read cleanly is checked and its draft claim filled in.
@@ -446,13 +446,13 @@ pub(crate) async fn run(exe: &FsPath, args: &[&str], secs: u64) -> Result<Vec<u8
 async fn process(st: &AppState, id: &str) -> Result<(), String> {
     // Photos from the Vantora app were already read on the phone: that reading is kept exactly as
     // it is (no second reading on the server, nothing overwritten). Each device reads its own.
-    let phone: Option<String> = sqlx::query_scalar("SELECT r.device_reading FROM ocr_documents d JOIN receipts r ON r.id = d.source_receipt_id WHERE d.id = ?")
+    let phone: Option<String> = crate::db::query_scalar("SELECT r.device_reading FROM ocr_documents d JOIN receipts r ON r.id = d.source_receipt_id WHERE d.id = ?")
         .bind(id).fetch_optional(&st.db).await.ok().flatten().flatten();
     if let Some(p) = phone.as_deref().and_then(super::phone::PhoneReading::parse) {
         return save_phone_reading(st, id, &p).await;
     }
     let tools = st.cfg.ocr.clone().ok_or("Tesseract is not installed.")?;
-    let row: Option<(String, String, String, String)> = sqlx::query_as("SELECT tenant_id, user_id, file_key, mime FROM ocr_documents WHERE id = ?")
+    let row: Option<(String, String, String, String)> = crate::db::query_as("SELECT tenant_id, user_id, file_key, mime FROM ocr_documents WHERE id = ?")
         .bind(id).fetch_optional(&st.db).await.map_err(|e| e.to_string())?;
     let (tenant, user, key, mime) = row.ok_or("Document was deleted.")?;
     let src = st.cfg.data_dir.join(&key);
@@ -481,9 +481,9 @@ async fn process(st: &AppState, id: &str) -> Result<(), String> {
     let crop_keys = crop_keys;
 
     let mut tx = st.db.begin().await.map_err(|e| e.to_string())?;
-    sqlx::query("DELETE FROM ocr_receipts WHERE document_id = ?").bind(id).execute(&mut *tx).await.map_err(|e| e.to_string())?;
+    crate::db::query("DELETE FROM ocr_receipts WHERE document_id = ?").bind(id).execute(&mut *tx).await.map_err(|e| e.to_string())?;
     for (i, r) in list.iter().enumerate() {
-        sqlx::query("INSERT INTO ocr_receipts (id, document_id, tenant_id, user_id, seq, page, shop_name, receipt_date, receipt_time, currency, total, amount_tendered,
+        crate::db::query("INSERT INTO ocr_receipts (id, document_id, tenant_id, user_id, seq, page, shop_name, receipt_date, receipt_time, currency, total, amount_tendered,
                      change_given, change_calculated, payment_method, receipt_number, confidence, notes, items, raw_text, crop_key, region, category, fields, status, created_at, updated_at)
                      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'Extracted',?,?)")
             .bind(new_id()).bind(id).bind(&tenant).bind(&user).bind((i + 1) as i64).bind(r.page as i64)
@@ -495,7 +495,7 @@ async fn process(st: &AppState, id: &str) -> Result<(), String> {
             .bind(&r.category).bind((!r.fields.is_null()).then(|| r.fields.to_string())).bind(now()).bind(now())
             .execute(&mut *tx).await.map_err(|e| e.to_string())?;
     }
-    sqlx::query("UPDATE ocr_documents SET pages = ?, receipt_count = ?, model = ? WHERE id = ?")
+    crate::db::query("UPDATE ocr_documents SET pages = ?, receipt_count = ?, model = ? WHERE id = ?")
         .bind(pages as i64).bind(list.len() as i64).bind(&tools.version).bind(id)
         .execute(&mut *tx).await.map_err(|e| e.to_string())?;
     tx.commit().await.map_err(|e| e.to_string())?;
@@ -505,7 +505,7 @@ async fn process(st: &AppState, id: &str) -> Result<(), String> {
 
 /// A receipt read on the phone, saved as the phone read it (one receipt per photo).
 async fn save_phone_reading(st: &AppState, id: &str, p: &super::phone::PhoneReading) -> Result<(), String> {
-    let row: Option<(String, String)> = sqlx::query_as("SELECT tenant_id, user_id FROM ocr_documents WHERE id = ?")
+    let row: Option<(String, String)> = crate::db::query_as("SELECT tenant_id, user_id FROM ocr_documents WHERE id = ?")
         .bind(id).fetch_optional(&st.db).await.map_err(|e| e.to_string())?;
     let (tenant, user) = row.ok_or("Document was deleted.")?;
     let total = p.total.as_deref().and_then(|t| t.parse::<f64>().ok());
@@ -518,9 +518,9 @@ async fn save_phone_reading(st: &AppState, id: &str, p: &super::phone::PhoneRead
     }
     let found = p.shop.is_some() || total.is_some() || p.date.is_some() || p.number.is_some();
     let mut tx = st.db.begin().await.map_err(|e| e.to_string())?;
-    sqlx::query("DELETE FROM ocr_receipts WHERE document_id = ?").bind(id).execute(&mut *tx).await.map_err(|e| e.to_string())?;
+    crate::db::query("DELETE FROM ocr_receipts WHERE document_id = ?").bind(id).execute(&mut *tx).await.map_err(|e| e.to_string())?;
     if found {
-        sqlx::query("INSERT INTO ocr_receipts (id, document_id, tenant_id, user_id, seq, page, shop_name, receipt_date, receipt_time, currency, total, amount_tendered,
+        crate::db::query("INSERT INTO ocr_receipts (id, document_id, tenant_id, user_id, seq, page, shop_name, receipt_date, receipt_time, currency, total, amount_tendered,
                      change_given, change_calculated, payment_method, receipt_number, confidence, notes, items, raw_text, crop_key, region, category, fields, status, created_at, updated_at)
                      VALUES (?,?,?,?,1,1,?,?,?,?,?,NULL,NULL,0,NULL,?,?,?,'[]',?,NULL,NULL,NULL,?,'Extracted',?,?)")
             .bind(new_id()).bind(id).bind(&tenant).bind(&user)
@@ -529,7 +529,7 @@ async fn save_phone_reading(st: &AppState, id: &str, p: &super::phone::PhoneRead
             .bind(p.lines.join("\n")).bind(Value::Object(fields).to_string()).bind(now()).bind(now())
             .execute(&mut *tx).await.map_err(|e| e.to_string())?;
     }
-    sqlx::query("UPDATE ocr_documents SET pages = 1, receipt_count = ?, model = 'phone' WHERE id = ?").bind(found as i64).bind(id)
+    crate::db::query("UPDATE ocr_documents SET pages = 1, receipt_count = ?, model = 'phone' WHERE id = ?").bind(found as i64).bind(id)
         .execute(&mut *tx).await.map_err(|e| e.to_string())?;
     tx.commit().await.map_err(|e| e.to_string())?;
     if !found { return Err("The phone couldn't read this receipt. Fill in the details by hand.".into()); }

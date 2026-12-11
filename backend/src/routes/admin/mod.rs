@@ -21,7 +21,7 @@ use crate::{
 };
 
 pub async fn bump_perm_version(st: &AppState, tenant_id: &str) -> AppResult<()> {
-    sqlx::query("UPDATE tenants SET perm_version = perm_version + 1 WHERE id = ?")
+    crate::db::query("UPDATE tenants SET perm_version = perm_version + 1 WHERE id = ?")
         .bind(tenant_id)
         .execute(&st.db)
         .await?;
@@ -29,7 +29,7 @@ pub async fn bump_perm_version(st: &AppState, tenant_id: &str) -> AppResult<()> 
 }
 
 async fn ensure_user_in_tenant(st: &AppState, tenant: &str, id: &str) -> AppResult<()> {
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE id = ? AND tenant_id = ?")
+    let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM users WHERE id = ? AND tenant_id = ?")
         .bind(id)
         .bind(tenant)
         .fetch_one(&st.db)
@@ -44,22 +44,22 @@ const ROLES: &[&str] = &["employee", "finance", "garage", "company_admin"];
 async fn summary(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("adm.users", "view")?;
     let t = &u.tenant_id;
-    let (total, active, invited, suspended): (i64, i64, i64, i64) = sqlx::query_as(
+    let (total, active, invited, suspended): (i64, i64, i64, i64) = crate::db::query_as(
         "SELECT COUNT(*), SUM(status='active'), SUM(status='invited'), SUM(status='suspended') FROM users WHERE tenant_id = ? AND status <> 'deleted'",
     ).bind(t).fetch_one(&st.db).await?;
-    let guests: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE tenant_id = ? AND guest_expires_at IS NOT NULL AND guest_expires_at > ?")
+    let guests: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM users WHERE tenant_id = ? AND guest_expires_at IS NOT NULL AND guest_expires_at > ?")
         .bind(t).bind(now()).fetch_one(&st.db).await?;
-    let modules: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tenant_modules WHERE tenant_id = ?").bind(t).fetch_one(&st.db).await?;
-    let by_dept: Vec<(String, i64)> = sqlx::query_as(
+    let modules: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM tenant_modules WHERE tenant_id = ?").bind(t).fetch_one(&st.db).await?;
+    let by_dept: Vec<(String, i64)> = crate::db::query_as(
         "SELECT COALESCE(d.name, 'Unassigned'), COUNT(*) FROM users u LEFT JOIN departments d ON d.id = u.department_id
          WHERE u.tenant_id = ? AND u.status <> 'deleted' GROUP BY 1 ORDER BY 2 DESC",
     ).bind(t).fetch_all(&st.db).await?;
-    let by_role: Vec<(String, i64)> = sqlx::query_as("SELECT role, COUNT(*) FROM users WHERE tenant_id = ? AND status <> 'deleted' GROUP BY 1")
+    let by_role: Vec<(String, i64)> = crate::db::query_as("SELECT role, COUNT(*) FROM users WHERE tenant_id = ? AND status <> 'deleted' GROUP BY 1")
         .bind(t).fetch_all(&st.db).await?;
-    let recent: Vec<(String, Option<String>, String, Option<String>)> = sqlx::query_as(
+    let recent: Vec<(String, Option<String>, String, Option<String>)> = crate::db::query_as(
         "SELECT created_at, actor_email, action, target FROM audit_log WHERE tenant_id = ? AND actor_type <> 'platform' ORDER BY id DESC LIMIT 8",
     ).bind(t).fetch_all(&st.db).await?;
-    let expiring: Vec<(String, String, String)> = sqlx::query_as(
+    let expiring: Vec<(String, String, String)> = crate::db::query_as(
         "SELECT name, email, guest_expires_at FROM users WHERE tenant_id = ? AND guest_expires_at > ? ORDER BY guest_expires_at LIMIT 5",
     ).bind(t).bind(now()).fetch_all(&st.db).await?;
     Ok(Json(json!({
@@ -103,7 +103,7 @@ struct UserRow {
 
 const USER_SELECT: &str = "SELECT u.id, u.name, u.email, u.employee_number, u.department_id, d.name AS department, u.job_title,
     u.role, u.status, u.must_change_password, u.guest_expires_at, u.last_login, u.created_at,
-    (SELECT GROUP_CONCAT(g.name, ', ') FROM group_members gm JOIN groups g ON g.id = gm.group_id WHERE gm.user_id = u.id) AS groups,
+    (SELECT string_agg(g.name, ', ') FROM group_members gm JOIN groups g ON g.id = gm.group_id WHERE gm.user_id = u.id) AS groups,
     u.avatar, EXISTS (SELECT 1 FROM departments hd WHERE hd.head_user_id = u.id) AS is_head,
     COALESCE((SELECT MAX(s.last_seen_at) FROM sessions s WHERE s.user_id = u.id), u.last_login) AS last_active
     FROM users u LEFT JOIN departments d ON d.id = u.department_id";
@@ -130,8 +130,8 @@ async fn delete_confirm(State(st): State<AppState>, u: AuthUser, Json(b): Json<D
 async fn list_users(State(st): State<AppState>, u: AuthUser, Query(q): Query<UserQuery>) -> AppResult<Json<Value>> {
     u.require("adm.users", "view")?;
     let like = format!("%{}%", q.q.unwrap_or_default().trim());
-    let rows: Vec<UserRow> = sqlx::query_as(&format!(
-        "{USER_SELECT} WHERE u.tenant_id = ? AND u.status <> 'deleted' AND (u.name LIKE ? OR u.email LIKE ? OR IFNULL(u.employee_number,'') LIKE ?)
+    let rows: Vec<UserRow> = crate::db::query_as(&format!(
+        "{USER_SELECT} WHERE u.tenant_id = ? AND u.status <> 'deleted' AND (u.name ILIKE ? OR u.email ILIKE ? OR COALESCE(u.employee_number,'') ILIKE ?)
          AND (? IS NULL OR u.status = ?) AND (? = 0 OR u.guest_expires_at IS NOT NULL) ORDER BY u.name"
     ))
     .bind(&u.tenant_id).bind(&like).bind(&like).bind(&like)
@@ -163,7 +163,7 @@ async fn create_user(State(st): State<AppState>, u: AuthUser, Json(b): Json<NewU
     if !valid_email(&email) {
         return Err(bad("Enter a valid email address."));
     }
-    let domain: String = sqlx::query_scalar("SELECT email_domain FROM tenants WHERE id = ?")
+    let domain: String = crate::db::query_scalar("SELECT email_domain FROM tenants WHERE id = ?")
         .bind(&u.tenant_id).fetch_one(&st.db).await?;
     if email_domain(&email).as_deref() != Some(domain.as_str()) {
         return Err(bad(format!("Use a company email address ending in @{domain}.")));
@@ -173,7 +173,7 @@ async fn create_user(State(st): State<AppState>, u: AuthUser, Json(b): Json<NewU
         return Err(bad("Unknown role."));
     }
     if let Some(d) = b.department_id.as_ref().filter(|s| !s.is_empty()) {
-        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM departments WHERE id = ? AND tenant_id = ?")
+        let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM departments WHERE id = ? AND tenant_id = ?")
             .bind(d).bind(&u.tenant_id).fetch_one(&st.db).await?;
         if n == 0 { return Err(bad("Unknown department.")); }
     }
@@ -182,7 +182,7 @@ async fn create_user(State(st): State<AppState>, u: AuthUser, Json(b): Json<NewU
     }
     let guest = b.guest_expires_at.clone().filter(|s| !s.is_empty()).map(|d| format!("{d}T23:59:59Z"));
     let id = new_id();
-    sqlx::query(
+    crate::db::query(
         "INSERT INTO users (id, tenant_id, email, name, employee_number, department_id, job_title, role, status, guest_expires_at, created_at)
          VALUES (?,?,?,?,?,?,?,?, 'invited', ?, ?)",
     )
@@ -205,18 +205,18 @@ async fn create_user(State(st): State<AppState>, u: AuthUser, Json(b): Json<NewU
 
 async fn set_groups(st: &AppState, tenant: &str, user_id: &str, group_ids: &[String]) -> AppResult<()> {
     let mut tx = st.db.begin().await?;
-    sqlx::query("DELETE FROM group_members WHERE user_id = ? AND tenant_id = ?")
+    crate::db::query("DELETE FROM group_members WHERE user_id = ? AND tenant_id = ?")
         .bind(user_id).bind(tenant).execute(&mut *tx).await?;
     for g in group_ids {
-        let row: Option<(i64, Option<i64>)> = sqlx::query_as("SELECT is_guest, guest_days FROM groups WHERE id = ? AND tenant_id = ?")
+        let row: Option<(i64, Option<i64>)> = crate::db::query_as("SELECT is_guest, guest_days FROM groups WHERE id = ? AND tenant_id = ?")
             .bind(g).bind(tenant).fetch_optional(&mut *tx).await?;
         let Some((is_guest, days)) = row else { return Err(bad("Unknown group.")) };
-        sqlx::query("INSERT INTO group_members (group_id, user_id, tenant_id) VALUES (?,?,?)")
+        crate::db::query("INSERT INTO group_members (group_id, user_id, tenant_id) VALUES (?,?,?)")
             .bind(g).bind(user_id).bind(tenant).execute(&mut *tx).await?;
         if is_guest == 1 {
             // Guests always get an expiry; default from the Guest group setting.
             let d = days.unwrap_or(30);
-            sqlx::query("UPDATE users SET guest_expires_at = COALESCE(guest_expires_at, ?) WHERE id = ?")
+            crate::db::query("UPDATE users SET guest_expires_at = COALESCE(guest_expires_at, ?) WHERE id = ?")
                 .bind(in_future(Duration::days(d))).bind(user_id).execute(&mut *tx).await?;
         }
     }
@@ -226,18 +226,18 @@ async fn set_groups(st: &AppState, tenant: &str, user_id: &str, group_ids: &[Str
 
 async fn get_user(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     u.require("adm.users", "view")?;
-    let row: Option<UserRow> = sqlx::query_as(&format!("{USER_SELECT} WHERE u.id = ? AND u.tenant_id = ?"))
+    let row: Option<UserRow> = crate::db::query_as(&format!("{USER_SELECT} WHERE u.id = ? AND u.tenant_id = ?"))
         .bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
     let Some(user) = row else { return Err(AppError::NotFound) };
-    let groups: Vec<(String, String)> = sqlx::query_as(
+    let groups: Vec<(String, String)> = crate::db::query_as(
         "SELECT g.id, g.name FROM group_members gm JOIN groups g ON g.id = gm.group_id WHERE gm.user_id = ? AND gm.tenant_id = ?",
     ).bind(&id).bind(&u.tenant_id).fetch_all(&st.db).await?;
-    let overrides: Vec<(String, String, String)> = sqlx::query_as(
+    let overrides: Vec<(String, String, String)> = crate::db::query_as(
         "SELECT feature, action, effect FROM user_overrides WHERE user_id = ? AND tenant_id = ?",
     ).bind(&id).bind(&u.tenant_id).fetch_all(&st.db).await?;
     let eff = perms::effective(&st.db, &u.tenant_id, &id, &user.role).await?;
     // Source of each effective permission (which groups grant it, or override/role).
-    let grants: Vec<(String, String, String)> = sqlx::query_as(
+    let grants: Vec<(String, String, String)> = crate::db::query_as(
         "SELECT gp.feature, gp.action, g.name FROM group_permissions gp JOIN group_members gm ON gm.group_id = gp.group_id
          JOIN groups g ON g.id = gp.group_id WHERE gm.user_id = ? AND gp.tenant_id = ?",
     ).bind(&id).bind(&u.tenant_id).fetch_all(&st.db).await?;
@@ -251,9 +251,9 @@ async fn get_user(State(st): State<AppState>, u: AuthUser, Path(id): Path<String
             effective.push(json!({"feature": f, "label": label, "action": a, "source": src}));
         }
     }
-    let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE user_id = ? AND expires_at > ?")
+    let sessions: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM sessions WHERE user_id = ? AND expires_at > ?")
         .bind(&id).bind(now()).fetch_one(&st.db).await?;
-    let activity: Vec<(String, String, Option<String>)> = sqlx::query_as(
+    let activity: Vec<(String, String, Option<String>)> = crate::db::query_as(
         "SELECT created_at, action, target FROM audit_log WHERE tenant_id = ? AND actor_type <> 'platform' AND (actor_id = ? OR target = ?) ORDER BY id DESC LIMIT 20",
     ).bind(&u.tenant_id).bind(&id).bind(&user.email).fetch_all(&st.db).await?;
     Ok(Json(json!({
@@ -286,12 +286,12 @@ async fn update_user(State(st): State<AppState>, u: AuthUser, Path(id): Path<Str
         return Err(bad("You cannot remove your own Company Admin role."));
     }
     if let Some(d) = b.department_id.as_ref().filter(|s| !s.is_empty()) {
-        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM departments WHERE id = ? AND tenant_id = ?")
+        let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM departments WHERE id = ? AND tenant_id = ?")
             .bind(d).bind(&u.tenant_id).fetch_one(&st.db).await?;
         if n == 0 { return Err(bad("Unknown department.")); }
     }
     let guest = b.guest_expires_at.filter(|s| !s.is_empty()).map(|d| if d.len() == 10 { format!("{d}T23:59:59Z") } else { d });
-    sqlx::query(
+    crate::db::query(
         "UPDATE users SET name = ?, employee_number = ?, department_id = ?, job_title = ?, role = ?, guest_expires_at = ?
          WHERE id = ? AND tenant_id = ?",
     )
@@ -336,14 +336,14 @@ async fn set_status(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
     let new = match b.status.as_str() {
         "suspended" => "suspended",
         "active" => {
-            let has_pw: Option<String> = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
+            let has_pw: Option<String> = crate::db::query_scalar("SELECT password_hash FROM users WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
             if has_pw.is_some() { "active" } else { "invited" }
         }
         _ => return Err(bad("Unknown status.")),
     };
-    sqlx::query("UPDATE users SET status = ? WHERE id = ? AND tenant_id = ?").bind(new).bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
+    crate::db::query("UPDATE users SET status = ? WHERE id = ? AND tenant_id = ?").bind(new).bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
     if new == "suspended" {
-        sqlx::query("DELETE FROM sessions WHERE user_id = ?").bind(&id).execute(&st.db).await?;
+        crate::db::query("DELETE FROM sessions WHERE user_id = ?").bind(&id).execute(&st.db).await?;
     }
     u.audit(&st, &format!("user.{new}"), Some(&id), None).await;
     Ok(Json(json!({ "ok": true, "status": new })))
@@ -370,13 +370,13 @@ async fn put_overrides(State(st): State<AppState>, u: AuthUser, Path(id): Path<S
     u.require("adm.groups", "manage")?;
     ensure_user_in_tenant(&st, &u.tenant_id, &id).await?;
     let mut tx = st.db.begin().await?;
-    sqlx::query("DELETE FROM user_overrides WHERE user_id = ? AND tenant_id = ?").bind(&id).bind(&u.tenant_id).execute(&mut *tx).await?;
+    crate::db::query("DELETE FROM user_overrides WHERE user_id = ? AND tenant_id = ?").bind(&id).bind(&u.tenant_id).execute(&mut *tx).await?;
     for o in &b.overrides {
         let f = perms::feature(&o.feature).ok_or_else(|| bad("Unknown feature."))?;
         if f.portal == "admin" || !f.actions.contains(&o.action.as_str()) || !(o.effect == "allow" || o.effect == "deny") {
             return Err(bad("Invalid override."));
         }
-        sqlx::query("INSERT OR REPLACE INTO user_overrides (tenant_id, user_id, feature, action, effect) VALUES (?,?,?,?,?)")
+        crate::db::query("INSERT INTO user_overrides (tenant_id, user_id, feature, action, effect) VALUES (?,?,?,?,?) ON CONFLICT (user_id, feature, action) DO UPDATE SET tenant_id = excluded.tenant_id, effect = excluded.effect")
             .bind(&u.tenant_id).bind(&id).bind(&o.feature).bind(&o.action).bind(&o.effect).execute(&mut *tx).await?;
     }
     tx.commit().await?;
@@ -389,7 +389,7 @@ async fn put_overrides(State(st): State<AppState>, u: AuthUser, Path(id): Path<S
 
 async fn list_departments(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require_any(&[("adm.departments", "view"), ("adm.users", "view")])?;
-    let items = crate::db::all(sqlx::query(
+    let items = crate::db::all(crate::db::query(
         "SELECT d.id, d.name, d.code, (SELECT COUNT(*) FROM users WHERE department_id = d.id) AS employees, d.created_at,
                 d.head_user_id, h.name AS head_name, h.avatar AS head_avatar
          FROM departments d LEFT JOIN users h ON h.id = d.head_user_id WHERE d.tenant_id = ? ORDER BY d.name",
@@ -405,7 +405,7 @@ async fn create_department(State(st): State<AppState>, u: AuthUser, Json(b): Jso
     let name = req_str(&b.name, "Name")?;
     let code = req_str(&b.code, "Code")?.to_uppercase();
     let id = new_id();
-    sqlx::query("INSERT INTO departments (id, tenant_id, name, code, created_at) VALUES (?,?,?,?,?)")
+    crate::db::query("INSERT INTO departments (id, tenant_id, name, code, created_at) VALUES (?,?,?,?,?)")
         .bind(&id).bind(&u.tenant_id).bind(&name).bind(&code).bind(now()).execute(&st.db).await?;
     u.audit(&st, "department.created", Some(&name), None).await;
     Ok(Json(json!({ "id": id })))
@@ -429,16 +429,16 @@ async fn catalog(State(_st): State<AppState>, u: AuthUser) -> AppResult<Json<Val
 
 async fn list_groups(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require_any(&[("adm.groups", "view"), ("adm.users", "view")])?;
-    let rows: Vec<(String, String, String, i64, Option<i64>, i64, i64, Option<String>, Option<String>)> = sqlx::query_as(
+    let rows: Vec<(String, String, String, i64, Option<i64>, i64, i64, Option<String>, Option<String>)> = crate::db::query_as(
         "SELECT g.id, g.name, g.description, g.is_guest, g.guest_days,
            (SELECT COUNT(*) FROM group_members WHERE group_id = g.id),
            (SELECT COUNT(DISTINCT feature) FROM group_permissions WHERE group_id = g.id),
-           (SELECT GROUP_CONCAT(portal, ',') FROM group_portals WHERE group_id = g.id),
+           (SELECT string_agg(portal, ',') FROM group_portals WHERE group_id = g.id),
            g.created_at
          FROM groups g WHERE g.tenant_id = ? ORDER BY g.name",
     ).bind(&u.tenant_id).fetch_all(&st.db).await?;
     // A few members per group, for the avatar stack in the list.
-    let preview: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
+    let preview: Vec<(String, String, String, Option<String>)> = crate::db::query_as(
         "SELECT gm.group_id, u.id, u.name, u.avatar FROM group_members gm JOIN users u ON u.id = gm.user_id WHERE gm.tenant_id = ? ORDER BY u.name",
     ).bind(&u.tenant_id).fetch_all(&st.db).await?;
     Ok(Json(json!({ "items": rows.into_iter().map(|(i, n, d, g, gd, m, f, p, c)| {
@@ -453,17 +453,17 @@ async fn list_groups(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<
 
 async fn get_group(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     u.require("adm.groups", "view")?;
-    let g: Option<(String, String, String, i64, Option<i64>)> = sqlx::query_as(
+    let g: Option<(String, String, String, i64, Option<i64>)> = crate::db::query_as(
         "SELECT id, name, description, is_guest, guest_days FROM groups WHERE id = ? AND tenant_id = ?",
     ).bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
     let Some((gid, name, desc, is_guest, guest_days)) = g else { return Err(AppError::NotFound) };
-    let perms_: Vec<(String, String)> = sqlx::query_as("SELECT feature, action FROM group_permissions WHERE group_id = ?")
+    let perms_: Vec<(String, String)> = crate::db::query_as("SELECT feature, action FROM group_permissions WHERE group_id = ?")
         .bind(&gid).fetch_all(&st.db).await?;
-    let portals: Vec<String> = sqlx::query_scalar("SELECT portal FROM group_portals WHERE group_id = ?").bind(&gid).fetch_all(&st.db).await?;
-    let members: Vec<(String, String, String)> = sqlx::query_as(
+    let portals: Vec<String> = crate::db::query_scalar("SELECT portal FROM group_portals WHERE group_id = ?").bind(&gid).fetch_all(&st.db).await?;
+    let members: Vec<(String, String, String)> = crate::db::query_as(
         "SELECT u.id, u.name, u.email FROM group_members gm JOIN users u ON u.id = gm.user_id WHERE gm.group_id = ? ORDER BY u.name",
     ).bind(&gid).fetch_all(&st.db).await?;
-    let policy: Option<(Option<i64>, Option<i64>, Option<i64>, Option<i64>)> = sqlx::query_as(
+    let policy: Option<(Option<i64>, Option<i64>, Option<i64>, Option<i64>)> = crate::db::query_as(
         "SELECT limit_per_claim, monthly_limit, auto_approve_up_to, receipt_required_above FROM group_policies WHERE group_id = ?",
     ).bind(&gid).fetch_optional(&st.db).await?;
     let c = |v: Option<i64>| v.map(from_cents);
@@ -496,55 +496,55 @@ async fn save_group(st: &AppState, u: &AuthUser, id: &str, b: GroupBody, create:
     let name = req_str(&b.name, "Group name")?;
     let mut tx = st.db.begin().await?;
     if create {
-        sqlx::query("INSERT INTO groups (id, tenant_id, name, description, is_guest, guest_days, created_at) VALUES (?,?,?,?,?,?,?)")
+        crate::db::query("INSERT INTO groups (id, tenant_id, name, description, is_guest, guest_days, created_at) VALUES (?,?,?,?,?,?,?)")
             .bind(id).bind(&u.tenant_id).bind(&name).bind(b.description.clone().unwrap_or_default())
             .bind(b.is_guest.unwrap_or(false) as i64).bind(b.guest_days).bind(now())
             .execute(&mut *tx).await?;
     } else {
-        let r = sqlx::query("UPDATE groups SET name = ?, description = ?, is_guest = ?, guest_days = ? WHERE id = ? AND tenant_id = ?")
+        let r = crate::db::query("UPDATE groups SET name = ?, description = ?, is_guest = ?, guest_days = ? WHERE id = ? AND tenant_id = ?")
             .bind(&name).bind(b.description.clone().unwrap_or_default())
             .bind(b.is_guest.unwrap_or(false) as i64).bind(b.guest_days).bind(id).bind(&u.tenant_id)
             .execute(&mut *tx).await?;
         if r.rows_affected() == 0 { return Err(AppError::NotFound); }
     }
     if let Some(ps) = &b.permissions {
-        sqlx::query("DELETE FROM group_permissions WHERE group_id = ?").bind(id).execute(&mut *tx).await?;
+        crate::db::query("DELETE FROM group_permissions WHERE group_id = ?").bind(id).execute(&mut *tx).await?;
         for p in ps {
             let f = perms::feature(&p.feature).ok_or_else(|| bad("Unknown feature."))?;
             if f.portal == "admin" || !f.actions.contains(&p.action.as_str()) {
                 return Err(bad(format!("“{}” cannot be granted through a group.", f.label)));
             }
-            sqlx::query("INSERT OR IGNORE INTO group_permissions (group_id, tenant_id, feature, action) VALUES (?,?,?,?)")
+            crate::db::query("INSERT INTO group_permissions (group_id, tenant_id, feature, action) VALUES (?,?,?,?) ON CONFLICT DO NOTHING")
                 .bind(id).bind(&u.tenant_id).bind(&p.feature).bind(&p.action).execute(&mut *tx).await?;
         }
     }
     if let Some(portals) = &b.portals {
-        sqlx::query("DELETE FROM group_portals WHERE group_id = ?").bind(id).execute(&mut *tx).await?;
+        crate::db::query("DELETE FROM group_portals WHERE group_id = ?").bind(id).execute(&mut *tx).await?;
         for p in portals {
             if !GRANTABLE_PORTALS.contains(&p.as_str()) {
                 return Err(bad("This portal cannot be linked through a group."));
             }
-            sqlx::query("INSERT INTO group_portals (group_id, tenant_id, portal) VALUES (?,?,?)")
+            crate::db::query("INSERT INTO group_portals (group_id, tenant_id, portal) VALUES (?,?,?)")
                 .bind(id).bind(&u.tenant_id).bind(p).execute(&mut *tx).await?;
         }
     }
     if let Some(members) = &b.member_ids {
-        sqlx::query("DELETE FROM group_members WHERE group_id = ?").bind(id).execute(&mut *tx).await?;
+        crate::db::query("DELETE FROM group_members WHERE group_id = ?").bind(id).execute(&mut *tx).await?;
         for m in members {
-            let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE id = ? AND tenant_id = ?")
+            let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM users WHERE id = ? AND tenant_id = ?")
                 .bind(m).bind(&u.tenant_id).fetch_one(&mut *tx).await?;
             if n == 0 { return Err(bad("Unknown user.")); }
-            sqlx::query("INSERT INTO group_members (group_id, user_id, tenant_id) VALUES (?,?,?)")
+            crate::db::query("INSERT INTO group_members (group_id, user_id, tenant_id) VALUES (?,?,?)")
                 .bind(id).bind(m).bind(&u.tenant_id).execute(&mut *tx).await?;
             if b.is_guest.unwrap_or(false) {
-                sqlx::query("UPDATE users SET guest_expires_at = COALESCE(guest_expires_at, ?) WHERE id = ?")
+                crate::db::query("UPDATE users SET guest_expires_at = COALESCE(guest_expires_at, ?) WHERE id = ?")
                     .bind(in_future(Duration::days(b.guest_days.unwrap_or(30)))).bind(m).execute(&mut *tx).await?;
             }
         }
     }
     if let Some(p) = &b.policy {
         let c = |v: Option<f64>| v.map(to_cents);
-        sqlx::query("INSERT OR REPLACE INTO group_policies (group_id, tenant_id, limit_per_claim, monthly_limit, auto_approve_up_to, receipt_required_above) VALUES (?,?,?,?,?,?)")
+        crate::db::query("INSERT INTO group_policies (group_id, tenant_id, limit_per_claim, monthly_limit, auto_approve_up_to, receipt_required_above) VALUES (?,?,?,?,?,?) ON CONFLICT (group_id) DO UPDATE SET tenant_id = excluded.tenant_id, limit_per_claim = excluded.limit_per_claim, monthly_limit = excluded.monthly_limit, auto_approve_up_to = excluded.auto_approve_up_to, receipt_required_above = excluded.receipt_required_above")
             .bind(id).bind(&u.tenant_id).bind(c(p.limit_per_claim)).bind(c(p.monthly_limit)).bind(c(p.auto_approve_up_to)).bind(c(p.receipt_required_above))
             .execute(&mut *tx).await?;
     }
@@ -569,7 +569,7 @@ async fn update_group(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
 
 async fn delete_group(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     u.require("adm.groups", "manage")?;
-    let r = sqlx::query("DELETE FROM groups WHERE id = ? AND tenant_id = ?").bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
+    let r = crate::db::query("DELETE FROM groups WHERE id = ? AND tenant_id = ?").bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
     if r.rows_affected() == 0 { return Err(AppError::NotFound); }
     bump_perm_version(&st, &u.tenant_id).await?;
     u.audit(&st, "group.deleted", Some(&id), None).await;
@@ -581,7 +581,7 @@ async fn delete_group(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
 async fn modules(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("adm.modules", "view")?;
     // available = switched on for the company by the platform; in_use = the company's own switch.
-    let enabled: Vec<(String, String, Option<i64>, Option<String>)> = sqlx::query_as(
+    let enabled: Vec<(String, String, Option<i64>, Option<String>)> = crate::db::query_as(
         "SELECT m.module, m.enabled_at, s.enabled, s.updated_at FROM tenant_modules m
          LEFT JOIN tenant_module_settings s ON s.tenant_id = m.tenant_id AND s.module = m.module WHERE m.tenant_id = ?")
         .bind(&u.tenant_id).fetch_all(&st.db).await?;
@@ -601,10 +601,10 @@ struct ModuleSwitch { in_use: bool }
 async fn switch_module(State(st): State<AppState>, u: AuthUser, Path(key): Path<String>, Json(b): Json<ModuleSwitch>) -> AppResult<Json<Value>> {
     u.require("adm.modules", "manage")?;
     if !MODULES.iter().any(|(k, _)| *k == key) { return Err(AppError::NotFound); }
-    let available: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tenant_modules WHERE tenant_id = ? AND module = ?")
+    let available: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM tenant_modules WHERE tenant_id = ? AND module = ?")
         .bind(&u.tenant_id).bind(&key).fetch_one(&st.db).await?;
     if available == 0 { return Err(bad("This module isn't available for your company. Ask the Vantora platform team to enable it.")); }
-    sqlx::query("INSERT INTO tenant_module_settings (tenant_id, module, enabled, updated_by, updated_at) VALUES (?,?,?,?,?)
+    crate::db::query("INSERT INTO tenant_module_settings (tenant_id, module, enabled, updated_by, updated_at) VALUES (?,?,?,?,?)
                  ON CONFLICT (tenant_id, module) DO UPDATE SET enabled = excluded.enabled, updated_by = excluded.updated_by, updated_at = excluded.updated_at")
         .bind(&u.tenant_id).bind(&key).bind(b.in_use as i64).bind(&u.id).bind(now()).execute(&st.db).await?;
     bump_perm_version(&st, &u.tenant_id).await?;
@@ -620,9 +620,9 @@ struct AuditQuery { q: Option<String> }
 async fn audit_log(State(st): State<AppState>, u: AuthUser, Query(q): Query<AuditQuery>) -> AppResult<Json<Value>> {
     u.require("adm.audit", "view")?;
     let like = format!("%{}%", q.q.unwrap_or_default());
-    let rows: Vec<(i64, String, String, Option<String>, String, Option<String>, Option<String>)> = sqlx::query_as(
+    let rows: Vec<(i64, String, String, Option<String>, String, Option<String>, Option<String>)> = crate::db::query_as(
         "SELECT id, created_at, actor_type, actor_email, action, target, detail FROM audit_log
-         WHERE tenant_id = ? AND actor_type <> 'platform' AND (action LIKE ? OR IFNULL(actor_email,'') LIKE ? OR IFNULL(target,'') LIKE ?) ORDER BY id DESC LIMIT 300",
+         WHERE tenant_id = ? AND actor_type <> 'platform' AND (action ILIKE ? OR COALESCE(actor_email,'') ILIKE ? OR COALESCE(target,'') ILIKE ?) ORDER BY id DESC LIMIT 300",
     ).bind(&u.tenant_id).bind(&like).bind(&like).bind(&like).fetch_all(&st.db).await?;
     Ok(Json(json!({ "items": rows.into_iter().map(|(i, t, at, ae, a, tg, d)| json!({
         "id": i, "time": t, "actor_type": at, "actor": ae, "action": a, "target": tg, "detail": d
@@ -631,7 +631,7 @@ async fn audit_log(State(st): State<AppState>, u: AuthUser, Query(q): Query<Audi
 
 async fn get_settings(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("adm.settings", "view")?;
-    let (name, domain, currency, tz, plan, sv): (String, String, String, String, String, Option<String>) = sqlx::query_as(
+    let (name, domain, currency, tz, plan, sv): (String, String, String, String, String, Option<String>) = crate::db::query_as(
         "SELECT name, email_domain, currency, timezone, plan, street_view_token FROM tenants WHERE id = ?",
     ).bind(&u.tenant_id).fetch_one(&st.db).await?;
     Ok(Json(json!({"name": name, "email_domain": domain, "currency": currency, "timezone": tz, "plan": plan,
@@ -645,7 +645,7 @@ async fn put_settings(State(st): State<AppState>, u: AuthUser, Json(b): Json<Set
     u.require("adm.settings", "manage")?;
     let cur = req_str(&b.currency, "Currency")?.to_uppercase();
     if !["USD", "ZWG", "ZAR"].contains(&cur.as_str()) { return Err(bad("Choose USD, ZWG or ZAR.")); }
-    sqlx::query("UPDATE tenants SET currency = ?, timezone = ? WHERE id = ?")
+    crate::db::query("UPDATE tenants SET currency = ?, timezone = ? WHERE id = ?")
         .bind(&cur).bind(req_str(&b.timezone, "Time zone")?).bind(&u.tenant_id).execute(&st.db).await?;
     // Absent: unchanged. Empty: street view off. Otherwise a Mapillary client token ("MLY|…").
     if let Some(t) = &b.street_view_token {
@@ -653,7 +653,7 @@ async fn put_settings(State(st): State<AppState>, u: AuthUser, Json(b): Json<Set
         if !t.is_empty() && (t.len() > 200 || !t.starts_with("MLY|") || t.chars().any(|c| c.is_whitespace())) {
             return Err(bad("Paste the Mapillary client token. It starts with MLY|."));
         }
-        sqlx::query("UPDATE tenants SET street_view_token = ? WHERE id = ?")
+        crate::db::query("UPDATE tenants SET street_view_token = ? WHERE id = ?")
             .bind(if t.is_empty() { None } else { Some(t) }).bind(&u.tenant_id).execute(&st.db).await?;
         u.audit(&st, "settings.street_view", None, Some(if t.is_empty() { "off" } else { "on" })).await;
     }
@@ -673,15 +673,15 @@ fn assignable(f: &perms::Feature, modules: &[String]) -> bool {
 async fn module_access(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("adm.groups", "view")?;
     let t = &u.tenant_id;
-    let people: Vec<(String, String, String, String, Option<String>, Option<String>)> = sqlx::query_as(
+    let people: Vec<(String, String, String, String, Option<String>, Option<String>)> = crate::db::query_as(
         "SELECT u.id, u.name, u.email, u.role, u.job_title, d.name FROM users u LEFT JOIN departments d ON d.id = u.department_id
          WHERE u.tenant_id = ? AND u.status != 'suspended' ORDER BY u.name",
     ).bind(t).fetch_all(&st.db).await?;
-    let grants: Vec<(String, String, String)> = sqlx::query_as(
+    let grants: Vec<(String, String, String)> = crate::db::query_as(
         "SELECT gm.user_id, gp.feature, g.name FROM group_permissions gp JOIN group_members gm ON gm.group_id = gp.group_id
          JOIN groups g ON g.id = gp.group_id WHERE gp.tenant_id = ?",
     ).bind(t).fetch_all(&st.db).await?;
-    let overrides: Vec<(String, String, String)> = sqlx::query_as(
+    let overrides: Vec<(String, String, String)> = crate::db::query_as(
         "SELECT user_id, feature, effect FROM user_overrides WHERE tenant_id = ?",
     ).bind(t).fetch_all(&st.db).await?;
     let mut eff = std::collections::HashMap::new();
@@ -730,7 +730,7 @@ fn blocked_reason(f: &perms::Feature, role: &str) -> String {
 async fn add_module_member(State(st): State<AppState>, u: AuthUser, Path(key): Path<String>, Json(b): Json<AddMember>) -> AppResult<Json<Value>> {
     u.require("adm.groups", "manage")?;
     let f = perms::feature(&key).filter(|f| assignable(f, &u.perms.modules)).ok_or(AppError::NotFound)?;
-    let role: Option<(String, String)> = sqlx::query_as("SELECT role, name FROM users WHERE id = ? AND tenant_id = ?")
+    let role: Option<(String, String)> = crate::db::query_as("SELECT role, name FROM users WHERE id = ? AND tenant_id = ?")
         .bind(&b.user_id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
     let (role, name) = role.ok_or(AppError::NotFound)?;
     let actions: Vec<&str> = match &b.actions {
@@ -742,10 +742,10 @@ async fn add_module_member(State(st): State<AppState>, u: AuthUser, Path(key): P
     };
     let mut tx = st.db.begin().await?;
     // Lift any earlier removal, then allow the chosen actions.
-    sqlx::query("DELETE FROM user_overrides WHERE tenant_id = ? AND user_id = ? AND feature = ?")
+    crate::db::query("DELETE FROM user_overrides WHERE tenant_id = ? AND user_id = ? AND feature = ?")
         .bind(&u.tenant_id).bind(&b.user_id).bind(&key).execute(&mut *tx).await?;
     for a in &actions {
-        sqlx::query("INSERT INTO user_overrides (tenant_id, user_id, feature, action, effect) VALUES (?,?,?,?, 'allow')")
+        crate::db::query("INSERT INTO user_overrides (tenant_id, user_id, feature, action, effect) VALUES (?,?,?,?, 'allow')")
             .bind(&u.tenant_id).bind(&b.user_id).bind(&key).bind(a).execute(&mut *tx).await?;
     }
     tx.commit().await?;
@@ -759,16 +759,16 @@ async fn add_module_member(State(st): State<AppState>, u: AuthUser, Path(key): P
 async fn remove_module_member(State(st): State<AppState>, u: AuthUser, Path((key, uid)): Path<(String, String)>) -> AppResult<Json<Value>> {
     u.require("adm.groups", "manage")?;
     let f = perms::feature(&key).filter(|f| assignable(f, &u.perms.modules)).ok_or(AppError::NotFound)?;
-    let role: Option<(String, String)> = sqlx::query_as("SELECT role, name FROM users WHERE id = ? AND tenant_id = ?")
+    let role: Option<(String, String)> = crate::db::query_as("SELECT role, name FROM users WHERE id = ? AND tenant_id = ?")
         .bind(&uid).bind(&u.tenant_id).fetch_optional(&st.db).await?;
     let (role, name) = role.ok_or(AppError::NotFound)?;
-    sqlx::query("DELETE FROM user_overrides WHERE tenant_id = ? AND user_id = ? AND feature = ?")
+    crate::db::query("DELETE FROM user_overrides WHERE tenant_id = ? AND user_id = ? AND feature = ?")
         .bind(&u.tenant_id).bind(&uid).bind(&key).execute(&st.db).await?;
     // Still has it through a group? Deny just this module for this person.
     let still = perms::effective(&st.db, &u.tenant_id, &uid, &role).await?;
     let note = if still.has(&key) {
         for a in f.actions {
-            sqlx::query("INSERT OR REPLACE INTO user_overrides (tenant_id, user_id, feature, action, effect) VALUES (?,?,?,?, 'deny')")
+            crate::db::query("INSERT INTO user_overrides (tenant_id, user_id, feature, action, effect) VALUES (?,?,?,?, 'deny') ON CONFLICT (user_id, feature, action) DO UPDATE SET tenant_id = excluded.tenant_id, effect = excluded.effect")
                 .bind(&u.tenant_id).bind(&uid).bind(&key).bind(a).execute(&st.db).await?;
         }
         Some(format!("{name} gets {} through a group, so it was blocked for them only. Their other group access is unchanged.", f.label))

@@ -36,12 +36,6 @@ const HISTORY: &[(&str, &str)] = &[
 
 const CODE_CHARS: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
-pub async fn ensure_table(db: &sqlx::SqlitePool) -> sqlx::Result<()> {
-    sqlx::query("CREATE TABLE IF NOT EXISTS user_delete_codes (token TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, actor TEXT NOT NULL,
-        ids TEXT NOT NULL, code TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, expires_at TEXT NOT NULL)").execute(db).await?;
-    Ok(())
-}
-
 /// Who is deleting: a company user or a Super Admin (platform staff may only delete company admins).
 pub enum Actor<'a> {
     Company { id: &'a str },
@@ -67,8 +61,8 @@ pub async fn start(st: &AppState, tenant: &str, actor: &Actor<'_>, ids: &[String
 
     let code: String = { let mut r = rand::thread_rng(); (0..6).map(|_| CODE_CHARS[r.gen_range(0..CODE_CHARS.len())] as char).collect() };
     let token = random_token();
-    sqlx::query("DELETE FROM user_delete_codes WHERE expires_at < ?").bind(now()).execute(&st.db).await?;
-    sqlx::query("INSERT INTO user_delete_codes (token, tenant_id, actor, ids, code, expires_at) VALUES (?,?,?,?,?,?)")
+    crate::db::query("DELETE FROM user_delete_codes WHERE expires_at < ?").bind(now()).execute(&st.db).await?;
+    crate::db::query("INSERT INTO user_delete_codes (token, tenant_id, actor, ids, code, expires_at) VALUES (?,?,?,?,?,?)")
         .bind(&token).bind(tenant).bind(actor.key()).bind(serde_json::to_string(&ids).unwrap_or_default()).bind(&code)
         .bind(in_future(chrono::Duration::minutes(5))).execute(&st.db).await?;
     Ok(json!({
@@ -79,20 +73,20 @@ pub async fn start(st: &AppState, tenant: &str, actor: &Actor<'_>, ids: &[String
 
 /// Step 2: the code typed back → delete. Returns the deleted users' ids.
 pub async fn confirm(st: &AppState, tenant: &str, actor: &Actor<'_>, token: &str, code: &str) -> AppResult<(Vec<String>, usize, usize)> {
-    let row: Option<(String, String, String, i64, String)> = sqlx::query_as(
+    let row: Option<(String, String, String, i64, String)> = crate::db::query_as(
         "SELECT ids, code, actor, tries, expires_at FROM user_delete_codes WHERE token = ? AND tenant_id = ?")
         .bind(token).bind(tenant).fetch_optional(&st.db).await?;
     let Some((ids, want, who, tries, expires)) = row else { return Err(bad("This confirmation has expired. Start again.")) };
     if who != actor.key() { return Err(AppError::NotFound); }
     if is_past(&expires) || tries >= 5 {
-        sqlx::query("DELETE FROM user_delete_codes WHERE token = ?").bind(token).execute(&st.db).await?;
+        crate::db::query("DELETE FROM user_delete_codes WHERE token = ?").bind(token).execute(&st.db).await?;
         return Err(bad("This confirmation has expired. Start again."));
     }
     if code.trim().to_uppercase().replace(' ', "") != want {
-        sqlx::query("UPDATE user_delete_codes SET tries = tries + 1 WHERE token = ?").bind(token).execute(&st.db).await?;
+        crate::db::query("UPDATE user_delete_codes SET tries = tries + 1 WHERE token = ?").bind(token).execute(&st.db).await?;
         return Err(bad(&format!("That code doesn't match. {} tr{} left.", 4 - tries, if 4 - tries == 1 { "y" } else { "ies" })));
     }
-    sqlx::query("DELETE FROM user_delete_codes WHERE token = ?").bind(token).execute(&st.db).await?;
+    crate::db::query("DELETE FROM user_delete_codes WHERE token = ?").bind(token).execute(&st.db).await?;
     let ids: Vec<String> = serde_json::from_str(&ids).unwrap_or_default();
     check(st, tenant, actor, &ids).await?; // still allowed now (nothing changed meanwhile)
 
@@ -100,36 +94,37 @@ pub async fn confirm(st: &AppState, tenant: &str, actor: &Actor<'_>, token: &str
     let mut tx = st.db.begin().await?;
     for id in &ids {
         // Assignments that would otherwise point at a missing person.
-        sqlx::query("DELETE FROM location_managers WHERE user_id = ?").bind(id).execute(&mut *tx).await?;
-        sqlx::query("UPDATE it_assets SET assigned_to = NULL WHERE assigned_to = ?").bind(id).execute(&mut *tx).await?;
-        sqlx::query("UPDATE departments SET head_user_id = NULL WHERE head_user_id = ?").bind(id).execute(&mut *tx).await?;
-        for t in ["sessions", "group_members", "user_overrides", "notifications", "app_signin_codes", "auth_tokens", "idempotency_keys"] {
-            sqlx::query(&format!("DELETE FROM {t} WHERE user_id = ?")).bind(id).execute(&mut *tx).await.ok();
+        crate::db::query("DELETE FROM location_managers WHERE user_id = ?").bind(id).execute(&mut *tx).await?;
+        crate::db::query("UPDATE it_assets SET assigned_to = NULL WHERE assigned_to = ?").bind(id).execute(&mut *tx).await?;
+        crate::db::query("UPDATE departments SET head_user_id = NULL WHERE head_user_id = ?").bind(id).execute(&mut *tx).await?;
+        for t in ["sessions", "group_members", "user_overrides", "notifications", "app_signin_codes", "idempotency_keys"] {
+            crate::db::query(&format!("DELETE FROM {t} WHERE user_id = ?")).bind(id).execute(&mut *tx).await?;
         }
+        crate::db::query("DELETE FROM auth_tokens WHERE subject_type = 'user' AND subject_id = ?").bind(id).execute(&mut *tx).await?;
         let mut history = false;
         for (t, c) in HISTORY {
-            let n: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {t} WHERE {c} = ?")).bind(id).fetch_one(&mut *tx).await.unwrap_or(0);
+            let n: i64 = crate::db::query_scalar(&format!("SELECT COUNT(*) FROM {t} WHERE {c} = ?")).bind(id).fetch_one(&mut *tx).await?;
             if n > 0 { history = true; break; }
         }
         if history {
-            sqlx::query("UPDATE users SET status = 'deleted', name = name || ' (deleted)', email = 'deleted-' || id || '@deleted.invalid',
+            crate::db::query("UPDATE users SET status = 'deleted', name = name || ' (deleted)', email = 'deleted-' || id || '@deleted.invalid',
                          password_hash = NULL, employee_number = NULL, job_title = NULL, department_id = NULL, avatar = NULL, prefs = NULL,
                          dietary = NULL, dietary_note = NULL, guest_expires_at = NULL, must_change_password = 0 WHERE id = ? AND tenant_id = ?")
                 .bind(id).bind(tenant).execute(&mut *tx).await?;
             kept += 1;
         } else {
-            sqlx::query("DELETE FROM users WHERE id = ? AND tenant_id = ?").bind(id).bind(tenant).execute(&mut *tx).await?;
+            crate::db::query("DELETE FROM users WHERE id = ? AND tenant_id = ?").bind(id).bind(tenant).execute(&mut *tx).await?;
             removed += 1;
         }
     }
-    sqlx::query("UPDATE tenants SET perm_version = perm_version + 1 WHERE id = ?").bind(tenant).execute(&mut *tx).await?;
+    crate::db::query("UPDATE tenants SET perm_version = perm_version + 1 WHERE id = ?").bind(tenant).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok((ids, removed, kept))
 }
 
 async fn has_history(st: &AppState, id: &str) -> AppResult<bool> {
     for (t, c) in HISTORY {
-        let n: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {t} WHERE {c} = ?")).bind(id).fetch_one(&st.db).await.unwrap_or(0);
+        let n: i64 = crate::db::query_scalar(&format!("SELECT COUNT(*) FROM {t} WHERE {c} = ?")).bind(id).fetch_one(&st.db).await.unwrap_or(0);
         if n > 0 { return Ok(true); }
     }
     Ok(false)
@@ -139,7 +134,7 @@ async fn has_history(st: &AppState, id: &str) -> AppResult<bool> {
 async fn check(st: &AppState, tenant: &str, actor: &Actor<'_>, ids: &[String]) -> AppResult<Vec<(String, String, String)>> {
     let mut users = Vec::new();
     for id in ids {
-        let u: Option<(String, String, String, String)> = sqlx::query_as(
+        let u: Option<(String, String, String, String)> = crate::db::query_as(
             "SELECT id, name, email, role FROM users WHERE id = ? AND tenant_id = ? AND status <> 'deleted'")
             .bind(id).bind(tenant).fetch_optional(&st.db).await?;
         let Some((uid, name, email, role)) = u else { return Err(bad("Some of these users no longer exist. Refresh and try again.")) };
@@ -148,7 +143,7 @@ async fn check(st: &AppState, tenant: &str, actor: &Actor<'_>, ids: &[String]) -
             Actor::Platform { .. } if role != "company_admin" => return Err(AppError::NotFound),
             _ => {}
         }
-        let waiting: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM requests WHERE approver_id = ? AND status = 'Awaiting approver'")
+        let waiting: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM requests WHERE approver_id = ? AND status = 'Awaiting approver'")
             .bind(&uid).fetch_one(&st.db).await?;
         if waiting > 0 {
             return Err(bad(&format!("{name} still has {waiting} request{} waiting for their approval. Reassign {} first.",
@@ -156,7 +151,7 @@ async fn check(st: &AppState, tenant: &str, actor: &Actor<'_>, ids: &[String]) -
         }
         users.push((uid, name, email));
     }
-    let admins_left: i64 = sqlx::query_scalar(&format!(
+    let admins_left: i64 = crate::db::query_scalar(&format!(
         "SELECT COUNT(*) FROM users WHERE tenant_id = ? AND role = 'company_admin' AND status = 'active' AND id NOT IN ({})",
         vec!["?"; ids.len()].join(",")))
         .bind(tenant).bind_all(ids).fetch_one(&st.db).await?;
@@ -165,6 +160,6 @@ async fn check(st: &AppState, tenant: &str, actor: &Actor<'_>, ids: &[String]) -
 }
 
 trait BindAll<'q> { fn bind_all(self, v: &'q [String]) -> Self; }
-impl<'q, O> BindAll<'q> for sqlx::query::QueryScalar<'q, sqlx::Sqlite, O, sqlx::sqlite::SqliteArguments<'q>> {
+impl<'q, O> BindAll<'q> for sqlx::query::QueryScalar<'q, sqlx::Postgres, O, sqlx::postgres::PgArguments> {
     fn bind_all(mut self, v: &'q [String]) -> Self { for x in v { self = self.bind(x); } self }
 }

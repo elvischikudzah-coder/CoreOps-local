@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 
 pub const ACTIONS: &[&str] = &["view", "create", "edit", "submit", "approve", "verify", "manage"];
 
@@ -166,13 +166,13 @@ impl Perms {
 }
 
 pub async fn effective(
-    db: &SqlitePool,
+    db: &PgPool,
     tenant_id: &str,
     user_id: &str,
     role: &str,
 ) -> sqlx::Result<Perms> {
     // Modules the platform made available, minus those the company switched off.
-    let modules: Vec<String> = sqlx::query_scalar(
+    let modules: Vec<String> = crate::db::query_scalar(
         "SELECT m.module FROM tenant_modules m WHERE m.tenant_id = ?
            AND NOT EXISTS (SELECT 1 FROM tenant_module_settings s WHERE s.tenant_id = m.tenant_id AND s.module = m.module AND s.enabled = 0)",
     )
@@ -180,7 +180,7 @@ pub async fn effective(
     .fetch_all(db)
     .await?;
 
-    let grants: Vec<(String, String)> = sqlx::query_as(
+    let grants: Vec<(String, String)> = crate::db::query_as(
         "SELECT gp.feature, gp.action FROM group_permissions gp
          JOIN group_members gm ON gm.group_id = gp.group_id
          WHERE gm.user_id = ? AND gp.tenant_id = ? AND gm.tenant_id = ?",
@@ -191,7 +191,7 @@ pub async fn effective(
     .fetch_all(db)
     .await?;
 
-    let portal_grants: Vec<String> = sqlx::query_scalar(
+    let portal_grants: Vec<String> = crate::db::query_scalar(
         "SELECT DISTINCT gpo.portal FROM group_portals gpo
          JOIN group_members gm ON gm.group_id = gpo.group_id
          WHERE gm.user_id = ? AND gpo.tenant_id = ?",
@@ -201,7 +201,7 @@ pub async fn effective(
     .fetch_all(db)
     .await?;
 
-    let overrides: Vec<(String, String, String)> = sqlx::query_as(
+    let overrides: Vec<(String, String, String)> = crate::db::query_as(
         "SELECT feature, action, effect FROM user_overrides WHERE user_id = ? AND tenant_id = ?",
     )
     .bind(user_id)
@@ -209,7 +209,7 @@ pub async fn effective(
     .fetch_all(db)
     .await?;
 
-    let has_vehicle: bool = sqlx::query_scalar(
+    let has_vehicle: bool = crate::db::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM vehicle_assignments WHERE tenant_id = ? AND user_id = ? AND ended_at IS NULL)",
     )
     .bind(tenant_id)

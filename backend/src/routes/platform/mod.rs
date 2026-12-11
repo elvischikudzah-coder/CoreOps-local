@@ -20,16 +20,16 @@ use crate::{
 
 /// The one company this installation runs (the first one created).
 pub async fn company_id(st: &AppState) -> AppResult<String> {
-    sqlx::query_scalar("SELECT id FROM tenants ORDER BY rowid LIMIT 1").fetch_optional(&st.db).await?.ok_or(AppError::NotFound)
+    crate::db::query_scalar("SELECT id FROM tenants ORDER BY created_at, id LIMIT 1").fetch_optional(&st.db).await?.ok_or(AppError::NotFound)
 }
 
 async fn overview(State(st): State<AppState>, _p: PlatformUser) -> AppResult<Json<Value>> {
     let tid = company_id(&st).await?;
-    let (name, status): (String, String) = sqlx::query_as("SELECT name, status FROM tenants WHERE id = ?").bind(&tid).fetch_one(&st.db).await?;
-    let (users, active): (i64, i64) = sqlx::query_as("SELECT COUNT(*), IFNULL(SUM(status='active'),0) FROM users WHERE tenant_id = ? AND status <> 'deleted'").bind(&tid).fetch_one(&st.db).await?;
-    let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE tenant_id = ? AND expires_at > ?").bind(&tid).bind(now()).fetch_one(&st.db).await?;
-    let modules: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tenant_modules WHERE tenant_id = ?").bind(&tid).fetch_one(&st.db).await?;
-    let emails: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM outbox_emails").fetch_one(&st.db).await?;
+    let (name, status): (String, String) = crate::db::query_as("SELECT name, status FROM tenants WHERE id = ?").bind(&tid).fetch_one(&st.db).await?;
+    let (users, active): (i64, i64) = crate::db::query_as("SELECT COUNT(*), COALESCE(SUM(status='active'),0) FROM users WHERE tenant_id = ? AND status <> 'deleted'").bind(&tid).fetch_one(&st.db).await?;
+    let sessions: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM sessions WHERE tenant_id = ? AND expires_at > ?").bind(&tid).bind(now()).fetch_one(&st.db).await?;
+    let modules: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM tenant_modules WHERE tenant_id = ?").bind(&tid).fetch_one(&st.db).await?;
+    let emails: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM outbox_emails").fetch_one(&st.db).await?;
     Ok(Json(json!({
         "company": {"name": name, "status": status},
         "cards": {"users": users, "active_users": active, "sessions": sessions, "modules": modules, "modules_total": MODULES.len(), "emails": emails},
@@ -50,18 +50,18 @@ async fn overview(State(st): State<AppState>, _p: PlatformUser) -> AppResult<Jso
 
 async fn get_tenant(State(st): State<AppState>, _p: PlatformUser) -> AppResult<Json<Value>> {
     let id = company_id(&st).await?;
-    let t: Option<(String, String, String, String, String, String, String)> = sqlx::query_as(
+    let t: Option<(String, String, String, String, String, String, String)> = crate::db::query_as(
         "SELECT id, name, email_domain, plan, status, currency, created_at FROM tenants WHERE id = ?",
     ).bind(&id).fetch_optional(&st.db).await?;
     let Some((tid, name, domain, plan, status, currency, created)) = t else { return Err(AppError::NotFound) };
-    let modules: Vec<String> = sqlx::query_scalar("SELECT module FROM tenant_modules WHERE tenant_id = ?").bind(&tid).fetch_all(&st.db).await?;
+    let modules: Vec<String> = crate::db::query_scalar("SELECT module FROM tenant_modules WHERE tenant_id = ?").bind(&tid).fetch_all(&st.db).await?;
     // Platform staff see only the company admins, not employee data.
-    let admins = crate::db::all(sqlx::query(
+    let admins = crate::db::all(crate::db::query(
         "SELECT u.id, u.name, u.email, u.status, u.job_title, u.created_at, u.avatar, EXISTS (SELECT 1 FROM departments hd WHERE hd.head_user_id = u.id) AS is_head,
                 COALESCE((SELECT MAX(s.last_seen_at) FROM sessions s WHERE s.user_id = u.id), u.last_login) AS last_login
          FROM users u WHERE u.tenant_id = ? AND u.role = 'company_admin' AND u.status <> 'deleted' ORDER BY u.name",
     ).bind(&tid), &st.db).await?;
-    let (users, active): (i64, i64) = sqlx::query_as("SELECT COUNT(*), IFNULL(SUM(status='active'),0) FROM users WHERE tenant_id = ? AND status <> 'deleted'")
+    let (users, active): (i64, i64) = crate::db::query_as("SELECT COUNT(*), COALESCE(SUM(status='active'),0) FROM users WHERE tenant_id = ? AND status <> 'deleted'")
         .bind(&tid).fetch_one(&st.db).await?;
     Ok(Json(json!({
         "id": tid, "name": name, "email_domain": domain, "plan": plan, "status": status, "currency": currency, "created_at": created,
@@ -79,15 +79,15 @@ async fn put_modules(State(st): State<AppState>, p: PlatformUser, Json(b): Json<
     if b.modules.iter().any(|m| !MODULES.iter().any(|(k, _)| k == m)) {
         return Err(bad("Unknown module."));
     }
-    let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tenants WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
+    let exists: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM tenants WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
     if exists == 0 { return Err(AppError::NotFound); }
     let mut tx = st.db.begin().await?;
-    sqlx::query("DELETE FROM tenant_modules WHERE tenant_id = ? AND module NOT IN (SELECT value FROM json_each(?))")
+    crate::db::query("DELETE FROM tenant_modules WHERE tenant_id = ? AND module NOT IN (SELECT value FROM json_each(?))")
         .bind(&id).bind(serde_json::to_string(&b.modules).unwrap()).execute(&mut *tx).await?;
     for m in &b.modules {
-        sqlx::query("INSERT OR IGNORE INTO tenant_modules (tenant_id, module, enabled_at) VALUES (?,?,?)").bind(&id).bind(m).bind(now()).execute(&mut *tx).await?;
+        crate::db::query("INSERT INTO tenant_modules (tenant_id, module, enabled_at) VALUES (?,?,?) ON CONFLICT DO NOTHING").bind(&id).bind(m).bind(now()).execute(&mut *tx).await?;
     }
-    sqlx::query("UPDATE tenants SET perm_version = perm_version + 1 WHERE id = ?").bind(&id).execute(&mut *tx).await?;
+    crate::db::query("UPDATE tenants SET perm_version = perm_version + 1 WHERE id = ?").bind(&id).execute(&mut *tx).await?;
     tx.commit().await?;
     p.audit(&st, Some(&id), "tenant.modules_changed", Some(&id), Some(&b.modules.join(","))).await;
     Ok(Json(json!({"ok": true})))
@@ -99,10 +99,10 @@ struct StatusBody { status: String }
 async fn tenant_status(State(st): State<AppState>, p: PlatformUser, Json(b): Json<StatusBody>) -> AppResult<Json<Value>> {
     let id = company_id(&st).await?;
     if !["active", "suspended"].contains(&b.status.as_str()) { return Err(bad("Unknown status.")); }
-    let r = sqlx::query("UPDATE tenants SET status = ? WHERE id = ?").bind(&b.status).bind(&id).execute(&st.db).await?;
+    let r = crate::db::query("UPDATE tenants SET status = ? WHERE id = ?").bind(&b.status).bind(&id).execute(&st.db).await?;
     if r.rows_affected() == 0 { return Err(AppError::NotFound); }
     if b.status == "suspended" {
-        sqlx::query("DELETE FROM sessions WHERE tenant_id = ?").bind(&id).execute(&st.db).await?;
+        crate::db::query("DELETE FROM sessions WHERE tenant_id = ?").bind(&id).execute(&st.db).await?;
     }
     p.audit(&st, Some(&id), &format!("tenant.{}", b.status), Some(&id), None).await;
     Ok(Json(json!({"ok": true})))
@@ -127,7 +127,7 @@ async fn admins_delete_confirm(State(st): State<AppState>, p: PlatformUser, Json
 }
 
 async fn ensure_company_admin(st: &AppState, tid: &str, uid: &str) -> AppResult<()> {
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE id = ? AND tenant_id = ? AND role = 'company_admin'")
+    let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM users WHERE id = ? AND tenant_id = ? AND role = 'company_admin'")
         .bind(uid).bind(tid).fetch_one(&st.db).await?;
     if n == 0 { Err(AppError::NotFound) } else { Ok(()) }
 }
@@ -137,7 +137,7 @@ struct NewAdmin { name: Option<String>, email: Option<String> }
 
 async fn add_admin(State(st): State<AppState>, p: PlatformUser, Json(b): Json<NewAdmin>) -> AppResult<Json<Value>> {
     let id = company_id(&st).await?;
-    let (tname, domain): (String, String) = sqlx::query_as("SELECT name, email_domain FROM tenants WHERE id = ?")
+    let (tname, domain): (String, String) = crate::db::query_as("SELECT name, email_domain FROM tenants WHERE id = ?")
         .bind(&id).fetch_optional(&st.db).await?.ok_or(AppError::NotFound)?;
     let email = normalize_email(&req_str(&b.email, "Email")?);
     if email_domain(&email).as_deref() != Some(domain.as_str()) {
@@ -145,7 +145,7 @@ async fn add_admin(State(st): State<AppState>, p: PlatformUser, Json(b): Json<Ne
     }
     let name = req_str(&b.name, "Name")?;
     let uid = new_id();
-    sqlx::query("INSERT INTO users (id, tenant_id, email, name, role, status, created_at) VALUES (?,?,?,?, 'company_admin', 'invited', ?)")
+    crate::db::query("INSERT INTO users (id, tenant_id, email, name, role, status, created_at) VALUES (?,?,?,?, 'company_admin', 'invited', ?)")
         .bind(&uid).bind(&id).bind(&email).bind(&name).bind(now()).execute(&st.db).await?;
     auth::issue_password_link(&st, Realm::User, &uid, &email, &name, &tname, true).await?;
     p.audit(&st, Some(&id), "tenant.admin_added", Some(&email), None).await;
@@ -172,19 +172,19 @@ async fn admin_status(State(st): State<AppState>, p: PlatformUser, Path(uid): Pa
     ensure_company_admin(&st, &tid, &uid).await?;
     let new = match b.status.as_str() {
         "suspended" => {
-            let others: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE tenant_id = ? AND role = 'company_admin' AND status = 'active' AND id != ?")
+            let others: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM users WHERE tenant_id = ? AND role = 'company_admin' AND status = 'active' AND id != ?")
                 .bind(&tid).bind(&uid).fetch_one(&st.db).await?;
             if others == 0 { return Err(bad("This is the company's only active admin. Add another admin before suspending this one.")); }
             "suspended"
         }
         "active" => {
-            let pw: Option<String> = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?").bind(&uid).fetch_one(&st.db).await?;
+            let pw: Option<String> = crate::db::query_scalar("SELECT password_hash FROM users WHERE id = ?").bind(&uid).fetch_one(&st.db).await?;
             if pw.is_some() { "active" } else { "invited" }
         }
         _ => return Err(bad("Unknown status.")),
     };
-    sqlx::query("UPDATE users SET status = ? WHERE id = ?").bind(new).bind(&uid).execute(&st.db).await?;
-    if new == "suspended" { sqlx::query("DELETE FROM sessions WHERE user_id = ?").bind(&uid).execute(&st.db).await?; }
+    crate::db::query("UPDATE users SET status = ? WHERE id = ?").bind(new).bind(&uid).execute(&st.db).await?;
+    if new == "suspended" { crate::db::query("DELETE FROM sessions WHERE user_id = ?").bind(&uid).execute(&st.db).await?; }
     p.audit(&st, Some(&tid), &format!("tenant.admin_{new}"), Some(&uid), None).await;
     Ok(Json(json!({"status": new})))
 }
@@ -207,7 +207,7 @@ async fn admin_set_password(State(st): State<AppState>, p: PlatformUser, Path(ui
 }
 
 async fn platform_audit(State(st): State<AppState>, _p: PlatformUser) -> AppResult<Json<Value>> {
-    let rows: Vec<(i64, String, Option<String>, String, Option<String>, String, Option<String>, Option<String>)> = sqlx::query_as(
+    let rows: Vec<(i64, String, Option<String>, String, Option<String>, String, Option<String>, Option<String>)> = crate::db::query_as(
         "SELECT a.id, a.created_at, t.name, a.actor_type, a.actor_email, a.action, a.target, a.detail
          FROM audit_log a LEFT JOIN tenants t ON t.id = a.tenant_id WHERE a.tenant_id IS NULL OR a.tenant_id = ? ORDER BY a.id DESC LIMIT 300",
     ).bind(company_id(&st).await?).fetch_all(&st.db).await?;
@@ -218,7 +218,7 @@ async fn platform_audit(State(st): State<AppState>, _p: PlatformUser) -> AppResu
 
 async fn staff(State(st): State<AppState>, _p: PlatformUser) -> AppResult<Json<Value>> {
     let rows: Vec<(String, String, String, String, Option<String>)> =
-        sqlx::query_as("SELECT id, name, email, status, last_login FROM platform_users ORDER BY name").fetch_all(&st.db).await?;
+        crate::db::query_as("SELECT id, name, email, status, last_login FROM platform_users ORDER BY name").fetch_all(&st.db).await?;
     Ok(Json(json!({"items": rows.into_iter().map(|(i, n, e, s, l)| json!({"id": i, "name": n, "email": e, "status": s, "last_login": l})).collect::<Vec<_>>()})))
 }
 
@@ -227,7 +227,7 @@ async fn invite_staff(State(st): State<AppState>, p: PlatformUser, Json(b): Json
     if !valid_email(&email) { return Err(bad("Enter a valid email.")); }
     let name = req_str(&b.name, "Name")?;
     let id = new_id();
-    sqlx::query("INSERT INTO platform_users (id, email, name, status, created_at) VALUES (?,?,?, 'invited', ?)")
+    crate::db::query("INSERT INTO platform_users (id, email, name, status, created_at) VALUES (?,?,?, 'invited', ?)")
         .bind(&id).bind(&email).bind(&name).bind(now()).execute(&st.db).await?;
     auth::issue_password_link(&st, Realm::Platform, &id, &email, &name, "Vantora Platform", true).await?;
     p.audit(&st, None, "platform.staff_invited", Some(&email), None).await;

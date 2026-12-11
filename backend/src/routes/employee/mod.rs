@@ -23,8 +23,8 @@ use crate::{
     util::*,
 };
 
-pub const EXPENSE_COLS: &str = "e.id, e.reference, e.merchant, e.expense_date, e.category, e.amount/100.0 AS amount, e.currency,
-    e.tax/100.0 AS tax, e.description, e.status, e.processing, e.exception_reason, e.receipt_id, e.decision_note,
+pub const EXPENSE_COLS: &str = "e.id, e.reference, e.merchant, e.expense_date, e.category, e.amount/100.0::float8 AS amount, e.currency,
+    e.tax/100.0::float8 AS tax, e.description, e.status, e.processing, e.exception_reason, e.receipt_id, e.decision_note,
     e.decided_at, e.created_at, e.updated_at, u.name AS employee, d.name AS department,
     (SELECT name FROM users WHERE id = e.decided_by) AS decided_by";
 pub const EXPENSE_FROM: &str = "FROM expenses e JOIN users u ON u.id = e.user_id LEFT JOIN departments d ON d.id = u.department_id";
@@ -40,14 +40,14 @@ pub fn status_filter(s: &str) -> &'static str {
 }
 
 pub async fn add_event(st: &AppState, tenant: &str, etype: &str, eid: &str, event: &str, actor: &str, comment: Option<&str>) -> AppResult<()> {
-    sqlx::query("INSERT INTO entity_events (tenant_id, entity_type, entity_id, event, actor_name, comment, created_at) VALUES (?,?,?,?,?,?,?)")
+    crate::db::query("INSERT INTO entity_events (tenant_id, entity_type, entity_id, event, actor_name, comment, created_at) VALUES (?,?,?,?,?,?,?)")
         .bind(tenant).bind(etype).bind(eid).bind(event).bind(actor).bind(comment).bind(now())
         .execute(&st.db).await?;
     Ok(())
 }
 
 async fn next_ref(st: &AppState, tenant: &str, table: &str, prefix: &str) -> AppResult<String> {
-    let n: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table} WHERE tenant_id = ?"))
+    let n: i64 = crate::db::query_scalar(&format!("SELECT COUNT(*) FROM {table} WHERE tenant_id = ?"))
         .bind(tenant).fetch_one(&st.db).await?;
     Ok(format!("{prefix}-{:05}", n + 1001))
 }
@@ -68,28 +68,28 @@ async fn home(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>>
     let mut by_month = vec![];
     let mut by_cat = vec![];
     if can_exp {
-        let c = one(sqlx::query(
-            "SELECT IFNULL(SUM(status IN ('Submitted','Pending approval')),0) AS pending,
-                    IFNULL(SUM(CASE WHEN status IN ('Approved','Auto-approved','Paid') AND substr(expense_date,1,7)=? THEN amount END),0)/100.0 AS approved_month,
-                    IFNULL(SUM(CASE WHEN status IN ('Approved','Auto-approved') THEN amount END),0)/100.0 AS awaiting
+        let c = one(crate::db::query(
+            "SELECT COALESCE(SUM(status IN ('Submitted','Pending approval')),0) AS pending,
+                    COALESCE(SUM(CASE WHEN status IN ('Approved','Auto-approved','Paid') AND substr(expense_date,1,7)=? THEN amount END),0)/100.0::float8 AS approved_month,
+                    COALESCE(SUM(CASE WHEN status IN ('Approved','Auto-approved') THEN amount END),0)/100.0::float8 AS awaiting
              FROM expenses WHERE tenant_id = ? AND user_id = ?").bind(month).bind(t).bind(&u.id), &st.db).await?.unwrap_or_default();
         cards["pending"] = c["pending"].clone();
         cards["approved_month"] = c["approved_month"].clone();
         cards["awaiting"] = c["awaiting"].clone();
-        by_month = all(sqlx::query("SELECT substr(expense_date,1,7) AS name, SUM(amount)/100.0 AS value FROM expenses WHERE tenant_id = ? AND user_id = ? AND status != 'Draft' GROUP BY 1 ORDER BY 1 DESC LIMIT 6").bind(t).bind(&u.id), &st.db).await?;
+        by_month = all(crate::db::query("SELECT substr(expense_date,1,7) AS name, SUM(amount)/100.0::float8 AS value FROM expenses WHERE tenant_id = ? AND user_id = ? AND status != 'Draft' GROUP BY 1 ORDER BY 1 DESC LIMIT 6").bind(t).bind(&u.id), &st.db).await?;
         by_month.reverse();
-        by_cat = all(sqlx::query("SELECT category AS name, SUM(amount)/100.0 AS value FROM expenses WHERE tenant_id = ? AND user_id = ? AND status != 'Draft' GROUP BY 1 ORDER BY 2 DESC").bind(t).bind(&u.id), &st.db).await?;
+        by_cat = all(crate::db::query("SELECT category AS name, SUM(amount)/100.0::float8 AS value FROM expenses WHERE tenant_id = ? AND user_id = ? AND status != 'Draft' GROUP BY 1 ORDER BY 2 DESC").bind(t).bind(&u.id), &st.db).await?;
     }
     if can_req {
-        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM requests WHERE tenant_id = ? AND user_id = ? AND status IN ('Submitted','Pending approval')")
+        let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM requests WHERE tenant_id = ? AND user_id = ? AND status IN ('Submitted','Pending approval')")
             .bind(t).bind(&u.id).fetch_one(&st.db).await?;
         cards["open_requests"] = json!(n);
     }
-    let recent = all(sqlx::query(
+    let recent = all(crate::db::query(
         "SELECT * FROM (
-           SELECT 'Expense' AS type, id, reference, merchant AS description, amount/100.0 AS amount, currency, status, updated_at AS date FROM expenses WHERE tenant_id = ?1 AND user_id = ?2 AND ?3
+           SELECT 'Expense' AS type, id, reference, merchant AS description, amount/100.0::float8 AS amount, currency, status, updated_at AS date FROM expenses WHERE tenant_id = ?1 AND user_id = ?2 AND ?3
            UNION ALL
-           SELECT CASE kind WHEN 'petty_cash' THEN 'Petty cash' ELSE 'Request' END, id, reference, title, amount/100.0, currency, status, updated_at FROM requests WHERE tenant_id = ?1 AND user_id = ?2 AND ?4
+           SELECT CASE kind WHEN 'petty_cash' THEN 'Petty cash' ELSE 'Request' END, id, reference, title, amount/100.0::float8, currency, status, updated_at FROM requests WHERE tenant_id = ?1 AND user_id = ?2 AND ?4
          ) ORDER BY date DESC LIMIT 10").bind(t).bind(&u.id).bind(can_exp).bind(can_req), &st.db).await?;
     Ok(Json(json!({"cards": cards, "by_month": by_month, "by_category": by_cat, "recent": recent})))
 }
@@ -103,9 +103,9 @@ async fn my_expenses(State(st): State<AppState>, u: AuthUser, Query(q): Query<Li
     u.require("emp.expenses", "view")?;
     let like = format!("%{}%", q.q.unwrap_or_default());
     let sf = status_filter(q.status.as_deref().unwrap_or("all"));
-    let items = all(sqlx::query(&format!(
+    let items = all(crate::db::query(&format!(
         "SELECT {EXPENSE_COLS} {EXPENSE_FROM} WHERE e.tenant_id = ? AND e.user_id = ? AND {sf}
-         AND (e.merchant LIKE ? OR e.reference LIKE ? OR e.category LIKE ?) ORDER BY e.created_at DESC LIMIT 500"
+         AND (e.merchant ILIKE ? OR e.reference ILIKE ? OR e.category ILIKE ?) ORDER BY e.created_at DESC LIMIT 500"
     )).bind(&u.tenant_id).bind(&u.id).bind(&like).bind(&like).bind(&like), &st.db).await?;
     Ok(Json(json!({"items": items})))
 }
@@ -113,12 +113,12 @@ async fn my_expenses(State(st): State<AppState>, u: AuthUser, Query(q): Query<Li
 async fn my_expense_summary(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("emp.expenses", "view")?;
     let t = &u.tenant_id;
-    let cards = all(sqlx::query(
+    let cards = all(crate::db::query(
         "SELECT CASE WHEN status IN ('Submitted','Pending approval') THEN 'Pending' WHEN status IN ('Approved','Auto-approved','Paid') THEN 'Approved' ELSE status END AS name,
-                COUNT(*) AS count, SUM(amount)/100.0 AS amount FROM expenses WHERE tenant_id = ? AND user_id = ? GROUP BY 1").bind(t).bind(&u.id), &st.db).await?;
-    let mut by_month = all(sqlx::query("SELECT substr(expense_date,1,7) AS name, SUM(amount)/100.0 AS value FROM expenses WHERE tenant_id = ? AND user_id = ? AND status != 'Draft' GROUP BY 1 ORDER BY 1 DESC LIMIT 6").bind(t).bind(&u.id), &st.db).await?;
+                COUNT(*) AS count, SUM(amount)/100.0::float8 AS amount FROM expenses WHERE tenant_id = ? AND user_id = ? GROUP BY 1").bind(t).bind(&u.id), &st.db).await?;
+    let mut by_month = all(crate::db::query("SELECT substr(expense_date,1,7) AS name, SUM(amount)/100.0::float8 AS value FROM expenses WHERE tenant_id = ? AND user_id = ? AND status != 'Draft' GROUP BY 1 ORDER BY 1 DESC LIMIT 6").bind(t).bind(&u.id), &st.db).await?;
     by_month.reverse();
-    let by_cat = all(sqlx::query("SELECT category AS name, SUM(amount)/100.0 AS value FROM expenses WHERE tenant_id = ? AND user_id = ? AND status != 'Draft' GROUP BY 1 ORDER BY 2 DESC").bind(t).bind(&u.id), &st.db).await?;
+    let by_cat = all(crate::db::query("SELECT category AS name, SUM(amount)/100.0::float8 AS value FROM expenses WHERE tenant_id = ? AND user_id = ? AND status != 'Draft' GROUP BY 1 ORDER BY 2 DESC").bind(t).bind(&u.id), &st.db).await?;
     Ok(Json(json!({"cards": cards, "by_month": by_month, "by_category": by_cat})))
 }
 
@@ -128,12 +128,12 @@ async fn get_expense(State(st): State<AppState>, u: AuthUser, Path(id): Path<Str
     if !u.perms.can("emp.expenses", "view") && !finance {
         return Err(AppError::Forbidden);
     }
-    let e = one(sqlx::query(&format!("SELECT {EXPENSE_COLS}, e.user_id {EXPENSE_FROM} WHERE e.id = ? AND e.tenant_id = ? AND (e.user_id = ? OR ?)"))
+    let e = one(crate::db::query(&format!("SELECT {EXPENSE_COLS}, e.user_id {EXPENSE_FROM} WHERE e.id = ? AND e.tenant_id = ? AND (e.user_id = ? OR ?)"))
         .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(finance), &st.db).await?.ok_or(AppError::NotFound)?;
-    let events = all(sqlx::query("SELECT event, actor_name, comment, created_at FROM entity_events WHERE tenant_id = ? AND entity_type = 'expense' AND entity_id = ? ORDER BY id")
+    let events = all(crate::db::query("SELECT event, actor_name, comment, created_at FROM entity_events WHERE tenant_id = ? AND entity_type = 'expense' AND entity_id = ? ORDER BY id")
         .bind(&u.tenant_id).bind(&id), &st.db).await?;
     let receipt = match e["receipt_id"].as_str() {
-        Some(r) => one(sqlx::query("SELECT id, original_name, mime, size, status, created_at FROM receipts WHERE id = ? AND tenant_id = ?").bind(r).bind(&u.tenant_id), &st.db).await?,
+        Some(r) => one(crate::db::query("SELECT id, original_name, mime, size, status, created_at FROM receipts WHERE id = ? AND tenant_id = ?").bind(r).bind(&u.tenant_id), &st.db).await?,
         None => None,
     };
     Ok(Json(json!({"expense": e, "events": events, "receipt": receipt})))
@@ -156,16 +156,16 @@ pub struct PolicyResult { pub auto: bool, pub reason: Option<String>, pub messag
 
 /// Applies the user's group policies (most permissive limits across their groups).
 pub async fn check_policy(st: &AppState, u: &AuthUser, amount: i64, merchant: &str, date: &str, has_receipt: bool, exclude: Option<&str>) -> AppResult<PolicyResult> {
-    let p: (Option<i64>, Option<i64>, Option<i64>, Option<i64>) = sqlx::query_as(
+    let p: (Option<i64>, Option<i64>, Option<i64>, Option<i64>) = crate::db::query_as(
         "SELECT MAX(gp.limit_per_claim), MAX(gp.monthly_limit), MAX(gp.auto_approve_up_to), MIN(gp.receipt_required_above)
          FROM group_policies gp JOIN group_members gm ON gm.group_id = gp.group_id WHERE gm.user_id = ? AND gp.tenant_id = ?",
     ).bind(&u.id).bind(&u.tenant_id).fetch_one(&st.db).await?;
     let (limit, monthly, auto_up_to, receipt_above) = p;
-    let dup: i64 = sqlx::query_scalar(
+    let dup: i64 = crate::db::query_scalar(
         "SELECT COUNT(*) FROM expenses WHERE tenant_id = ? AND user_id = ? AND lower(merchant) = lower(?) AND expense_date = ? AND amount = ? AND status NOT IN ('Draft','Cancelled','Rejected') AND id != ?",
     ).bind(&u.tenant_id).bind(&u.id).bind(merchant).bind(date).bind(amount).bind(exclude.unwrap_or("")).fetch_one(&st.db).await?;
-    let month_total: i64 = sqlx::query_scalar(
-        "SELECT IFNULL(SUM(amount),0) FROM expenses WHERE tenant_id = ? AND user_id = ? AND substr(expense_date,1,7) = substr(?,1,7) AND status NOT IN ('Draft','Cancelled','Rejected') AND id != ?",
+    let month_total: i64 = crate::db::query_scalar(
+        "SELECT COALESCE(SUM(amount),0) FROM expenses WHERE tenant_id = ? AND user_id = ? AND substr(expense_date,1,7) = substr(?,1,7) AND status NOT IN ('Draft','Cancelled','Rejected') AND id != ?",
     ).bind(&u.tenant_id).bind(&u.id).bind(date).bind(exclude.unwrap_or("")).fetch_one(&st.db).await?;
     let reason = if dup > 0 {
         Some("Possible duplicate")
@@ -198,7 +198,7 @@ async fn validate_receipt(st: &AppState, u: &AuthUser, rid: &Option<String>) -> 
     match rid.as_ref().filter(|s| !s.is_empty()) {
         None => Ok(None),
         Some(r) => {
-            let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM receipts WHERE id = ? AND tenant_id = ? AND user_id = ?")
+            let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM receipts WHERE id = ? AND tenant_id = ? AND user_id = ?")
                 .bind(r).bind(&u.tenant_id).bind(&u.id).fetch_one(&st.db).await?;
             if n == 0 { Err(bad("Unknown receipt.")) } else { Ok(Some(r.clone())) }
         }
@@ -213,18 +213,18 @@ struct AttachBody { receipt_id: Option<String> }
 async fn attach_receipt(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<AttachBody>) -> AppResult<Json<Value>> {
     u.require("emp.expenses", "create")?;
     let receipt = validate_receipt(&st, &u, &b.receipt_id).await?.ok_or_else(|| bad("Choose a receipt to attach."))?;
-    let used: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM expenses WHERE receipt_id = ? AND id <> ?").bind(&receipt).bind(&id).fetch_one(&st.db).await?;
+    let used: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM expenses WHERE receipt_id = ? AND id <> ?").bind(&receipt).bind(&id).fetch_one(&st.db).await?;
     if used > 0 { return Err(bad("That receipt is already attached to another expense.")); }
-    let row: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(
+    let row: Option<(String, Option<String>, Option<String>)> = crate::db::query_as(
         "SELECT reference, receipt_id, exception_reason FROM expenses WHERE id = ? AND tenant_id = ? AND user_id = ? AND status IN ('Draft','Pending approval','Submitted','Rejected')")
         .bind(&id).bind(&u.tenant_id).bind(&u.id).fetch_optional(&st.db).await?;
     let Some((reference, old, reason)) = row else { return Err(bad("You can attach a receipt only to your own expenses that aren't approved or paid yet.")) };
     let clear = reason.as_deref() == Some("Missing receipt");
-    sqlx::query(&format!("UPDATE expenses SET receipt_id = ?, updated_at = ?{} WHERE id = ?", if clear { ", exception_reason = NULL" } else { "" }))
+    crate::db::query(&format!("UPDATE expenses SET receipt_id = ?, updated_at = ?{} WHERE id = ?", if clear { ", exception_reason = NULL" } else { "" }))
         .bind(&receipt).bind(now()).bind(&id).execute(&st.db).await?;
-    sqlx::query("UPDATE receipts SET status = 'Linked' WHERE id = ?").bind(&receipt).execute(&st.db).await?;
+    crate::db::query("UPDATE receipts SET status = 'Linked' WHERE id = ?").bind(&receipt).execute(&st.db).await?;
     if let Some(o) = old.filter(|o| o != &receipt) {
-        sqlx::query("UPDATE receipts SET status = 'Uploaded' WHERE id = ? AND status = 'Linked'").bind(o).execute(&st.db).await?;
+        crate::db::query("UPDATE receipts SET status = 'Uploaded' WHERE id = ? AND status = 'Linked'").bind(o).execute(&st.db).await?;
     }
     add_event(&st, &u.tenant_id, "expense", &id, "Receipt attached", &u.name, None).await?;
     u.audit(&st, "expense.receipt_attached", Some(&reference), None).await;
@@ -234,7 +234,7 @@ async fn attach_receipt(State(st): State<AppState>, u: AuthUser, Path(id): Path<
 async fn finalize_submission(st: &AppState, u: &AuthUser, id: &str, amount: i64, merchant: &str, date: &str, has_receipt: bool) -> AppResult<String> {
     let p = check_policy(st, u, amount, merchant, date, has_receipt, Some(id)).await?;
     let (status, processing) = if p.auto { ("Auto-approved", "Auto") } else { ("Pending approval", "Manual") };
-    sqlx::query("UPDATE expenses SET status = ?, processing = ?, exception_reason = ?, updated_at = ? WHERE id = ? AND tenant_id = ?")
+    crate::db::query("UPDATE expenses SET status = ?, processing = ?, exception_reason = ?, updated_at = ? WHERE id = ? AND tenant_id = ?")
         .bind(status).bind(processing).bind(&p.reason).bind(now()).bind(id).bind(&u.tenant_id).execute(&st.db).await?;
     add_event(st, &u.tenant_id, "expense", id, "Submitted", &u.name, None).await?;
     if p.auto {
@@ -250,11 +250,11 @@ async fn finalize_submission(st: &AppState, u: &AuthUser, id: &str, amount: i64,
 
 pub async fn schedule_payment(st: &AppState, tenant: &str, source: &str, id: &str) -> AppResult<()> {
     let (payee, amount, currency): (String, i64, String) = match source {
-        "expense" => sqlx::query_as("SELECT u.name, e.amount, e.currency FROM expenses e JOIN users u ON u.id = e.user_id WHERE e.id = ? AND e.tenant_id = ?"),
-        "petty_cash" => sqlx::query_as("SELECT u.name, r.amount, r.currency FROM requests r JOIN users u ON u.id = r.user_id WHERE r.id = ? AND r.tenant_id = ?"),
-        _ => sqlx::query_as("SELECT 'Garage ' || j.job_number, j.parts_total + j.labour_total, t.currency FROM garage_jobs j JOIN tenants t ON t.id = j.tenant_id WHERE j.id = ? AND j.tenant_id = ?"),
+        "expense" => crate::db::query_as("SELECT u.name, e.amount, e.currency FROM expenses e JOIN users u ON u.id = e.user_id WHERE e.id = ? AND e.tenant_id = ?"),
+        "petty_cash" => crate::db::query_as("SELECT u.name, r.amount, r.currency FROM requests r JOIN users u ON u.id = r.user_id WHERE r.id = ? AND r.tenant_id = ?"),
+        _ => crate::db::query_as("SELECT 'Garage ' || j.job_number, j.parts_total + j.labour_total, t.currency FROM garage_jobs j JOIN tenants t ON t.id = j.tenant_id WHERE j.id = ? AND j.tenant_id = ?"),
     }.bind(id).bind(tenant).fetch_one(&st.db).await?;
-    sqlx::query("INSERT INTO payments (id, tenant_id, source_type, source_id, payee, amount, currency, status, created_at) VALUES (?,?,?,?,?,?,?, 'Scheduled', ?)")
+    crate::db::query("INSERT INTO payments (id, tenant_id, source_type, source_id, payee, amount, currency, status, created_at) VALUES (?,?,?,?,?,?,?, 'Scheduled', ?)")
         .bind(new_id()).bind(tenant).bind(source).bind(id).bind(payee).bind(amount).bind(currency).bind(now())
         .execute(&st.db).await?;
     Ok(())
@@ -279,14 +279,14 @@ async fn create_expense(State(st): State<AppState>, u: AuthUser, Json(b): Json<E
     if submit { u.require("emp.expenses", "submit")?; }
     let id = new_id();
     let reference = next_ref(&st, &u.tenant_id, "expenses", "EXP").await?;
-    sqlx::query(
+    crate::db::query(
         "INSERT INTO expenses (id, tenant_id, user_id, reference, merchant, expense_date, category, amount, currency, tax, description, status, receipt_id, created_at, updated_at)
          VALUES (?,?,?,?,?,?,?,?,?,?,?, 'Draft', ?, ?, ?)",
     ).bind(&id).bind(&u.tenant_id).bind(&u.id).bind(&reference).bind(&merchant).bind(&date).bind(&category)
      .bind(amount).bind(&currency).bind(b.tax.map(to_cents)).bind(b.description.unwrap_or_default())
      .bind(&receipt).bind(now()).bind(now()).execute(&st.db).await?;
     if let Some(r) = &receipt {
-        sqlx::query("UPDATE receipts SET status = 'Linked' WHERE id = ?").bind(r).execute(&st.db).await?;
+        crate::db::query("UPDATE receipts SET status = 'Linked' WHERE id = ?").bind(r).execute(&st.db).await?;
     }
     let message = if submit {
         finalize_submission(&st, &u, &id, amount, &merchant, &date, receipt.is_some()).await?
@@ -300,7 +300,7 @@ async fn create_expense(State(st): State<AppState>, u: AuthUser, Json(b): Json<E
 
 async fn submit_draft(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     u.require("emp.expenses", "submit")?;
-    let row: Option<(i64, String, String, Option<String>, String)> = sqlx::query_as(
+    let row: Option<(i64, String, String, Option<String>, String)> = crate::db::query_as(
         "SELECT amount, merchant, expense_date, receipt_id, reference FROM expenses WHERE id = ? AND tenant_id = ? AND user_id = ? AND status = 'Draft'",
     ).bind(&id).bind(&u.tenant_id).bind(&u.id).fetch_optional(&st.db).await?;
     let Some((amount, merchant, date, receipt, reference)) = row else { return Err(AppError::NotFound) };
@@ -311,7 +311,7 @@ async fn submit_draft(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
 
 async fn withdraw_expense(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     u.require("emp.expenses", "view")?;
-    let r = sqlx::query("UPDATE expenses SET status = 'Cancelled', updated_at = ? WHERE id = ? AND tenant_id = ? AND user_id = ? AND status IN ('Draft','Submitted','Pending approval')")
+    let r = crate::db::query("UPDATE expenses SET status = 'Cancelled', updated_at = ? WHERE id = ? AND tenant_id = ? AND user_id = ? AND status IN ('Draft','Submitted','Pending approval')")
         .bind(now()).bind(&id).bind(&u.tenant_id).bind(&u.id).execute(&st.db).await?;
     if r.rows_affected() == 0 { return Err(bad("Only drafts and pending expenses can be withdrawn.")); }
     add_event(&st, &u.tenant_id, "expense", &id, "Withdrawn", &u.name, None).await?;
@@ -349,7 +349,7 @@ async fn upload_receipt(State(st): State<AppState>, u: AuthUser, headers: axum::
         if let (true, Some(e)) = (single, &enhanced) {
             let ekey = format!("receipts/{}/{}-enhanced.{}", u.tenant_id, id, sniff(e).map(|x| x.1).unwrap_or("jpg"));
             if tokio::fs::write(st.cfg.data_dir.join(&ekey), e).await.is_ok() {
-                sqlx::query("UPDATE receipts SET enhanced_key = ? WHERE id = ?").bind(&ekey).bind(&id).execute(&st.db).await?;
+                crate::db::query("UPDATE receipts SET enhanced_key = ? WHERE id = ?").bind(&ekey).bind(&id).execute(&st.db).await?;
             }
         }
         out.push(json!({"id": id, "name": name, "status": status, "possible_duplicate": dup}));
@@ -373,7 +373,7 @@ pub(crate) async fn store_receipt(st: &AppState, u: &AuthUser, name: &str, data:
     let (mime, ext) = sniff(data).ok_or_else(|| bad(format!("{name}: only JPEG, PNG or PDF files are accepted.")))?;
     if data.len() > 10 * 1024 * 1024 { return Err(bad(format!("{name} is larger than 10 MB."))); }
     let hash = sha256_hex(data);
-    let dup: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM receipts WHERE tenant_id = ? AND sha256 = ?")
+    let dup: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM receipts WHERE tenant_id = ? AND sha256 = ?")
         .bind(&u.tenant_id).bind(&hash).fetch_one(&st.db).await?;
     let id = new_id();
     let key = format!("receipts/{}/{}.{}", u.tenant_id, id, ext);
@@ -381,7 +381,7 @@ pub(crate) async fn store_receipt(st: &AppState, u: &AuthUser, name: &str, data:
     tokio::fs::create_dir_all(path.parent().unwrap()).await.map_err(anyhow::Error::from)?;
     tokio::fs::write(&path, data).await.map_err(anyhow::Error::from)?;
     let status = if dup > 0 { "Flagged" } else { "Needs your review" };
-    sqlx::query("INSERT INTO receipts (id, tenant_id, user_id, file_key, original_name, mime, size, sha256, status, created_at, device_reading, source) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+    crate::db::query("INSERT INTO receipts (id, tenant_id, user_id, file_key, original_name, mime, size, sha256, status, created_at, device_reading, source) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
         .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(&key).bind(name).bind(mime).bind(data.len() as i64).bind(&hash).bind(status).bind(now()).bind(&reading).bind(source)
         .execute(&st.db).await?;
     u.audit(st, "receipt.uploaded", Some(&id), Some(name)).await;
@@ -400,19 +400,19 @@ fn sniff(d: &[u8]) -> Option<(&'static str, &'static str)> {
 /// The employee checks and corrects the values before saving; nothing is stored here.
 async fn read_receipt(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     u.require("emp.receipts", "create")?;
-    let row: Option<(String, String)> = sqlx::query_as("SELECT file_key, mime FROM receipts WHERE id = ? AND tenant_id = ? AND user_id = ?")
+    let row: Option<(String, String)> = crate::db::query_as("SELECT file_key, mime FROM receipts WHERE id = ? AND tenant_id = ? AND user_id = ?")
         .bind(&id).bind(&u.tenant_id).bind(&u.id).fetch_optional(&st.db).await?;
     let Some((key, mime)) = row else { return Err(AppError::NotFound) };
     // Already read in the background since upload: wait for it (briefly) and use it, instead of
     // reading the file a second time.
     for _ in 0..240 {
-        let s: Option<String> = sqlx::query_scalar("SELECT status FROM ocr_documents WHERE source_receipt_id = ?").bind(&id).fetch_optional(&st.db).await?;
+        let s: Option<String> = crate::db::query_scalar("SELECT status FROM ocr_documents WHERE source_receipt_id = ?").bind(&id).fetch_optional(&st.db).await?;
         match s.as_deref() {
             Some("Queued" | "Processing") => tokio::time::sleep(std::time::Duration::from_millis(500)).await,
             Some("Done") => {
-                let receipts = all(sqlx::query(
-                    "SELECT o.page, o.shop_name, o.receipt_date AS date, o.receipt_time AS time, o.currency, o.total/100.0 AS total, NULL AS tax,
-                            o.amount_tendered/100.0 AS amount_tendered, o.change_given/100.0 AS change_given, o.change_calculated = 1 AS change_calculated,
+                let receipts = all(crate::db::query(
+                    "SELECT o.page, o.shop_name, o.receipt_date AS date, o.receipt_time AS time, o.currency, o.total/100.0::float8 AS total, NULL AS tax,
+                            o.amount_tendered/100.0::float8 AS amount_tendered, o.change_given/100.0::float8 AS change_given, o.change_calculated = 1 AS change_calculated,
                             o.payment_method, o.receipt_number, o.confidence, o.notes, o.category
                      FROM ocr_receipts o JOIN ocr_documents d ON d.id = o.document_id WHERE d.source_receipt_id = ? ORDER BY o.seq")
                     .bind(&id), &st.db).await?;
@@ -441,7 +441,7 @@ struct FileQ { version: Option<String> }
 /// The uploaded file, or (?version=enhanced) the app's enhanced copy when there is one.
 async fn receipt_file(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Query(q): Query<FileQ>) -> AppResult<Response> {
     let finance = u.perms.can("fin.receipts", "view") || u.perms.can("fin.exceptions", "view") || u.perms.can("fin.expenses", "view");
-    let row: Option<(String, String, Option<String>)> = sqlx::query_as("SELECT file_key, mime, enhanced_key FROM receipts WHERE id = ? AND tenant_id = ? AND (user_id = ? OR ?)")
+    let row: Option<(String, String, Option<String>)> = crate::db::query_as("SELECT file_key, mime, enhanced_key FROM receipts WHERE id = ? AND tenant_id = ? AND (user_id = ? OR ?)")
         .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(finance).fetch_optional(&st.db).await?;
     let Some((key, mime, enhanced)) = row else { return Err(AppError::NotFound) };
     let (key, mime) = match (q.version.as_deref(), enhanced) {
@@ -470,13 +470,13 @@ fn kind_feature(kind: &str) -> &'static str {
 async fn my_requests(State(st): State<AppState>, u: AuthUser, Query(q): Query<ReqQ>) -> AppResult<Json<Value>> {
     let kind = q.kind.unwrap_or_else(|| "general".into());
     u.require(kind_feature(&kind), "view")?;
-    let items = all(sqlx::query(
-        "SELECT r.id, r.reference, r.req_type, r.title, r.description, r.needed_by, r.amount/100.0 AS amount, r.currency, r.status, r.created_at, r.updated_at,
+    let items = all(crate::db::query(
+        "SELECT r.id, r.reference, r.req_type, r.title, r.description, r.needed_by, r.amount/100.0::float8 AS amount, r.currency, r.status, r.created_at, r.updated_at,
            ap.name AS approver, r.batch_ref,
            (SELECT event FROM entity_events WHERE entity_type='request' AND entity_id = r.id ORDER BY id DESC LIMIT 1) AS latest
          FROM requests r LEFT JOIN users ap ON ap.id = r.approver_id WHERE r.tenant_id = ? AND r.user_id = ? AND r.kind = ? ORDER BY r.created_at DESC"
     ).bind(&u.tenant_id).bind(&u.id).bind(&kind), &st.db).await?;
-    let mut by_month = all(sqlx::query("SELECT substr(created_at,1,7) AS name, COUNT(*) AS value FROM requests WHERE tenant_id = ? AND user_id = ? AND kind = ? GROUP BY 1 ORDER BY 1 DESC LIMIT 6")
+    let mut by_month = all(crate::db::query("SELECT substr(created_at,1,7) AS name, COUNT(*) AS value FROM requests WHERE tenant_id = ? AND user_id = ? AND kind = ? GROUP BY 1 ORDER BY 1 DESC LIMIT 6")
         .bind(&u.tenant_id).bind(&u.id).bind(&kind), &st.db).await?;
     by_month.reverse();
     Ok(Json(json!({"items": items, "by_month": by_month})))
@@ -511,7 +511,7 @@ async fn create_request(State(st): State<AppState>, u: AuthUser, Json(b): Json<R
     let approver: Option<(String, String)> = match b.approver_id.as_deref().filter(|s| !s.is_empty()) {
         Some(aid) if kind == "petty_cash" => {
             if aid == u.id { return Err(bad("Choose someone else to approve your request.")); }
-            let a: Option<(String, String)> = sqlx::query_as("SELECT id, name FROM users WHERE id = ? AND tenant_id = ? AND status = 'active' AND guest_expires_at IS NULL")
+            let a: Option<(String, String)> = crate::db::query_as("SELECT id, name FROM users WHERE id = ? AND tenant_id = ? AND status = 'active' AND guest_expires_at IS NULL")
                 .bind(aid).bind(&u.tenant_id).fetch_optional(&st.db).await?;
             Some(a.ok_or_else(|| bad("Choose an approver from the list."))?)
         }
@@ -521,7 +521,7 @@ async fn create_request(State(st): State<AppState>, u: AuthUser, Json(b): Json<R
     let status = if !submit { "Draft" } else if approver.is_some() { "Awaiting approver" } else { "Pending approval" };
     let id = new_id();
     let reference = next_ref(&st, &u.tenant_id, "requests", if kind == "petty_cash" { "PC" } else { "REQ" }).await?;
-    sqlx::query("INSERT INTO requests (id, tenant_id, user_id, reference, kind, req_type, title, description, needed_by, amount, currency, status, created_at, updated_at, approver_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+    crate::db::query("INSERT INTO requests (id, tenant_id, user_id, reference, kind, req_type, title, description, needed_by, amount, currency, status, created_at, updated_at, approver_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
         .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(&reference).bind(&kind).bind(&req_type).bind(&title)
         .bind(b.description.unwrap_or_default()).bind(b.needed_by.filter(|s| !s.is_empty())).bind(amount).bind(&currency).bind(status).bind(now()).bind(now())
         .bind(approver.as_ref().map(|a| a.0.clone()))
@@ -547,21 +547,21 @@ async fn create_request(State(st): State<AppState>, u: AuthUser, Json(b): Json<R
 
 async fn get_request(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     let finance = u.perms.can("fin.petty_cash", "view") || u.perms.can("fin.exceptions", "view");
-    let r = one(sqlx::query(
-        "SELECT r.id, r.reference, r.kind, r.req_type, r.title, r.description, r.needed_by, r.amount/100.0 AS amount, r.currency, r.status, r.created_at, r.updated_at, u.name AS employee, r.user_id,
+    let r = one(crate::db::query(
+        "SELECT r.id, r.reference, r.kind, r.req_type, r.title, r.description, r.needed_by, r.amount/100.0::float8 AS amount, r.currency, r.status, r.created_at, r.updated_at, u.name AS employee, r.user_id,
                 r.approver_id, ap.name AS approver, r.approver_decided_at, d.name AS department, r.batch_ref
          FROM requests r JOIN users u ON u.id = r.user_id LEFT JOIN users ap ON ap.id = r.approver_id LEFT JOIN departments d ON d.id = r.department_id
          WHERE r.id = ? AND r.tenant_id = ? AND (r.user_id = ? OR r.approver_id = ? OR ?)"
     ).bind(&id).bind(&u.tenant_id).bind(&u.id).bind(&u.id).bind(finance), &st.db).await?.ok_or(AppError::NotFound)?;
     let kind = r["kind"].as_str().unwrap_or("general");
     if r["user_id"].as_str() == Some(&u.id) && !finance { u.require(kind_feature(kind), "view")?; }
-    let events = all(sqlx::query("SELECT event, actor_name, comment, created_at FROM entity_events WHERE tenant_id = ? AND entity_type = 'request' AND entity_id = ? ORDER BY id")
+    let events = all(crate::db::query("SELECT event, actor_name, comment, created_at FROM entity_events WHERE tenant_id = ? AND entity_type = 'request' AND entity_id = ? ORDER BY id")
         .bind(&u.tenant_id).bind(&id), &st.db).await?;
     Ok(Json(json!({"request": r, "events": events})))
 }
 
 async fn cancel_request(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
-    let r = sqlx::query("UPDATE requests SET status = 'Cancelled', updated_at = ? WHERE id = ? AND tenant_id = ? AND user_id = ? AND status IN ('Draft','Awaiting approver','Pending approval')")
+    let r = crate::db::query("UPDATE requests SET status = 'Cancelled', updated_at = ? WHERE id = ? AND tenant_id = ? AND user_id = ? AND status IN ('Draft','Awaiting approver','Pending approval')")
         .bind(now()).bind(&id).bind(&u.tenant_id).bind(&u.id).execute(&st.db).await?;
     if r.rows_affected() == 0 { return Err(bad("Only drafts and pending requests can be cancelled.")); }
     add_event(&st, &u.tenant_id, "request", &id, "Cancelled", &u.name, None).await?;
@@ -575,12 +575,12 @@ async fn cancel_request(State(st): State<AppState>, u: AuthUser, Path(id): Path<
 /// and guests). The requester's department head is suggested.
 async fn approvers(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("emp.petty_cash", "create")?;
-    let items = all(sqlx::query(
+    let items = all(crate::db::query(
         "SELECT u.id, u.name, u.job_title, d.name AS department, EXISTS (SELECT 1 FROM departments hd WHERE hd.head_user_id = u.id) AS is_head
          FROM users u LEFT JOIN departments d ON d.id = u.department_id
          WHERE u.tenant_id = ? AND u.status = 'active' AND u.guest_expires_at IS NULL AND u.id <> ? ORDER BY is_head DESC, u.name"
     ).bind(&u.tenant_id).bind(&u.id), &st.db).await?;
-    let suggested: Option<String> = sqlx::query_scalar(
+    let suggested: Option<String> = crate::db::query_scalar(
         "SELECT d.head_user_id FROM users me JOIN departments d ON d.id = me.department_id WHERE me.id = ? AND d.head_user_id IS NOT NULL AND d.head_user_id <> me.id"
     ).bind(&u.id).fetch_optional(&st.db).await?.flatten();
     Ok(Json(json!({"items": items, "suggested": suggested})))
@@ -588,8 +588,8 @@ async fn approvers(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Va
 
 /// Petty-cash requests waiting for me (as the chosen approver), and those I decided recently.
 async fn to_approve(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
-    let items = all(sqlx::query(
-        "SELECT r.id, r.reference, r.title, r.description, r.amount/100.0 AS amount, r.currency, r.needed_by, r.status, r.created_at, r.approver_decided_at,
+    let items = all(crate::db::query(
+        "SELECT r.id, r.reference, r.title, r.description, r.amount/100.0::float8 AS amount, r.currency, r.needed_by, r.status, r.created_at, r.approver_decided_at,
                 u.name AS employee, u.avatar, u.id AS user_id, d.name AS department
          FROM requests r JOIN users u ON u.id = r.user_id LEFT JOIN departments d ON d.id = u.department_id
          WHERE r.tenant_id = ? AND r.approver_id = ? AND r.kind = 'petty_cash' AND r.status <> 'Draft' ORDER BY (r.status = 'Awaiting approver') DESC, r.created_at DESC LIMIT 200"
@@ -602,7 +602,7 @@ struct ApproverDecision { decision: String, note: Option<String> }
 
 /// The chosen approver approves (it moves on to Finance) or rejects (with a reason).
 async fn approver_decision(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<ApproverDecision>) -> AppResult<Json<Value>> {
-    let row: Option<(String, String, String)> = sqlx::query_as(
+    let row: Option<(String, String, String)> = crate::db::query_as(
         "SELECT user_id, reference, title FROM requests WHERE id = ? AND tenant_id = ? AND approver_id = ? AND status = 'Awaiting approver'"
     ).bind(&id).bind(&u.tenant_id).bind(&u.id).fetch_optional(&st.db).await?;
     let Some((owner, reference, title)) = row else { return Err(AppError::NotFound) };
@@ -612,7 +612,7 @@ async fn approver_decision(State(st): State<AppState>, u: AuthUser, Path(id): Pa
         "reject" => { if note.is_none() { return Err(bad("A reason is required to reject.")); } ("Rejected", format!("Rejected by {}", u.name)) }
         _ => return Err(bad("Unknown decision.")),
     };
-    sqlx::query("UPDATE requests SET status = ?, approver_decided_at = ?, updated_at = ? WHERE id = ?").bind(status).bind(now()).bind(now()).bind(&id).execute(&st.db).await?;
+    crate::db::query("UPDATE requests SET status = ?, approver_decided_at = ?, updated_at = ? WHERE id = ?").bind(status).bind(now()).bind(now()).bind(&id).execute(&st.db).await?;
     add_event(&st, &u.tenant_id, "request", &id, &event, &u.name, note.as_deref()).await?;
     if status == "Pending approval" {
         add_event(&st, &u.tenant_id, "request", &id, "Waiting for Finance approval", "Vantora", None).await?;
@@ -640,12 +640,12 @@ struct MonthQ { month: Option<String> }
 async fn my_meals(State(st): State<AppState>, u: AuthUser, Query(q): Query<MonthQ>) -> AppResult<Json<Value>> {
     u.require("emp.meals", "view")?;
     let month = q.month.unwrap_or_else(|| today()[..7].to_string());
-    let days: Vec<String> = sqlx::query_scalar("SELECT meal_date FROM meal_entries WHERE tenant_id = ? AND user_id = ? AND substr(meal_date,1,7) = ? ORDER BY meal_date")
+    let days: Vec<String> = crate::db::query_scalar("SELECT meal_date FROM meal_entries WHERE tenant_id = ? AND user_id = ? AND substr(meal_date,1,7) = ? ORDER BY meal_date")
         .bind(&u.tenant_id).bind(&u.id).bind(&month).fetch_all(&st.db).await?;
-    let by_month = all(sqlx::query("SELECT substr(meal_date,1,7) AS name, COUNT(*) AS value FROM meal_entries WHERE tenant_id = ? AND user_id = ? GROUP BY 1 ORDER BY 1 DESC LIMIT 6")
+    let by_month = all(crate::db::query("SELECT substr(meal_date,1,7) AS name, COUNT(*) AS value FROM meal_entries WHERE tenant_id = ? AND user_id = ? GROUP BY 1 ORDER BY 1 DESC LIMIT 6")
         .bind(&u.tenant_id).bind(&u.id), &st.db).await?;
     // One "meal receipt" per day: the marking, plus the order behind it (dish, who ordered, when served).
-    let items = all(sqlx::query(
+    let items = all(crate::db::query(
         "SELECT e.meal_date, e.created_at AS marked_at, mk.name AS marked_by_name,
                 o.id AS order_id, o.created_at AS ordered_at, o.status, o.note, o.served_at,
                 ob.name AS ordered_by_name, (o.ordered_by <> e.user_id) AS ordered_for_me,
@@ -662,7 +662,7 @@ async fn my_meals(State(st): State<AppState>, u: AuthUser, Query(q): Query<Month
          LEFT JOIN departments dep ON dep.id = o.department_id
          WHERE e.tenant_id = ? AND e.user_id = ? AND substr(e.meal_date,1,7) = ? ORDER BY e.meal_date DESC")
         .bind(&u.tenant_id).bind(&u.id).bind(&month), &st.db).await?;
-    let person = one(sqlx::query("SELECT u.name, u.employee_number, d.name AS department, t.name AS company FROM users u
+    let person = one(crate::db::query("SELECT u.name, u.employee_number, d.name AS department, t.name AS company FROM users u
             LEFT JOIN departments d ON d.id = u.department_id JOIN tenants t ON t.id = u.tenant_id WHERE u.id = ? AND u.tenant_id = ?")
         .bind(&u.id).bind(&u.tenant_id), &st.db).await?;
     Ok(Json(json!({"month": month, "days": days, "by_month": by_month, "items": items, "person": person})))
@@ -670,7 +670,7 @@ async fn my_meals(State(st): State<AppState>, u: AuthUser, Query(q): Query<Month
 
 async fn my_assets(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("emp.assets", "view")?;
-    let items = all(sqlx::query("SELECT a.id, a.asset_tag, a.device_type, a.make, a.model, a.serial, a.status, a.purchase_date, a.warranty_end,
+    let items = all(crate::db::query("SELECT a.id, a.asset_tag, a.device_type, a.make, a.model, a.serial, a.status, a.purchase_date, a.warranty_end,
             EXISTS (SELECT 1 FROM devices d WHERE d.asset_id = a.id AND d.state = 'Enrolled') AS managed,
             (SELECT r.reference || '|' || r.status FROM device_lost_reports r WHERE r.asset_id = a.id AND r.status IN ('Reported','Tracking') ORDER BY r.reported_at DESC LIMIT 1) AS lost_report
          FROM it_assets a WHERE a.tenant_id = ? AND a.assigned_to = ?")
@@ -679,15 +679,15 @@ async fn my_assets(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Va
 }
 
 async fn profile(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
-    let p = one(sqlx::query("SELECT u.name, u.email, u.employee_number, u.job_title, u.role, u.last_login, d.name AS department FROM users u LEFT JOIN departments d ON d.id = u.department_id WHERE u.id = ? AND u.tenant_id = ?")
+    let p = one(crate::db::query("SELECT u.name, u.email, u.employee_number, u.job_title, u.role, u.last_login, d.name AS department FROM users u LEFT JOIN departments d ON d.id = u.department_id WHERE u.id = ? AND u.tenant_id = ?")
         .bind(&u.id).bind(&u.tenant_id), &st.db).await?;
-    let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE user_id = ? AND expires_at > ?").bind(&u.id).bind(now()).fetch_one(&st.db).await?;
+    let sessions: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM sessions WHERE user_id = ? AND expires_at > ?").bind(&u.id).bind(now()).fetch_one(&st.db).await?;
     Ok(Json(json!({"profile": p, "active_sessions": sessions})))
 }
 
 /// The company's own expense categories (added by people when none of the standard ones fit).
 pub async fn custom_categories(st: &AppState, tenant: &str) -> AppResult<Vec<String>> {
-    Ok(sqlx::query_scalar("SELECT name FROM expense_categories WHERE tenant_id = ? ORDER BY name").bind(tenant).fetch_all(&st.db).await?)
+    Ok(crate::db::query_scalar("SELECT name FROM expense_categories WHERE tenant_id = ? ORDER BY name").bind(tenant).fetch_all(&st.db).await?)
 }
 
 async fn options(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
@@ -712,7 +712,7 @@ async fn add_category(State(st): State<AppState>, u: AuthUser, Json(b): Json<Cat
     if let Some(e) = existing { return Ok(Json(json!({"name": e, "added": false}))); }
     let mut chars = name.chars();
     let name = chars.next().map(|f| f.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default();
-    sqlx::query("INSERT INTO expense_categories (tenant_id, name, created_by, created_at) VALUES (?,?,?,?)").bind(&u.tenant_id).bind(&name).bind(&u.id).bind(now()).execute(&st.db).await?;
+    crate::db::query("INSERT INTO expense_categories (tenant_id, name, created_by, created_at) VALUES (?,?,?,?)").bind(&u.tenant_id).bind(&name).bind(&u.id).bind(now()).execute(&st.db).await?;
     u.audit(&st, "category.added", Some(&name), None).await;
     Ok(Json(json!({"name": name, "added": true})))
 }

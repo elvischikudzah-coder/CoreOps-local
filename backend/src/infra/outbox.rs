@@ -10,7 +10,7 @@
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use sqlx::{SqliteConnection, SqlitePool};
+use sqlx::{PgConnection, PgPool};
 
 use crate::{
     infra::resilience,
@@ -20,17 +20,9 @@ use crate::{
 
 const MAX_ATTEMPTS: i64 = 8;
 
-pub async fn ensure_table(db: &SqlitePool) -> sqlx::Result<()> {
-    sqlx::query("CREATE TABLE IF NOT EXISTS event_outbox (id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, next_at TEXT NOT NULL, last_error TEXT,
-        created_at TEXT NOT NULL, done_at TEXT)").execute(db).await?;
-    sqlx::query("CREATE INDEX IF NOT EXISTS event_outbox_due ON event_outbox (status, next_at)").execute(db).await?;
-    Ok(())
-}
-
 /// Adds an event inside the caller's transaction (it's delivered only if the transaction commits).
-pub async fn enqueue_tx(conn: &mut SqliteConnection, kind: &str, payload: Value) -> sqlx::Result<()> {
-    sqlx::query("INSERT INTO event_outbox (id, kind, payload, next_at, created_at) VALUES (?,?,?,?,?)")
+pub async fn enqueue_tx(conn: &mut PgConnection, kind: &str, payload: Value) -> sqlx::Result<()> {
+    crate::db::query("INSERT INTO event_outbox (id, kind, payload, next_at, created_at) VALUES (?,?,?,?,?)")
         .bind(new_id()).bind(kind).bind(payload.to_string()).bind(now()).bind(now())
         .execute(conn).await?;
     wake();
@@ -38,7 +30,7 @@ pub async fn enqueue_tx(conn: &mut SqliteConnection, kind: &str, payload: Value)
 }
 
 /// Adds an event on its own (when there's no surrounding transaction).
-pub async fn enqueue(db: &SqlitePool, kind: &str, payload: Value) {
+pub async fn enqueue(db: &PgPool, kind: &str, payload: Value) {
     let mut c = match db.acquire().await { Ok(c) => c, Err(e) => { tracing::error!("outbox: {e}"); return; } };
     if let Err(e) = enqueue_tx(&mut c, kind, payload).await { tracing::error!("outbox: {e}"); }
 }
@@ -65,7 +57,7 @@ pub fn start(st: AppState) {
 }
 
 pub async fn dispatch_due(st: &AppState) -> sqlx::Result<usize> {
-    let due: Vec<(String, String, String, i64)> = sqlx::query_as(
+    let due: Vec<(String, String, String, i64)> = crate::db::query_as(
         "SELECT id, kind, payload, attempts FROM event_outbox WHERE status = 'pending' AND next_at <= ? ORDER BY created_at LIMIT 50")
         .bind(now()).fetch_all(&st.db).await?;
     let mut done = 0;
@@ -73,7 +65,7 @@ pub async fn dispatch_due(st: &AppState) -> sqlx::Result<usize> {
         let p: Value = serde_json::from_str(&payload).unwrap_or(Value::Null);
         match deliver(st, &kind, &p).await {
             Ok(()) => {
-                sqlx::query("UPDATE event_outbox SET status = 'done', attempts = attempts + 1, done_at = ?, last_error = NULL WHERE id = ?")
+                crate::db::query("UPDATE event_outbox SET status = 'done', attempts = attempts + 1, done_at = ?, last_error = NULL WHERE id = ?")
                     .bind(now()).bind(&id).execute(&st.db).await?;
                 done += 1;
             }
@@ -87,7 +79,7 @@ pub async fn dispatch_due(st: &AppState) -> sqlx::Result<usize> {
                     let wait = (5i64 << n.min(7)).min(600);
                     ("pending", (chrono::Utc::now() + chrono::Duration::seconds(wait)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
                 };
-                sqlx::query("UPDATE event_outbox SET status = ?, attempts = ?, next_at = ?, last_error = ? WHERE id = ?")
+                crate::db::query("UPDATE event_outbox SET status = ?, attempts = ?, next_at = ?, last_error = ? WHERE id = ?")
                     .bind(status).bind(n).bind(next).bind(&e).bind(&id).execute(&st.db).await?;
             }
         }
@@ -108,8 +100,8 @@ async fn deliver(st: &AppState, kind: &str, p: &Value) -> Result<(), String> {
 }
 
 /// Backlog for the Super Admin console: what's waiting, what's parked.
-pub async fn status(db: &SqlitePool) -> Value {
-    let rows: Vec<(String, i64)> = sqlx::query_as("SELECT status, COUNT(*) FROM event_outbox GROUP BY status").fetch_all(db).await.unwrap_or_default();
+pub async fn status(db: &PgPool) -> Value {
+    let rows: Vec<(String, i64)> = crate::db::query_as("SELECT status, COUNT(*) FROM event_outbox GROUP BY status").fetch_all(db).await.unwrap_or_default();
     let mut v = json!({"pending": 0, "done": 0, "parked": 0});
     for (s, n) in rows { v[s] = json!(n); }
     v

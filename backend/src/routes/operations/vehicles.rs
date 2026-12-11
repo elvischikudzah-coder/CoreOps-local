@@ -19,7 +19,7 @@ use axum::{
 use chrono::{Duration, Months, NaiveDate, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 
 use crate::{
     auth::AuthUser,
@@ -115,9 +115,9 @@ pub fn expiry_status(today: NaiveDate, date: Option<&str>) -> Option<&'static st
 }
 
 /// Average km a day from accepted readings in the last 120 days (needs a week of history).
-async fn km_per_day(db: &SqlitePool, vehicle: &str) -> Option<f64> {
+async fn km_per_day(db: &PgPool, vehicle: &str) -> Option<f64> {
     let since = (Utc::now() - Duration::days(120)).format("%Y-%m-%d").to_string();
-    let r: Option<(Option<String>, Option<String>, Option<i64>, Option<i64>)> = sqlx::query_as(
+    let r: Option<(Option<String>, Option<String>, Option<i64>, Option<i64>)> = crate::db::query_as(
         "SELECT MIN(recorded_on), MAX(recorded_on), MIN(reading), MAX(reading) FROM vehicle_mileage_logs
          WHERE vehicle_id = ? AND status = 'Accepted' AND recorded_on >= ?",
     ).bind(vehicle).bind(&since).fetch_optional(db).await.ok()?;
@@ -127,18 +127,18 @@ async fn km_per_day(db: &SqlitePool, vehicle: &str) -> Option<f64> {
     Some((hi - lo) as f64 / days as f64)
 }
 
-async fn service_of(db: &SqlitePool, v: &Value) -> Value {
+async fn service_of(db: &PgPool, v: &Value) -> Value {
     let id = v["id"].as_str().unwrap_or_default();
     let rate = km_per_day(db, id).await;
     // The latest odometer: from the fuel stop (photo of the odometer) when that's the newest.
-    let fuel: Option<(i64, String, Option<String>)> = sqlx::query_as(
+    let fuel: Option<(i64, String, Option<String>)> = crate::db::query_as(
         "SELECT f.reading, f.filled_on, f.station FROM vehicle_fuel_logs f JOIN vehicle_mileage_logs m ON m.id = f.mileage_log_id
          WHERE f.vehicle_id = ? AND m.status = 'Accepted' ORDER BY f.reading DESC LIMIT 1").bind(id).fetch_optional(db).await.ok().flatten();
-    let reading: Option<(i64, String)> = sqlx::query_as(
+    let reading: Option<(i64, String)> = crate::db::query_as(
         "SELECT reading, recorded_on FROM vehicle_mileage_logs WHERE vehicle_id = ? AND status = 'Accepted' ORDER BY reading DESC LIMIT 1")
         .bind(id).fetch_optional(db).await.ok().flatten();
     // The last service the garage completed.
-    let job: Option<(String, Option<String>, Option<i64>)> = sqlx::query_as(
+    let job: Option<(String, Option<String>, Option<i64>)> = crate::db::query_as(
         "SELECT job_number, completed_at, mileage_at_service FROM garage_jobs WHERE vehicle_id = ? AND job_type = 'Service' AND status = 'Completed'
          ORDER BY completed_at DESC LIMIT 1").bind(id).fetch_optional(db).await.ok().flatten();
     let mileage = [v["mileage"].as_i64(), fuel.as_ref().map(|f| f.0), reading.as_ref().map(|r| r.0)].into_iter().flatten().max();
@@ -207,7 +207,7 @@ async fn store_file(st: &AppState, tenant: &str, data: &[u8], images_only: bool,
 /// A vehicle document or issue photo. Fleet Managers see all of their company's; a driver sees
 /// documents marked visible for a vehicle assigned to them, and photos of their own reports.
 async fn vehicle_file(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Response> {
-    let row: Option<(String, String, String, Option<String>, i64, i64)> = sqlx::query_as(
+    let row: Option<(String, String, String, Option<String>, i64, i64)> = crate::db::query_as(
         "SELECT d.file_key, d.mime, d.vehicle_id, d.issue_id, d.employee_visible, v.show_documents FROM vehicle_documents d
          JOIN vehicles v ON v.id = d.vehicle_id WHERE d.id = ? AND d.tenant_id = ?",
     ).bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
@@ -215,7 +215,7 @@ async fn vehicle_file(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
     let fleet = u.perms.can("ops.fleet", "view");
     let ok = fleet || match &issue {
         Some(iid) => {
-            let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM vehicle_issues WHERE id = ? AND tenant_id = ? AND user_id = ?")
+            let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM vehicle_issues WHERE id = ? AND tenant_id = ? AND user_id = ?")
                 .bind(iid).bind(&u.tenant_id).bind(&u.id).fetch_one(&st.db).await?;
             n > 0
         }
@@ -235,7 +235,7 @@ async fn vehicle_file(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
 
 async fn is_driver(st: &AppState, u: &AuthUser, vehicle: &str) -> AppResult<bool> {
     if !u.perms.can("emp.vehicle", "view") { return Ok(false); }
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM vehicle_assignments WHERE tenant_id = ? AND user_id = ? AND vehicle_id = ? AND ended_at IS NULL")
+    let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM vehicle_assignments WHERE tenant_id = ? AND user_id = ? AND vehicle_id = ? AND ended_at IS NULL")
         .bind(&u.tenant_id).bind(&u.id).bind(vehicle).fetch_one(&st.db).await?;
     Ok(n > 0)
 }
@@ -253,7 +253,7 @@ const DRIVER_COLS: &str = "v.id, v.registration, v.make, v.model, v.year, v.vtyp
 
 async fn my_vehicles(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("emp.vehicle", "view")?;
-    let rows = all(sqlx::query(&format!(
+    let rows = all(crate::db::query(&format!(
         "SELECT {DRIVER_COLS}, a.assigned_at,
            (SELECT COUNT(*) FROM vehicle_issues i WHERE i.vehicle_id = v.id AND i.user_id = ? AND i.status NOT IN ('Resolved','Closed','Rejected')) AS open_issues,
            (SELECT COUNT(*) FROM garage_jobs j WHERE j.vehicle_id = v.id AND j.status != 'Completed') AS in_garage
@@ -271,7 +271,7 @@ async fn my_vehicles(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<
 
 async fn my_vehicle(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     require_driver(&st, &u, &id).await?;
-    let mut v = one(sqlx::query(&format!(
+    let mut v = one(crate::db::query(&format!(
         "SELECT {DRIVER_COLS}, a.assigned_at FROM vehicles v JOIN vehicle_assignments a ON a.vehicle_id = v.id AND a.user_id = ? AND a.ended_at IS NULL
          WHERE v.id = ? AND v.tenant_id = ?"
     )).bind(&u.id).bind(&id).bind(&u.tenant_id), &st.db).await?.ok_or(AppError::NotFound)?;
@@ -280,27 +280,27 @@ async fn my_vehicle(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
     let show_costs = v["show_costs"].as_i64() == Some(1);
     let history = if show_history {
         let cost = if show_costs { ", (j.parts_total + j.labour_total)/100.0 AS cost" } else { "" };
-        all(sqlx::query(&format!(
+        all(crate::db::query(&format!(
             "SELECT j.id, j.job_number, j.job_type, j.description, j.status, j.opened_at, j.completed_at, j.mileage_at_service,
                     j.work_summary, j.parts_replaced, j.recommendations{cost}
              FROM garage_jobs j WHERE j.vehicle_id = ? AND j.tenant_id = ? AND j.employee_visible = 1 ORDER BY COALESCE(j.completed_at, j.opened_at) DESC"
         )).bind(&id).bind(&u.tenant_id), &st.db).await?
     } else { vec![] };
     let documents = if show_docs {
-        all(sqlx::query("SELECT id, doc_type, title, mime, size, expires_on, created_at FROM vehicle_documents
+        all(crate::db::query("SELECT id, doc_type, title, mime, size, expires_on, created_at FROM vehicle_documents
                          WHERE vehicle_id = ? AND tenant_id = ? AND issue_id IS NULL AND employee_visible = 1 ORDER BY doc_type, created_at DESC")
             .bind(&id).bind(&u.tenant_id), &st.db).await?
     } else { vec![] };
-    let readings = all(sqlx::query("SELECT id, reading, previous, recorded_on, note, status, flag_reason, created_at FROM vehicle_mileage_logs
+    let readings = all(crate::db::query("SELECT id, reading, previous, recorded_on, note, status, flag_reason, created_at FROM vehicle_mileage_logs
                                     WHERE vehicle_id = ? AND tenant_id = ? AND user_id = ? ORDER BY recorded_on DESC, created_at DESC LIMIT 30")
         .bind(&id).bind(&u.tenant_id).bind(&u.id), &st.db).await?;
-    let issues = all(sqlx::query("SELECT id, reference, category, severity, title, status, safety_risk, created_at, updated_at FROM vehicle_issues
+    let issues = all(crate::db::query("SELECT id, reference, category, severity, title, status, safety_risk, created_at, updated_at FROM vehicle_issues
                                   WHERE vehicle_id = ? AND tenant_id = ? AND user_id = ? ORDER BY created_at DESC")
         .bind(&id).bind(&u.tenant_id).bind(&u.id), &st.db).await?;
-    let in_garage: Option<(String, String)> = sqlx::query_as("SELECT job_type, status FROM garage_jobs WHERE vehicle_id = ? AND status != 'Completed' ORDER BY opened_at DESC LIMIT 1")
+    let in_garage: Option<(String, String)> = crate::db::query_as("SELECT job_type, status FROM garage_jobs WHERE vehicle_id = ? AND status != 'Completed' ORDER BY opened_at DESC LIMIT 1")
         .bind(&id).fetch_optional(&st.db).await?;
     // Ready for collection at a garage (and not collected yet).
-    let ready = one(sqlx::query(
+    let ready = one(crate::db::query(
         "SELECT j.id, j.job_number, j.job_type, j.ready_at, j.work_summary, g.name AS garage, g.address, g.phone FROM garage_jobs j
          LEFT JOIN garage_partners g ON g.id = j.garage_id
          WHERE j.vehicle_id = ? AND j.ready_for_collection = 1 AND j.collected_at IS NULL ORDER BY j.ready_at DESC LIMIT 1").bind(&id), &st.db).await?;
@@ -316,10 +316,10 @@ async fn my_vehicle(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
 /// The driver collected the vehicle from the garage.
 async fn collected(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     require_driver(&st, &u, &id).await?;
-    let jobs: Vec<String> = sqlx::query_scalar("UPDATE garage_jobs SET collected_at = ? WHERE vehicle_id = ? AND tenant_id = ? AND ready_for_collection = 1 AND collected_at IS NULL RETURNING id")
+    let jobs: Vec<String> = crate::db::query_scalar("UPDATE garage_jobs SET collected_at = ? WHERE vehicle_id = ? AND tenant_id = ? AND ready_for_collection = 1 AND collected_at IS NULL RETURNING id")
         .bind(now()).bind(&id).bind(&u.tenant_id).fetch_all(&st.db).await?;
     if jobs.is_empty() { return Err(bad("Nothing is waiting for collection.")); }
-    let reg: String = sqlx::query_scalar("SELECT registration FROM vehicles WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
+    let reg: String = crate::db::query_scalar("SELECT registration FROM vehicles WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
     u.audit(&st, "vehicle.collected", Some(&reg), None).await;
     for job in &jobs {
         crate::routes::garage::notify_garage(&st, &u.tenant_id, job, "garage.collected", format!("{reg} was collected"), format!("{} picked it up.", u.name), "/garage/jobs").await;
@@ -367,9 +367,9 @@ async fn record_mileage(st: &AppState, u: &AuthUser, id: &str, reading: i64, rec
     };
     if on > today { return Err(bad("The reading date can't be in the future.")); }
     if (today - on).num_days() > 31 { return Err(bad("Readings older than a month can't be added. Ask your fleet manager.")); }
-    let (mileage, reg): (Option<i64>, String) = sqlx::query_as("SELECT mileage, registration FROM vehicles WHERE id = ?").bind(id).fetch_one(&st.db).await?;
+    let (mileage, reg): (Option<i64>, String) = crate::db::query_as("SELECT mileage, registration FROM vehicles WHERE id = ?").bind(id).fetch_one(&st.db).await?;
     // Days since the last accepted reading (or since the vehicle's mileage was last set).
-    let last_on: Option<String> = sqlx::query_scalar("SELECT MAX(recorded_on) FROM vehicle_mileage_logs WHERE vehicle_id = ? AND status = 'Accepted'")
+    let last_on: Option<String> = crate::db::query_scalar("SELECT MAX(recorded_on) FROM vehicle_mileage_logs WHERE vehicle_id = ? AND status = 'Accepted'")
         .bind(id).fetch_one(&st.db).await?;
     let days = last_on.as_deref().and_then(day).map(|d| (on - d).num_days()).unwrap_or(30);
     if days < 0 && mileage.is_some_and(|m| reading > m) {
@@ -378,12 +378,12 @@ async fn record_mileage(st: &AppState, u: &AuthUser, id: &str, reading: i64, rec
     let flag = check_reading(reading, mileage, days).map_err(bad)?;
     let status = if flag.is_some() { "Flagged" } else { "Accepted" };
     let lid = new_id();
-    sqlx::query("INSERT INTO vehicle_mileage_logs (id, tenant_id, vehicle_id, user_id, reading, previous, recorded_on, note, status, flag_reason, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+    crate::db::query("INSERT INTO vehicle_mileage_logs (id, tenant_id, vehicle_id, user_id, reading, previous, recorded_on, note, status, flag_reason, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
         .bind(&lid).bind(&u.tenant_id).bind(id).bind(&u.id).bind(reading).bind(mileage).bind(on.to_string())
         .bind(note.map(str::trim).filter(|s| !s.is_empty())).bind(status).bind(&flag).bind(now())
         .execute(&st.db).await?;
     if flag.is_none() {
-        sqlx::query("UPDATE vehicles SET mileage = MAX(IFNULL(mileage, 0), ?) WHERE id = ?").bind(reading).bind(id).execute(&st.db).await?;
+        crate::db::query("UPDATE vehicles SET mileage = GREATEST(COALESCE(mileage, 0), ?) WHERE id = ?").bind(reading).bind(id).execute(&st.db).await?;
     } else {
         let fleet = notify::people_with(&st.db, &u.tenant_id, "ops.fleet", "edit").await;
         notify::send(st, &u.tenant_id, &fleet, &Note {
@@ -426,13 +426,13 @@ async fn add_fuel(State(st): State<AppState>, u: AuthUser, Path(id): Path<String
     // ones are undone (newest first), so there's never a reading without its fill-up, or files
     // and rows left half-saved.
     let mut saga = crate::infra::resilience::Saga::new("fuel fill-up");
-    let before: Option<i64> = sqlx::query_scalar("SELECT mileage FROM vehicles WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
+    let before: Option<i64> = crate::db::query_scalar("SELECT mileage FROM vehicles WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
     let (lid, status, flag) = record_mileage(&st, &u, &id, reading, get("recorded_on").as_deref(), get("note").as_deref()).await?;
     {
         let (db, lid, vid) = (st.db.clone(), lid.clone(), id.clone());
         saga.done("mileage reading", move || async move {
-            let _ = sqlx::query("DELETE FROM vehicle_mileage_logs WHERE id = ?").bind(&lid).execute(&db).await;
-            let _ = sqlx::query("UPDATE vehicles SET mileage = ? WHERE id = ?").bind(before).bind(&vid).execute(&db).await;
+            let _ = crate::db::query("DELETE FROM vehicle_mileage_logs WHERE id = ?").bind(&lid).execute(&db).await;
+            let _ = crate::db::query("UPDATE vehicles SET mileage = ? WHERE id = ?").bind(before).bind(&vid).execute(&db).await;
         });
     }
     let r = async {
@@ -442,30 +442,30 @@ async fn add_fuel(State(st): State<AppState>, u: AuthUser, Path(id): Path<String
             saga.done("odometer photo file", move || async move { let _ = tokio::fs::remove_file(path).await; });
         }
         let doc = new_id();
-        sqlx::query("INSERT INTO vehicle_documents (id, tenant_id, vehicle_id, doc_type, title, file_key, mime, size, employee_visible, uploaded_by, created_at) VALUES (?,?,?, 'Odometer photo', ?,?,?,?, 1, ?, ?)")
+        crate::db::query("INSERT INTO vehicle_documents (id, tenant_id, vehicle_id, doc_type, title, file_key, mime, size, employee_visible, uploaded_by, created_at) VALUES (?,?,?, 'Odometer photo', ?,?,?,?, 1, ?, ?)")
             .bind(&doc).bind(&u.tenant_id).bind(&id).bind(format!("Odometer {reading} km")).bind(&key).bind(mime).bind(odo.len() as i64).bind(&u.id).bind(now())
             .execute(&st.db).await?;
         {
             let (db, doc) = (st.db.clone(), doc.clone());
-            saga.done("odometer photo record", move || async move { let _ = sqlx::query("DELETE FROM vehicle_documents WHERE id = ?").bind(&doc).execute(&db).await; });
+            saga.done("odometer photo record", move || async move { let _ = crate::db::query("DELETE FROM vehicle_documents WHERE id = ?").bind(&doc).execute(&db).await; });
         }
         let (rname, rdata) = receipt.clone().unwrap();
         let (rid, _, dup) = crate::routes::employee::store_receipt(&st, &u, &rname, &rdata, None, crate::routes::employee::client_of(&headers)).await?;
         {
             let (db, dir, rid) = (st.db.clone(), st.cfg.data_dir.clone(), rid.clone());
             saga.done("fuel receipt", move || async move {
-                let key: Option<String> = sqlx::query_scalar("SELECT file_key FROM receipts WHERE id = ?").bind(&rid).fetch_optional(&db).await.ok().flatten();
-                let _ = sqlx::query("DELETE FROM ocr_receipts WHERE document_id IN (SELECT id FROM ocr_documents WHERE source_receipt_id = ?)").bind(&rid).execute(&db).await;
-                let _ = sqlx::query("DELETE FROM ocr_documents WHERE source_receipt_id = ?").bind(&rid).execute(&db).await;
-                let _ = sqlx::query("DELETE FROM expenses WHERE receipt_id = ? AND status = 'Draft'").bind(&rid).execute(&db).await;
-                let _ = sqlx::query("DELETE FROM receipts WHERE id = ?").bind(&rid).execute(&db).await;
+                let key: Option<String> = crate::db::query_scalar("SELECT file_key FROM receipts WHERE id = ?").bind(&rid).fetch_optional(&db).await.ok().flatten();
+                let _ = crate::db::query("DELETE FROM ocr_receipts WHERE document_id IN (SELECT id FROM ocr_documents WHERE source_receipt_id = ?)").bind(&rid).execute(&db).await;
+                let _ = crate::db::query("DELETE FROM ocr_documents WHERE source_receipt_id = ?").bind(&rid).execute(&db).await;
+                let _ = crate::db::query("DELETE FROM expenses WHERE receipt_id = ? AND status = 'Draft'").bind(&rid).execute(&db).await;
+                let _ = crate::db::query("DELETE FROM receipts WHERE id = ?").bind(&rid).execute(&db).await;
                 if let Some(k) = key { let _ = tokio::fs::remove_file(dir.join(k)).await; }
             });
         }
         // The fuel log and its details in one transaction (all or nothing).
         let fid = new_id();
         let mut tx = st.db.begin().await?;
-        sqlx::query("INSERT INTO vehicle_fuel_logs (id, tenant_id, vehicle_id, user_id, mileage_log_id, odometer_doc_id, receipt_id, reading, litres, amount, currency, station, filled_on, created_at)
+        crate::db::query("INSERT INTO vehicle_fuel_logs (id, tenant_id, vehicle_id, user_id, mileage_log_id, odometer_doc_id, receipt_id, reading, litres, amount, currency, station, filled_on, created_at)
                      SELECT ?,?,?,?,?,?,?,?,?,?,?,?, recorded_on, ? FROM vehicle_mileage_logs WHERE id = ?")
             .bind(&fid).bind(&u.tenant_id).bind(&id).bind(&u.id).bind(&lid).bind(&doc).bind(&rid).bind(reading).bind(litres).bind(amount).bind(&currency)
             .bind(get("station")).bind(now()).bind(&lid)
@@ -480,9 +480,9 @@ async fn add_fuel(State(st): State<AppState>, u: AuthUser, Path(id): Path<String
             v.truncate(60);
             if *col == "unit_price" {
                 let Ok(p) = v.replace(',', ".").parse::<f64>() else { continue };
-                sqlx::query("UPDATE vehicle_fuel_logs SET unit_price = ? WHERE id = ?").bind(p).bind(&fid).execute(&mut *tx).await?;
+                crate::db::query("UPDATE vehicle_fuel_logs SET unit_price = ? WHERE id = ?").bind(p).bind(&fid).execute(&mut *tx).await?;
             } else {
-                sqlx::query(&format!("UPDATE vehicle_fuel_logs SET {col} = ? WHERE id = ?")).bind(v).bind(&fid).execute(&mut *tx).await?;
+                crate::db::query(&format!("UPDATE vehicle_fuel_logs SET {col} = ? WHERE id = ?")).bind(v).bind(&fid).execute(&mut *tx).await?;
             }
         }
         tx.commit().await?;
@@ -499,9 +499,9 @@ async fn add_fuel(State(st): State<AppState>, u: AuthUser, Path(id): Path<String
 /// Fill-ups with distance since the previous one and km per litre (full-tank method). Litres,
 /// amount and station fall back to what was read from the receipt.
 pub(crate) async fn fuel_rows(st: &AppState, tenant: &str, vehicle: Option<&str>, user: Option<&str>) -> AppResult<Vec<Value>> {
-    let mut rows = all(sqlx::query(
+    let mut rows = all(crate::db::query(
         "SELECT f.id, f.vehicle_id, v.registration, u.name AS driver, f.reading, f.filled_on, f.created_at, f.odometer_doc_id, f.receipt_id,
-                COALESCE(f.litres, NULL) AS litres, COALESCE(f.amount, o.total) / 100.0 AS amount, COALESCE(f.currency, o.currency) AS currency,
+                COALESCE(f.litres, NULL) AS litres, COALESCE(f.amount, o.total) / 100.0::float8 AS amount, COALESCE(f.currency, o.currency) AS currency,
                 COALESCE(f.station, o.shop_name) AS station, m.status AS reading_status, m.flag_reason,
                 f.receipt_number, f.filled_time, f.pump, f.attendant, f.product, f.unit_price, f.payment_method, f.card_last4,
                 f.card_transaction, f.card_balance_before, f.fuel_redeemed, f.card_balance_after, f.payment_status
@@ -554,19 +554,19 @@ async fn report_issue(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
     if description.chars().count() > 4000 { return Err(bad("The description is too long.")); }
     if b.mileage.is_some_and(|m| !(0..=2_000_000).contains(&m)) { return Err(bad("Enter the mileage in kilometres.")); }
     let safety = b.safety_risk.unwrap_or(false) || severity == "Critical";
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM vehicle_issues WHERE tenant_id = ?").bind(&u.tenant_id).fetch_one(&st.db).await?;
+    let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM vehicle_issues WHERE tenant_id = ?").bind(&u.tenant_id).fetch_one(&st.db).await?;
     let reference = format!("VI-{:04}", n + 1);
     let iid = new_id();
     let at = now();
-    sqlx::query("INSERT INTO vehicle_issues (id, tenant_id, reference, vehicle_id, user_id, category, severity, title, description, safety_risk, drivable, mileage, location, status, created_at, updated_at)
+    crate::db::query("INSERT INTO vehicle_issues (id, tenant_id, reference, vehicle_id, user_id, category, severity, title, description, safety_risk, drivable, mileage, location, status, created_at, updated_at)
                  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'Submitted', ?, ?)")
         .bind(&iid).bind(&u.tenant_id).bind(&reference).bind(&id).bind(&u.id).bind(&category).bind(&severity).bind(&title).bind(&description)
         .bind(safety as i64).bind(b.drivable.unwrap_or(true) as i64).bind(b.mileage)
         .bind(b.location.as_deref().map(str::trim).filter(|s| !s.is_empty())).bind(&at).bind(&at)
         .execute(&st.db).await?;
-    sqlx::query("INSERT INTO vehicle_issue_updates (id, tenant_id, issue_id, author_id, author_name, status, message, created_at) VALUES (?,?,?,?,?, 'Submitted', NULL, ?)")
+    crate::db::query("INSERT INTO vehicle_issue_updates (id, tenant_id, issue_id, author_id, author_name, status, message, created_at) VALUES (?,?,?,?,?, 'Submitted', NULL, ?)")
         .bind(new_id()).bind(&u.tenant_id).bind(&iid).bind(&u.id).bind(&u.name).bind(&at).execute(&st.db).await?;
-    let reg: String = sqlx::query_scalar("SELECT registration FROM vehicles WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
+    let reg: String = crate::db::query_scalar("SELECT registration FROM vehicles WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
     let fleet = notify::people_with(&st.db, &u.tenant_id, "ops.fleet", "view").await;
     notify::send(&st, &u.tenant_id, &fleet, &Note {
         kind: "vehicle.issue_reported",
@@ -580,7 +580,7 @@ async fn report_issue(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
 
 async fn own_issue(st: &AppState, u: &AuthUser, id: &str) -> AppResult<(String, String, String)> {
     u.require("emp.vehicle", "view")?;
-    let r: Option<(String, String, String)> = sqlx::query_as("SELECT vehicle_id, status, reference FROM vehicle_issues WHERE id = ? AND tenant_id = ? AND user_id = ?")
+    let r: Option<(String, String, String)> = crate::db::query_as("SELECT vehicle_id, status, reference FROM vehicle_issues WHERE id = ? AND tenant_id = ? AND user_id = ?")
         .bind(id).bind(&u.tenant_id).bind(&u.id).fetch_optional(&st.db).await?;
     let r = r.ok_or(AppError::NotFound)?;
     // Only while the vehicle is still theirs.
@@ -592,14 +592,14 @@ async fn add_issue_photos(State(st): State<AppState>, u: AuthUser, Path(id): Pat
     u.require("emp.vehicle", "create")?;
     let (vehicle, status, reference) = own_issue(&st, &u, &id).await?;
     if CLOSED.contains(&status.as_str()) { return Err(bad("This report is closed.")); }
-    let have: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM vehicle_documents WHERE issue_id = ?").bind(&id).fetch_one(&st.db).await?;
+    let have: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM vehicle_documents WHERE issue_id = ?").bind(&id).fetch_one(&st.db).await?;
     let mut added = 0;
     while let Some(field) = mp.next_field().await.map_err(|_| bad("Upload failed."))? {
         let name = field.file_name().unwrap_or("photo").to_string();
         let data = field.bytes().await.map_err(|_| bad("Upload failed or file too large (max 10 MB)."))?;
         if have + added >= 6 { return Err(bad("Up to 6 photos per report.")); }
         let (key, mime) = store_file(&st, &u.tenant_id, &data, true, &name).await?;
-        sqlx::query("INSERT INTO vehicle_documents (id, tenant_id, vehicle_id, issue_id, doc_type, title, file_key, mime, size, employee_visible, uploaded_by, created_at) VALUES (?,?,?,?, 'Issue photo', ?,?,?,?, 1, ?, ?)")
+        crate::db::query("INSERT INTO vehicle_documents (id, tenant_id, vehicle_id, issue_id, doc_type, title, file_key, mime, size, employee_visible, uploaded_by, created_at) VALUES (?,?,?,?, 'Issue photo', ?,?,?,?, 1, ?, ?)")
             .bind(new_id()).bind(&u.tenant_id).bind(&vehicle).bind(&id).bind(&name).bind(&key).bind(mime).bind(data.len() as i64).bind(&u.id).bind(now())
             .execute(&st.db).await?;
         added += 1;
@@ -610,7 +610,7 @@ async fn add_issue_photos(State(st): State<AppState>, u: AuthUser, Path(id): Pat
 
 async fn my_issues(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("emp.vehicle", "view")?;
-    let items = all(sqlx::query(
+    let items = all(crate::db::query(
         "SELECT i.id, i.reference, i.category, i.severity, i.title, i.status, i.safety_risk, i.created_at, i.updated_at, v.registration, v.make || ' ' || v.model AS vehicle
          FROM vehicle_issues i JOIN vehicles v ON v.id = i.vehicle_id
          JOIN vehicle_assignments a ON a.vehicle_id = i.vehicle_id AND a.user_id = i.user_id AND a.ended_at IS NULL
@@ -620,15 +620,15 @@ async fn my_issues(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Va
 }
 
 async fn issue_detail(st: &AppState, tenant: &str, id: &str, internal: bool) -> AppResult<Value> {
-    let mut issue = one(sqlx::query(
+    let mut issue = one(crate::db::query(
         "SELECT i.*, v.registration, v.make || ' ' || v.model AS vehicle, u.name AS reporter, j.job_number, j.status AS job_status
          FROM vehicle_issues i JOIN vehicles v ON v.id = i.vehicle_id JOIN users u ON u.id = i.user_id
          LEFT JOIN garage_jobs j ON j.id = i.garage_job_id WHERE i.id = ? AND i.tenant_id = ?"
     ).bind(id).bind(tenant), &st.db).await?.ok_or(AppError::NotFound)?;
-    issue["updates"] = json!(all(sqlx::query(
+    issue["updates"] = json!(all(crate::db::query(
         "SELECT id, author_name, status, message, internal, created_at FROM vehicle_issue_updates WHERE issue_id = ? AND (? OR internal = 0) ORDER BY created_at"
     ).bind(id).bind(internal), &st.db).await?);
-    issue["photos"] = json!(all(sqlx::query("SELECT id, title, mime FROM vehicle_documents WHERE issue_id = ? ORDER BY created_at").bind(id), &st.db).await?);
+    issue["photos"] = json!(all(crate::db::query("SELECT id, title, mime FROM vehicle_documents WHERE issue_id = ? ORDER BY created_at").bind(id), &st.db).await?);
     Ok(issue)
 }
 
@@ -649,9 +649,9 @@ async fn comment_issue(State(st): State<AppState>, u: AuthUser, Path(id): Path<S
     if CLOSED.contains(&status.as_str()) { return Err(bad("This report is closed. Report a new issue if the problem is back.")); }
     let msg = req_str(&b.message, "Message")?;
     if msg.chars().count() > 2000 { return Err(bad("The message is too long.")); }
-    sqlx::query("INSERT INTO vehicle_issue_updates (id, tenant_id, issue_id, author_id, author_name, message, created_at) VALUES (?,?,?,?,?,?,?)")
+    crate::db::query("INSERT INTO vehicle_issue_updates (id, tenant_id, issue_id, author_id, author_name, message, created_at) VALUES (?,?,?,?,?,?,?)")
         .bind(new_id()).bind(&u.tenant_id).bind(&id).bind(&u.id).bind(&u.name).bind(&msg).bind(now()).execute(&st.db).await?;
-    sqlx::query("UPDATE vehicle_issues SET updated_at = ? WHERE id = ?").bind(now()).bind(&id).execute(&st.db).await?;
+    crate::db::query("UPDATE vehicle_issues SET updated_at = ? WHERE id = ?").bind(now()).bind(&id).execute(&st.db).await?;
     let fleet = notify::people_with(&st.db, &u.tenant_id, "ops.fleet", "edit").await;
     notify::send(&st, &u.tenant_id, &fleet, &Note {
         kind: "vehicle.issue_comment", title: format!("New message on {reference}"), body: format!("{}: {}", u.name, msg.chars().take(140).collect::<String>()),
@@ -665,30 +665,30 @@ async fn comment_issue(State(st): State<AppState>, u: AuthUser, Path(id): Path<S
 async fn fleet_vehicle(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     u.require_any(&[("ops.fleet", "view"), ("gar.vehicles", "view")])?;
     let g = crate::routes::garage::garage_of(&st, &u).await?;
-    let mut v = one(sqlx::query("SELECT * FROM vehicles WHERE id = ? AND tenant_id = ? AND (? IS NULL OR EXISTS (SELECT 1 FROM garage_jobs j WHERE j.vehicle_id = vehicles.id AND j.garage_id = ?))")
+    let mut v = one(crate::db::query("SELECT * FROM vehicles WHERE id = ? AND tenant_id = ? AND (? IS NULL OR EXISTS (SELECT 1 FROM garage_jobs j WHERE j.vehicle_id = vehicles.id AND j.garage_id = ?))")
         .bind(&id).bind(&u.tenant_id).bind(&g).bind(&g), &st.db).await?.ok_or(AppError::NotFound)?;
     v["service"] = service_of(&st.db, &v).await;
     v["expiries"] = expiries(&v);
     let fleet = u.perms.can("ops.fleet", "view");
-    let drivers = if fleet { all(sqlx::query(
+    let drivers = if fleet { all(crate::db::query(
         "SELECT a.id, a.user_id, u.name, u.email, u.avatar, a.assigned_at, a.ended_at, a.note, b.name AS assigned_by_name
          FROM vehicle_assignments a JOIN users u ON u.id = a.user_id LEFT JOIN users b ON b.id = a.assigned_by
          WHERE a.vehicle_id = ? AND a.tenant_id = ? ORDER BY a.ended_at IS NOT NULL, a.assigned_at DESC"
     ).bind(&id).bind(&u.tenant_id), &st.db).await? } else { vec![] };
-    let jobs = all(sqlx::query(
+    let jobs = all(crate::db::query(
         "SELECT id, job_number, job_type, description, status, technician, opened_at, completed_at, mileage_at_service, work_summary, parts_replaced,
-                recommendations, employee_visible, (parts_total + labour_total)/100.0 AS cost, invoice_status
+                recommendations, employee_visible, (parts_total + labour_total)/100.0::float8 AS cost, invoice_status
          FROM garage_jobs WHERE vehicle_id = ? AND tenant_id = ? ORDER BY opened_at DESC"
     ).bind(&id).bind(&u.tenant_id), &st.db).await?;
-    let documents = if fleet { all(sqlx::query(
+    let documents = if fleet { all(crate::db::query(
         "SELECT d.id, d.doc_type, d.title, d.mime, d.size, d.expires_on, d.employee_visible, d.created_at, u.name AS uploaded_by_name
          FROM vehicle_documents d LEFT JOIN users u ON u.id = d.uploaded_by WHERE d.vehicle_id = ? AND d.tenant_id = ? AND d.issue_id IS NULL ORDER BY d.created_at DESC"
     ).bind(&id).bind(&u.tenant_id), &st.db).await? } else { vec![] };
-    let readings = if fleet { all(sqlx::query(
+    let readings = if fleet { all(crate::db::query(
         "SELECT m.id, m.reading, m.previous, m.recorded_on, m.note, m.status, m.flag_reason, m.created_at, u.name AS driver
          FROM vehicle_mileage_logs m JOIN users u ON u.id = m.user_id WHERE m.vehicle_id = ? AND m.tenant_id = ? ORDER BY m.recorded_on DESC, m.created_at DESC LIMIT 60"
     ).bind(&id).bind(&u.tenant_id), &st.db).await? } else { vec![] };
-    let issues = if fleet { all(sqlx::query(
+    let issues = if fleet { all(crate::db::query(
         "SELECT i.id, i.reference, i.category, i.severity, i.title, i.status, i.safety_risk, i.created_at, u.name AS reporter
          FROM vehicle_issues i JOIN users u ON u.id = i.user_id WHERE i.vehicle_id = ? AND i.tenant_id = ? ORDER BY i.created_at DESC"
     ).bind(&id).bind(&u.tenant_id), &st.db).await? } else { vec![] };
@@ -701,7 +701,7 @@ async fn fleet_vehicle(State(st): State<AppState>, u: AuthUser, Path(id): Path<S
 /// People who can be given a vehicle (active, not Garage accounts).
 async fn drivers_pick(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("ops.fleet", "edit")?;
-    let items = all(sqlx::query(
+    let items = all(crate::db::query(
         "SELECT u.id, u.name, u.email, u.avatar, d.name AS department FROM users u LEFT JOIN departments d ON d.id = u.department_id
          WHERE u.tenant_id = ? AND u.status = 'active' AND u.role != 'garage' ORDER BY u.name"
     ).bind(&u.tenant_id), &st.db).await?;
@@ -733,7 +733,7 @@ fn opt_date(s: &Option<String>, field: &str) -> AppResult<Option<String>> {
 
 async fn update_vehicle(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<VehicleEdit>) -> AppResult<Json<Value>> {
     u.require("ops.fleet", "edit")?;
-    let cur = one(sqlx::query("SELECT registration, mileage FROM vehicles WHERE id = ? AND tenant_id = ?").bind(&id).bind(&u.tenant_id), &st.db).await?.ok_or(AppError::NotFound)?;
+    let cur = one(crate::db::query("SELECT registration, mileage FROM vehicles WHERE id = ? AND tenant_id = ?").bind(&id).bind(&u.tenant_id), &st.db).await?.ok_or(AppError::NotFound)?;
     if b.mileage.is_some_and(|m| !(0..=2_000_000).contains(&m)) { return Err(bad("Enter the mileage in kilometres.")); }
     if b.service_interval_km.is_some_and(|m| !(0..=200_000).contains(&m)) { return Err(bad("Service interval (km) looks wrong.")); }
     if b.service_interval_months.is_some_and(|m| !(0..=60).contains(&m)) { return Err(bad("Service interval (months) looks wrong.")); }
@@ -741,7 +741,7 @@ async fn update_vehicle(State(st): State<AppState>, u: AuthUser, Path(id): Path<
     if let Some(s) = opt(&b.status) {
         if !["Active", "In garage", "Off road", "Retired"].contains(&s.as_str()) { return Err(bad("Unknown vehicle status.")); }
     }
-    sqlx::query(
+    crate::db::query(
         "UPDATE vehicles SET make = COALESCE(?, make), model = COALESCE(?, model), year = ?, vtype = COALESCE(?, vtype), department = ?,
            colour = ?, vin = ?, fuel_type = ?, engine = ?, status = COALESCE(?, status), mileage = COALESCE(?, mileage), next_service = ?,
            service_interval_km = ?, service_interval_months = ?, last_service_date = ?, last_service_km = ?,
@@ -772,16 +772,16 @@ struct AssignBody { user_id: Option<String>, note: Option<String> }
 async fn assign_driver(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<AssignBody>) -> AppResult<Json<Value>> {
     u.require("ops.fleet", "edit")?;
     let who = req_str(&b.user_id, "Driver")?;
-    let reg: String = sqlx::query_scalar("SELECT registration FROM vehicles WHERE id = ? AND tenant_id = ?").bind(&id).bind(&u.tenant_id)
+    let reg: String = crate::db::query_scalar("SELECT registration FROM vehicles WHERE id = ? AND tenant_id = ?").bind(&id).bind(&u.tenant_id)
         .fetch_optional(&st.db).await?.ok_or(AppError::NotFound)?;
-    let person: Option<(String, String)> = sqlx::query_as("SELECT name, role FROM users WHERE id = ? AND tenant_id = ? AND status = 'active'")
+    let person: Option<(String, String)> = crate::db::query_as("SELECT name, role FROM users WHERE id = ? AND tenant_id = ? AND status = 'active'")
         .bind(&who).bind(&u.tenant_id).fetch_optional(&st.db).await?;
     let (name, role) = person.ok_or_else(|| bad("Choose an active person in your company."))?;
     if role == "garage" { return Err(bad("Garage accounts can't be assigned vehicles.")); }
-    let open: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM vehicle_assignments WHERE vehicle_id = ? AND user_id = ? AND ended_at IS NULL")
+    let open: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM vehicle_assignments WHERE vehicle_id = ? AND user_id = ? AND ended_at IS NULL")
         .bind(&id).bind(&who).fetch_one(&st.db).await?;
     if open > 0 { return Err(bad(format!("{name} already drives {reg}."))); }
-    sqlx::query("INSERT INTO vehicle_assignments (id, tenant_id, vehicle_id, user_id, assigned_by, assigned_at, note) VALUES (?,?,?,?,?,?,?)")
+    crate::db::query("INSERT INTO vehicle_assignments (id, tenant_id, vehicle_id, user_id, assigned_by, assigned_at, note) VALUES (?,?,?,?,?,?,?)")
         .bind(new_id()).bind(&u.tenant_id).bind(&id).bind(&who).bind(&u.id).bind(now()).bind(opt(&b.note)).execute(&st.db).await?;
     crate::routes::admin::bump_perm_version(&st, &u.tenant_id).await?;
     notify::send(&st, &u.tenant_id, &[who.clone()], &Note {
@@ -795,23 +795,23 @@ async fn assign_driver(State(st): State<AppState>, u: AuthUser, Path(id): Path<S
 
 async fn unassign_driver(State(st): State<AppState>, u: AuthUser, Path((id, who)): Path<(String, String)>) -> AppResult<Json<Value>> {
     u.require("ops.fleet", "edit")?;
-    let reg: String = sqlx::query_scalar("SELECT registration FROM vehicles WHERE id = ? AND tenant_id = ?").bind(&id).bind(&u.tenant_id)
+    let reg: String = crate::db::query_scalar("SELECT registration FROM vehicles WHERE id = ? AND tenant_id = ?").bind(&id).bind(&u.tenant_id)
         .fetch_optional(&st.db).await?.ok_or(AppError::NotFound)?;
-    let r = sqlx::query("UPDATE vehicle_assignments SET ended_at = ?, ended_by = ? WHERE vehicle_id = ? AND user_id = ? AND tenant_id = ? AND ended_at IS NULL")
+    let r = crate::db::query("UPDATE vehicle_assignments SET ended_at = ?, ended_by = ? WHERE vehicle_id = ? AND user_id = ? AND tenant_id = ? AND ended_at IS NULL")
         .bind(now()).bind(&u.id).bind(&id).bind(&who).bind(&u.tenant_id).execute(&st.db).await?;
     if r.rows_affected() == 0 { return Err(AppError::NotFound); }
     crate::routes::admin::bump_perm_version(&st, &u.tenant_id).await?;
     notify::send(&st, &u.tenant_id, &[who.clone()], &Note {
         kind: "vehicle.unassigned", title: format!("Vehicle returned: {reg}"), body: "This vehicle is no longer assigned to you.".into(), link: Some("/my-vehicle".into()), dedupe: None,
     }).await;
-    let name: Option<String> = sqlx::query_scalar("SELECT name FROM users WHERE id = ?").bind(&who).fetch_optional(&st.db).await?;
+    let name: Option<String> = crate::db::query_scalar("SELECT name FROM users WHERE id = ?").bind(&who).fetch_optional(&st.db).await?;
     u.audit(&st, "vehicle.unassigned", Some(&reg), name.as_deref()).await;
     Ok(Json(json!({"ok": true})))
 }
 
 async fn upload_document(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, mut mp: Multipart) -> AppResult<Json<Value>> {
     u.require("ops.fleet", "edit")?;
-    let reg: String = sqlx::query_scalar("SELECT registration FROM vehicles WHERE id = ? AND tenant_id = ?").bind(&id).bind(&u.tenant_id)
+    let reg: String = crate::db::query_scalar("SELECT registration FROM vehicles WHERE id = ? AND tenant_id = ?").bind(&id).bind(&u.tenant_id)
         .fetch_optional(&st.db).await?.ok_or(AppError::NotFound)?;
     let (mut doc_type, mut title, mut expires, mut visible, mut file): (Option<String>, Option<String>, Option<String>, bool, Option<(String, Vec<u8>)>) = (None, None, None, true, None);
     while let Some(field) = mp.next_field().await.map_err(|_| bad("Upload failed."))? {
@@ -835,13 +835,13 @@ async fn upload_document(State(st): State<AppState>, u: AuthUser, Path(id): Path
     let expires = opt_date(&expires, "Expiry date")?;
     let (key, mime) = store_file(&st, &u.tenant_id, &data, false, &name).await?;
     let did = new_id();
-    sqlx::query("INSERT INTO vehicle_documents (id, tenant_id, vehicle_id, doc_type, title, file_key, mime, size, expires_on, employee_visible, uploaded_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+    crate::db::query("INSERT INTO vehicle_documents (id, tenant_id, vehicle_id, doc_type, title, file_key, mime, size, expires_on, employee_visible, uploaded_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
         .bind(&did).bind(&u.tenant_id).bind(&id).bind(&dt).bind(&title).bind(&key).bind(mime).bind(data.len() as i64).bind(&expires).bind(visible as i64).bind(&u.id).bind(now())
         .execute(&st.db).await?;
     // The vehicle's own expiry date follows the newest document of that type.
     let col = match dt.as_str() { "Insurance" => Some("insurance_expiry"), "Licence" => Some("licence_expiry"), "Inspection" => Some("inspection_expiry"), _ => None };
     if let (Some(col), Some(e)) = (col, &expires) {
-        sqlx::query(&format!("UPDATE vehicles SET {col} = ? WHERE id = ?")).bind(e).bind(&id).execute(&st.db).await?;
+        crate::db::query(&format!("UPDATE vehicles SET {col} = ? WHERE id = ?")).bind(e).bind(&id).execute(&st.db).await?;
     }
     u.audit(&st, "vehicle.document_added", Some(&reg), Some(&format!("{dt}: {title}"))).await;
     Ok(Json(json!({"id": did})))
@@ -849,11 +849,11 @@ async fn upload_document(State(st): State<AppState>, u: AuthUser, Path(id): Path
 
 async fn delete_document(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     u.require("ops.fleet", "edit")?;
-    let row: Option<(String, String, String)> = sqlx::query_as(
+    let row: Option<(String, String, String)> = crate::db::query_as(
         "SELECT d.file_key, d.title, v.registration FROM vehicle_documents d JOIN vehicles v ON v.id = d.vehicle_id WHERE d.id = ? AND d.tenant_id = ? AND d.issue_id IS NULL")
         .bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
     let (key, title, reg) = row.ok_or(AppError::NotFound)?;
-    sqlx::query("DELETE FROM vehicle_documents WHERE id = ?").bind(&id).execute(&st.db).await?;
+    crate::db::query("DELETE FROM vehicle_documents WHERE id = ?").bind(&id).execute(&st.db).await?;
     let _ = tokio::fs::remove_file(st.cfg.data_dir.join(key)).await;
     u.audit(&st, "vehicle.document_removed", Some(&reg), Some(&title)).await;
     Ok(Json(json!({"ok": true})))
@@ -864,7 +864,7 @@ struct DocVisible { employee_visible: bool }
 
 async fn document_visibility(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<DocVisible>) -> AppResult<Json<Value>> {
     u.require("ops.fleet", "edit")?;
-    let r = sqlx::query("UPDATE vehicle_documents SET employee_visible = ? WHERE id = ? AND tenant_id = ? AND issue_id IS NULL")
+    let r = crate::db::query("UPDATE vehicle_documents SET employee_visible = ? WHERE id = ? AND tenant_id = ? AND issue_id IS NULL")
         .bind(b.employee_visible as i64).bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
     if r.rows_affected() == 0 { return Err(AppError::NotFound); }
     Ok(Json(json!({"ok": true})))
@@ -872,7 +872,7 @@ async fn document_visibility(State(st): State<AppState>, u: AuthUser, Path(id): 
 
 async fn job_visibility(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<DocVisible>) -> AppResult<Json<Value>> {
     u.require("ops.fleet", "edit")?;
-    let r = sqlx::query("UPDATE garage_jobs SET employee_visible = ? WHERE id = ? AND tenant_id = ?")
+    let r = crate::db::query("UPDATE garage_jobs SET employee_visible = ? WHERE id = ? AND tenant_id = ?")
         .bind(b.employee_visible as i64).bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
     if r.rows_affected() == 0 { return Err(AppError::NotFound); }
     Ok(Json(json!({"ok": true})))
@@ -884,7 +884,7 @@ struct IssueQ { status: Option<String> }
 async fn fleet_issues(State(st): State<AppState>, u: AuthUser, Query(q): Query<IssueQ>) -> AppResult<Json<Value>> {
     u.require("ops.fleet", "view")?;
     let open = q.status.as_deref() == Some("open");
-    let items = all(sqlx::query(
+    let items = all(crate::db::query(
         "SELECT i.id, i.reference, i.category, i.severity, i.title, i.status, i.safety_risk, i.drivable, i.created_at, i.updated_at,
                 v.registration, v.make || ' ' || v.model AS vehicle, u.name AS reporter, u.avatar AS reporter_avatar,
                 (SELECT COUNT(*) FROM vehicle_documents d WHERE d.issue_id = i.id) AS photos
@@ -905,7 +905,7 @@ struct IssueUpdate { status: Option<String>, message: Option<String>, internal: 
 
 async fn update_issue(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<IssueUpdate>) -> AppResult<Json<Value>> {
     u.require("ops.fleet", "edit")?;
-    let row: Option<(String, String, String, String, String, String, Option<String>)> = sqlx::query_as(
+    let row: Option<(String, String, String, String, String, String, Option<String>)> = crate::db::query_as(
         "SELECT i.status, i.reference, i.user_id, i.vehicle_id, i.title, i.description, i.garage_job_id FROM vehicle_issues i WHERE i.id = ? AND i.tenant_id = ?")
         .bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
     let (old, reference, reporter, vehicle, title, description, job) = row.ok_or(AppError::NotFound)?;
@@ -924,10 +924,10 @@ async fn update_issue(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
         if !["Service", "Repair", "Inspection", "Accident"].contains(&jt.as_str()) { return Err(bad("Choose a job type.")); }
         let jid = new_id();
         let num = crate::routes::garage::next_job_number(&st, &u.tenant_id).await?;
-        sqlx::query("INSERT INTO garage_jobs (id, tenant_id, job_number, vehicle_id, job_type, description, status, opened_at) VALUES (?,?,?,?,?,?, 'Open', ?)")
+        crate::db::query("INSERT INTO garage_jobs (id, tenant_id, job_number, vehicle_id, job_type, description, status, opened_at) VALUES (?,?,?,?,?,?, 'Open', ?)")
             .bind(&jid).bind(&u.tenant_id).bind(&num).bind(&vehicle).bind(&jt).bind(format!("{reference}: {title} — {description}")).bind(now())
             .execute(&st.db).await?;
-        sqlx::query("UPDATE vehicle_issues SET garage_job_id = ? WHERE id = ?").bind(&jid).bind(&id).execute(&st.db).await?;
+        crate::db::query("UPDATE vehicle_issues SET garage_job_id = ? WHERE id = ?").bind(&jid).bind(&id).execute(&st.db).await?;
         u.audit(&st, "job.created", Some(&num), Some(&format!("from {reference}"))).await;
         crate::routes::garage::notify_garage(&st, &u.tenant_id, &jid, "garage.job", format!("New job {num}: {jt}"), format!("{reference}: {title}"), "/garage/jobs").await;
         job_number = Some(num);
@@ -937,10 +937,10 @@ async fn update_issue(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
         (None, Some(n)) => Some(format!("Garage job {n} opened.")),
         (m, None) => m.clone(),
     };
-    sqlx::query("INSERT INTO vehicle_issue_updates (id, tenant_id, issue_id, author_id, author_name, status, message, internal, created_at) VALUES (?,?,?,?,?,?,?,?,?)")
+    crate::db::query("INSERT INTO vehicle_issue_updates (id, tenant_id, issue_id, author_id, author_name, status, message, internal, created_at) VALUES (?,?,?,?,?,?,?,?,?)")
         .bind(new_id()).bind(&u.tenant_id).bind(&id).bind(&u.id).bind(&u.name).bind(&status).bind(&note).bind(internal as i64).bind(now())
         .execute(&st.db).await?;
-    sqlx::query("UPDATE vehicle_issues SET status = COALESCE(?, status), updated_at = ? WHERE id = ?").bind(&status).bind(now()).bind(&id).execute(&st.db).await?;
+    crate::db::query("UPDATE vehicle_issues SET status = COALESCE(?, status), updated_at = ? WHERE id = ?").bind(&status).bind(now()).bind(&id).execute(&st.db).await?;
     if !internal {
         notify::send(&st, &u.tenant_id, &[reporter], &Note {
             kind: "vehicle.issue_update",
@@ -959,11 +959,11 @@ struct MileageQ { status: Option<String> }
 async fn fleet_mileage(State(st): State<AppState>, u: AuthUser, Query(q): Query<MileageQ>) -> AppResult<Json<Value>> {
     u.require("ops.fleet", "view")?;
     let status = match q.status.as_deref() { Some("flagged") => "Flagged", Some("accepted") => "Accepted", Some("rejected") => "Rejected", _ => "%" };
-    let items = all(sqlx::query(
-        "SELECT m.id, m.reading, m.previous, m.reading - IFNULL(m.previous, m.reading) AS increase, m.recorded_on, m.note, m.status, m.flag_reason, m.created_at,
+    let items = all(crate::db::query(
+        "SELECT m.id, m.reading, m.previous, m.reading - COALESCE(m.previous, m.reading) AS increase, m.recorded_on, m.note, m.status, m.flag_reason, m.created_at,
                 m.reviewed_at, v.registration, v.make || ' ' || v.model AS vehicle, u.name AS driver, r.name AS reviewer
          FROM vehicle_mileage_logs m JOIN vehicles v ON v.id = m.vehicle_id JOIN users u ON u.id = m.user_id LEFT JOIN users r ON r.id = m.reviewed_by
-         WHERE m.tenant_id = ? AND m.status LIKE ? ORDER BY m.status != 'Flagged', m.created_at DESC LIMIT 500"
+         WHERE m.tenant_id = ? AND m.status ILIKE ? ORDER BY m.status != 'Flagged', m.created_at DESC LIMIT 500"
     ).bind(&u.tenant_id).bind(status), &st.db).await?;
     Ok(Json(json!({"items": items})))
 }
@@ -973,16 +973,16 @@ struct Review { accept: bool, note: Option<String> }
 
 async fn review_mileage(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<Review>) -> AppResult<Json<Value>> {
     u.require("ops.fleet", "edit")?;
-    let row: Option<(String, String, i64, String)> = sqlx::query_as(
+    let row: Option<(String, String, i64, String)> = crate::db::query_as(
         "SELECT m.vehicle_id, m.user_id, m.reading, v.registration FROM vehicle_mileage_logs m JOIN vehicles v ON v.id = m.vehicle_id
          WHERE m.id = ? AND m.tenant_id = ? AND m.status = 'Flagged'")
         .bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
     let (vehicle, driver, reading, reg) = row.ok_or_else(|| bad("This reading was already reviewed."))?;
     let status = if b.accept { "Accepted" } else { "Rejected" };
-    sqlx::query("UPDATE vehicle_mileage_logs SET status = ?, reviewed_by = ?, reviewed_at = ?, flag_reason = COALESCE(flag_reason, '') || CASE WHEN ? IS NULL THEN '' ELSE ' Review: ' || ? END WHERE id = ?")
+    crate::db::query("UPDATE vehicle_mileage_logs SET status = ?, reviewed_by = ?, reviewed_at = ?, flag_reason = COALESCE(flag_reason, '') || CASE WHEN ? IS NULL THEN '' ELSE ' Review: ' || ? END WHERE id = ?")
         .bind(status).bind(&u.id).bind(now()).bind(opt(&b.note)).bind(opt(&b.note)).bind(&id).execute(&st.db).await?;
     if b.accept {
-        sqlx::query("UPDATE vehicles SET mileage = MAX(IFNULL(mileage, 0), ?) WHERE id = ?").bind(reading).bind(&vehicle).execute(&st.db).await?;
+        crate::db::query("UPDATE vehicles SET mileage = GREATEST(COALESCE(mileage, 0), ?) WHERE id = ?").bind(reading).bind(&vehicle).execute(&st.db).await?;
     }
     notify::send(&st, &u.tenant_id, &[driver], &Note {
         kind: "vehicle.mileage_reviewed", title: format!("Mileage {} for {reg}", status.to_lowercase()),
@@ -997,14 +997,14 @@ async fn review_mileage(State(st): State<AppState>, u: AuthUser, Path(id): Path<
 
 /// Service-due and document-expiry reminders. Each reminder is sent once per person and due
 /// point (notifications.dedupe_key), so running this often is harmless.
-pub async fn send_reminders(db: &SqlitePool) -> usize {
+pub async fn send_reminders(db: &PgPool) -> usize {
     let mut sent = 0;
     let today = Utc::now().date_naive();
-    let tenants: Vec<String> = sqlx::query_scalar("SELECT DISTINCT tenant_id FROM vehicle_assignments WHERE ended_at IS NULL").fetch_all(db).await.unwrap_or_default();
+    let tenants: Vec<String> = crate::db::query_scalar("SELECT DISTINCT tenant_id FROM vehicle_assignments WHERE ended_at IS NULL").fetch_all(db).await.unwrap_or_default();
     for t in tenants {
         let fleet = notify::people_with(db, &t, "ops.fleet", "edit").await;
-        let vehicles = all(sqlx::query(
-            "SELECT v.*, (SELECT GROUP_CONCAT(a.user_id) FROM vehicle_assignments a WHERE a.vehicle_id = v.id AND a.ended_at IS NULL) AS drivers
+        let vehicles = all(crate::db::query(
+            "SELECT v.*, (SELECT string_agg(a.user_id, ',') FROM vehicle_assignments a WHERE a.vehicle_id = v.id AND a.ended_at IS NULL) AS drivers
              FROM vehicles v WHERE v.tenant_id = ? AND EXISTS (SELECT 1 FROM vehicle_assignments a WHERE a.vehicle_id = v.id AND a.ended_at IS NULL)"
         ).bind(&t), db).await.unwrap_or_default();
         for v in vehicles {
@@ -1054,7 +1054,7 @@ pub async fn send_reminders(db: &SqlitePool) -> usize {
 }
 
 /// Runs the reminders shortly after start-up and then every six hours.
-pub fn spawn_reminders(db: SqlitePool) {
+pub fn spawn_reminders(db: PgPool) {
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(30)).await;
         loop {

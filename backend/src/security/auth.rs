@@ -149,7 +149,7 @@ impl FromRequestParts<AppState> for AuthUser {
             .or(bearer)
             .ok_or_else(|| AppError::Unauthorized("Please sign in.".into()))?;
         let th = sha256_hex(token.as_bytes());
-        let row: Option<SessionRow> = sqlx::query_as(
+        let row: Option<SessionRow> = crate::db::query_as(
             "SELECT u.id, u.tenant_id, t.name AS tenant_name, t.status AS tenant_status, u.email, u.name,
                     u.role, u.status, u.must_change_password, u.guest_expires_at, t.perm_version
              FROM sessions s JOIN users u ON u.id = s.user_id JOIN tenants t ON t.id = u.tenant_id
@@ -164,7 +164,7 @@ impl FromRequestParts<AppState> for AuthUser {
         };
         let guest_expired = r.guest_expires_at.as_deref().map(is_past).unwrap_or(false);
         if r.status != "active" || r.tenant_status != "active" || guest_expired {
-            sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+            crate::db::query("DELETE FROM sessions WHERE user_id = ?")
                 .bind(&r.id)
                 .execute(&st.db)
                 .await?;
@@ -179,7 +179,7 @@ impl FromRequestParts<AppState> for AuthUser {
         // Written at most every 5 minutes per session.
         let agent = parts.headers.get(axum::http::header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("").chars().take(300).collect::<String>();
         let stale = (chrono::Utc::now() - chrono::Duration::minutes(5)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-        let _ = sqlx::query("UPDATE sessions SET last_seen_at = ?, user_agent = COALESCE(user_agent, ?) WHERE token_hash = ? AND (last_seen_at IS NULL OR last_seen_at < ?)")
+        let _ = crate::db::query("UPDATE sessions SET last_seen_at = ?, user_agent = COALESCE(user_agent, ?) WHERE token_hash = ? AND (last_seen_at IS NULL OR last_seen_at < ?)")
             .bind(now()).bind(&agent).bind(&th).bind(&stale).execute(&st.db).await;
         Ok(AuthUser {
             id: r.id,
@@ -219,7 +219,7 @@ impl FromRequestParts<AppState> for PlatformUser {
             .get(CONSOLE_COOKIE)
             .map(|c| c.value().to_string())
             .ok_or_else(|| AppError::Unauthorized("Please sign in.".into()))?;
-        let row: Option<(String, String, String, String)> = sqlx::query_as(
+        let row: Option<(String, String, String, String)> = crate::db::query_as(
             "SELECT p.id, p.email, p.name, p.status FROM platform_sessions s
              JOIN platform_users p ON p.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?",
         )
@@ -246,14 +246,14 @@ pub async fn issue_password_link(
     company: &str,
     invited: bool,
 ) -> AppResult<()> {
-    sqlx::query("DELETE FROM auth_tokens WHERE subject_type = ? AND subject_id = ? AND used_at IS NULL")
+    crate::db::query("DELETE FROM auth_tokens WHERE subject_type = ? AND subject_id = ? AND used_at IS NULL")
         .bind(realm.subject())
         .bind(subject_id)
         .execute(&st.db)
         .await?;
     let token = random_token();
     let kind = if invited { "set_password" } else { "reset_password" };
-    sqlx::query(
+    crate::db::query(
         "INSERT INTO auth_tokens (token_hash, kind, subject_type, subject_id, expires_at, created_at)
          VALUES (?,?,?,?,?,?)",
     )
@@ -277,7 +277,7 @@ pub async fn issue_password_link(
 
 async fn recent_links(st: &AppState, realm: Realm, subject_id: &str) -> AppResult<i64> {
     let since = in_future(Duration::minutes(-15));
-    Ok(sqlx::query_scalar(
+    Ok(crate::db::query_scalar(
         "SELECT COUNT(*) FROM auth_tokens WHERE subject_type = ? AND subject_id = ? AND created_at > ?",
     )
     .bind(realm.subject())
@@ -303,12 +303,12 @@ async fn create_session(st: &AppState, realm: Realm, user_id: &str, tenant_id: O
     let exp = in_future(Duration::hours(SESSION_HOURS));
     match realm {
         Realm::User => {
-            sqlx::query("INSERT INTO sessions (token_hash, user_id, tenant_id, expires_at, created_at) VALUES (?,?,?,?,?)")
+            crate::db::query("INSERT INTO sessions (token_hash, user_id, tenant_id, expires_at, created_at) VALUES (?,?,?,?,?)")
                 .bind(th).bind(user_id).bind(tenant_id.unwrap_or("")).bind(exp).bind(now())
                 .execute(&st.db).await?;
         }
         Realm::Platform => {
-            sqlx::query("INSERT INTO platform_sessions (token_hash, user_id, expires_at, created_at) VALUES (?,?,?,?)")
+            crate::db::query("INSERT INTO platform_sessions (token_hash, user_id, expires_at, created_at) VALUES (?,?,?,?)")
                 .bind(th).bind(user_id).bind(exp).bind(now())
                 .execute(&st.db).await?;
         }
@@ -381,15 +381,15 @@ pub async fn verify_login(st: &AppState, realm: Realm, email_in: &str, password:
         return Err(bad("Enter your company email address."));
     }
     let row: Option<LoginRow> = match realm {
-        Realm::User => sqlx::query_as(
+        Realm::User => crate::db::query_as(
             "SELECT u.id, u.tenant_id, u.email, u.password_hash, u.status, u.failed_logins, u.locked_until,
                     u.guest_expires_at, t.status AS tenant_status, t.email_domain,
-                    (u.role = 'garage' AND u.garage_id IS NOT NULL) AS outside
+                    CASE WHEN u.role = 'garage' AND u.garage_id IS NOT NULL THEN 1 ELSE 0 END::bigint AS outside
              FROM users u JOIN tenants t ON t.id = u.tenant_id WHERE u.email = ?",
         ),
-        Realm::Platform => sqlx::query_as(
+        Realm::Platform => crate::db::query_as(
             "SELECT id, NULL AS tenant_id, email, password_hash, status, failed_logins, locked_until,
-                    NULL AS guest_expires_at, 'active' AS tenant_status, NULL AS email_domain, 0 AS outside
+                    NULL AS guest_expires_at, 'active' AS tenant_status, NULL AS email_domain, 0::bigint AS outside
              FROM platform_users WHERE email = ?",
         ),
     }
@@ -424,7 +424,7 @@ pub async fn verify_login(st: &AppState, realm: Realm, email_in: &str, password:
     if !ok {
         let fails = u.failed_logins + 1;
         let lock = (fails >= MAX_FAILED).then(|| in_future(Duration::minutes(15)));
-        sqlx::query(&format!("UPDATE {tbl} SET failed_logins = ?, locked_until = ? WHERE id = ?"))
+        crate::db::query(&format!("UPDATE {tbl} SET failed_logins = ?, locked_until = ? WHERE id = ?"))
             .bind(if lock.is_some() { 0 } else { fails })
             .bind(lock)
             .bind(&u.id)
@@ -439,7 +439,7 @@ pub async fn verify_login(st: &AppState, realm: Realm, email_in: &str, password:
             "This account is not active. Contact your company admin.".into(),
         ));
     }
-    sqlx::query(&format!("UPDATE {tbl} SET failed_logins = 0, locked_until = NULL, last_login = ? WHERE id = ?"))
+    crate::db::query(&format!("UPDATE {tbl} SET failed_logins = 0, locked_until = NULL, last_login = ? WHERE id = ?"))
         .bind(now())
         .bind(&u.id)
         .execute(&st.db)
@@ -458,12 +458,12 @@ async fn request_link_impl(st: &AppState, realm: Realm, body: EmailBody) -> AppR
     }
     let row: Option<(String, String, String, String, String, Option<String>)> = match realm {
         // Outside garage accounts use their garage's own email domain.
-        Realm::User => sqlx::query_as(
+        Realm::User => crate::db::query_as(
             "SELECT u.id, u.name, u.status, t.name, t.status,
-                    CASE WHEN u.role = 'garage' AND u.garage_id IS NOT NULL THEN lower(substr(u.email, instr(u.email, '@') + 1)) ELSE t.email_domain END
+                    CASE WHEN u.role = 'garage' AND u.garage_id IS NOT NULL THEN lower(substr(u.email, strpos(u.email, '@') + 1)) ELSE t.email_domain END
              FROM users u JOIN tenants t ON t.id = u.tenant_id WHERE u.email = ?",
         ),
-        Realm::Platform => sqlx::query_as(
+        Realm::Platform => crate::db::query_as(
             "SELECT id, name, status, 'Vantora Platform', 'active', NULL FROM platform_users WHERE email = ?",
         ),
     }
@@ -487,7 +487,7 @@ async fn request_link_impl(st: &AppState, realm: Realm, body: EmailBody) -> AppR
 }
 
 async fn find_token(st: &AppState, realm: Realm, token: &str) -> AppResult<Option<(String, String)>> {
-    let row: Option<(String, String)> = sqlx::query_as(
+    let row: Option<(String, String)> = crate::db::query_as(
         "SELECT subject_id, kind FROM auth_tokens
          WHERE token_hash = ? AND subject_type = ? AND used_at IS NULL AND expires_at > ?",
     )
@@ -505,7 +505,7 @@ async fn check_token_impl(st: &AppState, realm: Realm, q: TokenQuery) -> AppResu
     };
     let tbl = realm.users_table();
     let (email, name): (String, String) =
-        sqlx::query_as(&format!("SELECT email, name FROM {tbl} WHERE id = ?"))
+        crate::db::query_as(&format!("SELECT email, name FROM {tbl} WHERE id = ?"))
             .bind(&sid)
             .fetch_one(&st.db)
             .await?;
@@ -520,29 +520,29 @@ async fn set_password_impl(st: &AppState, realm: Realm, body: SetPwBody) -> AppR
     let hash = hash_password(&body.password)?;
     let tbl = realm.users_table();
     let mut tx = st.db.begin().await?;
-    sqlx::query("UPDATE auth_tokens SET used_at = ? WHERE token_hash = ?")
+    crate::db::query("UPDATE auth_tokens SET used_at = ? WHERE token_hash = ?")
         .bind(now())
         .bind(sha256_hex(body.token.as_bytes()))
         .execute(&mut *tx)
         .await?;
-    sqlx::query(&format!(
+    crate::db::query(&format!(
         "UPDATE {tbl} SET password_hash = ?, failed_logins = 0, locked_until = NULL,
          status = CASE WHEN status = 'invited' THEN 'active' ELSE status END
          {} WHERE id = ?",
-        if realm == Realm::User { ", must_change_password = 0, password_changed_at = datetime('now')" } else { "" }
+        if realm == Realm::User { ", must_change_password = 0, password_changed_at = iso(now())" } else { "" }
     ))
     .bind(hash)
     .bind(&sid)
     .execute(&mut *tx)
     .await?;
     // Sign out every existing session for this account.
-    sqlx::query(&format!("DELETE FROM {} WHERE user_id = ?", realm.sessions_table()))
+    crate::db::query(&format!("DELETE FROM {} WHERE user_id = ?", realm.sessions_table()))
         .bind(&sid)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
     let tenant: Option<String> = if realm == Realm::User {
-        sqlx::query_scalar("SELECT tenant_id FROM users WHERE id = ?").bind(&sid).fetch_optional(&st.db).await?
+        crate::db::query_scalar("SELECT tenant_id FROM users WHERE id = ?").bind(&sid).fetch_optional(&st.db).await?
     } else {
         None
     };
@@ -552,7 +552,7 @@ async fn set_password_impl(st: &AppState, realm: Realm, body: SetPwBody) -> AppR
 
 async fn logout_impl(st: &AppState, realm: Realm, jar: CookieJar) -> AppResult<(CookieJar, Json<Value>)> {
     if let Some(c) = jar.get(realm.cookie()) {
-        sqlx::query(&format!("DELETE FROM {} WHERE token_hash = ?", realm.sessions_table()))
+        crate::db::query(&format!("DELETE FROM {} WHERE token_hash = ?", realm.sessions_table()))
             .bind(sha256_hex(c.value().as_bytes()))
             .execute(&st.db)
             .await?;
@@ -564,7 +564,7 @@ async fn logout_impl(st: &AppState, realm: Realm, jar: CookieJar) -> AppResult<(
 
 async fn change_password_impl(st: &AppState, realm: Realm, id: &str, jar: &CookieJar, keep: Option<&str>, body: ChangePwBody) -> AppResult<Json<Value>> {
     let tbl = realm.users_table();
-    let hash: Option<String> = sqlx::query_scalar(&format!("SELECT password_hash FROM {tbl} WHERE id = ?"))
+    let hash: Option<String> = crate::db::query_scalar(&format!("SELECT password_hash FROM {tbl} WHERE id = ?"))
         .bind(id)
         .fetch_one(&st.db)
         .await?;
@@ -575,9 +575,9 @@ async fn change_password_impl(st: &AppState, realm: Realm, id: &str, jar: &Cooki
         return Err(bad("Choose a password different from the current one."));
     }
     check_password_policy(&body.new_password)?;
-    sqlx::query(&format!(
+    crate::db::query(&format!(
         "UPDATE {tbl} SET password_hash = ? {} WHERE id = ?",
-        if realm == Realm::User { ", must_change_password = 0, password_changed_at = datetime('now')" } else { "" }
+        if realm == Realm::User { ", must_change_password = 0, password_changed_at = iso(now())" } else { "" }
     ))
     .bind(hash_password(&body.new_password)?)
     .bind(id)
@@ -586,7 +586,7 @@ async fn change_password_impl(st: &AppState, realm: Realm, id: &str, jar: &Cooki
     // Keep this session, end all others.
     // (The mobile app signs in with a bearer token, not a cookie: keep that session instead.)
     let current = keep.map(String::from).unwrap_or_else(|| jar.get(realm.cookie()).map(|c| sha256_hex(c.value().as_bytes())).unwrap_or_default());
-    sqlx::query(&format!("DELETE FROM {} WHERE user_id = ? AND token_hash != ?", realm.sessions_table()))
+    crate::db::query(&format!("DELETE FROM {} WHERE user_id = ? AND token_hash != ?", realm.sessions_table()))
         .bind(id)
         .bind(current)
         .execute(&st.db)
@@ -601,7 +601,7 @@ async fn u_login(State(st): State<AppState>, headers: axum::http::HeaderMap, jar
     // Settings → Security lists devices by browser: note it at sign-in.
     if let Some(c) = out.0.get(USER_COOKIE) {
         let agent: String = headers.get(axum::http::header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("").chars().take(300).collect();
-        let _ = sqlx::query("UPDATE sessions SET user_agent = ?, last_seen_at = ? WHERE token_hash = ?")
+        let _ = crate::db::query("UPDATE sessions SET user_agent = ?, last_seen_at = ? WHERE token_hash = ?")
             .bind(agent).bind(now()).bind(sha256_hex(c.value().as_bytes())).execute(&st.db).await;
     }
     Ok(out)
@@ -671,7 +671,7 @@ pub fn console_routes() -> Router<AppState> {
 
 /// Used by admins: send a fresh set-password link to a company user.
 pub async fn admin_send_user_link(st: &AppState, user_id: &str) -> AppResult<()> {
-    let (email, name, status, company): (String, String, String, String) = sqlx::query_as(
+    let (email, name, status, company): (String, String, String, String) = crate::db::query_as(
         "SELECT u.email, u.name, u.status, t.name FROM users u JOIN tenants t ON t.id = u.tenant_id WHERE u.id = ?",
     )
     .bind(user_id)
@@ -687,16 +687,16 @@ pub async fn admin_send_user_link(st: &AppState, user_id: &str) -> AppResult<()>
 pub async fn admin_set_user_password(st: &AppState, user_id: &str, password: &str) -> AppResult<()> {
     check_password_policy(password)?;
     let mut tx = st.db.begin().await?;
-    sqlx::query(
-        "UPDATE users SET password_hash = ?, must_change_password = 1, failed_logins = 0, locked_until = NULL, password_changed_at = datetime('now'),
+    crate::db::query(
+        "UPDATE users SET password_hash = ?, must_change_password = 1, failed_logins = 0, locked_until = NULL, password_changed_at = iso(now()),
          status = CASE WHEN status = 'invited' THEN 'active' ELSE status END WHERE id = ?",
     )
     .bind(hash_password(password)?)
     .bind(user_id)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("DELETE FROM sessions WHERE user_id = ?").bind(user_id).execute(&mut *tx).await?;
-    sqlx::query("DELETE FROM auth_tokens WHERE subject_type = 'user' AND subject_id = ? AND used_at IS NULL")
+    crate::db::query("DELETE FROM sessions WHERE user_id = ?").bind(user_id).execute(&mut *tx).await?;
+    crate::db::query("DELETE FROM auth_tokens WHERE subject_type = 'user' AND subject_id = ? AND used_at IS NULL")
         .bind(user_id)
         .execute(&mut *tx)
         .await?;

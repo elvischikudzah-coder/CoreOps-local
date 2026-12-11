@@ -114,14 +114,14 @@ fn failed_sign_in(ip: IpAddr) -> bool {
 async fn remember_block(st: &AppState, ip: IpAddr, why: &str) {
     tracing::warn!("Shield: blocked {ip} for {} minutes ({why})", BLOCK_FOR.as_secs() / 60);
     let until = (chrono::Utc::now() + chrono::Duration::seconds(BLOCK_FOR.as_secs() as i64)).to_rfc3339();
-    let _ = sqlx::query("INSERT INTO ip_blocks (ip, reason, blocked_until, created_at) VALUES (?,?,?,datetime('now'))
+    let _ = crate::db::query("INSERT INTO ip_blocks (ip, reason, blocked_until, created_at) VALUES (?,?,?,iso(now()))
                          ON CONFLICT(ip) DO UPDATE SET reason = excluded.reason, blocked_until = excluded.blocked_until, hits = hits + 1")
         .bind(ip.to_string()).bind(why).bind(until).execute(&st.db).await;
 }
 
 /// Blocks still in force from before a restart.
 pub async fn load_blocks(st: &AppState) {
-    let rows: Vec<(String, String)> = sqlx::query_as("SELECT ip, blocked_until FROM ip_blocks WHERE blocked_until > ?")
+    let rows: Vec<(String, String)> = crate::db::query_as("SELECT ip, blocked_until FROM ip_blocks WHERE blocked_until > ?")
         .bind(chrono::Utc::now().to_rfc3339()).fetch_all(&st.db).await.unwrap_or_default();
     let mut t = table().lock().unwrap_or_else(|e| e.into_inner());
     for (ip, until) in rows {

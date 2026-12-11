@@ -21,7 +21,7 @@ fn check_key(k: &str) -> AppResult<()> {
 
 async fn history(State(st): State<AppState>, u: AuthUser, Query(q): Query<KeyQ>) -> AppResult<Json<Value>> {
     check_key(&q.key)?;
-    let rows: Vec<(String, f64)> = sqlx::query_as(
+    let rows: Vec<(String, f64)> = crate::db::query_as(
         "SELECT day, value FROM stat_snapshots WHERE user_id = ? AND tenant_id = ? AND key = ? ORDER BY day DESC LIMIT 30",
     ).bind(&u.id).bind(&u.tenant_id).bind(&q.key).fetch_all(&st.db).await?;
     let mut items: Vec<Value> = rows.into_iter().map(|(d, v)| json!({"day": d, "value": v})).collect();
@@ -32,7 +32,7 @@ async fn history(State(st): State<AppState>, u: AuthUser, Query(q): Query<KeyQ>)
 async fn snapshot(State(st): State<AppState>, u: AuthUser, Json(b): Json<Snap>) -> AppResult<Json<Value>> {
     check_key(&b.key)?;
     if !b.value.is_finite() { return Err(bad("Invalid value.")); }
-    sqlx::query("INSERT INTO stat_snapshots (tenant_id, user_id, key, day, value) VALUES (?,?,?,?,?)
+    crate::db::query("INSERT INTO stat_snapshots (tenant_id, user_id, key, day, value) VALUES (?,?,?,?,?)
                  ON CONFLICT(user_id, key, day) DO UPDATE SET value = excluded.value")
         .bind(&u.tenant_id).bind(&u.id).bind(&b.key).bind(today()).bind(b.value).execute(&st.db).await?;
     Ok(Json(json!({"ok": true})))

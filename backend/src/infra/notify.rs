@@ -4,7 +4,7 @@
 //! the "notifications" area changed (live updates); each browser then asks for its own list, so
 //! nobody sees anyone else's notifications.
 
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 
 use crate::{
     perms,
@@ -29,11 +29,11 @@ pub async fn send(st: &AppState, tenant: &str, users: &[String], note: &Note<'_>
     send_db(&st.db, tenant, users, note).await;
 }
 
-pub async fn send_db(db: &SqlitePool, tenant: &str, users: &[String], note: &Note<'_>) -> usize {
+pub async fn send_db(db: &PgPool, tenant: &str, users: &[String], note: &Note<'_>) -> usize {
     let mut sent = 0;
     for u in users {
-        let r = sqlx::query(
-            "INSERT OR IGNORE INTO notifications (id, tenant_id, user_id, kind, title, body, link, dedupe_key, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+        let r = crate::db::query(
+            "INSERT INTO notifications (id, tenant_id, user_id, kind, title, body, link, dedupe_key, created_at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
         )
         .bind(new_id()).bind(tenant).bind(u).bind(note.kind).bind(&note.title).bind(&note.body)
         .bind(&note.link).bind(&note.dedupe).bind(now())
@@ -51,8 +51,8 @@ pub async fn send_db(db: &SqlitePool, tenant: &str, users: &[String], note: &Not
 }
 
 /// Active people in a company who hold (feature, action) — e.g. the Fleet Managers.
-pub async fn people_with(db: &SqlitePool, tenant: &str, feature: &str, action: &str) -> Vec<String> {
-    let people: Vec<(String, String)> = sqlx::query_as("SELECT id, role FROM users WHERE tenant_id = ? AND status = 'active'")
+pub async fn people_with(db: &PgPool, tenant: &str, feature: &str, action: &str) -> Vec<String> {
+    let people: Vec<(String, String)> = crate::db::query_as("SELECT id, role FROM users WHERE tenant_id = ? AND status = 'active'")
         .bind(tenant)
         .fetch_all(db)
         .await

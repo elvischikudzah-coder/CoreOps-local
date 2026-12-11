@@ -73,22 +73,22 @@ struct LocQ { province: Option<String>, r#type: Option<String>, partner: Option<
 async fn locations(State(st): State<AppState>, u: AuthUser, Query(q): Query<LocQ>) -> AppResult<Json<Value>> {
     u.require_any(&[("ops.map", "view"), ("ops.loc_edit", "edit"), ("ops.loc_edit", "manage")])?;
     let like = format!("%{}%", q.q.unwrap_or_default());
-    let items = all(sqlx::query(
+    let items = all(crate::db::query(
         "SELECT l.id, l.name, l.loc_type, l.province, l.partner_status, l.partner_name, l.lat, l.lng, l.position_method, l.gps_verified, l.score, l.updated_at, l.address,
-           (SELECT GROUP_CONCAT(u.name, ', ') FROM location_managers lm JOIN users u ON u.id = lm.user_id WHERE lm.location_id = l.id) AS managers,
+           (SELECT string_agg(u.name, ', ') FROM location_managers lm JOIN users u ON u.id = lm.user_id WHERE lm.location_id = l.id) AS managers,
            (SELECT name FROM tellers WHERE location_id = l.id AND is_head = 1) AS head_teller,
            (SELECT COUNT(*) FROM tellers WHERE location_id = l.id) AS tellers,
            (SELECT MAX(created_at) FROM inspections WHERE location_id = l.id) AS last_inspection,
            EXISTS(SELECT 1 FROM location_managers WHERE location_id = l.id AND user_id = ?) AS is_manager
          FROM locations l WHERE l.tenant_id = ? AND l.removed_at IS NULL AND (? IS NULL OR l.province = ?) AND (? IS NULL OR l.loc_type = ?)
            AND (? IS NULL OR l.partner_status = ?) AND (? IS NULL OR EXISTS(SELECT 1 FROM location_managers WHERE location_id = l.id AND user_id = ?))
-           AND l.name LIKE ? ORDER BY l.name"
+           AND l.name ILIKE ? ORDER BY l.name"
     ).bind(&u.id).bind(&u.tenant_id).bind(&q.province).bind(&q.province).bind(&q.r#type).bind(&q.r#type)
      .bind(&q.partner).bind(&q.partner).bind(&q.manager).bind(&q.manager).bind(&like), &st.db).await?;
-    let mut trend = all(sqlx::query("SELECT substr(created_at,1,7) AS name, ROUND(AVG(score)) AS value FROM inspections WHERE tenant_id = ? GROUP BY 1 ORDER BY 1 DESC LIMIT 6").bind(&u.tenant_id), &st.db).await?;
+    let mut trend = all(crate::db::query("SELECT substr(created_at,1,7) AS name, ROUND(AVG(score)) AS value FROM inspections WHERE tenant_id = ? GROUP BY 1 ORDER BY 1 DESC LIMIT 6").bind(&u.tenant_id), &st.db).await?;
     trend.reverse();
-    let by_province = all(sqlx::query("SELECT province AS name, COUNT(*) AS value FROM locations WHERE tenant_id = ? AND removed_at IS NULL GROUP BY 1 ORDER BY 2 DESC").bind(&u.tenant_id), &st.db).await?;
-    let managers = all(sqlx::query("SELECT DISTINCT u.id, u.name FROM location_managers lm JOIN users u ON u.id = lm.user_id WHERE lm.tenant_id = ? ORDER BY u.name").bind(&u.tenant_id), &st.db).await?;
+    let by_province = all(crate::db::query("SELECT province AS name, COUNT(*) AS value FROM locations WHERE tenant_id = ? AND removed_at IS NULL GROUP BY 1 ORDER BY 2 DESC").bind(&u.tenant_id), &st.db).await?;
+    let managers = all(crate::db::query("SELECT DISTINCT u.id, u.name FROM location_managers lm JOIN users u ON u.id = lm.user_id WHERE lm.tenant_id = ? ORDER BY u.name").bind(&u.tenant_id), &st.db).await?;
     let can_remove_any = u.perms.can("ops.loc_edit", "manage");
     let can_remove_own = can_remove_any || u.perms.can("ops.loc_edit", "edit");
     Ok(Json(json!({"items": items, "trend": trend, "by_province": by_province, "managers": managers, "provinces": PROVINCES, "types": LOC_TYPES, "can_remove_any": can_remove_any, "can_remove_own": can_remove_own})))
@@ -96,10 +96,10 @@ async fn locations(State(st): State<AppState>, u: AuthUser, Query(q): Query<LocQ
 
 async fn location(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     u.require_any(&[("ops.map", "view"), ("ops.loc_edit", "edit"), ("ops.loc_edit", "manage")])?;
-    let l = one(sqlx::query("SELECT l.*, (SELECT name FROM users WHERE id = l.created_by) AS created_by_name FROM locations l WHERE l.id = ? AND l.tenant_id = ? AND l.removed_at IS NULL").bind(&id).bind(&u.tenant_id), &st.db).await?.ok_or(AppError::NotFound)?;
-    let managers = all(sqlx::query("SELECT u.id, u.name, lm.is_primary FROM location_managers lm JOIN users u ON u.id = lm.user_id WHERE lm.location_id = ? ORDER BY lm.is_primary DESC, u.name").bind(&id), &st.db).await?;
-    let tellers = all(sqlx::query("SELECT id, name, is_head FROM tellers WHERE location_id = ? ORDER BY position").bind(&id), &st.db).await?;
-    let inspections = all(sqlx::query("SELECT i.id, i.score, i.yes_count, i.no_count, i.na_count, i.answers, i.created_at, u.name AS submitted_by FROM inspections i JOIN users u ON u.id = i.submitted_by WHERE i.location_id = ? ORDER BY i.created_at DESC").bind(&id), &st.db).await?;
+    let l = one(crate::db::query("SELECT l.*, (SELECT name FROM users WHERE id = l.created_by) AS created_by_name FROM locations l WHERE l.id = ? AND l.tenant_id = ? AND l.removed_at IS NULL").bind(&id).bind(&u.tenant_id), &st.db).await?.ok_or(AppError::NotFound)?;
+    let managers = all(crate::db::query("SELECT u.id, u.name, lm.is_primary FROM location_managers lm JOIN users u ON u.id = lm.user_id WHERE lm.location_id = ? ORDER BY lm.is_primary DESC, u.name").bind(&id), &st.db).await?;
+    let tellers = all(crate::db::query("SELECT id, name, is_head FROM tellers WHERE location_id = ? ORDER BY position").bind(&id), &st.db).await?;
+    let inspections = all(crate::db::query("SELECT i.id, i.score, i.yes_count, i.no_count, i.na_count, i.answers, i.created_at, u.name AS submitted_by FROM inspections i JOIN users u ON u.id = i.submitted_by WHERE i.location_id = ? ORDER BY i.created_at DESC").bind(&id), &st.db).await?;
     let can_edit = u.perms.can("ops.loc_edit", "manage") || (u.perms.can("ops.loc_edit", "edit") && managers.iter().any(|m| m["id"].as_str() == Some(&u.id)));
     Ok(Json(json!({"location": l, "managers": managers, "tellers": tellers, "inspections": inspections, "can_edit": can_edit, "can_remove": can_edit})))
 }
@@ -107,7 +107,7 @@ async fn location(State(st): State<AppState>, u: AuthUser, Path(id): Path<String
 async fn candidate_managers(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require_any(&[("ops.loc_add", "create"), ("ops.loc_edit", "edit"), ("ops.loc_edit", "manage")])?;
     // People who hold a location module through a group or a per-person allow.
-    let items = all(sqlx::query(
+    let items = all(crate::db::query(
         "SELECT DISTINCT u.id, u.name FROM users u
          WHERE u.tenant_id = ? AND u.status != 'suspended' AND (
            EXISTS(SELECT 1 FROM group_members gm JOIN group_permissions gp ON gp.group_id = gm.group_id
@@ -164,23 +164,23 @@ async fn save_location(st: &AppState, u: &AuthUser, id: &str, b: &LocationBody, 
 
     let mut tx = st.db.begin().await?;
     if create {
-        sqlx::query("INSERT INTO locations (id, tenant_id, name, loc_type, province, partner_status, partner_name, lat, lng, position_method, gps_verified, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        crate::db::query("INSERT INTO locations (id, tenant_id, name, loc_type, province, partner_status, partner_name, lat, lng, position_method, gps_verified, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
             .bind(id).bind(&u.tenant_id).bind(&name).bind(&lt).bind(&province).bind(&partner).bind(b.partner_name.as_deref().filter(|s| !s.is_empty()))
             .bind(lat).bind(lng).bind(&method).bind(gps).bind(&u.id).bind(now()).bind(now()).execute(&mut *tx).await?;
     } else {
-        sqlx::query("UPDATE locations SET name=?, loc_type=?, province=?, partner_status=?, partner_name=?, lat=?, lng=?, position_method=?, gps_verified=?, updated_at=? WHERE id=? AND tenant_id=?")
+        crate::db::query("UPDATE locations SET name=?, loc_type=?, province=?, partner_status=?, partner_name=?, lat=?, lng=?, position_method=?, gps_verified=?, updated_at=? WHERE id=? AND tenant_id=?")
             .bind(&name).bind(&lt).bind(&province).bind(&partner).bind(b.partner_name.as_deref().filter(|s| !s.is_empty()))
             .bind(lat).bind(lng).bind(&method).bind(gps).bind(now()).bind(id).bind(&u.tenant_id).execute(&mut *tx).await?;
     }
-    sqlx::query("DELETE FROM location_managers WHERE location_id = ?").bind(id).execute(&mut *tx).await?;
+    crate::db::query("DELETE FROM location_managers WHERE location_id = ?").bind(id).execute(&mut *tx).await?;
     for (i, m) in managers.iter().enumerate() {
-        let ok: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE id = ? AND tenant_id = ?").bind(m).bind(&u.tenant_id).fetch_one(&mut *tx).await?;
+        let ok: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM users WHERE id = ? AND tenant_id = ?").bind(m).bind(&u.tenant_id).fetch_one(&mut *tx).await?;
         if ok == 0 { return Err(bad("Unknown manager.")); }
-        sqlx::query("INSERT INTO location_managers (location_id, user_id, tenant_id, is_primary) VALUES (?,?,?,?)").bind(id).bind(m).bind(&u.tenant_id).bind((i == 0) as i64).execute(&mut *tx).await?;
+        crate::db::query("INSERT INTO location_managers (location_id, user_id, tenant_id, is_primary) VALUES (?,?,?,?)").bind(id).bind(m).bind(&u.tenant_id).bind((i == 0) as i64).execute(&mut *tx).await?;
     }
-    sqlx::query("DELETE FROM tellers WHERE location_id = ?").bind(id).execute(&mut *tx).await?;
+    crate::db::query("DELETE FROM tellers WHERE location_id = ?").bind(id).execute(&mut *tx).await?;
     for (i, (n, h)) in tellers.iter().enumerate() {
-        sqlx::query("INSERT INTO tellers (id, location_id, tenant_id, name, is_head, position) VALUES (?,?,?,?,?,?)")
+        crate::db::query("INSERT INTO tellers (id, location_id, tenant_id, name, is_head, position) VALUES (?,?,?,?,?,?)")
             .bind(new_id()).bind(id).bind(&u.tenant_id).bind(*n).bind(*h as i64).bind(i as i64).execute(&mut *tx).await?;
     }
     tx.commit().await?;
@@ -189,10 +189,10 @@ async fn save_location(st: &AppState, u: &AuthUser, id: &str, b: &LocationBody, 
 
 async fn record_inspection(st: &AppState, u: &AuthUser, loc: &str, answers: &serde_json::Map<String, Value>) -> AppResult<Option<i64>> {
     let (s, y, n, na) = score(answers)?;
-    sqlx::query("INSERT INTO inspections (id, tenant_id, location_id, submitted_by, score, yes_count, no_count, na_count, answers, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+    crate::db::query("INSERT INTO inspections (id, tenant_id, location_id, submitted_by, score, yes_count, no_count, na_count, answers, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
         .bind(new_id()).bind(&u.tenant_id).bind(loc).bind(&u.id).bind(s).bind(y).bind(n).bind(na).bind(Value::Object(answers.clone()).to_string()).bind(now())
         .execute(&st.db).await?;
-    sqlx::query("UPDATE locations SET score = ?, updated_at = ? WHERE id = ?").bind(s).bind(now()).bind(loc).execute(&st.db).await?;
+    crate::db::query("UPDATE locations SET score = ?, updated_at = ? WHERE id = ?").bind(s).bind(now()).bind(loc).execute(&st.db).await?;
     Ok(s)
 }
 
@@ -246,15 +246,15 @@ async fn import_locations(State(st): State<AppState>, u: AuthUser, Json(b): Json
             } };
         if let Some(p) = problem { if problems.len() < 50 { problems.push(format!("Row {row} ({name}): {p}")); } continue; }
         let (lat, lng) = (r.lat.unwrap(), r.lng.unwrap());
-        let dup: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM locations WHERE tenant_id = ? AND removed_at IS NULL AND lower(name) = lower(?) AND abs(lat - ?) < 0.002 AND abs(lng - ?) < 0.002")
+        let dup: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM locations WHERE tenant_id = ? AND removed_at IS NULL AND lower(name) = lower(?) AND abs(lat - ?) < 0.002 AND abs(lng - ?) < 0.002")
             .bind(&u.tenant_id).bind(&name).bind(lat).bind(lng).fetch_one(&mut *tx).await?;
         if dup > 0 { skipped += 1; continue; }
         let id = new_id();
         let address = r.address.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.chars().take(300).collect::<String>());
-        sqlx::query("INSERT INTO locations (id, tenant_id, name, loc_type, province, partner_status, partner_name, lat, lng, position_method, gps_verified, created_by, created_at, updated_at, address) VALUES (?,?,?,?,?,?,?,?,?,?,0,?,?,?,?)")
+        crate::db::query("INSERT INTO locations (id, tenant_id, name, loc_type, province, partner_status, partner_name, lat, lng, position_method, gps_verified, created_by, created_at, updated_at, address) VALUES (?,?,?,?,?,?,?,?,?,?,0,?,?,?,?)")
             .bind(&id).bind(&u.tenant_id).bind(&name).bind(&lt).bind(&province).bind(&partner).bind(partner_name)
             .bind(lat).bind(lng).bind("Address lookup").bind(&u.id).bind(now()).bind(now()).bind(&address).execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO location_managers (location_id, user_id, tenant_id, is_primary) VALUES (?,?,?,1)").bind(&id).bind(&u.id).bind(&u.tenant_id).execute(&mut *tx).await?;
+        crate::db::query("INSERT INTO location_managers (location_id, user_id, tenant_id, is_primary) VALUES (?,?,?,1)").bind(&id).bind(&u.id).bind(&u.tenant_id).execute(&mut *tx).await?;
         added += 1;
     }
     tx.commit().await?;
@@ -263,11 +263,11 @@ async fn import_locations(State(st): State<AppState>, u: AuthUser, Json(b): Json
 }
 
 async fn can_edit_location(st: &AppState, u: &AuthUser, id: &str) -> AppResult<()> {
-    let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM locations WHERE id = ? AND tenant_id = ? AND removed_at IS NULL").bind(id).bind(&u.tenant_id).fetch_one(&st.db).await?;
+    let exists: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM locations WHERE id = ? AND tenant_id = ? AND removed_at IS NULL").bind(id).bind(&u.tenant_id).fetch_one(&st.db).await?;
     if exists == 0 { return Err(AppError::NotFound); }
     if u.perms.can("ops.loc_edit", "manage") { return Ok(()); }
     u.require("ops.loc_edit", "edit")?;
-    let m: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM location_managers WHERE location_id = ? AND user_id = ?").bind(id).bind(&u.id).fetch_one(&st.db).await?;
+    let m: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM location_managers WHERE location_id = ? AND user_id = ?").bind(id).bind(&u.id).fetch_one(&st.db).await?;
     if m == 0 { return Err(bad("Only the assigned Provincial Managers can edit this location.")); }
     Ok(())
 }
@@ -307,7 +307,7 @@ async fn remove_locations(State(st): State<AppState>, u: AuthUser, Json(b): Json
     let mut refused = 0;
     for id in &b.ids {
         if can_edit_location(&st, &u, id).await.is_err() { refused += 1; continue; }
-        let name: Option<String> = sqlx::query_scalar("UPDATE locations SET removed_at = ?, removed_by = ?, removed_reason = ? WHERE id = ? AND tenant_id = ? AND removed_at IS NULL RETURNING name")
+        let name: Option<String> = crate::db::query_scalar("UPDATE locations SET removed_at = ?, removed_by = ?, removed_reason = ? WHERE id = ? AND tenant_id = ? AND removed_at IS NULL RETURNING name")
             .bind(now()).bind(&u.id).bind(&reason).bind(id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
         if let Some(n) = name { removed.push(n); }
     }
@@ -318,7 +318,7 @@ async fn remove_locations(State(st): State<AppState>, u: AuthUser, Json(b): Json
 
 async fn inspections(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("ops.inspections", "view")?;
-    let items = all(sqlx::query("SELECT i.id, i.score, i.yes_count, i.no_count, i.na_count, i.created_at, l.name AS location, l.id AS location_id, l.loc_type, u.name AS submitted_by FROM inspections i JOIN locations l ON l.id = i.location_id JOIN users u ON u.id = i.submitted_by WHERE i.tenant_id = ? AND l.removed_at IS NULL ORDER BY i.created_at DESC LIMIT 500").bind(&u.tenant_id), &st.db).await?;
+    let items = all(crate::db::query("SELECT i.id, i.score, i.yes_count, i.no_count, i.na_count, i.created_at, l.name AS location, l.id AS location_id, l.loc_type, u.name AS submitted_by FROM inspections i JOIN locations l ON l.id = i.location_id JOIN users u ON u.id = i.submitted_by WHERE i.tenant_id = ? AND l.removed_at IS NULL ORDER BY i.created_at DESC LIMIT 500").bind(&u.tenant_id), &st.db).await?;
     Ok(Json(json!({"items": items})))
 }
 
@@ -328,11 +328,11 @@ async fn vehicles(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Val
     u.require_any(&[("ops.fleet", "view"), ("gar.vehicles", "view"), ("gar.jobs", "view")])?;
     // An outside garage sees only the vehicles it has worked on.
     let g = crate::routes::garage::garage_of(&st, &u).await?;
-    let rows = all(sqlx::query(
+    let rows = all(crate::db::query(
         "SELECT v.*, (SELECT MAX(completed_at) FROM garage_jobs WHERE vehicle_id = v.id) AS last_service,
            (SELECT COUNT(*) FROM garage_jobs WHERE vehicle_id = v.id AND status != 'Completed') AS open_jobs,
-           (SELECT IFNULL(SUM(parts_total + labour_total),0)/100.0 FROM garage_jobs WHERE vehicle_id = v.id) AS service_cost,
-           (SELECT GROUP_CONCAT(u.name, ', ') FROM vehicle_assignments a JOIN users u ON u.id = a.user_id WHERE a.vehicle_id = v.id AND a.ended_at IS NULL) AS drivers,
+           (SELECT COALESCE(SUM(parts_total + labour_total),0)/100.0::float8 FROM garage_jobs WHERE vehicle_id = v.id) AS service_cost,
+           (SELECT string_agg(u.name, ', ') FROM vehicle_assignments a JOIN users u ON u.id = a.user_id WHERE a.vehicle_id = v.id AND a.ended_at IS NULL) AS drivers,
            (SELECT COUNT(*) FROM vehicle_issues i WHERE i.vehicle_id = v.id AND i.status NOT IN ('Resolved','Closed','Rejected')) AS open_issues
          FROM vehicles v WHERE v.tenant_id = ?
            AND (? IS NULL OR EXISTS (SELECT 1 FROM garage_jobs j WHERE j.vehicle_id = v.id AND j.garage_id = ?)) ORDER BY v.registration"
@@ -359,7 +359,7 @@ async fn create_vehicle(State(st): State<AppState>, u: AuthUser, Json(b): Json<V
     u.require("ops.fleet", "create")?;
     let reg = req_str(&b.registration, "Registration")?.to_uppercase();
     let id = new_id();
-    sqlx::query("INSERT INTO vehicles (id, tenant_id, registration, make, model, year, vtype, department, mileage, next_service, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+    crate::db::query("INSERT INTO vehicles (id, tenant_id, registration, make, model, year, vtype, department, mileage, next_service, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
         .bind(&id).bind(&u.tenant_id).bind(&reg).bind(req_str(&b.make, "Make")?).bind(req_str(&b.model, "Model")?).bind(b.year)
         .bind(b.vtype.unwrap_or_else(|| "Car".into())).bind(b.department).bind(b.mileage).bind(b.next_service.filter(|s| !s.is_empty())).bind(now())
         .execute(&st.db).await?;
@@ -370,7 +370,7 @@ async fn create_vehicle(State(st): State<AppState>, u: AuthUser, Json(b): Json<V
 /// Maps are MapLibre + OpenStreetMap data (OpenFreeMap). Street view uses Mapillary when the
 /// company has a client token (made for browsers; given only to signed-in users of the company).
 async fn maps_config(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
-    let tok: Option<String> = sqlx::query_scalar("SELECT street_view_token FROM tenants WHERE id = ?")
+    let tok: Option<String> = crate::db::query_scalar("SELECT street_view_token FROM tenants WHERE id = ?")
         .bind(&u.tenant_id).fetch_one(&st.db).await?;
     let tok = tok.filter(|t| !t.is_empty()).or_else(|| std::env::var("MAPILLARY_TOKEN").ok().filter(|t| !t.trim().is_empty()));
     Ok(Json(json!({"provider": "openfreemap", "street_view": tok.is_some(), "street_view_token": tok})))

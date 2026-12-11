@@ -44,7 +44,7 @@ async fn health() -> impl IntoResponse {
 
 async fn mailbox(State(st): State<AppState>) -> Result<impl IntoResponse, error::AppError> {
     let items = db::all(
-        sqlx::query("SELECT id, to_addr, subject, body_text, link, delivered_via, created_at FROM outbox_emails ORDER BY created_at DESC LIMIT 200"),
+        crate::db::query("SELECT id, to_addr, subject, body_text, link, delivered_via, created_at FROM outbox_emails ORDER BY created_at DESC LIMIT 200"),
         &st.db,
     )
     .await?;
@@ -179,7 +179,8 @@ async fn main() -> anyhow::Result<()> {
         google_maps_key: std::env::var("GOOGLE_MAPS_API_KEY").ok().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()),
         ocr: routes::receipts::ocr::detect_tools(),
     };
-    let pool = db::connect(&data_dir.join("vantora.db")).await?;
+    // The database: Postgres with PostGIS (docker compose starts one; see docker-compose.yml).
+    let pool = db::connect(&env("DATABASE_URL", "postgres://vantora:vantora@localhost:5432/vantora")).await?;
     // Maintenance: `vantora-api --restore-access` gives every account its matching groups and
     // department again (after data was cleared), then exits.
     // Maintenance before publishing: list (--demo-passwords) or suspend (--lock-demo-passwords, keeping
@@ -188,13 +189,13 @@ async fn main() -> anyhow::Result<()> {
     if let Some(i) = args.iter().position(|a| a == "--demo-passwords" || a == "--lock-demo-passwords") {
         let lock = args[i] == "--lock-demo-passwords";
         let keep: Vec<String> = args[i + 1..].iter().map(|e| e.to_lowercase()).collect();
-        let rows: Vec<(String, String, String, Option<String>)> = sqlx::query_as("SELECT id, email, status, password_hash FROM users WHERE status = 'active'").fetch_all(&pool).await?;
+        let rows: Vec<(String, String, String, Option<String>)> = crate::db::query_as("SELECT id, email, status, password_hash FROM users WHERE status = 'active'").fetch_all(&pool).await?;
         for (id, email, _status, hash) in rows {
             let demo = hash.as_deref().is_some_and(|h| util::verify_password(seed::DEMO_PASSWORD, h));
             if !demo { continue; }
             if lock && !keep.contains(&email.to_lowercase()) {
-                sqlx::query("UPDATE users SET status = 'suspended' WHERE id = ?").bind(&id).execute(&pool).await?;
-                sqlx::query("DELETE FROM sessions WHERE user_id = ?").bind(&id).execute(&pool).await?;
+                crate::db::query("UPDATE users SET status = 'suspended' WHERE id = ?").bind(&id).execute(&pool).await?;
+                crate::db::query("DELETE FROM sessions WHERE user_id = ?").bind(&id).execute(&pool).await?;
                 println!("suspended {email}");
             } else {
                 println!("{} {email}", if lock { "kept     " } else { "demo password:" });
@@ -211,15 +212,15 @@ async fn main() -> anyhow::Result<()> {
         };
         if !["employee", "finance", "garage", "company_admin"].contains(&role.as_str()) { anyhow::bail!("unknown role {role}"); }
         util::check_password_policy(&pw).map_err(|e| anyhow::anyhow!("{e:?}"))?;
-        let tenant: String = sqlx::query_scalar("SELECT id FROM tenants WHERE status = 'active' ORDER BY rowid LIMIT 1").fetch_one(&pool).await?;
-        let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE lower(email) = ?").bind(&email).fetch_one(&pool).await?;
+        let tenant: String = crate::db::query_scalar("SELECT id FROM tenants WHERE status = 'active' ORDER BY created_at, id LIMIT 1").fetch_one(&pool).await?;
+        let exists: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM users WHERE lower(email) = ?").bind(&email).fetch_one(&pool).await?;
         if exists > 0 { anyhow::bail!("{email} already has an account"); }
         let id = util::new_id();
         let hash = util::hash_password(&pw).map_err(|e| anyhow::anyhow!("{e:?}"))?;
-        sqlx::query("INSERT INTO users (id, tenant_id, email, name, role, status, password_hash, must_change_password, created_at, password_changed_at) VALUES (?,?,?,?,?, 'active', ?, 0, ?, ?)")
+        crate::db::query("INSERT INTO users (id, tenant_id, email, name, role, status, password_hash, must_change_password, created_at, password_changed_at) VALUES (?,?,?,?,?, 'active', ?, 0, ?, ?)")
             .bind(&id).bind(&tenant).bind(&email).bind(&name).bind(&role).bind(&hash).bind(util::now()).bind(util::now()).execute(&pool).await?;
         if role != "garage" {
-            sqlx::query("INSERT OR IGNORE INTO group_members (group_id, user_id, tenant_id) SELECT id, ?, tenant_id FROM groups WHERE tenant_id = ? AND name = 'General Employees'")
+            crate::db::query("INSERT INTO group_members (group_id, user_id, tenant_id) SELECT id, ?, tenant_id FROM groups WHERE tenant_id = ? AND name = 'General Employees' ON CONFLICT DO NOTHING")
                 .bind(&id).bind(&tenant).execute(&pool).await?;
         }
         audit::log(&pool, Some(&tenant), "system", None, None, "user.created", Some(&email), Some(&format!("role={role} (maintenance)"))).await;
@@ -239,10 +240,10 @@ async fn main() -> anyhow::Result<()> {
     seed::bootstrap(&st, &env("SUPERADMIN_EMAIL", "superadmin@vantora.local")).await?;
     // One company per installation: any other company left in an older database is switched off
     // (suspended, not deleted — its users can no longer sign in).
-    let off = sqlx::query("UPDATE tenants SET status = 'suspended' WHERE status = 'active' AND id <> (SELECT id FROM tenants ORDER BY rowid LIMIT 1)")
+    let off = crate::db::query("UPDATE tenants SET status = 'suspended' WHERE status = 'active' AND id <> (SELECT id FROM tenants ORDER BY created_at, id LIMIT 1)")
         .execute(&st.db).await?.rows_affected();
     if off > 0 {
-        sqlx::query("DELETE FROM sessions WHERE tenant_id <> (SELECT id FROM tenants ORDER BY rowid LIMIT 1)").execute(&st.db).await?;
+        crate::db::query("DELETE FROM sessions WHERE tenant_id <> (SELECT id FROM tenants ORDER BY created_at, id LIMIT 1)").execute(&st.db).await?;
         tracing::warn!("{off} other company record(s) suspended: this installation runs one company only.");
     }
     // Pick up OCR documents that were queued or mid-processing when Vantora last stopped.
@@ -260,9 +261,9 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(async move {
         loop {
             let n = util::now();
-            let _ = sqlx::query("DELETE FROM sessions WHERE expires_at < ?").bind(&n).execute(&hk.db).await;
-            let _ = sqlx::query("DELETE FROM platform_sessions WHERE expires_at < ?").bind(&n).execute(&hk.db).await;
-            let _ = sqlx::query("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE guest_expires_at < ?)").bind(&n).execute(&hk.db).await;
+            let _ = crate::db::query("DELETE FROM sessions WHERE expires_at < ?").bind(&n).execute(&hk.db).await;
+            let _ = crate::db::query("DELETE FROM platform_sessions WHERE expires_at < ?").bind(&n).execute(&hk.db).await;
+            let _ = crate::db::query("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE guest_expires_at < ?)").bind(&n).execute(&hk.db).await;
             tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
         }
     });

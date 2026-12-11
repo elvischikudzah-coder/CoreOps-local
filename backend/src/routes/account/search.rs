@@ -21,9 +21,9 @@ async fn search(State(st): State<AppState>, u: AuthUser, Query(q): Query<Q>) -> 
     let mut items: Vec<Value> = vec![];
 
     if finance || admin_users {
-        let rows = all(sqlx::query(
+        let rows = all(crate::db::query(
             "SELECT u.id, u.name, u.email, u.job_title, d.name AS department, u.avatar, EXISTS (SELECT 1 FROM departments hd WHERE hd.head_user_id = u.id) AS is_head FROM users u LEFT JOIN departments d ON d.id = u.department_id
-             WHERE u.tenant_id = ? AND (u.name LIKE ? ESCAPE '\\' OR u.email LIKE ? ESCAPE '\\' OR u.employee_number LIKE ? ESCAPE '\\') ORDER BY u.name LIMIT 6",
+             WHERE u.tenant_id = ? AND (u.name ILIKE ? ESCAPE '\\' OR u.email ILIKE ? ESCAPE '\\' OR u.employee_number ILIKE ? ESCAPE '\\') ORDER BY u.name LIMIT 6",
         ).bind(t).bind(&like).bind(&like).bind(&like), &st.db).await?;
         for r in rows {
             let id = r["id"].as_str().unwrap_or_default();
@@ -33,7 +33,7 @@ async fn search(State(st): State<AppState>, u: AuthUser, Query(q): Query<Q>) -> 
         }
     }
     if finance {
-        let rows = all(sqlx::query("SELECT id, name FROM departments WHERE tenant_id = ? AND name LIKE ? ESCAPE '\\' ORDER BY name LIMIT 4").bind(t).bind(&like), &st.db).await?;
+        let rows = all(crate::db::query("SELECT id, name FROM departments WHERE tenant_id = ? AND name ILIKE ? ESCAPE '\\' ORDER BY name LIMIT 4").bind(t).bind(&like), &st.db).await?;
         for r in rows {
             items.push(json!({"kind": "department", "label": r["name"], "sub": "Department dashboard", "path": format!("/finance/expenses/by-department/{}", r["id"].as_str().unwrap_or_default())}));
         }
@@ -41,9 +41,9 @@ async fn search(State(st): State<AppState>, u: AuthUser, Query(q): Query<Q>) -> 
     // Expenses: finance sees everyone's (opens the person's receipts); others see their own.
     let own_expenses = u.perms.can("emp.expenses", "view");
     if finance || own_expenses {
-        let rows = all(sqlx::query(
-            "SELECT e.reference, e.merchant, e.amount/100.0 AS amount, e.currency, e.status, e.expense_date, e.user_id, u.name FROM expenses e JOIN users u ON u.id = e.user_id
-             WHERE e.tenant_id = ? AND (? OR e.user_id = ?) AND (e.reference LIKE ? ESCAPE '\\' OR e.merchant LIKE ? ESCAPE '\\' OR e.description LIKE ? ESCAPE '\\')
+        let rows = all(crate::db::query(
+            "SELECT e.reference, e.merchant, e.amount/100.0::float8 AS amount, e.currency, e.status, e.expense_date, e.user_id, u.name FROM expenses e JOIN users u ON u.id = e.user_id
+             WHERE e.tenant_id = ? AND (? OR e.user_id = ?) AND (e.reference ILIKE ? ESCAPE '\\' OR e.merchant ILIKE ? ESCAPE '\\' OR e.description ILIKE ? ESCAPE '\\')
              ORDER BY e.expense_date DESC LIMIT 6",
         ).bind(t).bind(finance).bind(&u.id).bind(&like).bind(&like).bind(&like), &st.db).await?;
         for r in rows {
@@ -57,9 +57,9 @@ async fn search(State(st): State<AppState>, u: AuthUser, Query(q): Query<Q>) -> 
     // Scanned receipts by shop or receipt number.
     let own_scans = u.perms.can("emp.ocr", "view");
     if review || own_scans {
-        let rows = all(sqlx::query(
-            "SELECT r.shop_name, r.receipt_number, r.total/100.0 AS total, r.currency, r.receipt_date, r.user_id, r.document_id, u.name FROM ocr_receipts r JOIN users u ON u.id = r.user_id
-             WHERE r.tenant_id = ? AND (? OR r.user_id = ?) AND (r.shop_name LIKE ? ESCAPE '\\' OR r.receipt_number LIKE ? ESCAPE '\\')
+        let rows = all(crate::db::query(
+            "SELECT r.shop_name, r.receipt_number, r.total/100.0::float8 AS total, r.currency, r.receipt_date, r.user_id, r.document_id, u.name FROM ocr_receipts r JOIN users u ON u.id = r.user_id
+             WHERE r.tenant_id = ? AND (? OR r.user_id = ?) AND (r.shop_name ILIKE ? ESCAPE '\\' OR r.receipt_number ILIKE ? ESCAPE '\\')
              ORDER BY r.created_at DESC LIMIT 6",
         ).bind(t).bind(review).bind(&u.id).bind(&like).bind(&like), &st.db).await?;
         for r in rows {

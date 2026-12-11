@@ -125,12 +125,12 @@ fn day(s: &str) -> Option<NaiveDate> {
 /// service. Sorted with the most urgent first.
 async fn schedule(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     can_view(&u)?;
-    let rows = all(sqlx::query(
+    let rows = all(crate::db::query(
         "SELECT v.id, v.registration, v.make, v.model, v.year, v.vtype, v.status, v.department,
-                MAX(IFNULL(v.mileage,0), IFNULL((SELECT MAX(reading) FROM vehicle_mileage_logs m WHERE m.vehicle_id = v.id AND m.status = 'Accepted'),0)) AS mileage,
+                GREATEST(COALESCE(v.mileage,0), COALESCE((SELECT MAX(reading) FROM vehicle_mileage_logs m WHERE m.vehicle_id = v.id AND m.status = 'Accepted'),0)) AS mileage,
                 v.service_interval_km, v.service_interval_months, v.last_service_date, v.last_service_km, v.next_service,
-                (SELECT GROUP_CONCAT(u.name, ', ') FROM vehicle_assignments a JOIN users u ON u.id = a.user_id WHERE a.vehicle_id = v.id AND a.ended_at IS NULL) AS owner,
-                (SELECT GROUP_CONCAT(u.email, ', ') FROM vehicle_assignments a JOIN users u ON u.id = a.user_id WHERE a.vehicle_id = v.id AND a.ended_at IS NULL) AS owner_email,
+                (SELECT string_agg(u.name, ', ') FROM vehicle_assignments a JOIN users u ON u.id = a.user_id WHERE a.vehicle_id = v.id AND a.ended_at IS NULL) AS owner,
+                (SELECT string_agg(u.email, ', ') FROM vehicle_assignments a JOIN users u ON u.id = a.user_id WHERE a.vehicle_id = v.id AND a.ended_at IS NULL) AS owner_email,
                 (SELECT g.name FROM garage_jobs j JOIN garage_partners g ON g.id = j.garage_id WHERE j.vehicle_id = v.id ORDER BY j.opened_at DESC LIMIT 1) AS last_garage,
                 (SELECT COUNT(*) FROM garage_jobs j WHERE j.vehicle_id = v.id AND j.ready_for_collection = 1) AS ready
          FROM vehicles v WHERE v.tenant_id = ? AND v.status != 'Retired' ORDER BY v.registration",
@@ -162,7 +162,7 @@ struct Period { from: Option<String>, to: Option<String> }
 /// Accepted odometer readings and garage mileages: the earliest known reading (for the km a
 /// vehicle has been observed over).
 async fn first_known_km(st: &AppState, vehicle: &str) -> Option<i64> {
-    sqlx::query_scalar("SELECT MIN(km) FROM (SELECT MIN(reading) AS km FROM vehicle_mileage_logs WHERE vehicle_id = ? AND status = 'Accepted'
+    crate::db::query_scalar("SELECT MIN(km) FROM (SELECT MIN(reading) AS km FROM vehicle_mileage_logs WHERE vehicle_id = ? AND status = 'Accepted'
                          UNION ALL SELECT MIN(mileage_at_service) FROM garage_jobs WHERE vehicle_id = ?)")
         .bind(vehicle).bind(vehicle).fetch_one(&st.db).await.ok().flatten()
 }
@@ -170,14 +170,14 @@ async fn first_known_km(st: &AppState, vehicle: &str) -> Option<i64> {
 async fn insights(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Query(p): Query<Period>) -> AppResult<Json<Value>> {
     can_view(&u)?;
     let t = &u.tenant_id;
-    let v = one(sqlx::query("SELECT * FROM vehicles WHERE id = ? AND tenant_id = ?").bind(&id).bind(t), &st.db).await?.ok_or(AppError::NotFound)?;
+    let v = one(crate::db::query("SELECT * FROM vehicles WHERE id = ? AND tenant_id = ?").bind(&id).bind(t), &st.db).await?.ok_or(AppError::NotFound)?;
     let today = Utc::now().date_naive();
     let from = match p.from.as_deref().filter(|s| !s.is_empty()) { Some(s) => day(s).ok_or_else(|| bad("From: enter a valid date."))?, None => today - Duration::days(365) };
     let to = match p.to.as_deref().filter(|s| !s.is_empty()) { Some(s) => day(s).ok_or_else(|| bad("To: enter a valid date."))?, None => today };
     if from > to { return Err(bad("The period must start before it ends.")); }
 
     // ---- odometer and usage
-    let latest: Option<i64> = sqlx::query_scalar("SELECT MAX(reading) FROM vehicle_mileage_logs WHERE vehicle_id = ? AND status = 'Accepted'").bind(&id).fetch_one(&st.db).await?;
+    let latest: Option<i64> = crate::db::query_scalar("SELECT MAX(reading) FROM vehicle_mileage_logs WHERE vehicle_id = ? AND status = 'Accepted'").bind(&id).fetch_one(&st.db).await?;
     let mileage = [v["mileage"].as_i64(), latest].into_iter().flatten().max().unwrap_or(0);
     let first = first_known_km(&st, &id).await.unwrap_or(0).min(mileage);
     let observed_km = ((mileage - first) as f64).max(1_000.0);
@@ -221,7 +221,7 @@ async fn insights(State(st): State<AppState>, u: AuthUser, Path(id): Path<String
     });
 
     // ---- part lifetimes learned from the fleet
-    let parts: Vec<(String, String, Option<i64>, String)> = sqlx::query_as(
+    let parts: Vec<(String, String, Option<i64>, String)> = crate::db::query_as(
         "SELECT vehicle_id, category, mileage, fitted_on FROM garage_job_parts WHERE tenant_id = ? AND action = 'Replaced' ORDER BY vehicle_id, category, mileage")
         .bind(t).fetch_all(&st.db).await?;
     let mut intervals: BTreeMap<String, Vec<i64>> = BTreeMap::new();
@@ -282,13 +282,13 @@ async fn insights(State(st): State<AppState>, u: AuthUser, Path(id): Path<String
         }
     };
     // Events per vehicle and area (a report and the repair it led to count once).
-    let events: Vec<(String, String)> = sqlx::query_as(
+    let events: Vec<(String, String)> = crate::db::query_as(
         "SELECT i.vehicle_id, i.category FROM vehicle_issues i WHERE i.tenant_id = ? AND i.status != 'Rejected'
          UNION ALL
          SELECT p.vehicle_id, p.category FROM garage_job_parts p JOIN garage_jobs j ON j.id = p.job_id
          WHERE p.tenant_id = ? AND j.job_type IN ('Repair','Accident') AND NOT EXISTS (SELECT 1 FROM vehicle_issues i WHERE i.garage_job_id = j.id)")
         .bind(t).bind(t).fetch_all(&st.db).await?;
-    let fleet: Vec<(String, String, String, Option<i64>)> = sqlx::query_as("SELECT id, make, model, mileage FROM vehicles WHERE tenant_id = ?").bind(t).fetch_all(&st.db).await?;
+    let fleet: Vec<(String, String, String, Option<i64>)> = crate::db::query_as("SELECT id, make, model, mileage FROM vehicles WHERE tenant_id = ?").bind(t).fetch_all(&st.db).await?;
     let mut fleet_km: BTreeMap<String, f64> = BTreeMap::new();
     for (vid, ..) in &fleet {
         let lo = first_known_km(&st, vid).await.unwrap_or(0);
@@ -322,9 +322,9 @@ async fn insights(State(st): State<AppState>, u: AuthUser, Path(id): Path<String
     risks.sort_by(|a, b| b["chance"].as_f64().partial_cmp(&a["chance"].as_f64()).unwrap_or(std::cmp::Ordering::Equal));
 
     // ---- maintenance cost and value
-    let (cost, repairs): (f64, i64) = sqlx::query_as("SELECT IFNULL(SUM(parts_total + labour_total),0)/100.0, IFNULL(SUM(job_type IN ('Repair','Accident')),0) FROM garage_jobs WHERE vehicle_id = ? AND status = 'Completed'")
+    let (cost, repairs): (f64, i64) = crate::db::query_as("SELECT COALESCE(SUM(parts_total + labour_total),0)/100.0::float8, COALESCE(SUM(job_type IN ('Repair','Accident')),0) FROM garage_jobs WHERE vehicle_id = ? AND status = 'Completed'")
         .bind(&id).fetch_one(&st.db).await?;
-    let fleet_repairs: (i64,) = sqlx::query_as("SELECT IFNULL(SUM(job_type IN ('Repair','Accident')),0) FROM garage_jobs WHERE tenant_id = ? AND status = 'Completed'").bind(t).fetch_one(&st.db).await?;
+    let fleet_repairs: (i64,) = crate::db::query_as("SELECT COALESCE(SUM(job_type IN ('Repair','Accident')),0) FROM garage_jobs WHERE tenant_id = ? AND status = 'Completed'").bind(t).fetch_one(&st.db).await?;
     let fleet_total_km: f64 = fleet_km.values().sum();
     let my_rate = repairs as f64 / observed_km;
     let fleet_rate = fleet_repairs.0 as f64 / fleet_total_km.max(1.0);
@@ -352,11 +352,11 @@ async fn insights(State(st): State<AppState>, u: AuthUser, Path(id): Path<String
         today, mileage: Some(mileage), interval_km: v["service_interval_km"].as_i64(), interval_months: v["service_interval_months"].as_i64(),
         last_date: v["last_service_date"].as_str(), last_km: v["last_service_km"].as_i64(), next_service: v["next_service"].as_str(), km_per_day: Some(km_per_day).filter(|r| *r > 0.0),
     });
-    let owner = all(sqlx::query("SELECT u.id, u.name, u.email, u.avatar FROM vehicle_assignments a JOIN users u ON u.id = a.user_id WHERE a.vehicle_id = ? AND a.ended_at IS NULL").bind(&id), &st.db).await?;
-    let history = all(sqlx::query(
+    let owner = all(crate::db::query("SELECT u.id, u.name, u.email, u.avatar FROM vehicle_assignments a JOIN users u ON u.id = a.user_id WHERE a.vehicle_id = ? AND a.ended_at IS NULL").bind(&id), &st.db).await?;
+    let history = all(crate::db::query(
         "SELECT j.id, j.job_number, j.job_type, j.description, j.work_summary, j.mileage_at_service, COALESCE(j.completed_at, j.opened_at) AS at, j.status,
-                (j.parts_total + j.labour_total)/100.0 AS cost, g.name AS garage, j.ready_for_collection,
-                (SELECT GROUP_CONCAT(p.part || CASE WHEN p.action != 'Replaced' THEN ' (' || lower(p.action) || ')' ELSE '' END, ', ') FROM garage_job_parts p WHERE p.job_id = j.id) AS parts
+                (j.parts_total + j.labour_total)/100.0::float8 AS cost, g.name AS garage, j.ready_for_collection,
+                (SELECT string_agg(p.part || CASE WHEN p.action != 'Replaced' THEN ' (' || lower(p.action) || ')' ELSE '' END, ', ') FROM garage_job_parts p WHERE p.job_id = j.id) AS parts
          FROM garage_jobs j LEFT JOIN garage_partners g ON g.id = j.garage_id WHERE j.vehicle_id = ? ORDER BY at DESC").bind(&id), &st.db).await?;
     Ok(Json(json!({
         "vehicle": {"id": v["id"], "registration": v["registration"], "make": v["make"], "model": v["model"], "year": v["year"], "vtype": v["vtype"],
@@ -369,7 +369,7 @@ async fn insights(State(st): State<AppState>, u: AuthUser, Path(id): Path<String
 }
 
 async fn history_count(st: &AppState, t: &str) -> i64 {
-    sqlx::query_scalar("SELECT COUNT(*) FROM garage_jobs WHERE tenant_id = ? AND status = 'Completed'").bind(t).fetch_one(&st.db).await.unwrap_or(0)
+    crate::db::query_scalar("SELECT COUNT(*) FROM garage_jobs WHERE tenant_id = ? AND status = 'Completed'").bind(t).fetch_one(&st.db).await.unwrap_or(0)
 }
 
 // ================================================================== monitors
@@ -377,11 +377,11 @@ async fn history_count(st: &AppState, t: &str) -> i64 {
 /// People the Fleet Manager has added to Vehicle monitoring (a per-person allow).
 async fn monitors(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("ops.fleet", "edit")?;
-    let items = all(sqlx::query(
+    let items = all(crate::db::query(
         "SELECT u.id, u.name, u.email, u.avatar, u.job_title, d.name AS department FROM user_overrides o JOIN users u ON u.id = o.user_id
          LEFT JOIN departments d ON d.id = u.department_id
          WHERE o.tenant_id = ? AND o.feature = 'ops.fleet_insights' AND o.action = 'view' AND o.effect = 'allow' ORDER BY u.name").bind(&u.tenant_id), &st.db).await?;
-    let people = all(sqlx::query(
+    let people = all(crate::db::query(
         "SELECT u.id, u.name, u.email, u.avatar, d.name AS department FROM users u LEFT JOIN departments d ON d.id = u.department_id
          WHERE u.tenant_id = ? AND u.status = 'active' AND u.role != 'garage' ORDER BY u.name").bind(&u.tenant_id), &st.db).await?;
     Ok(Json(json!({"items": items, "people": people})))
@@ -395,11 +395,11 @@ async fn add_monitors(State(st): State<AppState>, u: AuthUser, Json(b): Json<Add
     if b.user_ids.is_empty() { return Err(bad("Choose at least one person.")); }
     let mut added = vec![];
     for who in &b.user_ids {
-        let p: Option<(String, String)> = sqlx::query_as("SELECT name, role FROM users WHERE id = ? AND tenant_id = ? AND status = 'active'").bind(who).bind(&u.tenant_id).fetch_optional(&st.db).await?;
+        let p: Option<(String, String)> = crate::db::query_as("SELECT name, role FROM users WHERE id = ? AND tenant_id = ? AND status = 'active'").bind(who).bind(&u.tenant_id).fetch_optional(&st.db).await?;
         let Some((name, role)) = p else { return Err(bad("Choose active people in your company.")) };
         if role == "garage" { return Err(bad("Garage accounts can't monitor the fleet.")); }
-        sqlx::query("DELETE FROM user_overrides WHERE user_id = ? AND tenant_id = ? AND feature = 'ops.fleet_insights' AND action = 'view'").bind(who).bind(&u.tenant_id).execute(&st.db).await?;
-        sqlx::query("INSERT INTO user_overrides (tenant_id, user_id, feature, action, effect) VALUES (?,?, 'ops.fleet_insights', 'view', 'allow')").bind(&u.tenant_id).bind(who).execute(&st.db).await?;
+        crate::db::query("DELETE FROM user_overrides WHERE user_id = ? AND tenant_id = ? AND feature = 'ops.fleet_insights' AND action = 'view'").bind(who).bind(&u.tenant_id).execute(&st.db).await?;
+        crate::db::query("INSERT INTO user_overrides (tenant_id, user_id, feature, action, effect) VALUES (?,?, 'ops.fleet_insights', 'view', 'allow')").bind(&u.tenant_id).bind(who).execute(&st.db).await?;
         crate::notify::send(&st, &u.tenant_id, std::slice::from_ref(who), &crate::notify::Note {
             kind: "fleet.monitor", title: "You can now monitor the fleet".into(),
             body: "Vehicle monitoring shows the service schedule, fuel use and predictions for each vehicle.".into(), link: Some("/monitor".into()), dedupe: None,
@@ -413,11 +413,11 @@ async fn add_monitors(State(st): State<AppState>, u: AuthUser, Json(b): Json<Add
 
 async fn remove_monitor(State(st): State<AppState>, u: AuthUser, Path(who): Path<String>) -> AppResult<Json<Value>> {
     u.require("ops.fleet", "edit")?;
-    let r = sqlx::query("DELETE FROM user_overrides WHERE user_id = ? AND tenant_id = ? AND feature = 'ops.fleet_insights' AND action = 'view' AND effect = 'allow'")
+    let r = crate::db::query("DELETE FROM user_overrides WHERE user_id = ? AND tenant_id = ? AND feature = 'ops.fleet_insights' AND action = 'view' AND effect = 'allow'")
         .bind(&who).bind(&u.tenant_id).execute(&st.db).await?;
     if r.rows_affected() == 0 { return Err(AppError::NotFound); }
     crate::routes::admin::bump_perm_version(&st, &u.tenant_id).await?;
-    let name: Option<String> = sqlx::query_scalar("SELECT name FROM users WHERE id = ?").bind(&who).fetch_optional(&st.db).await?;
+    let name: Option<String> = crate::db::query_scalar("SELECT name FROM users WHERE id = ?").bind(&who).fetch_optional(&st.db).await?;
     u.audit(&st, "fleet.monitor_removed", name.as_deref(), None).await;
     Ok(Json(json!({"ok": true})))
 }

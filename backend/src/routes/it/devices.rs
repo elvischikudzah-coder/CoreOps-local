@@ -23,7 +23,7 @@ use chrono::{Duration, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 
 use crate::{
     auth::AuthUser,
@@ -57,27 +57,27 @@ pub fn b64url(data: &[u8]) -> String {
     out
 }
 
-async fn event(db: &SqlitePool, tenant: &str, device: &str, ev: &str, actor: Option<&str>, detail: Option<&str>) {
-    let _ = sqlx::query("INSERT INTO device_events (tenant_id, device_id, event, actor, detail, created_at) VALUES (?,?,?,?,?,?)")
+async fn event(db: &PgPool, tenant: &str, device: &str, ev: &str, actor: Option<&str>, detail: Option<&str>) {
+    let _ = crate::db::query("INSERT INTO device_events (tenant_id, device_id, event, actor, detail, created_at) VALUES (?,?,?,?,?,?)")
         .bind(tenant).bind(device).bind(ev).bind(actor).bind(detail).bind(now()).execute(db).await;
 }
 
 struct Settings { checkin_minutes: i64, lost_interval_seconds: i64, retention_days: i64, lost_message: String, support_phone: Option<String>, block_factory_reset: bool, server_url: Option<String> }
 
-async fn settings(db: &SqlitePool, tenant: &str) -> AppResult<Settings> {
-    let r: Option<(i64, i64, i64, String, Option<String>, i64, Option<String>)> = sqlx::query_as(
+async fn settings(db: &PgPool, tenant: &str) -> AppResult<Settings> {
+    let r: Option<(i64, i64, i64, String, Option<String>, i64, Option<String>)> = crate::db::query_as(
         "SELECT checkin_minutes, lost_interval_seconds, retention_days, lost_message, support_phone, block_factory_reset, server_url FROM device_settings WHERE tenant_id = ?")
         .bind(tenant).fetch_optional(db).await?;
-    let company: String = sqlx::query_scalar("SELECT name FROM tenants WHERE id = ?").bind(tenant).fetch_one(db).await?;
+    let company: String = crate::db::query_scalar("SELECT name FROM tenants WHERE id = ?").bind(tenant).fetch_one(db).await?;
     let (c, l, r, m, p, b, s) = r.unwrap_or((15, 60, 30, "This phone belongs to {company} and has been reported lost. Please call IT support.".into(), None, 1, None));
     let mut msg = m.replace("{company}", &company);
     if let Some(ph) = &p { if !msg.contains(ph.as_str()) { msg = format!("{msg} {ph}"); } }
     Ok(Settings { checkin_minutes: c, lost_interval_seconds: l, retention_days: r, lost_message: msg, support_phone: p, block_factory_reset: b == 1, server_url: s })
 }
 
-async fn queue(db: &SqlitePool, tenant: &str, device: &str, kind: &str, payload: Option<Value>, by: &str) -> AppResult<String> {
+async fn queue(db: &PgPool, tenant: &str, device: &str, kind: &str, payload: Option<Value>, by: &str) -> AppResult<String> {
     let id = new_id();
-    sqlx::query("INSERT INTO device_commands (id, tenant_id, device_id, kind, payload, status, created_by, created_at) VALUES (?,?,?,?,?, 'Pending', ?, ?)")
+    crate::db::query("INSERT INTO device_commands (id, tenant_id, device_id, kind, payload, status, created_by, created_at) VALUES (?,?,?,?,?, 'Pending', ?, ?)")
         .bind(&id).bind(tenant).bind(device).bind(kind).bind(payload.map(|p| p.to_string())).bind(by).bind(now()).execute(db).await?;
     Ok(id)
 }
@@ -89,7 +89,7 @@ struct Phone { id: String, tenant: String, tracking: bool, lost: bool }
 /// The phone authenticates with `Authorization: Bearer <device secret>`.
 async fn phone(st: &AppState, h: &HeaderMap) -> AppResult<Phone> {
     let token = h.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).ok_or_else(|| AppError::Unauthorized("This phone is not enrolled. Enroll it again.".into()))?;
-    let r: Option<(String, String, i64, i64)> = sqlx::query_as(
+    let r: Option<(String, String, i64, i64)> = crate::db::query_as(
         "SELECT id, tenant_id, tracking, lost FROM devices WHERE token_hash = ? AND state IN ('Enrolled','Needs verification')")
         .bind(sha256_hex(token.trim().as_bytes())).fetch_optional(&st.db).await?;
     let (id, tenant, tracking, lost) = r.ok_or_else(|| AppError::Unauthorized("This phone is not enrolled. Enroll it again.".into()))?;
@@ -117,7 +117,7 @@ fn clean_id(s: &Option<String>) -> Option<String> {
 
 async fn enroll(State(st): State<AppState>, Json(b): Json<EnrollBody>) -> AppResult<Json<Value>> {
     let code = req_str(&b.code, "Enrollment code")?;
-    let r: Option<(String, String)> = sqlx::query_as(
+    let r: Option<(String, String)> = crate::db::query_as(
         "SELECT id, tenant_id FROM device_enrollment_codes WHERE code_hash = ? AND revoked_at IS NULL AND expires_at > ?")
         .bind(sha256_hex(code.as_bytes())).bind(now()).fetch_optional(&st.db).await?;
     let (code_id, t) = r.ok_or_else(|| bad("This enrollment code is not valid or has expired. Ask IT for a new QR code."))?;
@@ -129,37 +129,37 @@ async fn enroll(State(st): State<AppState>, Json(b): Json<EnrollBody>) -> AppRes
     let method = if b.method.as_deref() == Some("QR") { "QR" } else { "Manual" };
 
     // 1. A phone we already know (same serial or IMEI) → re-enrollment, e.g. after a factory reset.
-    let known: Option<(String, Option<String>, String)> = sqlx::query_as(
+    let known: Option<(String, Option<String>, String)> = crate::db::query_as(
         "SELECT id, asset_id, state FROM devices WHERE tenant_id = ? AND state != 'Retired' AND ((? IS NOT NULL AND serial = ?) OR (? IS NOT NULL AND imei = ?)) LIMIT 1")
         .bind(&t).bind(&serial).bind(&serial).bind(&imei).bind(&imei).fetch_optional(&st.db).await?;
     let (device, matched_by, reset, state) = if let Some((id, asset, old_state)) = known {
-        let open: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM device_enrollments WHERE device_id = ? AND ended_at IS NULL").bind(&id).fetch_one(&st.db).await?;
+        let open: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM device_enrollments WHERE device_id = ? AND ended_at IS NULL").bind(&id).fetch_one(&st.db).await?;
         let reset = open > 0 || old_state == "Wiped";
-        sqlx::query("UPDATE device_enrollments SET ended_at = ? WHERE device_id = ? AND ended_at IS NULL").bind(&at).bind(&id).execute(&st.db).await?;
+        crate::db::query("UPDATE device_enrollments SET ended_at = ? WHERE device_id = ? AND ended_at IS NULL").bind(&at).bind(&id).execute(&st.db).await?;
         let state = if asset.is_some() { "Enrolled" } else { "Needs verification" };
-        sqlx::query("UPDATE devices SET token_hash = ?, state = ?, enrolled_at = ? WHERE id = ?").bind(&hash).bind(state).bind(&at).bind(&id).execute(&st.db).await?;
+        crate::db::query("UPDATE devices SET token_hash = ?, state = ?, enrolled_at = ? WHERE id = ?").bind(&hash).bind(state).bind(&at).bind(&id).execute(&st.db).await?;
         (id, "known device", reset, state)
     } else {
         // 2. Match a registered phone in IT assets by serial number.
         let asset: Option<String> = match &serial {
-            Some(s) => sqlx::query_scalar("SELECT a.id FROM it_assets a WHERE a.tenant_id = ? AND upper(a.serial) = upper(?) AND a.device_type IN ('Phone','Tablet')
+            Some(s) => crate::db::query_scalar("SELECT a.id FROM it_assets a WHERE a.tenant_id = ? AND upper(a.serial) = upper(?) AND a.device_type IN ('Phone','Tablet')
                                            AND NOT EXISTS (SELECT 1 FROM devices d WHERE d.asset_id = a.id AND d.state != 'Retired')")
                 .bind(&t).bind(s).fetch_optional(&st.db).await?,
             None => None,
         };
         let id = new_id();
         let state = if asset.is_some() { "Enrolled" } else { "Needs verification" };
-        sqlx::query("INSERT INTO devices (id, tenant_id, asset_id, serial, imei, state, token_hash, enrolled_at, created_at) VALUES (?,?,?,?,?,?,?,?,?)")
+        crate::db::query("INSERT INTO devices (id, tenant_id, asset_id, serial, imei, state, token_hash, enrolled_at, created_at) VALUES (?,?,?,?,?,?,?,?,?)")
             .bind(&id).bind(&t).bind(&asset).bind(&serial).bind(&imei).bind(state).bind(&hash).bind(&at).bind(&at).execute(&st.db).await?;
         (id, if asset.is_some() { "serial" } else { "none" }, false, state)
     };
-    sqlx::query("UPDATE devices SET serial = COALESCE(?, serial), imei = COALESCE(?, imei), manufacturer = ?, model = ?, android_version = ?, sdk_int = ?, app_version = ?,
+    crate::db::query("UPDATE devices SET serial = COALESCE(?, serial), imei = COALESCE(?, imei), manufacturer = ?, model = ?, android_version = ?, sdk_int = ?, app_version = ?,
                  device_owner = ?, last_seen_at = ? WHERE id = ?")
         .bind(&serial).bind(&imei).bind(&b.manufacturer).bind(&b.model).bind(&b.android_version).bind(b.sdk_int).bind(&b.app_version)
         .bind(b.device_owner.unwrap_or(false) as i64).bind(&at).bind(&device).execute(&st.db).await?;
-    sqlx::query("INSERT INTO device_enrollments (id, tenant_id, device_id, method, serial, imei, matched_by, reset_detected, enrolled_at) VALUES (?,?,?,?,?,?,?,?,?)")
+    crate::db::query("INSERT INTO device_enrollments (id, tenant_id, device_id, method, serial, imei, matched_by, reset_detected, enrolled_at) VALUES (?,?,?,?,?,?,?,?,?)")
         .bind(new_id()).bind(&t).bind(&device).bind(method).bind(&serial).bind(&imei).bind(matched_by).bind(reset as i64).bind(&at).execute(&st.db).await?;
-    sqlx::query("UPDATE device_enrollment_codes SET uses = uses + 1 WHERE id = ?").bind(&code_id).execute(&st.db).await?;
+    crate::db::query("UPDATE device_enrollment_codes SET uses = uses + 1 WHERE id = ?").bind(&code_id).execute(&st.db).await?;
     let label = format!("{} {}", b.manufacturer.as_deref().unwrap_or(""), b.model.as_deref().unwrap_or("phone")).trim().to_string();
     let detail = format!("{label} · serial {} · {method}{}", serial.as_deref().unwrap_or("unknown"), if b.device_owner == Some(true) { "" } else { " · NOT Device Owner" });
     event(&st.db, &t, &device, if reset { "Re-enrolled — reset detected" } else { "Enrolled" }, None, Some(&detail)).await;
@@ -175,7 +175,7 @@ async fn enroll(State(st): State<AppState>, Json(b): Json<EnrollBody>) -> AppRes
     }
     realtime::publish_company(&t, "devices");
     let s = settings(&st.db, &t).await?;
-    let company: String = sqlx::query_scalar("SELECT name FROM tenants WHERE id = ?").bind(&t).fetch_one(&st.db).await?;
+    let company: String = crate::db::query_scalar("SELECT name FROM tenants WHERE id = ?").bind(&t).fetch_one(&st.db).await?;
     Ok(Json(json!({"device_id": device, "token": token, "company": company, "state": state, "config": config(&s)})))
 }
 
@@ -189,13 +189,13 @@ struct CheckinBody { battery: Option<i64>, charging: Option<bool>, network: Opti
 
 async fn checkin(State(st): State<AppState>, h: HeaderMap, Json(b): Json<CheckinBody>) -> AppResult<Json<Value>> {
     let p = phone(&st, &h).await?;
-    sqlx::query("UPDATE devices SET last_seen_at = ?, battery = COALESCE(?, battery), charging = COALESCE(?, charging), network = COALESCE(?, network),
+    crate::db::query("UPDATE devices SET last_seen_at = ?, battery = COALESCE(?, battery), charging = COALESCE(?, charging), network = COALESCE(?, network),
                  app_version = COALESCE(?, app_version), android_version = COALESCE(?, android_version), device_owner = COALESCE(?, device_owner) WHERE id = ?")
         .bind(now()).bind(b.battery.filter(|b| (0..=100).contains(b))).bind(b.charging.map(|c| c as i64)).bind(b.network.as_deref().map(|n| n.chars().take(20).collect::<String>()))
         .bind(&b.app_version).bind(&b.android_version).bind(b.device_owner.map(|d| d as i64)).bind(&p.id).execute(&st.db).await?;
-    let cmds = all(sqlx::query("SELECT id, kind, payload FROM device_commands WHERE device_id = ? AND status = 'Pending' ORDER BY created_at").bind(&p.id), &st.db).await?;
+    let cmds = all(crate::db::query("SELECT id, kind, payload FROM device_commands WHERE device_id = ? AND status = 'Pending' ORDER BY created_at").bind(&p.id), &st.db).await?;
     if !cmds.is_empty() {
-        sqlx::query("UPDATE device_commands SET status = 'Delivered', delivered_at = ? WHERE device_id = ? AND status = 'Pending'").bind(now()).bind(&p.id).execute(&st.db).await?;
+        crate::db::query("UPDATE device_commands SET status = 'Delivered', delivered_at = ? WHERE device_id = ? AND status = 'Pending'").bind(now()).bind(&p.id).execute(&st.db).await?;
     }
     if !cmds.is_empty() || p.lost { realtime::publish_company(&p.tenant, "devices"); }
     let s = settings(&st.db, &p.tenant).await?;
@@ -214,7 +214,7 @@ async fn locations(State(st): State<AppState>, h: HeaderMap, Json(b): Json<Point
     let p = phone(&st, &h).await?;
     // Location is accepted only while IT is tracking this phone.
     if !p.tracking { return Ok(Json(json!({"accepted": 0, "tracking": false}))); }
-    let report: Option<String> = sqlx::query_scalar("SELECT id FROM device_lost_reports WHERE device_id = ? AND status = 'Tracking' ORDER BY reported_at DESC LIMIT 1")
+    let report: Option<String> = crate::db::query_scalar("SELECT id FROM device_lost_reports WHERE device_id = ? AND status = 'Tracking' ORDER BY reported_at DESC LIMIT 1")
         .bind(&p.id).fetch_optional(&st.db).await?;
     let mut n = 0;
     let mut last: Option<&Point> = None;
@@ -222,14 +222,14 @@ async fn locations(State(st): State<AppState>, h: HeaderMap, Json(b): Json<Point
     for pt in b.points.iter().take(MAX_POINTS) {
         if !(-90.0..=90.0).contains(&pt.lat) || !(-180.0..=180.0).contains(&pt.lng) || (pt.lat == 0.0 && pt.lng == 0.0) { continue; }
         let at = pt.recorded_at.clone().filter(|s| chrono::DateTime::parse_from_rfc3339(s).is_ok()).unwrap_or_else(|| recv.clone());
-        sqlx::query("INSERT INTO device_locations (tenant_id, device_id, report_id, lat, lng, accuracy, battery, recorded_at, received_at) VALUES (?,?,?,?,?,?,?,?,?)")
+        crate::db::query("INSERT INTO device_locations (tenant_id, device_id, report_id, lat, lng, accuracy, battery, recorded_at, received_at) VALUES (?,?,?,?,?,?,?,?,?)")
             .bind(&p.tenant).bind(&p.id).bind(&report).bind(pt.lat).bind(pt.lng).bind(pt.accuracy).bind(pt.battery).bind(&at).bind(&recv).execute(&st.db).await?;
         if last.is_none_or(|l| l.recorded_at.as_deref().unwrap_or("") <= pt.recorded_at.as_deref().unwrap_or("")) { last = Some(pt); }
         n += 1;
     }
     if let Some(l) = last {
         let at = l.recorded_at.clone().unwrap_or_else(|| recv.clone());
-        sqlx::query("UPDATE devices SET last_lat = ?, last_lng = ?, last_accuracy = ?, last_location_at = ?, last_seen_at = ?, battery = COALESCE(?, battery) WHERE id = ?")
+        crate::db::query("UPDATE devices SET last_lat = ?, last_lng = ?, last_accuracy = ?, last_location_at = ?, last_seen_at = ?, battery = COALESCE(?, battery) WHERE id = ?")
             .bind(l.lat).bind(l.lng).bind(l.accuracy).bind(&at).bind(&recv).bind(l.battery).bind(&p.id).execute(&st.db).await?;
         realtime::publish_company(&p.tenant, "devices");
     }
@@ -241,16 +241,16 @@ struct CommandResult { ok: bool, result: Option<String> }
 
 async fn command_result(State(st): State<AppState>, h: HeaderMap, Path(id): Path<String>, Json(b): Json<CommandResult>) -> AppResult<Json<Value>> {
     let p = phone(&st, &h).await?;
-    let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM device_commands WHERE id = ? AND device_id = ?").bind(&id).bind(&p.id).fetch_optional(&st.db).await?;
+    let kind: Option<String> = crate::db::query_scalar("SELECT kind FROM device_commands WHERE id = ? AND device_id = ?").bind(&id).bind(&p.id).fetch_optional(&st.db).await?;
     let kind = kind.ok_or(AppError::NotFound)?;
     let status = if b.ok { "Done" } else { "Failed" };
-    sqlx::query("UPDATE device_commands SET status = ?, result = ?, done_at = ? WHERE id = ?")
+    crate::db::query("UPDATE device_commands SET status = ?, result = ?, done_at = ? WHERE id = ?")
         .bind(status).bind(b.result.as_deref().map(|r| r.chars().take(500).collect::<String>())).bind(now()).bind(&id).execute(&st.db).await?;
     event(&st.db, &p.tenant, &p.id, &format!("Command {kind}: {}", status.to_lowercase()), None, b.result.as_deref()).await;
     if kind == "wipe" && b.ok {
         // The phone is erasing itself: it can't check in again with this secret.
-        sqlx::query("UPDATE devices SET state = 'Wiped', token_hash = NULL, tracking = 0 WHERE id = ?").bind(&p.id).execute(&st.db).await?;
-        sqlx::query("UPDATE device_enrollments SET ended_at = ? WHERE device_id = ? AND ended_at IS NULL").bind(now()).bind(&p.id).execute(&st.db).await?;
+        crate::db::query("UPDATE devices SET state = 'Wiped', token_hash = NULL, tracking = 0 WHERE id = ?").bind(&p.id).execute(&st.db).await?;
+        crate::db::query("UPDATE device_enrollments SET ended_at = ? WHERE device_id = ? AND ended_at IS NULL").bind(now()).bind(&p.id).execute(&st.db).await?;
     }
     realtime::publish_company(&p.tenant, "devices");
     Ok(Json(json!({"ok": true})))
@@ -265,10 +265,10 @@ const LIST_SQL: &str = "SELECT d.id, d.asset_id, d.serial, d.imei, d.manufacture
 
 async fn list(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("ops.devices", "view")?;
-    let items = all(sqlx::query(&format!("{LIST_SQL} WHERE d.tenant_id = ? AND d.state != 'Retired' ORDER BY d.lost DESC, d.state = 'Needs verification' DESC, a.asset_tag")).bind(&u.tenant_id), &st.db).await?;
+    let items = all(crate::db::query(&format!("{LIST_SQL} WHERE d.tenant_id = ? AND d.state != 'Retired' ORDER BY d.lost DESC, d.state = 'Needs verification' DESC, a.asset_tag")).bind(&u.tenant_id), &st.db).await?;
     let s = settings(&st.db, &u.tenant_id).await?;
     let stale = (Utc::now() - Duration::minutes(s.checkin_minutes * 4)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    let phones: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM it_assets WHERE tenant_id = ? AND device_type IN ('Phone','Tablet')").bind(&u.tenant_id).fetch_one(&st.db).await?;
+    let phones: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM it_assets WHERE tenant_id = ? AND device_type IN ('Phone','Tablet')").bind(&u.tenant_id).fetch_one(&st.db).await?;
     let managed = items.iter().filter(|d| d["state"] == "Enrolled").count();
     let offline = items.iter().filter(|d| d["state"] == "Enrolled" && d["last_seen_at"].as_str().is_none_or(|t| t < stale.as_str())).count();
     Ok(Json(json!({
@@ -280,15 +280,15 @@ async fn list(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>>
 
 async fn detail(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     u.require("ops.devices", "view")?;
-    let d = one(sqlx::query(&format!("{LIST_SQL} WHERE d.id = ? AND d.tenant_id = ?")).bind(&id).bind(&u.tenant_id), &st.db).await?.ok_or(AppError::NotFound)?;
-    let enrollments = all(sqlx::query("SELECT method, serial, imei, matched_by, reset_detected, enrolled_at, ended_at FROM device_enrollments WHERE device_id = ? ORDER BY enrolled_at DESC").bind(&id), &st.db).await?;
-    let commands = all(sqlx::query("SELECT c.id, c.kind, c.payload, c.status, c.result, c.created_at, c.delivered_at, c.done_at, u.name AS by_name FROM device_commands c LEFT JOIN users u ON u.id = c.created_by
+    let d = one(crate::db::query(&format!("{LIST_SQL} WHERE d.id = ? AND d.tenant_id = ?")).bind(&id).bind(&u.tenant_id), &st.db).await?.ok_or(AppError::NotFound)?;
+    let enrollments = all(crate::db::query("SELECT method, serial, imei, matched_by, reset_detected, enrolled_at, ended_at FROM device_enrollments WHERE device_id = ? ORDER BY enrolled_at DESC").bind(&id), &st.db).await?;
+    let commands = all(crate::db::query("SELECT c.id, c.kind, c.payload, c.status, c.result, c.created_at, c.delivered_at, c.done_at, u.name AS by_name FROM device_commands c LEFT JOIN users u ON u.id = c.created_by
                                     WHERE c.device_id = ? ORDER BY c.created_at DESC LIMIT 30").bind(&id), &st.db).await?;
-    let events = all(sqlx::query("SELECT event, actor, detail, created_at FROM device_events WHERE device_id = ? ORDER BY id DESC LIMIT 60").bind(&id), &st.db).await?;
-    let report = one(sqlx::query("SELECT id, reference, status FROM device_lost_reports WHERE device_id = ? AND status IN ('Reported','Tracking') ORDER BY reported_at DESC LIMIT 1").bind(&id), &st.db).await?;
+    let events = all(crate::db::query("SELECT event, actor, detail, created_at FROM device_events WHERE device_id = ? ORDER BY id DESC LIMIT 60").bind(&id), &st.db).await?;
+    let report = one(crate::db::query("SELECT id, reference, status FROM device_lost_reports WHERE device_id = ? AND status IN ('Reported','Tracking') ORDER BY reported_at DESC LIMIT 1").bind(&id), &st.db).await?;
     // Unlinked phones: which registered phones could this be?
     let candidates = if d["asset_id"].is_null() {
-        all(sqlx::query("SELECT a.id, a.asset_tag, a.make, a.model, a.serial, u.name AS assigned_name FROM it_assets a LEFT JOIN users u ON u.id = a.assigned_to
+        all(crate::db::query("SELECT a.id, a.asset_tag, a.make, a.model, a.serial, u.name AS assigned_name FROM it_assets a LEFT JOIN users u ON u.id = a.assigned_to
                          WHERE a.tenant_id = ? AND a.device_type IN ('Phone','Tablet') AND NOT EXISTS (SELECT 1 FROM devices x WHERE x.asset_id = a.id AND x.state != 'Retired') ORDER BY a.asset_tag").bind(&u.tenant_id), &st.db).await?
     } else { vec![] };
     let s = settings(&st.db, &u.tenant_id).await?;
@@ -305,11 +305,11 @@ struct VerifyBody { asset_id: Option<String> }
 async fn verify(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<VerifyBody>) -> AppResult<Json<Value>> {
     u.require("ops.devices", "manage")?;
     let asset = req_str(&b.asset_id, "IT asset")?;
-    let tag: Option<String> = sqlx::query_scalar("SELECT asset_tag FROM it_assets a WHERE a.id = ? AND a.tenant_id = ? AND a.device_type IN ('Phone','Tablet')
+    let tag: Option<String> = crate::db::query_scalar("SELECT asset_tag FROM it_assets a WHERE a.id = ? AND a.tenant_id = ? AND a.device_type IN ('Phone','Tablet')
                                                   AND NOT EXISTS (SELECT 1 FROM devices d WHERE d.asset_id = a.id AND d.state != 'Retired' AND d.id != ?)")
         .bind(&asset).bind(&u.tenant_id).bind(&id).fetch_optional(&st.db).await?;
     let tag = tag.ok_or_else(|| bad("Choose a registered phone that isn't linked to another device."))?;
-    let r = sqlx::query("UPDATE devices SET asset_id = ?, state = CASE WHEN state = 'Needs verification' THEN 'Enrolled' ELSE state END WHERE id = ? AND tenant_id = ?")
+    let r = crate::db::query("UPDATE devices SET asset_id = ?, state = CASE WHEN state = 'Needs verification' THEN 'Enrolled' ELSE state END WHERE id = ? AND tenant_id = ?")
         .bind(&asset).bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
     if r.rows_affected() == 0 { return Err(AppError::NotFound); }
     event(&st.db, &u.tenant_id, &id, "Verified and linked", Some(&u.name), Some(&tag)).await;
@@ -328,7 +328,7 @@ async fn send_command(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
         "ring" | "message" => u.require("ops.devices_track", "manage")?,
         _ => u.require_any(&[("ops.devices", "manage"), ("ops.devices_track", "manage")])?,
     }
-    let row: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(
+    let row: Option<(String, Option<String>, Option<String>)> = crate::db::query_as(
         "SELECT d.state, a.asset_tag, d.serial FROM devices d LEFT JOIN it_assets a ON a.id = d.asset_id WHERE d.id = ? AND d.tenant_id = ?")
         .bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
     let (state, tag, serial) = row.ok_or(AppError::NotFound)?;
@@ -359,7 +359,7 @@ fn opt_msg(m: &Option<String>) -> Option<String> {
 
 async fn cancel_command(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     u.require_any(&[("ops.devices", "manage"), ("ops.devices_track", "manage")])?;
-    let r = sqlx::query("UPDATE device_commands SET status = 'Cancelled', done_at = ? WHERE id = ? AND tenant_id = ? AND status = 'Pending'")
+    let r = crate::db::query("UPDATE device_commands SET status = 'Cancelled', done_at = ? WHERE id = ? AND tenant_id = ? AND status = 'Pending'")
         .bind(now()).bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
     if r.rows_affected() == 0 { return Err(bad("Only commands the phone hasn't picked up yet can be cancelled.")); }
     u.audit(&st, "device.command.cancelled", Some(&id), None).await;
@@ -368,10 +368,10 @@ async fn cancel_command(State(st): State<AppState>, u: AuthUser, Path(id): Path<
 
 async fn retire(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     u.require("ops.devices", "manage")?;
-    let r = sqlx::query("UPDATE devices SET state = 'Retired', token_hash = NULL, tracking = 0 WHERE id = ? AND tenant_id = ? AND lost = 0")
+    let r = crate::db::query("UPDATE devices SET state = 'Retired', token_hash = NULL, tracking = 0 WHERE id = ? AND tenant_id = ? AND lost = 0")
         .bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
     if r.rows_affected() == 0 { return Err(bad("Close the lost report before retiring this phone.")); }
-    sqlx::query("UPDATE device_enrollments SET ended_at = ? WHERE device_id = ? AND ended_at IS NULL").bind(now()).bind(&id).execute(&st.db).await?;
+    crate::db::query("UPDATE device_enrollments SET ended_at = ? WHERE device_id = ? AND ended_at IS NULL").bind(now()).bind(&id).execute(&st.db).await?;
     event(&st.db, &u.tenant_id, &id, "Retired", Some(&u.name), None).await;
     u.audit(&st, "device.retired", Some(&id), None).await;
     Ok(Json(json!({"ok": true})))
@@ -381,7 +381,7 @@ async fn retire(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>)
 
 async fn enrollment(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("ops.devices", "manage")?;
-    let codes = all(sqlx::query("SELECT c.id, c.label, c.created_at, c.expires_at, c.revoked_at, c.uses, u.name AS created_by_name FROM device_enrollment_codes c
+    let codes = all(crate::db::query("SELECT c.id, c.label, c.created_at, c.expires_at, c.revoked_at, c.uses, u.name AS created_by_name FROM device_enrollment_codes c
                                  LEFT JOIN users u ON u.id = c.created_by WHERE c.tenant_id = ? ORDER BY c.created_at DESC LIMIT 30").bind(&u.tenant_id), &st.db).await?;
     let s = settings(&st.db, &u.tenant_id).await?;
     let apk = tokio::fs::metadata(apk_path()).await.ok().map(|m| m.len());
@@ -424,10 +424,10 @@ async fn create_code(State(st): State<AppState>, u: AuthUser, Json(b): Json<Code
         .and_then(|h| hex::decode(h.trim().replace(':', "")).ok()).map(|b| b64url(&b));
     let code = random_token();
     let id = new_id();
-    sqlx::query("INSERT INTO device_enrollment_codes (id, tenant_id, code_hash, label, created_by, created_at, expires_at) VALUES (?,?,?,?,?,?,?)")
+    crate::db::query("INSERT INTO device_enrollment_codes (id, tenant_id, code_hash, label, created_by, created_at, expires_at) VALUES (?,?,?,?,?,?,?)")
         .bind(&id).bind(&u.tenant_id).bind(sha256_hex(code.as_bytes())).bind(opt_msg(&b.label)).bind(&u.id).bind(now()).bind(in_future(Duration::days(days)))
         .execute(&st.db).await?;
-    sqlx::query("INSERT INTO device_settings (tenant_id, server_url, updated_by, updated_at) VALUES (?,?,?,?)
+    crate::db::query("INSERT INTO device_settings (tenant_id, server_url, updated_by, updated_at) VALUES (?,?,?,?)
                  ON CONFLICT (tenant_id) DO UPDATE SET server_url = excluded.server_url")
         .bind(&u.tenant_id).bind(&server).bind(&u.id).bind(now()).execute(&st.db).await?;
     let payload = provisioning_payload(&server, &code, &apk_sum, sig.as_deref());
@@ -440,7 +440,7 @@ async fn create_code(State(st): State<AppState>, u: AuthUser, Json(b): Json<Code
 
 async fn revoke_code(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     u.require("ops.devices", "manage")?;
-    let r = sqlx::query("UPDATE device_enrollment_codes SET revoked_at = ? WHERE id = ? AND tenant_id = ? AND revoked_at IS NULL").bind(now()).bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
+    let r = crate::db::query("UPDATE device_enrollment_codes SET revoked_at = ? WHERE id = ? AND tenant_id = ? AND revoked_at IS NULL").bind(now()).bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
     if r.rows_affected() == 0 { return Err(AppError::NotFound); }
     u.audit(&st, "device.enrollment_code_revoked", Some(&id), None).await;
     Ok(Json(json!({"ok": true})))
@@ -448,7 +448,7 @@ async fn revoke_code(State(st): State<AppState>, u: AuthUser, Path(id): Path<Str
 
 async fn get_settings(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("ops.devices", "view")?;
-    let raw = one(sqlx::query("SELECT checkin_minutes, lost_interval_seconds, retention_days, lost_message, support_phone, block_factory_reset, server_url FROM device_settings WHERE tenant_id = ?").bind(&u.tenant_id), &st.db).await?;
+    let raw = one(crate::db::query("SELECT checkin_minutes, lost_interval_seconds, retention_days, lost_message, support_phone, block_factory_reset, server_url FROM device_settings WHERE tenant_id = ?").bind(&u.tenant_id), &st.db).await?;
     Ok(Json(raw.unwrap_or_else(|| json!({"checkin_minutes": 15, "lost_interval_seconds": 60, "retention_days": 30,
         "lost_message": "This phone belongs to {company} and has been reported lost. Please call IT support.", "support_phone": null, "block_factory_reset": 1, "server_url": null}))))
 }
@@ -466,7 +466,7 @@ async fn put_settings(State(st): State<AppState>, u: AuthUser, Json(b): Json<Set
     if !(1..=365).contains(&r) { return Err(bad("Keep location history for 1 to 365 days.")); }
     let msg = req_str(&b.lost_message, "Lost-phone message")?;
     if msg.chars().count() > 200 { return Err(bad("Keep the lost-phone message under 200 characters.")); }
-    sqlx::query("INSERT INTO device_settings (tenant_id, checkin_minutes, lost_interval_seconds, retention_days, lost_message, support_phone, block_factory_reset, updated_by, updated_at)
+    crate::db::query("INSERT INTO device_settings (tenant_id, checkin_minutes, lost_interval_seconds, retention_days, lost_message, support_phone, block_factory_reset, updated_by, updated_at)
                  VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT (tenant_id) DO UPDATE SET checkin_minutes = excluded.checkin_minutes, lost_interval_seconds = excluded.lost_interval_seconds,
                  retention_days = excluded.retention_days, lost_message = excluded.lost_message, support_phone = excluded.support_phone,
                  block_factory_reset = excluded.block_factory_reset, updated_by = excluded.updated_by, updated_at = excluded.updated_at")
@@ -484,27 +484,27 @@ struct LostBody { asset_id: Option<String>, lost_on: Option<String>, last_place:
 /// Employees report their own assigned phone; IT can report any company phone.
 async fn report_lost(State(st): State<AppState>, u: AuthUser, Json(b): Json<LostBody>) -> AppResult<Json<Value>> {
     let asset = req_str(&b.asset_id, "Phone")?;
-    let row: Option<(String, String, Option<String>, String)> = sqlx::query_as(
+    let row: Option<(String, String, Option<String>, String)> = crate::db::query_as(
         "SELECT asset_tag, device_type, assigned_to, make || ' ' || model FROM it_assets WHERE id = ? AND tenant_id = ?")
         .bind(&asset).bind(&u.tenant_id).fetch_optional(&st.db).await?;
     let (tag, dtype, owner, label) = row.ok_or(AppError::NotFound)?;
     let it = u.perms.can("ops.devices", "manage") || u.perms.can("ops.devices_track", "manage");
     if !it && !(u.perms.can("emp.assets", "view") && owner.as_deref() == Some(u.id.as_str())) { return Err(AppError::NotFound); }
     if !["Phone", "Tablet"].contains(&dtype.as_str()) { return Err(bad("Only phones and tablets can be reported lost here. Tell IT about other devices.")); }
-    let open: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM device_lost_reports WHERE asset_id = ? AND status IN ('Reported','Tracking')").bind(&asset).fetch_one(&st.db).await?;
+    let open: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM device_lost_reports WHERE asset_id = ? AND status IN ('Reported','Tracking')").bind(&asset).fetch_one(&st.db).await?;
     if open > 0 { return Err(bad("This phone is already reported lost.")); }
-    let device: Option<String> = sqlx::query_scalar("SELECT id FROM devices WHERE asset_id = ? AND state IN ('Enrolled','Needs verification')").bind(&asset).fetch_optional(&st.db).await?;
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM device_lost_reports WHERE tenant_id = ?").bind(&u.tenant_id).fetch_one(&st.db).await?;
+    let device: Option<String> = crate::db::query_scalar("SELECT id FROM devices WHERE asset_id = ? AND state IN ('Enrolled','Needs verification')").bind(&asset).fetch_optional(&st.db).await?;
+    let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM device_lost_reports WHERE tenant_id = ?").bind(&u.tenant_id).fetch_one(&st.db).await?;
     let reference = format!("LOST-{:04}", n + 1);
     let id = new_id();
-    sqlx::query("INSERT INTO device_lost_reports (id, tenant_id, reference, device_id, asset_id, reported_by, reported_at, lost_on, last_place, circumstances, status)
+    crate::db::query("INSERT INTO device_lost_reports (id, tenant_id, reference, device_id, asset_id, reported_by, reported_at, lost_on, last_place, circumstances, status)
                  VALUES (?,?,?,?,?,?,?,?,?,?, 'Reported')")
         .bind(&id).bind(&u.tenant_id).bind(&reference).bind(&device).bind(&asset).bind(&u.id).bind(now())
         .bind(b.lost_on.as_deref().filter(|s| !s.is_empty())).bind(opt_msg(&b.last_place)).bind(b.circumstances.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.chars().take(2000).collect::<String>()))
         .execute(&st.db).await?;
-    sqlx::query("UPDATE it_assets SET status = 'Lost' WHERE id = ?").bind(&asset).execute(&st.db).await?;
+    crate::db::query("UPDATE it_assets SET status = 'Lost' WHERE id = ?").bind(&asset).execute(&st.db).await?;
     if let Some(d) = &device {
-        sqlx::query("UPDATE devices SET lost = 1 WHERE id = ?").bind(d).execute(&st.db).await?;
+        crate::db::query("UPDATE devices SET lost = 1 WHERE id = ?").bind(d).execute(&st.db).await?;
         event(&st.db, &u.tenant_id, d, "Reported lost", Some(&u.name), Some(&reference)).await;
     }
     let trackers = notify::people_with(&st.db, &u.tenant_id, "ops.devices_track", "manage").await;
@@ -523,7 +523,7 @@ struct LostQ { status: Option<String> }
 async fn lost_reports(State(st): State<AppState>, u: AuthUser, Query(q): Query<LostQ>) -> AppResult<Json<Value>> {
     u.require("ops.devices_track", "view")?;
     let open = q.status.as_deref() != Some("all");
-    let items = all(sqlx::query(
+    let items = all(crate::db::query(
         "SELECT r.id, r.reference, r.status, r.reported_at, r.lost_on, r.last_place, r.tracking_started_at, r.closed_at, r.outcome, r.device_id,
                 a.asset_tag, a.make || ' ' || a.model AS phone, o.name AS assigned_name, rb.name AS reported_by_name,
                 d.last_seen_at, d.last_location_at, d.battery
@@ -536,7 +536,7 @@ async fn lost_reports(State(st): State<AppState>, u: AuthUser, Query(q): Query<L
 
 async fn lost_report(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     u.require("ops.devices_track", "view")?;
-    let r = one(sqlx::query(
+    let r = one(crate::db::query(
         "SELECT r.*, a.asset_tag, a.make || ' ' || a.model AS phone, a.serial AS asset_serial, o.name AS assigned_name, o.email AS assigned_email,
                 rb.name AS reported_by_name, ts.name AS tracking_started_by_name, cb.name AS closed_by_name,
                 d.last_seen_at, d.last_lat, d.last_lng, d.last_accuracy, d.last_location_at, d.battery, d.charging, d.network, d.state AS device_state, d.tracking
@@ -544,9 +544,9 @@ async fn lost_report(State(st): State<AppState>, u: AuthUser, Path(id): Path<Str
          LEFT JOIN users ts ON ts.id = r.tracking_started_by LEFT JOIN users cb ON cb.id = r.closed_by LEFT JOIN devices d ON d.id = r.device_id
          WHERE r.id = ? AND r.tenant_id = ?"
     ).bind(&id).bind(&u.tenant_id), &st.db).await?.ok_or(AppError::NotFound)?;
-    let trail = all(sqlx::query("SELECT lat, lng, accuracy, battery, recorded_at FROM device_locations WHERE report_id = ? ORDER BY recorded_at DESC LIMIT 1000").bind(&id), &st.db).await?;
+    let trail = all(crate::db::query("SELECT lat, lng, accuracy, battery, recorded_at FROM device_locations WHERE report_id = ? ORDER BY recorded_at DESC LIMIT 1000").bind(&id), &st.db).await?;
     let commands = match r["device_id"].as_str() {
-        Some(d) => all(sqlx::query("SELECT c.id, c.kind, c.status, c.result, c.created_at, c.done_at, u.name AS by_name FROM device_commands c LEFT JOIN users u ON u.id = c.created_by
+        Some(d) => all(crate::db::query("SELECT c.id, c.kind, c.status, c.result, c.created_at, c.done_at, u.name AS by_name FROM device_commands c LEFT JOIN users u ON u.id = c.created_by
                                     WHERE c.device_id = ? AND c.created_at >= ? ORDER BY c.created_at DESC").bind(d).bind(r["reported_at"].as_str().unwrap_or("")), &st.db).await?,
         None => vec![],
     };
@@ -562,15 +562,15 @@ struct TrackBody { reason: Option<String>, lock: Option<bool> }
 async fn start_tracking(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<TrackBody>) -> AppResult<Json<Value>> {
     u.require("ops.devices_track", "manage")?;
     let reason = req_str(&b.reason, "Reason")?;
-    let row: Option<(String, Option<String>, String, Option<String>)> = sqlx::query_as(
+    let row: Option<(String, Option<String>, String, Option<String>)> = crate::db::query_as(
         "SELECT r.reference, r.device_id, a.asset_tag, a.assigned_to FROM device_lost_reports r JOIN it_assets a ON a.id = r.asset_id
          WHERE r.id = ? AND r.tenant_id = ? AND r.status = 'Reported'")
         .bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
     let (reference, device, tag, owner) = row.ok_or_else(|| bad("Tracking can only start on a report that is open and not already being tracked."))?;
     let device = device.ok_or_else(|| bad("This phone isn't enrolled in Vantora, so it can't be tracked."))?;
-    sqlx::query("UPDATE device_lost_reports SET status = 'Tracking', tracking_reason = ?, tracking_started_by = ?, tracking_started_at = ? WHERE id = ?")
+    crate::db::query("UPDATE device_lost_reports SET status = 'Tracking', tracking_reason = ?, tracking_started_by = ?, tracking_started_at = ? WHERE id = ?")
         .bind(reason.chars().take(500).collect::<String>()).bind(&u.id).bind(now()).bind(&id).execute(&st.db).await?;
-    sqlx::query("UPDATE devices SET tracking = 1, lost = 1 WHERE id = ?").bind(&device).execute(&st.db).await?;
+    crate::db::query("UPDATE devices SET tracking = 1, lost = 1 WHERE id = ?").bind(&device).execute(&st.db).await?;
     if b.lock.unwrap_or(true) {
         queue(&st.db, &u.tenant_id, &device, "lock", None, &u.id).await?;
     }
@@ -593,18 +593,18 @@ async fn close_report(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
     u.require("ops.devices_track", "manage")?;
     let outcome = req_str(&b.outcome, "Outcome")?;
     if !["Found", "Not recovered"].contains(&outcome.as_str()) { return Err(bad("Choose Found or Not recovered.")); }
-    let row: Option<(String, Option<String>, String, String, Option<String>)> = sqlx::query_as(
+    let row: Option<(String, Option<String>, String, String, Option<String>)> = crate::db::query_as(
         "SELECT r.reference, r.device_id, r.asset_id, a.asset_tag, a.assigned_to FROM device_lost_reports r JOIN it_assets a ON a.id = r.asset_id
          WHERE r.id = ? AND r.tenant_id = ? AND r.status IN ('Reported','Tracking')")
         .bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
     let (reference, device, asset, tag, owner) = row.ok_or_else(|| bad("This report is already closed."))?;
-    sqlx::query("UPDATE device_lost_reports SET status = ?, closed_by = ?, closed_at = ?, outcome = ? WHERE id = ?")
+    crate::db::query("UPDATE device_lost_reports SET status = ?, closed_by = ?, closed_at = ?, outcome = ? WHERE id = ?")
         .bind(&outcome).bind(&u.id).bind(now()).bind(opt_msg(&b.note)).bind(&id).execute(&st.db).await?;
     let asset_status = if outcome == "Found" { if owner.is_some() { "Assigned" } else { "In stock" } } else { "Lost" };
-    sqlx::query("UPDATE it_assets SET status = ? WHERE id = ?").bind(asset_status).bind(&asset).execute(&st.db).await?;
+    crate::db::query("UPDATE it_assets SET status = ? WHERE id = ?").bind(asset_status).bind(&asset).execute(&st.db).await?;
     if let Some(d) = &device {
         // The phone leaves lost mode at its next check-in and stops sending location.
-        sqlx::query("UPDATE devices SET tracking = 0, lost = 0 WHERE id = ?").bind(d).execute(&st.db).await?;
+        crate::db::query("UPDATE devices SET tracking = 0, lost = 0 WHERE id = ?").bind(d).execute(&st.db).await?;
         event(&st.db, &u.tenant_id, d, &format!("Lost report closed: {outcome}"), Some(&u.name), opt_msg(&b.note).as_deref()).await;
     }
     if let Some(o) = owner {
@@ -621,21 +621,21 @@ async fn close_report(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
 
 /// Deletes location history older than each company's retention period, except for phones
 /// still being tracked.
-pub async fn purge_locations(db: &SqlitePool) -> u64 {
-    sqlx::query(
+pub async fn purge_locations(db: &PgPool) -> u64 {
+    crate::db::query(
         "DELETE FROM device_locations WHERE id IN (
            SELECT l.id FROM device_locations l JOIN devices d ON d.id = l.device_id LEFT JOIN device_settings s ON s.tenant_id = l.tenant_id
-           WHERE d.tracking = 0 AND l.received_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-' || IFNULL(s.retention_days, 30) || ' days'))")
+           WHERE d.tracking = 0 AND l.received_at < iso(now() - make_interval(days => COALESCE(s.retention_days, 30)::int)))")
         .execute(db).await.map(|r| r.rows_affected()).unwrap_or(0)
 }
 
-pub fn spawn_housekeeping(db: SqlitePool) {
+pub fn spawn_housekeeping(db: PgPool) {
     tokio::spawn(async move {
         loop {
             let n = purge_locations(&db).await;
             if n > 0 { tracing::info!("device location history purged: {n} points"); }
             // Last location on the device row follows the same rule.
-            let _ = sqlx::query("UPDATE devices SET last_lat = NULL, last_lng = NULL, last_accuracy = NULL
+            let _ = crate::db::query("UPDATE devices SET last_lat = NULL, last_lng = NULL, last_accuracy = NULL
                                  WHERE tracking = 0 AND last_lat IS NOT NULL AND NOT EXISTS (SELECT 1 FROM device_locations l WHERE l.device_id = devices.id)").execute(&db).await;
             tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
         }

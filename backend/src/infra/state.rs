@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 
 #[derive(Clone)]
 pub struct Config {
@@ -38,6 +38,6 @@ pub struct SmtpConfig {
 
 #[derive(Clone)]
 pub struct AppState {
-    pub db: SqlitePool,
+    pub db: PgPool,
     pub cfg: Config,
 }

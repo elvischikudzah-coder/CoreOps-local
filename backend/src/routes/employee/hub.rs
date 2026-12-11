@@ -23,9 +23,9 @@ pub const HUB_SELECT: &str =
     "SELECT r.id, r.user_id, r.original_name, r.mime, r.size, r.status, r.created_at, r.reviewed_at, r.reviewed_by, r.source,
             (r.enhanced_key IS NOT NULL) AS has_enhanced,
             e.id AS expense_id, e.reference AS expense, e.status AS expense_status, e.merchant, e.expense_date, e.category,
-            e.amount/100.0 AS amount, e.currency, e.tax/100.0 AS tax, e.description,
+            e.amount/100.0::float8 AS amount, e.currency, e.tax/100.0::float8 AS tax, e.description,
             d.id AS doc_id, d.status AS ocr_status, d.error AS ocr_error, d.receipt_count,
-            o.id AS ocr_id, o.shop_name AS read_shop, o.receipt_date AS read_date, o.total/100.0 AS read_total, o.currency AS read_currency,
+            o.id AS ocr_id, o.shop_name AS read_shop, o.receipt_date AS read_date, o.total/100.0::float8 AS read_total, o.currency AS read_currency,
             o.category AS read_category, o.confidence AS read_confidence, o.fields AS read_fields, o.crop_key IS NOT NULL AS has_crop
      FROM receipts r
      LEFT JOIN expenses e ON e.receipt_id = r.id
@@ -89,7 +89,7 @@ pub fn decorate(mut rows: Vec<Value>, ocr_on: bool) -> Vec<Value> {
 
 pub async fn my_receipts(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("emp.receipts", "view")?;
-    let rows = all(sqlx::query(&format!("{HUB_SELECT} WHERE r.tenant_id = ? AND r.user_id = ? ORDER BY r.created_at DESC"))
+    let rows = all(crate::db::query(&format!("{HUB_SELECT} WHERE r.tenant_id = ? AND r.user_id = ? ORDER BY r.created_at DESC"))
         .bind(&u.tenant_id).bind(&u.id), &st.db).await?;
     let items = decorate(rows, st.cfg.ocr.is_some());
     let count = |s: &str| items.iter().filter(|r| r["stage"] == s).count();
@@ -99,14 +99,14 @@ pub async fn my_receipts(State(st): State<AppState>, u: AuthUser) -> AppResult<J
 /// After the background read of an uploaded receipt: if it read cleanly, fill in a draft expense
 /// and mark the receipt checked. Called by the OCR runner; never fails loudly.
 pub async fn auto_review(st: &AppState, doc_id: &str) {
-    let Ok(Some(rid)) = sqlx::query_scalar::<_, Option<String>>("SELECT source_receipt_id FROM ocr_documents WHERE id = ?")
+    let Ok(Some(rid)) = crate::db::query_scalar::<_, Option<String>>("SELECT source_receipt_id FROM ocr_documents WHERE id = ?")
         .bind(doc_id).fetch_optional(&st.db).await.map(|o| o.flatten()) else { return };
-    let Ok(rows) = all(sqlx::query(&format!("{HUB_SELECT} WHERE r.id = ?")).bind(&rid), &st.db).await else { return };
+    let Ok(rows) = all(crate::db::query(&format!("{HUB_SELECT} WHERE r.id = ?")).bind(&rid), &st.db).await else { return };
     let Some(r) = rows.into_iter().next() else { return };
     if !r["reviewed_at"].is_null() || !r["expense_id"].is_null() || !reasons(&r, true).is_empty() { return; }
-    let tenant: String = match sqlx::query_scalar("SELECT tenant_id FROM receipts WHERE id = ?").bind(&rid).fetch_one(&st.db).await { Ok(t) => t, Err(_) => return };
+    let tenant: String = match crate::db::query_scalar("SELECT tenant_id FROM receipts WHERE id = ?").bind(&rid).fetch_one(&st.db).await { Ok(t) => t, Err(_) => return };
     let user = r["user_id"].as_str().unwrap_or_default().to_string();
-    let can: i64 = sqlx::query_scalar(
+    let can: i64 = crate::db::query_scalar(
         "SELECT COUNT(*) FROM group_members ug JOIN group_permissions gp ON gp.group_id = ug.group_id
          WHERE ug.user_id = ? AND gp.feature = 'emp.expenses' AND gp.action = 'create'")
         .bind(&user).fetch_one(&st.db).await.unwrap_or(1);
@@ -118,7 +118,7 @@ pub async fn auto_review(st: &AppState, doc_id: &str) {
     if can > 0 {
         let Ok(reference) = next_ref(st, &tenant, "expenses", "EXP").await else { return };
         let id = new_id();
-        let ok = sqlx::query(
+        let ok = crate::db::query(
             "INSERT INTO expenses (id, tenant_id, user_id, reference, merchant, expense_date, category, amount, currency, tax, description, status, receipt_id, created_at, updated_at)
              VALUES (?,?,?,?,?,?,?,?,?,NULL,'', 'Draft', ?, ?, ?)")
             .bind(&id).bind(&tenant).bind(&user).bind(&reference).bind(shop).bind(date).bind(&category).bind(total).bind(cur)
@@ -129,7 +129,7 @@ pub async fn auto_review(st: &AppState, doc_id: &str) {
     } else {
         let _ = tx.commit().await;
     }
-    let _ = sqlx::query("UPDATE receipts SET reviewed_by = 'auto', status = CASE WHEN ? THEN 'Linked' ELSE status END WHERE id = ?")
+    let _ = crate::db::query("UPDATE receipts SET reviewed_by = 'auto', status = CASE WHEN ? THEN 'Linked' ELSE status END WHERE id = ?")
         .bind(can > 0).bind(&rid).execute(&st.db).await;
     crate::realtime::publish_company(&tenant, "ocr");
 }
@@ -152,7 +152,7 @@ pub struct ReviewBody {
 pub async fn review(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<ReviewBody>) -> AppResult<Json<Value>> {
     u.require("emp.receipts", "create")?;
     u.require("emp.expenses", "create")?;
-    let rows = all(sqlx::query(&format!("{HUB_SELECT} WHERE r.id = ? AND r.tenant_id = ? AND r.user_id = ?")).bind(&id).bind(&u.tenant_id).bind(&u.id), &st.db).await?;
+    let rows = all(crate::db::query(&format!("{HUB_SELECT} WHERE r.id = ? AND r.tenant_id = ? AND r.user_id = ?")).bind(&id).bind(&u.tenant_id).bind(&u.id), &st.db).await?;
     let r = rows.into_iter().next().ok_or(AppError::NotFound)?;
     let merchant = req_str(&b.merchant, "Shop")?;
     let date = req_str(&b.expense_date, "Date")?;
@@ -171,7 +171,7 @@ pub async fn review(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
             if r["expense_status"] != "Draft" {
                 return Err(bad(format!("The claim {} was already submitted ({}). Withdraw it first to change it.", r["expense"].as_str().unwrap_or(""), r["expense_status"].as_str().unwrap_or(""))));
             }
-            sqlx::query("UPDATE expenses SET merchant = ?, expense_date = ?, category = ?, amount = ?, currency = ?, tax = ?, description = ?, updated_at = ? WHERE id = ? AND user_id = ?")
+            crate::db::query("UPDATE expenses SET merchant = ?, expense_date = ?, category = ?, amount = ?, currency = ?, tax = ?, description = ?, updated_at = ? WHERE id = ? AND user_id = ?")
                 .bind(&merchant).bind(&date).bind(&category).bind(amount).bind(&currency).bind(tax).bind(&description).bind(now()).bind(eid).bind(&u.id)
                 .execute(&st.db).await?;
             add_event(&st, &u.tenant_id, "expense", eid, "Details checked", &u.name, None).await?;
@@ -180,7 +180,7 @@ pub async fn review(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
         None => {
             let eid = new_id();
             let reference = next_ref(&st, &u.tenant_id, "expenses", "EXP").await?;
-            sqlx::query(
+            crate::db::query(
                 "INSERT INTO expenses (id, tenant_id, user_id, reference, merchant, expense_date, category, amount, currency, tax, description, status, receipt_id, created_at, updated_at)
                  VALUES (?,?,?,?,?,?,?,?,?,?,?, 'Draft', ?, ?, ?)")
                 .bind(&eid).bind(&u.tenant_id).bind(&u.id).bind(&reference).bind(&merchant).bind(&date).bind(&category)
@@ -189,7 +189,7 @@ pub async fn review(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
             eid
         }
     };
-    sqlx::query("UPDATE receipts SET reviewed_at = ?, reviewed_by = ?, status = CASE WHEN status = 'Flagged' THEN status ELSE 'Linked' END WHERE id = ?")
+    crate::db::query("UPDATE receipts SET reviewed_at = ?, reviewed_by = ?, status = CASE WHEN status = 'Flagged' THEN status ELSE 'Linked' END WHERE id = ?")
         .bind(now()).bind(&u.id).bind(&id).execute(&st.db).await?;
     // Audit trail of what the person changed versus what was read.
     if let Some(oid) = r["ocr_id"].as_str() {
@@ -212,7 +212,7 @@ pub async fn review(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
 /// Not once its claim has been submitted (Finance relies on it) — withdraw the claim first.
 pub async fn delete(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     u.require("emp.receipts", "create")?;
-    let row: Option<(String, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+    let row: Option<(String, Option<String>, Option<String>, Option<String>)> = crate::db::query_as(
         "SELECT r.file_key, r.enhanced_key,
                 (SELECT e.reference FROM expenses e WHERE e.receipt_id = r.id AND e.status != 'Draft' LIMIT 1),
                 (SELECT e.status FROM expenses e WHERE e.receipt_id = r.id AND e.status != 'Draft' LIMIT 1)
@@ -222,14 +222,14 @@ pub async fn delete(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
     if let (Some(claim), Some(status)) = (claim, status) {
         return Err(AppError::Conflict(format!("This receipt is on claim {claim}, which was already submitted ({status}). Withdraw the claim first.")));
     }
-    let docs: Vec<(String, String)> = sqlx::query_as("SELECT id, file_key FROM ocr_documents WHERE source_receipt_id = ?").bind(&id).fetch_all(&st.db).await?;
+    let docs: Vec<(String, String)> = crate::db::query_as("SELECT id, file_key FROM ocr_documents WHERE source_receipt_id = ?").bind(&id).fetch_all(&st.db).await?;
     let mut tx = st.db.begin().await?;
-    sqlx::query("DELETE FROM entity_events WHERE entity_type = 'expense' AND entity_id IN (SELECT id FROM expenses WHERE receipt_id = ? AND status = 'Draft')").bind(&id).execute(&mut *tx).await?;
-    sqlx::query("DELETE FROM expenses WHERE receipt_id = ? AND status = 'Draft'").bind(&id).execute(&mut *tx).await?;
-    sqlx::query("DELETE FROM ocr_documents WHERE source_receipt_id = ?").bind(&id).execute(&mut *tx).await?;
+    crate::db::query("DELETE FROM entity_events WHERE entity_type = 'expense' AND entity_id IN (SELECT id FROM expenses WHERE receipt_id = ? AND status = 'Draft')").bind(&id).execute(&mut *tx).await?;
+    crate::db::query("DELETE FROM expenses WHERE receipt_id = ? AND status = 'Draft'").bind(&id).execute(&mut *tx).await?;
+    crate::db::query("DELETE FROM ocr_documents WHERE source_receipt_id = ?").bind(&id).execute(&mut *tx).await?;
     // A fuel fill-up keeps its record; it just no longer has the receipt attached.
-    sqlx::query("UPDATE vehicle_fuel_logs SET receipt_id = NULL WHERE receipt_id = ?").bind(&id).execute(&mut *tx).await?;
-    sqlx::query("DELETE FROM receipts WHERE id = ?").bind(&id).execute(&mut *tx).await?;
+    crate::db::query("UPDATE vehicle_fuel_logs SET receipt_id = NULL WHERE receipt_id = ?").bind(&id).execute(&mut *tx).await?;
+    crate::db::query("DELETE FROM receipts WHERE id = ?").bind(&id).execute(&mut *tx).await?;
     tx.commit().await?;
     let dir = &st.cfg.data_dir;
     for k in std::iter::once(key).chain(enhanced) { let _ = tokio::fs::remove_file(dir.join(k)).await; }

@@ -27,13 +27,13 @@ const CARTOONS: u32 = 24;
 pub const PERSON_EXTRAS: &str = "u.avatar, EXISTS (SELECT 1 FROM departments hd WHERE hd.head_user_id = u.id) AS is_head";
 
 async fn profile(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
-    let p = one(sqlx::query(&format!(
+    let p = one(crate::db::query(&format!(
         "SELECT u.id, u.name, u.email, u.employee_number, u.job_title, u.role, u.status, u.created_at, u.last_login, u.password_changed_at,
                 u.prefs, d.name AS department, hd.name AS heads_department, {PERSON_EXTRAS}
          FROM users u LEFT JOIN departments d ON d.id = u.department_id LEFT JOIN departments hd ON hd.head_user_id = u.id
          WHERE u.id = ?"
     )).bind(&u.id), &st.db).await?.ok_or(AppError::NotFound)?;
-    let groups: Vec<String> = sqlx::query_scalar("SELECT g.name FROM group_members gm JOIN groups g ON g.id = gm.group_id WHERE gm.user_id = ? ORDER BY g.name")
+    let groups: Vec<String> = crate::db::query_scalar("SELECT g.name FROM group_members gm JOIN groups g ON g.id = gm.group_id WHERE gm.user_id = ? ORDER BY g.name")
         .bind(&u.id).fetch_all(&st.db).await?;
     Ok(Json(json!({"profile": p, "groups": groups, "tenant": u.tenant_name})))
 }
@@ -50,7 +50,7 @@ async fn set_avatar(State(st): State<AppState>, u: AuthUser, Json(b): Json<Avata
             Some(format!("cartoon:{n}"))
         }
     };
-    sqlx::query("UPDATE users SET avatar = ? WHERE id = ?").bind(&v).bind(&u.id).execute(&st.db).await?;
+    crate::db::query("UPDATE users SET avatar = ? WHERE id = ?").bind(&v).bind(&u.id).execute(&st.db).await?;
     let _ = tokio::fs::remove_file(photo_path(&st, &u.tenant_id, &u.id)).await;
     u.audit(&st, "profile.avatar_changed", None, v.as_deref()).await;
     Ok(Json(json!({"avatar": v})))
@@ -83,14 +83,14 @@ async fn upload_photo(State(st): State<AppState>, u: AuthUser, mut mp: Multipart
     tokio::fs::write(&path, &png).await.map_err(anyhow::Error::from)?;
     // The version makes browsers fetch the new picture instead of a cached one.
     let v = format!("photo:{}", chrono::Utc::now().timestamp());
-    sqlx::query("UPDATE users SET avatar = ? WHERE id = ?").bind(&v).bind(&u.id).execute(&st.db).await?;
+    crate::db::query("UPDATE users SET avatar = ? WHERE id = ?").bind(&v).bind(&u.id).execute(&st.db).await?;
     u.audit(&st, "profile.photo_uploaded", None, None).await;
     Ok(Json(json!({"avatar": v})))
 }
 
 /// Someone's uploaded photo (anyone signed in to the same company).
 async fn photo(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Response> {
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE id = ? AND tenant_id = ?").bind(&id).bind(&u.tenant_id).fetch_one(&st.db).await?;
+    let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM users WHERE id = ? AND tenant_id = ?").bind(&id).bind(&u.tenant_id).fetch_one(&st.db).await?;
     if n == 0 { return Err(AppError::NotFound); }
     let bytes = tokio::fs::read(photo_path(&st, &u.tenant_id, &id)).await.map_err(|_| AppError::NotFound)?;
     Ok(Response::builder()
@@ -103,7 +103,7 @@ async fn photo(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) 
 // ------------------------------------------------------------------ devices
 
 async fn sessions(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
-    let rows = all(sqlx::query(
+    let rows = all(crate::db::query(
         "SELECT substr(token_hash, 1, 16) AS id, created_at, last_seen_at, user_agent, token_hash = ? AS current
          FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY COALESCE(last_seen_at, created_at) DESC",
     ).bind(&u.session).bind(&u.id).bind(now()), &st.db).await?;
@@ -112,14 +112,14 @@ async fn sessions(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Val
 
 async fn end_session(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     if id.len() != 16 || u.session.starts_with(&id) { return Err(bad("Use Log out to end this session.")); }
-    let r = sqlx::query("DELETE FROM sessions WHERE user_id = ? AND substr(token_hash, 1, 16) = ?").bind(&u.id).bind(&id).execute(&st.db).await?;
+    let r = crate::db::query("DELETE FROM sessions WHERE user_id = ? AND substr(token_hash, 1, 16) = ?").bind(&u.id).bind(&id).execute(&st.db).await?;
     if r.rows_affected() == 0 { return Err(AppError::NotFound); }
     u.audit(&st, "session.ended", None, None).await;
     Ok(Json(json!({"ok": true})))
 }
 
 async fn end_other_sessions(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
-    let r = sqlx::query("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?").bind(&u.id).bind(&u.session).execute(&st.db).await?;
+    let r = crate::db::query("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?").bind(&u.id).bind(&u.session).execute(&st.db).await?;
     u.audit(&st, "session.ended_others", None, Some(&r.rows_affected().to_string())).await;
     Ok(Json(json!({"ended": r.rows_affected()})))
 }
@@ -130,7 +130,7 @@ async fn set_prefs(State(st): State<AppState>, u: AuthUser, Json(b): Json<Value>
     if !b.is_object() { return Err(bad("Preferences must be an object.")); }
     let text = b.to_string();
     if text.len() > 2000 { return Err(bad("Too many preferences.")); }
-    sqlx::query("UPDATE users SET prefs = ? WHERE id = ?").bind(&text).bind(&u.id).execute(&st.db).await?;
+    crate::db::query("UPDATE users SET prefs = ? WHERE id = ?").bind(&text).bind(&u.id).execute(&st.db).await?;
     Ok(Json(json!({"prefs": b})))
 }
 
@@ -141,14 +141,14 @@ struct HeadBody { user_id: Option<String> }
 
 async fn set_head(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<HeadBody>) -> AppResult<Json<Value>> {
     u.require("adm.departments", "manage")?;
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM departments WHERE id = ? AND tenant_id = ?").bind(&id).bind(&u.tenant_id).fetch_one(&st.db).await?;
+    let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM departments WHERE id = ? AND tenant_id = ?").bind(&id).bind(&u.tenant_id).fetch_one(&st.db).await?;
     if n == 0 { return Err(AppError::NotFound); }
     let head = b.user_id.filter(|x| !x.is_empty());
     if let Some(h) = &head {
-        let ok: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE id = ? AND tenant_id = ?").bind(h).bind(&u.tenant_id).fetch_one(&st.db).await?;
+        let ok: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM users WHERE id = ? AND tenant_id = ?").bind(h).bind(&u.tenant_id).fetch_one(&st.db).await?;
         if ok == 0 { return Err(bad("That person isn't in this company.")); }
     }
-    sqlx::query("UPDATE departments SET head_user_id = ? WHERE id = ?").bind(&head).bind(&id).execute(&st.db).await?;
+    crate::db::query("UPDATE departments SET head_user_id = ? WHERE id = ?").bind(&head).bind(&id).execute(&st.db).await?;
     u.audit(&st, "department.head_set", Some(&id), head.as_deref()).await;
     Ok(Json(json!({"ok": true})))
 }

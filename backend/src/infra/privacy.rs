@@ -10,7 +10,7 @@
 use std::sync::OnceLock;
 
 use regex::Regex;
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 
 /// The short ID shown for a company user (U-…) or platform staff (P-…).
 pub fn pseudonym(kind: &str, id: &str) -> String {
@@ -29,21 +29,21 @@ pub fn mask_email(e: &str) -> String {
 }
 
 /// Replaces emails and the names of known people in `text` with their IDs.
-pub async fn scrub(db: &SqlitePool, tenant: Option<&str>, text: &str) -> String {
+pub async fn scrub(db: &PgPool, tenant: Option<&str>, text: &str) -> String {
     if text.is_empty() { return String::new(); }
     let mut out = text.to_string();
     // Emails → the account's ID (or masked when it's nobody's account).
     let emails: Vec<String> = email_re().find_iter(text).map(|m| m.as_str().to_string()).collect();
     for e in emails {
-        let id: Option<(String, &str)> = match sqlx::query_scalar::<_, String>("SELECT id FROM users WHERE lower(email) = lower(?)").bind(&e).fetch_optional(db).await.ok().flatten() {
+        let id: Option<(String, &str)> = match crate::db::query_scalar::<_, String>("SELECT id FROM users WHERE lower(email) = lower(?)").bind(&e).fetch_optional(db).await.ok().flatten() {
             Some(id) => Some((id, "user")),
-            None => sqlx::query_scalar::<_, String>("SELECT id FROM platform_users WHERE lower(email) = lower(?)").bind(&e).fetch_optional(db).await.ok().flatten().map(|id| (id, "platform")),
+            None => crate::db::query_scalar::<_, String>("SELECT id FROM platform_users WHERE lower(email) = lower(?)").bind(&e).fetch_optional(db).await.ok().flatten().map(|id| (id, "platform")),
         };
         out = out.replace(&e, &match id { Some((id, k)) => pseudonym(k, &id), None => mask_email(&e) });
     }
     // Names of people in this company (longest first, so "Chipo Marufu" goes before "Chipo").
     if let Some(t) = tenant {
-        let mut people: Vec<(String, String)> = sqlx::query_as("SELECT id, name FROM users WHERE tenant_id = ? AND length(name) >= 3")
+        let mut people: Vec<(String, String)> = crate::db::query_as("SELECT id, name FROM users WHERE tenant_id = ? AND length(name) >= 3")
             .bind(t).fetch_all(db).await.unwrap_or_default();
         people.sort_by_key(|(_, n)| std::cmp::Reverse(n.len()));
         for (id, name) in people {
@@ -52,33 +52,6 @@ pub async fn scrub(db: &SqlitePool, tenant: Option<&str>, text: &str) -> String 
         }
     }
     out
-}
-
-/// Existing audit entries: actors and their details pseudonymized once (the log is append-only,
-/// so its guard is lifted only for this one change).
-pub async fn pseudonymize_existing(db: &SqlitePool) -> sqlx::Result<()> {
-    let done: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM app_upgrades WHERE name = 'audit.pseudonymized'").fetch_one(db).await?;
-    if done > 0 { return Ok(()); }
-    let rows: Vec<(i64, Option<String>, String, Option<String>, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT id, tenant_id, actor_type, actor_id, actor_email, target, detail FROM audit_log").fetch_all(db).await?;
-    let mut fixed = vec![];
-    for (id, tenant, kind, actor, email, target, detail) in rows {
-        let who = actor.as_deref().map(|a| pseudonym(&kind, a)).or(email.as_deref().map(mask_email));
-        let t = match &target { Some(x) => Some(scrub(db, tenant.as_deref(), x).await), None => None };
-        let d = match &detail { Some(x) => Some(scrub(db, tenant.as_deref(), x).await), None => None };
-        if who != email || t != target || d != detail { fixed.push((id, who, t, d)); }
-    }
-    let triggers: Vec<(String, String)> = sqlx::query_as("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'audit_log'").fetch_all(db).await?;
-    let mut tx = db.begin().await?;
-    for (name, _) in &triggers { sqlx::query(&format!("DROP TRIGGER IF EXISTS \"{name}\"")).execute(&mut *tx).await?; }
-    for (id, who, t, d) in &fixed {
-        sqlx::query("UPDATE audit_log SET actor_email = ?, target = ?, detail = ? WHERE id = ?").bind(who).bind(t).bind(d).bind(id).execute(&mut *tx).await?;
-    }
-    for (_, sql) in &triggers { sqlx::query(sql).execute(&mut *tx).await?; }
-    sqlx::query("INSERT OR IGNORE INTO app_upgrades (name, applied_at) VALUES ('audit.pseudonymized', datetime('now'))").execute(&mut *tx).await?;
-    tx.commit().await?;
-    if !fixed.is_empty() { tracing::info!("Audit log: {} entries pseudonymized.", fixed.len()); }
-    Ok(())
 }
 
 #[cfg(test)]

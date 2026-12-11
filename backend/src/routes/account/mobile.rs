@@ -52,11 +52,11 @@ fn server_url(st: &AppState, h: &HeaderMap) -> String {
 
 async fn issue(st: &AppState, h: &HeaderMap, tenant: &str, user: &str, by: &str, valid: Duration) -> AppResult<Value> {
     // A new code replaces any unused one for the same person.
-    sqlx::query("UPDATE app_signin_codes SET expires_at = ? WHERE user_id = ? AND used_at IS NULL AND expires_at > ?")
+    crate::db::query("UPDATE app_signin_codes SET expires_at = ? WHERE user_id = ? AND used_at IS NULL AND expires_at > ?")
         .bind(now()).bind(user).bind(now()).execute(&st.db).await?;
     let code = new_code();
     let expires = in_future(valid);
-    sqlx::query("INSERT INTO app_signin_codes (id, tenant_id, user_id, code_hash, created_by, created_at, expires_at) VALUES (?,?,?,?,?,?,?)")
+    crate::db::query("INSERT INTO app_signin_codes (id, tenant_id, user_id, code_hash, created_by, created_at, expires_at) VALUES (?,?,?,?,?,?,?)")
         .bind(new_id()).bind(tenant).bind(user).bind(sha256_hex(normalise(&code).as_bytes())).bind(by).bind(now()).bind(&expires)
         .execute(&st.db).await?;
     let server = server_url(st, h);
@@ -76,7 +76,7 @@ async fn my_code(State(st): State<AppState>, h: HeaderMap, u: AuthUser) -> AppRe
 /// Company Admin: a code for a person (24 hours), to hand over when setting up their phone.
 async fn user_code(State(st): State<AppState>, h: HeaderMap, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     u.require("adm.users", "manage")?;
-    let who: Option<(String, String)> = sqlx::query_as("SELECT email, role FROM users WHERE id = ? AND tenant_id = ? AND status = 'active'")
+    let who: Option<(String, String)> = crate::db::query_as("SELECT email, role FROM users WHERE id = ? AND tenant_id = ? AND status = 'active'")
         .bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
     let (email, role) = who.ok_or_else(|| bad("Only active people can sign in to the app."))?;
     if role == "garage" { return Err(bad("Garage accounts use the web Garage portal only.")); }
@@ -94,20 +94,20 @@ async fn signin(State(st): State<AppState>, Json(b): Json<SigninBody>) -> AppRes
     if code.len() != 10 { return Err(bad("Enter the 10-character code from Vantora on the web.")); }
     let hash = sha256_hex(code.as_bytes());
     // Claim the code atomically, so it can't be used twice.
-    let claimed = sqlx::query("UPDATE app_signin_codes SET used_at = ? WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?")
+    let claimed = crate::db::query("UPDATE app_signin_codes SET used_at = ? WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?")
         .bind(now()).bind(&hash).bind(now()).execute(&st.db).await?;
     if claimed.rows_affected() == 0 {
         crate::audit::log(&st.db, None, "system", None, None, "mobile.signin_failed", None, None).await;
         return Err(bad("This code is not valid, has expired or was already used. Create a new one on the web."));
     }
-    let (user, tenant): (String, String) = sqlx::query_as("SELECT user_id, tenant_id FROM app_signin_codes WHERE code_hash = ?").bind(&hash).fetch_one(&st.db).await?;
-    let ok: Option<(String, String, String, String)> = sqlx::query_as(
+    let (user, tenant): (String, String) = crate::db::query_as("SELECT user_id, tenant_id FROM app_signin_codes WHERE code_hash = ?").bind(&hash).fetch_one(&st.db).await?;
+    let ok: Option<(String, String, String, String)> = crate::db::query_as(
         "SELECT u.name, u.email, u.role, t.name FROM users u JOIN tenants t ON t.id = u.tenant_id WHERE u.id = ? AND u.status = 'active' AND t.status = 'active'")
         .bind(&user).fetch_optional(&st.db).await?;
     let (name, email, role, company) = ok.ok_or_else(|| bad("This account can't sign in. Ask your Company Admin."))?;
     let token = random_token();
     let device = b.device_name.as_deref().map(|d| d.chars().take(80).collect::<String>()).unwrap_or_else(|| "phone".into());
-    sqlx::query("INSERT INTO sessions (token_hash, user_id, tenant_id, expires_at, created_at, user_agent, last_seen_at) VALUES (?,?,?,?,?,?,?)")
+    crate::db::query("INSERT INTO sessions (token_hash, user_id, tenant_id, expires_at, created_at, user_agent, last_seen_at) VALUES (?,?,?,?,?,?,?)")
         .bind(sha256_hex(token.as_bytes())).bind(&user).bind(&tenant).bind(in_future(Duration::days(MOBILE_SESSION_DAYS))).bind(now())
         .bind(format!("Vantora app · {device}")).bind(now()).execute(&st.db).await?;
     crate::audit::log(&st.db, Some(&tenant), "user", Some(&user), Some(&email), "mobile.signed_in", Some(&device), None).await;
@@ -122,22 +122,22 @@ struct LoginBody { email: Option<String>, password: Option<String>, device_name:
 async fn login(State(st): State<AppState>, Json(b): Json<LoginBody>) -> AppResult<Json<Value>> {
     let (user, tenant, email) = crate::auth::verify_login(&st, crate::auth::Realm::User, &req_str(&b.email, "Email")?, b.password.as_deref().unwrap_or("")).await?;
     let tenant = tenant.ok_or_else(|| bad("This account can't sign in. Ask your Company Admin."))?;
-    let (name, role, company, must_change): (String, String, String, bool) = sqlx::query_as(
-        "SELECT u.name, u.role, t.name, COALESCE(u.must_change_password, 0) FROM users u JOIN tenants t ON t.id = u.tenant_id WHERE u.id = ?")
+    let (name, role, company, must_change): (String, String, String, bool) = crate::db::query_as(
+        "SELECT u.name, u.role, t.name, COALESCE(u.must_change_password, 0) <> 0 FROM users u JOIN tenants t ON t.id = u.tenant_id WHERE u.id = ?")
         .bind(&user).fetch_one(&st.db).await?;
     let token = random_token();
     let device = b.device_name.as_deref().map(|d| d.chars().take(80).collect::<String>()).unwrap_or_else(|| "phone".into());
-    sqlx::query("INSERT INTO sessions (token_hash, user_id, tenant_id, expires_at, created_at, user_agent, last_seen_at) VALUES (?,?,?,?,?,?,?)")
+    crate::db::query("INSERT INTO sessions (token_hash, user_id, tenant_id, expires_at, created_at, user_agent, last_seen_at) VALUES (?,?,?,?,?,?,?)")
         .bind(sha256_hex(token.as_bytes())).bind(&user).bind(&tenant).bind(in_future(Duration::days(MOBILE_SESSION_DAYS))).bind(now())
         .bind(format!("Vantora app · {device}")).bind(now()).execute(&st.db).await?;
-    sqlx::query("UPDATE users SET last_login = ? WHERE id = ?").bind(now()).bind(&user).execute(&st.db).await?;
+    crate::db::query("UPDATE users SET last_login = ? WHERE id = ?").bind(now()).bind(&user).execute(&st.db).await?;
     crate::audit::log(&st.db, Some(&tenant), "user", Some(&user), Some(&email), "mobile.signed_in", Some(&device), Some("password")).await;
     Ok(Json(json!({"token": format!("app_{token}"), "user": {"id": user, "name": name, "email": email, "role": role}, "company": company, "must_change_password": must_change})))
 }
 
 /// The app signs out: its session ends on the server too.
 async fn logout(State(st): State<AppState>, u: crate::auth::AuthUser) -> AppResult<Json<Value>> {
-    sqlx::query("DELETE FROM sessions WHERE token_hash = ? AND user_id = ?").bind(&u.session).bind(&u.id).execute(&st.db).await?;
+    crate::db::query("DELETE FROM sessions WHERE token_hash = ? AND user_id = ?").bind(&u.session).bind(&u.id).execute(&st.db).await?;
     Ok(Json(json!({"ok": true})))
 }
 

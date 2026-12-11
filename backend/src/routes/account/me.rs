@@ -6,7 +6,7 @@ use crate::{auth::AuthUser, perms, state::AppState};
 /// The single source of truth for the client: who am I, what may I do, what is my menu.
 /// The web app polls this so revoked access disappears without signing out.
 async fn me(State(st): State<AppState>, u: AuthUser) -> Json<Value> {
-    let extra: Option<(Option<String>, i64, Option<String>)> = sqlx::query_as(
+    let extra: Option<(Option<String>, i64, Option<String>)> = crate::db::query_as(
         "SELECT u.avatar, EXISTS (SELECT 1 FROM departments hd WHERE hd.head_user_id = u.id), u.prefs FROM users u WHERE u.id = ?",
     ).bind(&u.id).fetch_optional(&st.db).await.ok().flatten();
     let (avatar, is_head, prefs) = extra.unwrap_or((None, 0, None));

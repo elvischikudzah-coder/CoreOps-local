@@ -17,7 +17,7 @@ use crate::{
 pub async fn send(st: &AppState, to: &str, subject: &str, body: &str, link: Option<&str>) {
     let id = new_id();
     let via = if st.cfg.smtp.is_some() { "smtp_queued" } else { "local_inbox" };
-    let r = sqlx::query(
+    let r = crate::db::query(
         "INSERT INTO outbox_emails (id, to_addr, subject, body_text, link, delivered_via, created_at)
          VALUES (?,?,?,?,?,?,?)",
     )
@@ -47,7 +47,7 @@ pub async fn deliver(st: &AppState, inbox_id: &str, to: &str, subject: &str, bod
         async move { send_smtp(&s, &to, &subject, &body).await.map_err(|e| format!("{e:#}")) }
     }).await;
     let via = if r.is_ok() { "smtp" } else { "smtp_failed" };
-    let _ = sqlx::query("UPDATE outbox_emails SET delivered_via = ? WHERE id = ?").bind(via).bind(inbox_id).execute(&st.db).await;
+    let _ = crate::db::query("UPDATE outbox_emails SET delivered_via = ? WHERE id = ?").bind(via).bind(inbox_id).execute(&st.db).await;
     r
 }
 

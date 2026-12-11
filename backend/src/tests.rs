@@ -19,9 +19,10 @@ use crate::{
 const PW: &str = seed::DEMO_PASSWORD;
 
 async fn setup() -> (Router, Router, AppState) {
+    let _ = tracing_subscriber::fmt().with_test_writer().with_env_filter(tracing_subscriber::EnvFilter::try_from_env("TEST_LOG").unwrap_or_else(|_| "warn".into())).try_init();
     let dir = std::env::temp_dir().join(format!("vantora-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
-    let pool = db::connect(&dir.join("t.db")).await.unwrap();
+    let pool = db::connect(&fresh_database().await).await.unwrap();
     let st = AppState {
         db: pool,
         cfg: Config {
@@ -38,6 +39,24 @@ async fn setup() -> (Router, Router, AppState) {
     seed::demo(&st).await.unwrap();
     seed::bootstrap(&st, "superadmin@vantora.local").await.unwrap();
     (app_router(st.clone()), console_router(st.clone()), st)
+}
+
+/// A new, empty database on the test Postgres server (TEST_DATABASE_URL, by default the one
+/// `docker compose up -d db` starts). Databases left by earlier test runs are removed first.
+async fn fresh_database() -> String {
+    static CLEANED: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+    let base = std::env::var("TEST_DATABASE_URL").unwrap_or_else(|_| "postgres://vantora:vantora@localhost:5432/postgres".into());
+    let admin = sqlx::PgPool::connect(&base).await.expect("Postgres for tests: run `docker compose up -d db` first");
+    let run = format!("vantora_test_{}_", std::process::id());
+    CLEANED.get_or_init(|| async {
+        let old: Vec<String> = sqlx::query_scalar("SELECT datname FROM pg_database WHERE datname LIKE 'vantora\\_test\\_%' AND datname NOT LIKE $1")
+            .bind(format!("{run}%")).fetch_all(&admin).await.unwrap();
+        for d in old { let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS {d} WITH (FORCE)")).execute(&admin).await; }
+    }).await;
+    let name = format!("{run}{}", uuid::Uuid::new_v4().simple());
+    sqlx::query(&format!("CREATE DATABASE {name}")).execute(&admin).await.unwrap();
+    admin.close().await;
+    format!("{}/{name}", &base[..base.rfind('/').unwrap()])
 }
 
 struct Client {
@@ -102,7 +121,7 @@ fn nav_paths(me: &Value) -> Vec<String> {
 }
 
 async fn last_link(st: &AppState, to: &str) -> String {
-    let link: String = sqlx::query_scalar("SELECT link FROM outbox_emails WHERE to_addr = ? ORDER BY created_at DESC, rowid DESC LIMIT 1")
+    let link: String = crate::db::query_scalar("SELECT link FROM outbox_emails WHERE to_addr = ? ORDER BY seq DESC LIMIT 1")
         .bind(to).fetch_one(&st.db).await.unwrap();
     link.split("token=").nth(1).unwrap().to_string()
 }
@@ -170,7 +189,7 @@ async fn removing_a_feature_from_a_group_revokes_menu_and_api() {
 #[tokio::test]
 async fn per_person_deny_wins_over_group() {
     let (app, _, st) = setup().await;
-    let chipo: String = sqlx::query_scalar("SELECT id FROM users WHERE email = 'chipo@demo.co.zw'").fetch_one(&st.db).await.unwrap();
+    let chipo: String = crate::db::query_scalar("SELECT id FROM users WHERE email = 'chipo@demo.co.zw'").fetch_one(&st.db).await.unwrap();
     let (mut admin, _) = Client::login(&app, "admin@demo.co.zw", PW).await;
     let (s, _) = admin.req("PUT", &format!("/api/admin/users/{chipo}/overrides"), Some(json!({"overrides": [{"feature": "emp.petty_cash", "action": "view", "effect": "deny"}]}))).await;
     assert_eq!(s, StatusCode::OK);
@@ -242,7 +261,7 @@ async fn invite_email_link_sets_password_once() {
 #[tokio::test]
 async fn admin_temporary_password_forces_change() {
     let (app, _, st) = setup().await;
-    let uid: String = sqlx::query_scalar("SELECT id FROM users WHERE email = 'chipo@demo.co.zw'").fetch_one(&st.db).await.unwrap();
+    let uid: String = crate::db::query_scalar("SELECT id FROM users WHERE email = 'chipo@demo.co.zw'").fetch_one(&st.db).await.unwrap();
     let (mut admin, _) = Client::login(&app, "admin@demo.co.zw", PW).await;
     assert_eq!(admin.req("POST", &format!("/api/admin/users/{uid}/set-password"), Some(json!({"password": "TempPass2026"}))).await.0, StatusCode::OK);
     let (mut c, s) = Client::login(&app, "chipo@demo.co.zw", "TempPass2026").await;
@@ -262,11 +281,11 @@ async fn expired_guest_and_suspended_users_cannot_sign_in() {
     let (app, _, st) = setup().await;
     let (mut g, s) = Client::login(&app, "auditor@demo.co.zw", PW).await;
     assert_eq!(s, StatusCode::OK);
-    sqlx::query("UPDATE users SET guest_expires_at = '2000-01-01T00:00:00Z' WHERE email = 'auditor@demo.co.zw'").execute(&st.db).await.unwrap();
+    crate::db::query("UPDATE users SET guest_expires_at = '2000-01-01T00:00:00Z' WHERE email = 'auditor@demo.co.zw'").execute(&st.db).await.unwrap();
     assert_eq!(g.req("GET", "/api/me", None).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(Client::login(&app, "auditor@demo.co.zw", PW).await.1, StatusCode::UNAUTHORIZED);
 
-    let uid: String = sqlx::query_scalar("SELECT id FROM users WHERE email = 'tariro@demo.co.zw'").fetch_one(&st.db).await.unwrap();
+    let uid: String = crate::db::query_scalar("SELECT id FROM users WHERE email = 'tariro@demo.co.zw'").fetch_one(&st.db).await.unwrap();
     let (mut t, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
     let (mut admin, _) = Client::login(&app, "admin@demo.co.zw", PW).await;
     admin.req("POST", &format!("/api/admin/users/{uid}/status"), Some(json!({"status": "suspended"}))).await;
@@ -519,13 +538,13 @@ async fn mdm_enroll_then_track_only_when_lost() {
     assert_eq!(ci["tracking"], false);
     let (_, l) = phone_req(&app, "POST", "/api/device/locations", Some(&token), json!({"points": [{"lat": -18.97, "lng": 32.67}]})).await;
     assert_eq!(l["accepted"], 0);
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM device_locations").fetch_one(&st.db).await.unwrap();
+    let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM device_locations").fetch_one(&st.db).await.unwrap();
     assert_eq!(n, 0);
     assert_eq!(phone_req(&app, "POST", "/api/device/checkin", Some("wrong"), json!({})).await.0, StatusCode::UNAUTHORIZED);
 
     // Another employee can't report this phone; its owner can. Employees can't see lost reports.
     let (mut chipo, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
-    let asset: String = sqlx::query_scalar("SELECT id FROM it_assets WHERE serial = 'R58W30ABCD1'").fetch_one(&st.db).await.unwrap();
+    let asset: String = crate::db::query_scalar("SELECT id FROM it_assets WHERE serial = 'R58W30ABCD1'").fetch_one(&st.db).await.unwrap();
     assert_eq!(chipo.req("POST", "/api/devices/lost", Some(json!({"asset_id": asset}))).await.0, StatusCode::NOT_FOUND);
     let (mut owner, _) = Client::login(&app, "compliance@demo.co.zw", PW).await;
     let (s, rep) = owner.req("POST", "/api/devices/lost", Some(json!({"asset_id": asset, "last_place": "Mutare bus terminus", "circumstances": "Left on a bus"}))).await;
@@ -579,7 +598,7 @@ async fn mdm_enroll_then_track_only_when_lost() {
     assert_eq!(e2["device_id"], device.as_str());
     assert_eq!(e2["state"], "Enrolled");
     assert_eq!(phone_req(&app, "POST", "/api/device/checkin", Some(&token), json!({})).await.0, StatusCode::UNAUTHORIZED);
-    let reset: i64 = sqlx::query_scalar("SELECT reset_detected FROM device_enrollments WHERE device_id = ? ORDER BY enrolled_at DESC, rowid DESC LIMIT 1").bind(&device).fetch_one(&st.db).await.unwrap();
+    let reset: i64 = crate::db::query_scalar("SELECT reset_detected FROM device_enrollments WHERE device_id = ? ORDER BY seq DESC LIMIT 1").bind(&device).fetch_one(&st.db).await.unwrap();
     assert_eq!(reset, 1);
 
     // An unknown phone waits for IT to verify it.
@@ -668,7 +687,7 @@ async fn lunch_today_only_marked_automatically_and_on_the_sheet() {
     let (_, co) = c.req("GET", "/api/meals/orders", None).await;
     let cid = co["orders"][0]["id"].as_str().unwrap().to_string();
     assert_eq!(c.req("DELETE", &format!("/api/meals/orders/{cid}"), None).await.0, StatusCode::OK);
-    let marked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM meal_entries WHERE user_id = ? AND meal_date = ?").bind(&chipo).bind(&today).fetch_one(&st.db).await.unwrap();
+    let marked: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM meal_entries WHERE user_id = ? AND meal_date = ?").bind(&chipo).bind(&today).fetch_one(&st.db).await.unwrap();
     assert_eq!(marked, 0);
 
     // Dishes: today and tomorrow only (no planning the whole week).
@@ -682,7 +701,7 @@ async fn lunch_today_only_marked_automatically_and_on_the_sheet() {
     assert_eq!(r["suggested"], true);
     let fid = r["id"].as_str().unwrap().to_string();
     let lunches = "SELECT COUNT(*) FROM meal_orders WHERE for_user_id = ? AND order_date = ? AND status IN ('Ordered','Served')";
-    let not_yet: i64 = sqlx::query_scalar(lunches).bind(&farai).bind(&today).fetch_one(&st.db).await.unwrap();
+    let not_yet: i64 = crate::db::query_scalar(lunches).bind(&farai).bind(&today).fetch_one(&st.db).await.unwrap();
     assert_eq!(not_yet, 0);
     let (mut f, _) = Client::login(&app, "finance@demo.co.zw", PW).await;
     let (_, fnots) = f.req("GET", "/api/notifications", None).await;
@@ -693,7 +712,7 @@ async fn lunch_today_only_marked_automatically_and_on_the_sheet() {
     assert_eq!(t.req("POST", &format!("/api/meals/orders/{fid}/reply"), Some(json!({"accept": true}))).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(f.req("POST", &format!("/api/meals/orders/{fid}/reply"), Some(json!({"accept": true}))).await.0, StatusCode::OK);
     assert_eq!(f.req("POST", &format!("/api/meals/orders/{fid}/reply"), Some(json!({"accept": false}))).await.0, StatusCode::BAD_REQUEST);
-    let accepted: i64 = sqlx::query_scalar(lunches).bind(&farai).bind(&today).fetch_one(&st.db).await.unwrap();
+    let accepted: i64 = crate::db::query_scalar(lunches).bind(&farai).bind(&today).fetch_one(&st.db).await.unwrap();
     assert_eq!(accepted, 1);
     // Tomorrow's suggestion, rejected: the canteen is told; not two days ahead.
     assert_eq!(k.req("POST", "/api/meals/orders", Some(json!({"for": "employee", "user_id": farai, "date": after}))).await.0, StatusCode::BAD_REQUEST);
@@ -728,7 +747,7 @@ async fn lunch_today_only_marked_automatically_and_on_the_sheet() {
     assert_eq!(k.req("POST", "/api/kitchen/sheets", Some(json!({"start": today, "end": "2000-01-01"}))).await.0, StatusCode::BAD_REQUEST);
     assert_ne!(t.req("POST", "/api/kitchen/sheets", Some(json!({"start": today, "end": today}))).await.0, StatusCode::OK);
     // The workbook builds (one tab per sheet).
-    let tenant: String = sqlx::query_scalar("SELECT tenant_id FROM users WHERE email = 'kitchen@demo.co.zw'").fetch_one(&st.db).await.unwrap();
+    let tenant: String = crate::db::query_scalar("SELECT tenant_id FROM users WHERE email = 'kitchen@demo.co.zw'").fetch_one(&st.db).await.unwrap();
     let bytes = crate::routes::kitchen::lunch::workbook(&st.db, &tenant).await.unwrap();
     assert!(bytes.len() > 1000 && bytes.starts_with(b"PK"));
     // Microsoft 365: validated; the secret is never sent back.
@@ -779,7 +798,7 @@ async fn bulk_import_locations_without_inspections() {
 #[tokio::test]
 async fn petty_cash_goes_to_the_chosen_approver_then_finance_and_can_be_split_by_department() {
     let (app, _, st) = setup().await;
-    let chipo: String = sqlx::query_scalar("SELECT id FROM users WHERE email = 'chipo@demo.co.zw'").fetch_one(&st.db).await.unwrap();
+    let chipo: String = crate::db::query_scalar("SELECT id FROM users WHERE email = 'chipo@demo.co.zw'").fetch_one(&st.db).await.unwrap();
     let (mut tariro, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
     // An approver is required, and it can't be yourself.
     let body = |a: &str| json!({"kind": "petty_cash", "title": "Client lunch", "amount": 40, "currency": "USD", "approver_id": a});
@@ -800,7 +819,7 @@ async fn petty_cash_goes_to_the_chosen_approver_then_finance_and_can_be_split_by
     assert_eq!(c.req("GET", &format!("/api/requests/{id}"), None).await.0, StatusCode::OK);
     assert_eq!(c.req("POST", &format!("/api/requests/{id}/approver-decision"), Some(json!({"decision": "approve"}))).await.0, StatusCode::OK);
     assert_eq!(fin.req("POST", &format!("/api/finance/requests/{id}/decision"), Some(json!({"decision": "approve"}))).await.0, StatusCode::OK);
-    let status: String = sqlx::query_scalar("SELECT status FROM requests WHERE id = ?").bind(&id).fetch_one(&st.db).await.unwrap();
+    let status: String = crate::db::query_scalar("SELECT status FROM requests WHERE id = ?").bind(&id).fetch_one(&st.db).await.unwrap();
     assert_eq!(status, "Approved");
 
     // Finance gives 600 to a department: split between people (must add up), or one custodian.
@@ -814,7 +833,7 @@ async fn petty_cash_goes_to_the_chosen_approver_then_finance_and_can_be_split_by
     let (s, r) = fin.req("POST", "/api/finance/petty-cash/issue", Some(good)).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(r["references"].as_array().unwrap().len(), 2);
-    let queued: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM payments p JOIN requests r ON r.id = p.source_id WHERE r.batch_ref = ?").bind(r["batch"].as_str().unwrap()).fetch_one(&st.db).await.unwrap();
+    let queued: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM payments p JOIN requests r ON r.id = p.source_id WHERE r.batch_ref = ?").bind(r["batch"].as_str().unwrap()).fetch_one(&st.db).await.unwrap();
     assert_eq!(queued, 2);
     let whole = json!({"department_id": did, "purpose": "Office float", "amount": 600, "mode": "department", "custodian_id": people[0]});
     let (s, r) = fin.req("POST", "/api/finance/petty-cash/issue", Some(whole)).await;
@@ -827,9 +846,9 @@ async fn petty_cash_goes_to_the_chosen_approver_then_finance_and_can_be_split_by
 #[tokio::test]
 async fn provincial_managers_remove_only_their_own_locations() {
     let (app, _, st) = setup().await;
-    let nyasha: String = sqlx::query_scalar("SELECT id FROM users WHERE email = 'compliance@demo.co.zw'").fetch_one(&st.db).await.unwrap();
-    let mine: String = sqlx::query_scalar("SELECT location_id FROM location_managers WHERE user_id = ? LIMIT 1").bind(&nyasha).fetch_one(&st.db).await.unwrap();
-    let other: String = sqlx::query_scalar("SELECT id FROM locations WHERE id NOT IN (SELECT location_id FROM location_managers WHERE user_id = ?) LIMIT 1").bind(&nyasha).fetch_one(&st.db).await.unwrap();
+    let nyasha: String = crate::db::query_scalar("SELECT id FROM users WHERE email = 'compliance@demo.co.zw'").fetch_one(&st.db).await.unwrap();
+    let mine: String = crate::db::query_scalar("SELECT location_id FROM location_managers WHERE user_id = ? LIMIT 1").bind(&nyasha).fetch_one(&st.db).await.unwrap();
+    let other: String = crate::db::query_scalar("SELECT id FROM locations WHERE id NOT IN (SELECT location_id FROM location_managers WHERE user_id = ?) LIMIT 1").bind(&nyasha).fetch_one(&st.db).await.unwrap();
     let (mut c, _) = Client::login(&app, "compliance@demo.co.zw", PW).await;
     // Someone else's location only: refused.
     assert_eq!(c.req("POST", "/api/compliance/locations/remove", Some(json!({"ids": [other]}))).await.0, StatusCode::BAD_REQUEST);
@@ -849,8 +868,8 @@ async fn provincial_managers_remove_only_their_own_locations() {
 #[tokio::test]
 async fn a_new_inspection_is_scored_and_updates_the_location() {
     let (app, _, st) = setup().await;
-    let nyasha: String = sqlx::query_scalar("SELECT id FROM users WHERE email = 'compliance@demo.co.zw'").fetch_one(&st.db).await.unwrap();
-    let mine: String = sqlx::query_scalar("SELECT location_id FROM location_managers WHERE user_id = ? LIMIT 1").bind(&nyasha).fetch_one(&st.db).await.unwrap();
+    let nyasha: String = crate::db::query_scalar("SELECT id FROM users WHERE email = 'compliance@demo.co.zw'").fetch_one(&st.db).await.unwrap();
+    let mine: String = crate::db::query_scalar("SELECT location_id FROM location_managers WHERE user_id = ? LIMIT 1").bind(&nyasha).fetch_one(&st.db).await.unwrap();
     let (mut c, _) = Client::login(&app, "compliance@demo.co.zw", PW).await;
     let (_, tpl) = c.req("GET", "/api/compliance/template", None).await;
     let keys: Vec<String> = tpl["categories"].as_array().unwrap().iter().flat_map(|c| c["items"].as_array().unwrap().iter().map(|i| i["key"].as_str().unwrap().to_string())).collect();
@@ -925,7 +944,7 @@ async fn offline_outbox_resend_does_not_duplicate() {
     assert_eq!(s1, StatusCode::OK);
     assert_eq!(s2, StatusCode::OK);
     assert_eq!(r1["reference"], r2["reference"], "the resend gets the first answer");
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM expenses WHERE merchant = 'Offline Cafe'").fetch_one(&st.db).await.unwrap();
+    let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM expenses WHERE merchant = 'Offline Cafe'").fetch_one(&st.db).await.unwrap();
     assert_eq!(n, 1);
     // A new key is a new change; the same key on another endpoint is refused.
     assert_eq!(c.req_key("POST", "/api/expenses", claim.clone(), "outbox-abc-2").await.0, StatusCode::OK);
@@ -968,7 +987,7 @@ async fn fuel_fill_up_records_odometer_and_receipt() {
     let (_, fuel) = t.req("GET", &format!("/api/my-vehicle/{id}/fuel"), None).await;
     assert_eq!(fuel["items"][0]["reading"], json!(reading));
     assert_eq!(fuel["items"][0]["litres"], json!(40.0));
-    let mileage: i64 = sqlx::query_scalar("SELECT mileage FROM vehicles WHERE id = ?").bind(&id).fetch_one(&st.db).await.unwrap();
+    let mileage: i64 = crate::db::query_scalar("SELECT mileage FROM vehicles WHERE id = ?").bind(&id).fetch_one(&st.db).await.unwrap();
     assert_eq!(mileage, reading);
     let (_, receipts) = t.req("GET", "/api/receipts", None).await;
     assert_eq!(receipts["items"].as_array().unwrap().len(), 1);
@@ -977,12 +996,12 @@ async fn fuel_fill_up_records_odometer_and_receipt() {
 
     // A receipt on a submitted claim can't be deleted; a draft one can (the fill-up stays).
     let rid = receipts["items"][0]["id"].as_str().unwrap().to_string();
-    sqlx::query("INSERT INTO expenses (id, tenant_id, user_id, reference, merchant, expense_date, category, amount, currency, status, receipt_id, created_at, updated_at)
+    crate::db::query("INSERT INTO expenses (id, tenant_id, user_id, reference, merchant, expense_date, category, amount, currency, status, receipt_id, created_at, updated_at)
                  SELECT 'exp-del-test', tenant_id, user_id, 'EXP-DEL', 'Fuel', '2026-11-26', 'Fuel', 6250, 'USD', 'Submitted', id, created_at, created_at FROM receipts WHERE id = ?")
         .bind(&rid).execute(&st.db).await.unwrap();
     let (s, _) = t.req("DELETE", &format!("/api/receipts/{rid}"), None).await;
     assert_eq!(s, StatusCode::CONFLICT);
-    sqlx::query("UPDATE expenses SET status = 'Draft' WHERE id = 'exp-del-test'").execute(&st.db).await.unwrap();
+    crate::db::query("UPDATE expenses SET status = 'Draft' WHERE id = 'exp-del-test'").execute(&st.db).await.unwrap();
     let (s, _) = t.req("DELETE", &format!("/api/receipts/{rid}"), None).await;
     assert_eq!(s, StatusCode::OK);
     let (_, receipts) = t.req("GET", "/api/receipts", None).await;
@@ -1000,8 +1019,8 @@ async fn company_admins_dont_see_super_admin_changes() {
     let (mut adm, _) = Client::login(&app, "admin@demo.co.zw", PW).await;
     let (_, me) = adm.req("GET", "/api/me", None).await;
     let tenant = me["user"]["tenant_id"].as_str().map(String::from)
-        .unwrap_or(sqlx::query_scalar::<_, String>("SELECT tenant_id FROM users WHERE email = 'admin@demo.co.zw'").fetch_one(&st.db).await.unwrap());
-    let uid: String = sqlx::query_scalar("SELECT id FROM users WHERE email = 'admin@demo.co.zw'").fetch_one(&st.db).await.unwrap();
+        .unwrap_or(crate::db::query_scalar::<_, String>("SELECT tenant_id FROM users WHERE email = 'admin@demo.co.zw'").fetch_one(&st.db).await.unwrap());
+    let uid: String = crate::db::query_scalar("SELECT id FROM users WHERE email = 'admin@demo.co.zw'").fetch_one(&st.db).await.unwrap();
     // A Super Admin change about this company and this admin, and a change the company made itself.
     crate::infra::audit::log(&st.db, Some(&tenant), "platform", Some("op-1"), Some("operator@vantora.local"), "tenant.admin_temporary_password_set", Some(&uid), None).await;
     crate::infra::audit::log(&st.db, Some(&tenant), "user", Some(&uid), Some("admin@demo.co.zw"), "group.updated", Some("admin@demo.co.zw"), None).await;
@@ -1016,7 +1035,7 @@ async fn company_admins_dont_see_super_admin_changes() {
     let (_, user) = adm.req("GET", &format!("/api/admin/users/{uid}"), None).await;
     assert!(!user.to_string().contains("tenant.admin_temporary_password_set"));
     // The platform's own log still has it.
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_log WHERE actor_type = 'platform' AND tenant_id = ?").bind(&tenant).fetch_one(&st.db).await.unwrap();
+    let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM audit_log WHERE actor_type = 'platform' AND tenant_id = ?").bind(&tenant).fetch_one(&st.db).await.unwrap();
     assert!(n >= 1);
 }
 
@@ -1024,7 +1043,7 @@ async fn company_admins_dont_see_super_admin_changes() {
 async fn users_are_deleted_only_with_the_code_shown_on_screen() {
     let (app, _console, st) = setup().await;
     let (mut adm, _) = Client::login(&app, "admin@demo.co.zw", PW).await;
-    let id = |e: &'static str| { let st = st.clone(); async move { sqlx::query_scalar::<_, String>("SELECT id FROM users WHERE email = ?").bind(e).fetch_one(&st.db).await.unwrap() } };
+    let id = |e: &'static str| { let st = st.clone(); async move { crate::db::query_scalar::<_, String>("SELECT id FROM users WHERE email = ?").bind(e).fetch_one(&st.db).await.unwrap() } };
     let me = id("admin@demo.co.zw").await;
     let chipo = id("chipo@demo.co.zw").await;
     let it = id("it@demo.co.zw").await;
@@ -1041,7 +1060,7 @@ async fn users_are_deleted_only_with_the_code_shown_on_screen() {
     let token = start["token"].as_str().unwrap().to_string();
     let (s, _) = adm.req("POST", "/api/admin/users/delete", Some(json!({"token": token, "code": "WRONG1"}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE id IN (?, ?) AND status <> 'deleted'").bind(&chipo).bind(&it).fetch_one(&st.db).await.unwrap();
+    let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM users WHERE id IN (?, ?) AND status <> 'deleted'").bind(&chipo).bind(&it).fetch_one(&st.db).await.unwrap();
     assert_eq!(n, 2);
     // The right code (any case) deletes both.
     let (s, done) = adm.req("POST", "/api/admin/users/delete", Some(json!({"token": token, "code": code.to_lowercase()}))).await;
@@ -1055,10 +1074,10 @@ async fn users_are_deleted_only_with_the_code_shown_on_screen() {
     let (s, _) = adm.req("POST", "/api/admin/users/delete", Some(json!({"token": token, "code": code}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     // History stays readable: a deleted user with records is kept as "(deleted)", others are removed.
-    let left: Vec<(String,)> = sqlx::query_as("SELECT name FROM users WHERE id IN (?, ?)").bind(&chipo).bind(&it).fetch_all(&st.db).await.unwrap();
+    let left: Vec<(String,)> = crate::db::query_as("SELECT name FROM users WHERE id IN (?, ?)").bind(&chipo).bind(&it).fetch_all(&st.db).await.unwrap();
     assert!(left.iter().all(|(n,)| n.ends_with("(deleted)")));
     // The last active Company Admin can't be deleted (the platform can only target admins).
-    let admins: Vec<String> = sqlx::query_scalar("SELECT id FROM users WHERE role = 'company_admin' AND status = 'active' AND tenant_id = (SELECT tenant_id FROM users WHERE id = ?) AND id <> ?")
+    let admins: Vec<String> = crate::db::query_scalar("SELECT id FROM users WHERE role = 'company_admin' AND status = 'active' AND tenant_id = (SELECT tenant_id FROM users WHERE id = ?) AND id <> ?")
         .bind(&me).bind(&me).fetch_all(&st.db).await.unwrap();
     if !admins.is_empty() {
         let (s, _) = adm.req("POST", "/api/admin/users/delete/start", Some(json!({"ids": admins}))).await;
@@ -1077,8 +1096,8 @@ async fn first_sign_in_asks_for_a_department_and_gives_its_groups() {
     let (s, _) = adm.req("PUT", &format!("/api/admin/departments/{dept}/settings"), Some(json!({"self_select": true, "group_ids": [group]}))).await;
     assert_eq!(s, StatusCode::OK);
     // A new person without a department.
-    sqlx::query("UPDATE users SET department_id = NULL WHERE email = 'chipo@demo.co.zw'").execute(&st.db).await.unwrap();
-    sqlx::query("DELETE FROM group_members WHERE user_id = (SELECT id FROM users WHERE email = 'chipo@demo.co.zw')").execute(&st.db).await.unwrap();
+    crate::db::query("UPDATE users SET department_id = NULL WHERE email = 'chipo@demo.co.zw'").execute(&st.db).await.unwrap();
+    crate::db::query("DELETE FROM group_members WHERE user_id = (SELECT id FROM users WHERE email = 'chipo@demo.co.zw')").execute(&st.db).await.unwrap();
     let (mut c, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
     let (_, me) = c.req("GET", "/api/me", None).await;
     assert_eq!(me["needs_department"], true);
@@ -1088,7 +1107,7 @@ async fn first_sign_in_asks_for_a_department_and_gives_its_groups() {
     assert_eq!(s, StatusCode::OK);
     let (_, me) = c.req("GET", "/api/me", None).await;
     assert_eq!(me["needs_department"], false);
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM group_members WHERE group_id = ? AND user_id = (SELECT id FROM users WHERE email = 'chipo@demo.co.zw')").bind(&group).fetch_one(&st.db).await.unwrap();
+    let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM group_members WHERE group_id = ? AND user_id = (SELECT id FROM users WHERE email = 'chipo@demo.co.zw')").bind(&group).fetch_one(&st.db).await.unwrap();
     assert_eq!(n, 1, "the department's group was given");
     // Only once: afterwards only an admin can change it.
     let (s, _) = c.req("POST", "/api/me/department", Some(json!({"department_id": dept}))).await;
@@ -1122,28 +1141,28 @@ async fn company_wifi_is_recognised_and_runs_once_a_day() {
 async fn finance_decision_is_all_or_nothing_and_its_events_go_through_the_outbox() {
     let (app, _console, st) = setup().await;
     let (mut fin, _) = Client::login(&app, "finance@demo.co.zw", PW).await;
-    let pending: (String, String) = sqlx::query_as("SELECT e.id, e.user_id FROM expenses e JOIN users u ON u.id = e.user_id WHERE e.status = 'Pending approval' AND u.email <> 'finance@demo.co.zw' AND e.exception_reason IS NULL LIMIT 1")
+    let pending: (String, String) = crate::db::query_as("SELECT e.id, e.user_id FROM expenses e JOIN users u ON u.id = e.user_id WHERE e.status = 'Pending approval' AND u.email <> 'finance@demo.co.zw' AND e.exception_reason IS NULL LIMIT 1")
         .fetch_one(&st.db).await.unwrap();
     let (eid, owner) = pending;
-    let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM event_outbox").fetch_one(&st.db).await.unwrap();
+    let before: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM event_outbox").fetch_one(&st.db).await.unwrap();
     let (s, r) = fin.req("POST", &format!("/api/finance/expenses/{eid}/decision"), Some(json!({"decision": "approve"}))).await;
     assert_eq!(s, StatusCode::OK, "{r}");
     // Everything that belongs to the decision is there: payment, notification, outbox events.
-    let pay: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM payments WHERE source_id = ?").bind(&eid).fetch_one(&st.db).await.unwrap();
+    let pay: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM payments WHERE source_id = ?").bind(&eid).fetch_one(&st.db).await.unwrap();
     assert_eq!(pay, 1);
-    let note: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'expense.approved'").bind(&owner).fetch_one(&st.db).await.unwrap();
+    let note: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'expense.approved'").bind(&owner).fetch_one(&st.db).await.unwrap();
     assert_eq!(note, 1);
-    let after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM event_outbox").fetch_one(&st.db).await.unwrap();
+    let after: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM event_outbox").fetch_one(&st.db).await.unwrap();
     assert_eq!(after - before, 3, "live updates written with the change");
     // Deciding again is refused (the status guard), and nothing is doubled.
     let (s, _) = fin.req("POST", &format!("/api/finance/expenses/{eid}/decision"), Some(json!({"decision": "reject", "note": "x"}))).await;
     assert_ne!(s, StatusCode::OK);
-    let pay: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM payments WHERE source_id = ?").bind(&eid).fetch_one(&st.db).await.unwrap();
+    let pay: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM payments WHERE source_id = ?").bind(&eid).fetch_one(&st.db).await.unwrap();
     assert_eq!(pay, 1);
     // The dispatcher delivers what's due.
     let n = crate::infra::outbox::dispatch_due(&st).await.unwrap();
     assert!(n >= 3);
-    let waiting: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM event_outbox WHERE status = 'pending'").fetch_one(&st.db).await.unwrap();
+    let waiting: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM event_outbox WHERE status = 'pending'").fetch_one(&st.db).await.unwrap();
     assert_eq!(waiting, 0);
 }
 
@@ -1166,7 +1185,7 @@ async fn garage_partner_service_and_monitoring() {
     assert_eq!(s, StatusCode::OK);
     let (_, me) = gar.req("GET", "/api/me", None).await;
     assert_eq!(me["user"]["must_change_password"], json!(true), "{me}");
-    sqlx::query("UPDATE users SET must_change_password = 0 WHERE email = 'farai@sakubvamotors.co.zw'").execute(&st.db).await.unwrap();
+    crate::db::query("UPDATE users SET must_change_password = 0 WHERE email = 'farai@sakubvamotors.co.zw'").execute(&st.db).await.unwrap();
     let (mut gar, _) = Client::login(&app, "farai@sakubvamotors.co.zw", "Temp-Pass-2026!").await;
 
     // A new plate: not found, then registered with the service.
@@ -1186,7 +1205,7 @@ async fn garage_partner_service_and_monitoring() {
         "labour": 30, "ready_for_collection": true}))).await;
     assert_eq!(s, StatusCode::OK, "{r}");
     assert!(r["notified"].as_i64().unwrap() >= 1);
-    let cats: Vec<String> = sqlx::query_scalar("SELECT category FROM garage_job_parts WHERE job_id = ? ORDER BY category").bind(r["id"].as_str().unwrap()).fetch_all(&st.db).await.unwrap();
+    let cats: Vec<String> = crate::db::query_scalar("SELECT category FROM garage_job_parts WHERE job_id = ? ORDER BY category").bind(r["id"].as_str().unwrap()).fetch_all(&st.db).await.unwrap();
     assert_eq!(cats, vec!["Brake pads", "Wiper blades"]);
     let (mut driver, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
     let (_, notes) = driver.req("GET", "/api/notifications", None).await;
@@ -1198,7 +1217,7 @@ async fn garage_partner_service_and_monitoring() {
     // The garage only sees its own jobs; another garage's job is not found.
     let (_, jobs) = gar.req("GET", "/api/garage/jobs", None).await;
     assert_eq!(jobs["items"].as_array().unwrap().len(), 2);
-    let other: String = sqlx::query_scalar("SELECT id FROM garage_jobs WHERE garage_id IS NOT ? LIMIT 1").bind(&gid).fetch_one(&st.db).await.unwrap();
+    let other: String = crate::db::query_scalar("SELECT id FROM garage_jobs WHERE garage_id IS DISTINCT FROM ? LIMIT 1").bind(&gid).fetch_one(&st.db).await.unwrap();
     let (s, _) = gar.req("POST", &format!("/api/garage/jobs/{other}/ready"), Some(json!({"ready": true}))).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
     let (_, vs) = gar.req("GET", "/api/fleet/vehicles", None).await;
@@ -1222,7 +1241,7 @@ async fn garage_partner_service_and_monitoring() {
     // The driver can't see it until added as a Monitor.
     let (s, _) = driver.req("GET", "/api/fleet/schedule", None).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
-    let tariro: String = sqlx::query_scalar("SELECT id FROM users WHERE email = 'tariro@demo.co.zw'").fetch_one(&st.db).await.unwrap();
+    let tariro: String = crate::db::query_scalar("SELECT id FROM users WHERE email = 'tariro@demo.co.zw'").fetch_one(&st.db).await.unwrap();
     let (s, _) = fleet.req("POST", "/api/fleet/monitors", Some(json!({"user_ids": [tariro]}))).await;
     assert_eq!(s, StatusCode::OK);
     let (mut driver, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
@@ -1230,4 +1249,67 @@ async fn garage_partner_service_and_monitoring() {
     assert_eq!(s, StatusCode::OK);
     let (s, _) = driver.req("GET", "/api/fleet/garages", None).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
+}
+
+/// Every page the apps load answers without a server error, for every kind of demo account
+/// (each SQL statement behind them runs on Postgres with the demo data).
+#[tokio::test]
+async fn every_page_loads_for_every_demo_account() {
+    let (app, _, st) = setup().await;
+    let first = |sql: &'static str| { let db = st.db.clone(); async move { crate::db::query_scalar::<_, String>(sql).fetch_optional(&db).await.unwrap().unwrap_or_else(|| "none".into()) } };
+    let ids = [
+        ("department", first("SELECT id FROM departments ORDER BY name LIMIT 1").await),
+        ("group", first("SELECT id FROM groups ORDER BY name LIMIT 1").await),
+        ("user", first("SELECT id FROM users WHERE email = 'tariro@demo.co.zw'").await),
+        ("location", first("SELECT id FROM locations ORDER BY name LIMIT 1").await),
+        ("lost", first("SELECT id FROM device_lost_reports LIMIT 1").await),
+        ("device", first("SELECT id FROM devices LIMIT 1").await),
+        ("expense", first("SELECT id FROM expenses ORDER BY created_at LIMIT 1").await),
+        ("issue", first("SELECT id FROM vehicle_issues LIMIT 1").await),
+        ("vehicle", first("SELECT id FROM vehicles ORDER BY created_at LIMIT 1").await),
+        ("sheet", first("SELECT id FROM kitchen_sheets LIMIT 1").await),
+        ("ocr_doc", first("SELECT id FROM ocr_documents LIMIT 1").await),
+        ("ocr_receipt", first("SELECT id FROM ocr_receipts LIMIT 1").await),
+        ("receipt", first("SELECT id FROM receipts LIMIT 1").await),
+        ("request", first("SELECT id FROM requests LIMIT 1").await),
+        ("vehicle_file", first("SELECT id FROM vehicle_documents LIMIT 1").await),
+    ];
+    let id = |k: &str| ids.iter().find(|(n, _)| *n == k).unwrap().1.clone();
+    let pages: Vec<String> = [
+        "/api/admin/audit", "/api/admin/catalog", "/api/admin/departments", "/api/admin/groups", "/api/admin/module-access", "/api/admin/modules",
+        "/api/admin/settings", "/api/admin/summary", "/api/admin/users", "/api/admin/wifi", "/api/compliance/inspections", "/api/compliance/locations",
+        "/api/compliance/managers", "/api/compliance/template", "/api/config/maps", "/api/devices", "/api/devices/enrollment", "/api/devices/lost",
+        "/api/devices/settings", "/api/expenses", "/api/expenses/summary", "/api/finance/by-department", "/api/finance/by-employee", "/api/finance/dashboard",
+        "/api/finance/exceptions", "/api/finance/expenses", "/api/finance/garage-invoices", "/api/finance/payments", "/api/finance/petty-cash",
+        "/api/finance/petty-cash/departments", "/api/finance/receipts", "/api/finance/reports/expenses.xlsx", "/api/finance/stats", "/api/fleet/drivers",
+        "/api/fleet/fuel", "/api/fleet/garages", "/api/fleet/issues", "/api/fleet/mileage", "/api/fleet/monitors", "/api/fleet/schedule", "/api/fleet/vehicles",
+        "/api/garage/catalog", "/api/garage/jobs", "/api/garage/lookup?plate=AB", "/api/garage/vehicles", "/api/home", "/api/it-assets", "/api/kitchen/daily",
+        "/api/kitchen/dashboard", "/api/kitchen/dishes", "/api/kitchen/export.xlsx", "/api/kitchen/m365", "/api/kitchen/orders", "/api/kitchen/people",
+        "/api/kitchen/requests", "/api/kitchen/settings", "/api/kitchen/sheets", "/api/kitchen/staff", "/api/kitchen/summary", "/api/kitchen/workbook.xlsx",
+        "/api/me", "/api/me/department", "/api/me/profile", "/api/me/sessions", "/api/meals/dietary", "/api/meals/mine", "/api/meals/orders", "/api/my-assets",
+        "/api/my-vehicle", "/api/my-vehicle/issues", "/api/notifications", "/api/notifications/activity", "/api/ocr/documents", "/api/ocr/export.xlsx",
+        "/api/ocr/receipts", "/api/ocr/review/people", "/api/ocr/status", "/api/options", "/api/profile", "/api/receipts", "/api/requests",
+        "/api/requests/approvers", "/api/requests/to-approve", "/api/search?q=de", "/api/stats/history",
+    ].iter().map(|s| s.to_string()).chain([
+        format!("/api/admin/departments/{}/settings", id("department")), format!("/api/admin/groups/{}", id("group")),
+        format!("/api/admin/users/{}", id("user")), format!("/api/avatars/{}", id("user")), format!("/api/compliance/locations/{}", id("location")),
+        format!("/api/devices/lost/{}", id("lost")), format!("/api/devices/{}", id("device")), format!("/api/expenses/{}", id("expense")),
+        format!("/api/finance/departments/{}", id("department")), format!("/api/finance/departments/{}/chart", id("department")),
+        format!("/api/finance/departments/{}/dashboard", id("department")), format!("/api/fleet/issues/{}", id("issue")),
+        format!("/api/fleet/vehicles/{}", id("vehicle")), format!("/api/fleet/vehicles/{}/insights", id("vehicle")),
+        format!("/api/garage/vehicles/{}", id("vehicle")), format!("/api/kitchen/sheets/{}", id("sheet")), format!("/api/my-vehicle/issues/{}", id("issue")),
+        format!("/api/my-vehicle/{}", id("vehicle")), format!("/api/my-vehicle/{}/fuel", id("vehicle")), format!("/api/ocr/documents/{}", id("ocr_doc")),
+        format!("/api/ocr/receipts/{}/history", id("ocr_receipt")), format!("/api/ocr/review/people/{}", id("user")),
+        format!("/api/receipts/{}/file", id("receipt")), format!("/api/requests/{}", id("request")), format!("/api/vehicle-files/{}", id("vehicle_file")),
+    ]).collect();
+    let mut broken = vec![];
+    for who in ["admin@demo.co.zw", "tariro@demo.co.zw", "finance@demo.co.zw", "fleet@demo.co.zw", "compliance@demo.co.zw", "kitchen@demo.co.zw", "garage@demo.co.zw", "it@demo.co.zw", "auditor@demo.co.zw"] {
+        let (mut c, s) = Client::login(&app, who, PW).await;
+        assert_eq!(s, StatusCode::OK, "{who} signs in");
+        for p in &pages {
+            let (s, r) = c.req("GET", p, None).await;
+            if s.is_server_error() { broken.push(format!("{who} GET {p} → {s} {r}")); }
+        }
+    }
+    assert!(broken.is_empty(), "server errors:\n{}", broken.join("\n"));
 }

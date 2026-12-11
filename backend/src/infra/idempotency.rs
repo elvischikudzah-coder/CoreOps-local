@@ -27,7 +27,7 @@ pub async fn layer(State(st): State<AppState>, req: Request, next: Next) -> Resp
     let Ok(u) = AuthUser::from_request_parts(&mut parts, &st).await else { return next.run(Request::from_parts(parts, body)).await };
     let scope = format!("{} {}", parts.method, parts.uri.path());
 
-    let row: Option<(i64, Option<Vec<u8>>, Option<String>, String)> = sqlx::query_as(
+    let row: Option<(i64, Option<Vec<u8>>, Option<String>, String)> = crate::db::query_as(
         "SELECT status, body, content_type, scope FROM idempotency_keys WHERE user_id = ? AND key = ?")
         .bind(&u.id).bind(&key).fetch_optional(&st.db).await.ok().flatten();
     if let Some((status, stored, ctype, was)) = row {
@@ -44,20 +44,20 @@ pub async fn layer(State(st): State<AppState>, req: Request, next: Next) -> Resp
         return res;
     }
     // Claim the key (a second copy arriving at the same moment gets "still being saved").
-    let claimed = sqlx::query("INSERT INTO idempotency_keys (user_id, key, scope, status, created_at) VALUES (?,?,?,0,?)")
+    let claimed = crate::db::query("INSERT INTO idempotency_keys (user_id, key, scope, status, created_at) VALUES (?,?,?,0,?)")
         .bind(&u.id).bind(&key).bind(&scope).bind(now()).execute(&st.db).await.is_ok();
     if !claimed {
         return (StatusCode::CONFLICT, axum::Json(json!({"error": "in_progress", "message": "This change is still being saved. Try again in a moment."}))).into_response();
     }
     let res = next.run(Request::from_parts(parts, body)).await;
     if res.status().is_server_error() {
-        let _ = sqlx::query("DELETE FROM idempotency_keys WHERE user_id = ? AND key = ?").bind(&u.id).bind(&key).execute(&st.db).await;
+        let _ = crate::db::query("DELETE FROM idempotency_keys WHERE user_id = ? AND key = ?").bind(&u.id).bind(&key).execute(&st.db).await;
         return res;
     }
     let (rp, rb) = res.into_parts();
     let bytes = to_bytes(rb, MAX_STORED).await.unwrap_or_default();
     let ctype = rp.headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(String::from);
-    let _ = sqlx::query("UPDATE idempotency_keys SET status = ?, body = ?, content_type = ? WHERE user_id = ? AND key = ?")
+    let _ = crate::db::query("UPDATE idempotency_keys SET status = ?, body = ?, content_type = ? WHERE user_id = ? AND key = ?")
         .bind(rp.status.as_u16() as i64).bind(bytes.to_vec()).bind(ctype).bind(&u.id).bind(&key).execute(&st.db).await;
     Response::from_parts(rp, Body::from(bytes))
 }

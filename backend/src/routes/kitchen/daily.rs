@@ -27,8 +27,8 @@ struct DateQ { date: Option<String>, month: Option<String>, from: Option<String>
 async fn kitchen_daily(State(st): State<AppState>, u: AuthUser, Query(q): Query<DateQ>) -> AppResult<Json<Value>> {
     u.require("ops.kitchen", "view")?;
     let date = q.date.unwrap_or_else(today);
-    let items = all(sqlx::query(
-        "SELECT u.id, u.name, u.employee_number, IFNULL(d.name,'') AS department, m.created_at AS marked_at, (SELECT name FROM users WHERE id = m.marked_by) AS marked_by, m.user_id IS NOT NULL AS ate
+    let items = all(crate::db::query(
+        "SELECT u.id, u.name, u.employee_number, COALESCE(d.name,'') AS department, m.created_at AS marked_at, (SELECT name FROM users WHERE id = m.marked_by) AS marked_by, m.user_id IS NOT NULL AS ate
          FROM users u LEFT JOIN departments d ON d.id = u.department_id LEFT JOIN meal_entries m ON m.user_id = u.id AND m.meal_date = ? AND m.tenant_id = u.tenant_id
          WHERE u.tenant_id = ? AND u.role != 'garage' AND u.status != 'suspended' ORDER BY u.name"
     ).bind(&date).bind(&u.tenant_id), &st.db).await?;
@@ -43,13 +43,13 @@ async fn kitchen_mark(State(st): State<AppState>, u: AuthUser, Json(b): Json<Mar
     if chrono::NaiveDate::parse_from_str(&b.date, "%Y-%m-%d").is_err() { return Err(bad("Invalid date.")); }
     if b.date > today() { return Err(bad("You cannot mark future dates.")); }
     if b.date < today() { u.require("ops.kitchen", "manage")?; }
-    let ok: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE id = ? AND tenant_id = ?").bind(&b.user_id).bind(&u.tenant_id).fetch_one(&st.db).await?;
+    let ok: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM users WHERE id = ? AND tenant_id = ?").bind(&b.user_id).bind(&u.tenant_id).fetch_one(&st.db).await?;
     if ok == 0 { return Err(AppError::NotFound); }
     if b.ate {
-        sqlx::query("INSERT OR IGNORE INTO meal_entries (tenant_id, user_id, meal_date, marked_by, created_at) VALUES (?,?,?,?,?)")
+        crate::db::query("INSERT INTO meal_entries (tenant_id, user_id, meal_date, marked_by, created_at) VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING")
             .bind(&u.tenant_id).bind(&b.user_id).bind(&b.date).bind(&u.id).bind(now()).execute(&st.db).await?;
     } else {
-        sqlx::query("DELETE FROM meal_entries WHERE tenant_id = ? AND user_id = ? AND meal_date = ?").bind(&u.tenant_id).bind(&b.user_id).bind(&b.date).execute(&st.db).await?;
+        crate::db::query("DELETE FROM meal_entries WHERE tenant_id = ? AND user_id = ? AND meal_date = ?").bind(&u.tenant_id).bind(&b.user_id).bind(&b.date).execute(&st.db).await?;
     }
     if b.date < today() { u.audit(&st, "meal.past_date_changed", Some(&b.user_id), Some(&b.date)).await; }
     super::lunch::mark_dirty(&st.db, &u.tenant_id).await;
@@ -61,10 +61,10 @@ async fn month_grid(st: &AppState, tenant: &str, from: &str, to: &str) -> AppRes
     let t = chrono::NaiveDate::parse_from_str(to, "%Y-%m-%d").map_err(|_| bad("Invalid end date."))?;
     if t < f || (t - f).num_days() > 366 { return Err(bad("Choose a period of up to one year.")); }
     let days: Vec<String> = f.iter_days().take_while(|d| *d <= t).map(|d| d.format("%Y-%m-%d").to_string()).collect();
-    let users: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
+    let users: Vec<(String, String, Option<String>, Option<String>)> = crate::db::query_as(
         "SELECT u.id, u.name, u.employee_number, d.name FROM users u LEFT JOIN departments d ON d.id = u.department_id WHERE u.tenant_id = ? AND u.role != 'garage' ORDER BY u.name",
     ).bind(tenant).fetch_all(&st.db).await?;
-    let entries: Vec<(String, String)> = sqlx::query_as("SELECT user_id, meal_date FROM meal_entries WHERE tenant_id = ? AND meal_date BETWEEN ? AND ?")
+    let entries: Vec<(String, String)> = crate::db::query_as("SELECT user_id, meal_date FROM meal_entries WHERE tenant_id = ? AND meal_date BETWEEN ? AND ?")
         .bind(tenant).bind(from).bind(to).fetch_all(&st.db).await?;
     let set: std::collections::HashSet<(String, String)> = entries.into_iter().collect();
     let rows = users.into_iter().map(|(id, n, num, dept)| {
@@ -87,8 +87,8 @@ async fn kitchen_summary(State(st): State<AppState>, u: AuthUser, Query(q): Quer
     let (from, to) = month_range(&month)?;
     let (days, rows) = month_grid(&st, &u.tenant_id, &from, &to).await?;
     let per_day: Vec<i64> = (0..days.len()).map(|i| rows.iter().filter(|r| r.3[i]).count() as i64).collect();
-    let today_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM meal_entries WHERE tenant_id = ? AND meal_date = ?").bind(&u.tenant_id).bind(today()).fetch_one(&st.db).await?;
-    let by_dept = all(sqlx::query("SELECT IFNULL(d.name,'Unassigned') AS name, COUNT(*) AS value FROM meal_entries m JOIN users u ON u.id = m.user_id LEFT JOIN departments d ON d.id = u.department_id WHERE m.tenant_id = ? AND m.meal_date BETWEEN ? AND ? GROUP BY 1").bind(&u.tenant_id).bind(&from).bind(&to), &st.db).await?;
+    let today_count: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM meal_entries WHERE tenant_id = ? AND meal_date = ?").bind(&u.tenant_id).bind(today()).fetch_one(&st.db).await?;
+    let by_dept = all(crate::db::query("SELECT COALESCE(d.name,'Unassigned') AS name, COUNT(*) AS value FROM meal_entries m JOIN users u ON u.id = m.user_id LEFT JOIN departments d ON d.id = u.department_id WHERE m.tenant_id = ? AND m.meal_date BETWEEN ? AND ? GROUP BY 1").bind(&u.tenant_id).bind(&from).bind(&to), &st.db).await?;
     Ok(Json(json!({
         "month": month, "days": days, "per_day": per_day, "today": today_count, "by_department": by_dept,
         "rows": rows.into_iter().map(|(n, num, dept, m)| { let total = m.iter().filter(|x| **x).count(); json!({"name": n, "employee_number": num, "department": dept, "marks": m, "total": total}) }).collect::<Vec<_>>(),

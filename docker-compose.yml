@@ -1,0 +1,98 @@
+# Vantora — every service in Docker.
+#
+#   docker compose up -d --build          start everything (first build takes a while)
+#   docker compose --profile public up -d also start a Cloudflare quick tunnel (public link in its log)
+#   docker compose logs -f app            follow the server log
+#   docker compose down                   stop (data is kept in the named volumes)
+#   docker compose down -v                stop and delete ALL data (database and images)
+#
+# Settings come from .env next to this file (copy .env.example to .env and change the passwords).
+# The sites are published on this computer only (127.0.0.1):
+#   Company app       http://localhost:8080
+#   Operator console  http://localhost:8090   (Super Admin + local email inbox at /mailbox)
+# Images and documents are kept in Cloudflare R2 and emails are sent with Resend (keys in .env).
+
+name: vantora
+
+services:
+  # Postgres with PostGIS (locations, routes and distances).
+  db:
+    image: postgis/postgis:17-3.5
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-vantora}
+      POSTGRES_USER: ${POSTGRES_USER:-vantora}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vantora}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Receipt photo enhancement (OpenCV); the server reads the text with Tesseract.
+  ocr-worker:
+    build: ./ocr-worker
+    restart: unless-stopped
+    environment:
+      OCR_WORKER_BIND: 0.0.0.0:8300
+      OCR_WORKER_TOKEN: ${OCR_WORKER_TOKEN:-}
+    volumes:
+      - ocr-work:/work
+
+  # The Vantora server: company app, operator console and the web app it serves.
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      ocr-worker:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-vantora}:${POSTGRES_PASSWORD:-vantora}@db:5432/${POSTGRES_DB:-vantora}
+      APP_BIND: 0.0.0.0:8080
+      CONSOLE_BIND: 0.0.0.0:8090
+      ALLOW_LAN: "true" # inside the container; the ports below stay on this computer only
+      APP_URL: ${APP_URL:-http://localhost:8080}
+      CONSOLE_URL: ${CONSOLE_URL:-http://localhost:8090}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      SUPERADMIN_EMAIL: ${SUPERADMIN_EMAIL:-superadmin@vantora.local}
+      SEED_DEMO: ${SEED_DEMO:-false}
+      DATA_DIR: /data
+      OCR_WORK_DIR: /work
+      OCR_WORKER_URL: http://ocr-worker:8300
+      OCR_WORKER_TOKEN: ${OCR_WORKER_TOKEN:-}
+      # Images and documents: Cloudflare R2 when its keys are set, else the app-data volume.
+      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      R2_BUCKET: ${R2_BUCKET:-vantora}
+      # Email: Resend when its key is set, else only the local inbox (console /mailbox).
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-Vantora <no-reply@vantora.local>}
+      GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
+    volumes:
+      - app-data:/data
+      - ocr-work:/work
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
+      - "127.0.0.1:${CONSOLE_PORT:-8090}:8090"
+
+  # Optional public link for testing (docker compose --profile public up -d); the address is in
+  # `docker compose logs tunnel`. Set APP_URL in .env to it and TRUST_PROXY=true, then restart app.
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: ["public"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://app:8080
+    depends_on:
+      - app
+
+volumes:
+  db-data:
+  app-data:
+  ocr-work:

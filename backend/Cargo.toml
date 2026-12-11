@@ -21,12 +21,15 @@ rust_xlsxwriter = "0.103.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.10"
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "macros", "chrono"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "sqlite", "macros", "migrate", "chrono", "rust_decimal"] }
+rust_decimal = "1"
+object_store = { version = "0.12", default-features = false, features = ["aws"] }
+bytes = "1"
 time = "0.3.55"
 tokio = { version = "1.54.1", features = ["full"] }
 tower-http = { version = "0.7.1", features = ["fs", "trace", "set-header", "limit", "timeout"] }
 tracing = "0.1.44"
-tracing-subscriber = "0.3.23"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 uuid = { version = "1.29.3", features = ["v4"] }
 tower = { version = "0.5.3", features = ["util", "limit"] }
 
