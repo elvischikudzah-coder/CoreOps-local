@@ -30,11 +30,12 @@ async fn setup() -> (Router, Router, AppState) {
             console_url: "http://localhost:8090".into(),
             data_dir: dir.clone(),
             web_dir: dir.clone(),
-            smtp: None,
+            email: None,
             secure_cookies: false,
             google_maps_key: None,
             ocr: None,
         },
+        files: crate::infra::files::Files::folder(&dir.join("files")).unwrap(),
     };
     seed::demo(&st).await.unwrap();
     seed::bootstrap(&st, "superadmin@vantora.local").await.unwrap();

@@ -198,9 +198,7 @@ async fn store_file(st: &AppState, tenant: &str, data: &[u8], images_only: bool,
         format!("{name}: only PDF, JPEG or PNG files are accepted.")
     }))?;
     let key = format!("vehicles/{tenant}/{}.{ext}", new_id());
-    let path = st.cfg.data_dir.join(&key);
-    tokio::fs::create_dir_all(path.parent().unwrap()).await.map_err(anyhow::Error::from)?;
-    tokio::fs::write(&path, data).await.map_err(anyhow::Error::from)?;
+    st.files.put(&key, data.to_vec()).await?;
     Ok((key, mime))
 }
 
@@ -222,7 +220,7 @@ async fn vehicle_file(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
         None => visible == 1 && show_docs == 1 && is_driver(&st, &u, &vehicle).await?,
     };
     if !ok { return Err(AppError::NotFound); }
-    let bytes = tokio::fs::read(st.cfg.data_dir.join(key)).await.map_err(|_| AppError::NotFound)?;
+    let bytes = st.files.get(&key).await?;
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, mime)
         .header(header::CACHE_CONTROL, "private, no-store")
@@ -438,8 +436,8 @@ async fn add_fuel(State(st): State<AppState>, u: AuthUser, Path(id): Path<String
     let r = async {
         let (key, mime) = store_file(&st, &u.tenant_id, &odo, true, &odo_name).await?;
         {
-            let path = st.cfg.data_dir.join(&key);
-            saga.done("odometer photo file", move || async move { let _ = tokio::fs::remove_file(path).await; });
+            let (files, key) = (st.files.clone(), key.clone());
+            saga.done("odometer photo file", move || async move { let _ = files.delete(&key).await; });
         }
         let doc = new_id();
         crate::db::query("INSERT INTO vehicle_documents (id, tenant_id, vehicle_id, doc_type, title, file_key, mime, size, employee_visible, uploaded_by, created_at) VALUES (?,?,?, 'Odometer photo', ?,?,?,?, 1, ?, ?)")
@@ -452,14 +450,14 @@ async fn add_fuel(State(st): State<AppState>, u: AuthUser, Path(id): Path<String
         let (rname, rdata) = receipt.clone().unwrap();
         let (rid, _, dup) = crate::routes::employee::store_receipt(&st, &u, &rname, &rdata, None, crate::routes::employee::client_of(&headers)).await?;
         {
-            let (db, dir, rid) = (st.db.clone(), st.cfg.data_dir.clone(), rid.clone());
+            let (db, files, rid) = (st.db.clone(), st.files.clone(), rid.clone());
             saga.done("fuel receipt", move || async move {
                 let key: Option<String> = crate::db::query_scalar("SELECT file_key FROM receipts WHERE id = ?").bind(&rid).fetch_optional(&db).await.ok().flatten();
                 let _ = crate::db::query("DELETE FROM ocr_receipts WHERE document_id IN (SELECT id FROM ocr_documents WHERE source_receipt_id = ?)").bind(&rid).execute(&db).await;
                 let _ = crate::db::query("DELETE FROM ocr_documents WHERE source_receipt_id = ?").bind(&rid).execute(&db).await;
                 let _ = crate::db::query("DELETE FROM expenses WHERE receipt_id = ? AND status = 'Draft'").bind(&rid).execute(&db).await;
                 let _ = crate::db::query("DELETE FROM receipts WHERE id = ?").bind(&rid).execute(&db).await;
-                if let Some(k) = key { let _ = tokio::fs::remove_file(dir.join(k)).await; }
+                if let Some(k) = key { let _ = files.delete(&k).await; }
             });
         }
         // The fuel log and its details in one transaction (all or nothing).
@@ -854,7 +852,7 @@ async fn delete_document(State(st): State<AppState>, u: AuthUser, Path(id): Path
         .bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
     let (key, title, reg) = row.ok_or(AppError::NotFound)?;
     crate::db::query("DELETE FROM vehicle_documents WHERE id = ?").bind(&id).execute(&st.db).await?;
-    let _ = tokio::fs::remove_file(st.cfg.data_dir.join(key)).await;
+    let _ = st.files.delete(&key).await;
     u.audit(&st, "vehicle.document_removed", Some(&reg), Some(&title)).await;
     Ok(Json(json!({"ok": true})))
 }

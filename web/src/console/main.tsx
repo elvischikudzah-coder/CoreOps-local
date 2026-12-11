@@ -43,7 +43,7 @@ function Mailbox() {
             ))}</ul>
           )}
         </div>
-        <Card title={open ? open.subject : 'Select an email'} description={open ? `To ${open.to_addr} · ${dateTime(open.created_at)} · ${open.delivered_via === 'smtp' ? 'also sent by SMTP' : 'local inbox only'}` : undefined}>
+        <Card title={open ? open.subject : 'Select an email'} description={open ? `To ${open.to_addr} · ${dateTime(open.created_at)} · ${open.delivered_via === 'resend' ? 'also sent by Resend' : open.delivered_via === 'resend_queued' ? 'sending by Resend…' : open.delivered_via === 'resend_failed' ? 'Resend could not send it' : 'local inbox only'}` : undefined}>
           {open ? (
             <>
               <pre className="whitespace-pre-wrap font-sans text-sm">{open.body_text}</pre>

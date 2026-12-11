@@ -4,6 +4,7 @@
 pub mod audit;
 pub mod db;
 pub mod error;
+pub mod files;
 pub mod idempotency;
 pub mod mail;
 pub mod notify;

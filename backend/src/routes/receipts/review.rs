@@ -379,7 +379,7 @@ async fn crop(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -
     let key: Option<Option<String>> = crate::db::query_scalar("SELECT crop_key FROM ocr_receipts WHERE id = ? AND tenant_id = ? AND (user_id = ? OR ?)")
         .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(finance).fetch_optional(&st.db).await?;
     let key = key.flatten().ok_or(AppError::NotFound)?;
-    let bytes = tokio::fs::read(st.cfg.data_dir.join(key)).await.map_err(|_| AppError::NotFound)?;
+    let bytes = st.files.get(&key).await?;
     Ok(image_response(bytes, "image/png"))
 }
 
@@ -392,11 +392,10 @@ async fn page(State(st): State<AppState>, u: AuthUser, Path((id, n)): Path<(Stri
     let (key, mime) = row.ok_or(AppError::NotFound)?;
     if mime != "application/pdf" {
         if n != 1 { return Err(AppError::NotFound); }
-        let bytes = tokio::fs::read(st.cfg.data_dir.join(key)).await.map_err(|_| AppError::NotFound)?;
+        let bytes = st.files.get(&key).await?;
         return Ok(image_response(bytes, &mime));
     }
-    let preview = st.cfg.data_dir.join(format!("ocr/{}/{}/p{n}.jpg", u.tenant_id, id));
-    let bytes = tokio::fs::read(preview).await.map_err(|_| AppError::NotFound)?;
+    let bytes = st.files.get(&format!("ocr/{}/{}/p{n}.jpg", u.tenant_id, id)).await?;
     Ok(image_response(bytes, "image/jpeg"))
 }
 

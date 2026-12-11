@@ -138,9 +138,7 @@ async fn upload(State(st): State<AppState>, u: AuthUser, mut mp: Multipart) -> A
         }
         let id = new_id();
         let key = format!("ocr/{}/{}.{}", u.tenant_id, id, ext);
-        let path = st.cfg.data_dir.join(&key);
-        tokio::fs::create_dir_all(path.parent().unwrap()).await.map_err(anyhow::Error::from)?;
-        tokio::fs::write(&path, &data).await.map_err(anyhow::Error::from)?;
+        st.files.put(&key, data.clone()).await?;
         crate::db::query("INSERT INTO ocr_documents (id, tenant_id, user_id, file_key, original_name, mime, size, sha256, status, created_at) VALUES (?,?,?,?,?,?,?,?, 'Queued', ?)")
             .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(&key).bind(&name).bind(mime).bind(data.len() as i64).bind(&hash).bind(now())
             .execute(&st.db).await?;
@@ -189,7 +187,7 @@ async fn document_file(State(st): State<AppState>, u: AuthUser, Path(id): Path<S
     let row: Option<(String, String)> = crate::db::query_as("SELECT file_key, mime FROM ocr_documents WHERE id = ? AND tenant_id = ? AND (user_id = ? OR ?)")
         .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(finance).fetch_optional(&st.db).await?;
     let Some((key, mime)) = row else { return Err(AppError::NotFound) };
-    let bytes = tokio::fs::read(st.cfg.data_dir.join(key)).await.map_err(|_| AppError::NotFound)?;
+    let bytes = st.files.get(&key).await?;
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, mime)
         .header(header::CACHE_CONTROL, "private, no-store")
@@ -233,8 +231,8 @@ async fn delete_document(State(st): State<AppState>, u: AuthUser, Path(id): Path
     let (key, source): (String, Option<String>) = crate::db::query_as("SELECT file_key, source_receipt_id FROM ocr_documents WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
     if source.is_some() { return Err(bad("This file is a receipt attached to an expense claim. Remove it from the claim instead.")); }
     crate::db::query("DELETE FROM ocr_documents WHERE id = ?").bind(&id).execute(&st.db).await?;
-    let _ = tokio::fs::remove_file(st.cfg.data_dir.join(key)).await;
-    let _ = tokio::fs::remove_dir_all(st.cfg.data_dir.join(format!("ocr/{}/{}", u.tenant_id, id))).await;
+    let _ = st.files.delete(&key).await;
+    let _ = st.files.delete_all(&format!("ocr/{}/{}", u.tenant_id, id)).await;
     u.audit(&st, "ocr.deleted", Some(&id), None).await;
     Ok(Json(json!({"ok": true})))
 }
@@ -363,7 +361,7 @@ pub async fn queue_claim_receipt(st: &AppState, receipt_id: &str) {
     ).bind(receipt_id).fetch_optional(&st.db).await.ok().flatten();
     let Some((tenant, user, key, name, mime, size, sha)) = row else { return };
     if mime == "application/pdf" && tools.pdftoppm.is_none() { return; }
-    if !st.cfg.data_dir.join(&key).exists() { return; }
+    if !st.files.exists(&key).await { return; }
     let id = new_id();
     let ok = crate::db::query("INSERT INTO ocr_documents (id, tenant_id, user_id, file_key, original_name, mime, size, sha256, status, created_at, source_receipt_id)
                           SELECT ?,?,?,?,?,?,?,?, 'Queued', created_at, id FROM receipts WHERE id = ?")
@@ -455,25 +453,28 @@ async fn process(st: &AppState, id: &str) -> Result<(), String> {
     let row: Option<(String, String, String, String)> = crate::db::query_as("SELECT tenant_id, user_id, file_key, mime FROM ocr_documents WHERE id = ?")
         .bind(id).fetch_optional(&st.db).await.map_err(|e| e.to_string())?;
     let (tenant, user, key, mime) = row.ok_or("Document was deleted.")?;
-    let src = st.cfg.data_dir.join(&key);
-    if !src.exists() { return Err("The uploaded file is missing.".into()); }
     let work = st.cfg.data_dir.join("ocr-work").join(id);
     let _ = tokio::fs::remove_dir_all(&work).await;
     tokio::fs::create_dir_all(&work).await.map_err(|e| e.to_string())?;
+    // Read from a copy on this computer (the stored original is never changed).
+    let src = match st.files.local_copy(&key, &work).await {
+        Ok(p) => p,
+        Err(crate::infra::files::FileError::NotFound) => return Err("The uploaded file is missing.".into()),
+        Err(e) => return Err(format!("The uploaded file couldn't be fetched: {e}")),
+    };
     let result = read_document(&tools, &src, &mime, &work).await;
-    // Keep the cut-out receipts and page previews next to the upload: ocr/<tenant>/<doc>/.
+    // Keep the cut-out receipts and page previews with the upload: ocr/<tenant>/<doc>/.
     let keep_dir = format!("ocr/{tenant}/{id}");
-    let _ = tokio::fs::remove_dir_all(st.cfg.data_dir.join(&keep_dir)).await;
+    let _ = st.files.delete_all(&keep_dir).await;
     let mut crop_keys: Vec<Option<String>> = vec![];
     if let Ok((pages, list)) = &result {
-        let _ = tokio::fs::create_dir_all(st.cfg.data_dir.join(&keep_dir)).await;
         for (i, r) in list.iter().enumerate() {
             let key = format!("{keep_dir}/r{}.png", i + 1);
-            let ok = match &r.crop { Some(c) => tokio::fs::copy(c, st.cfg.data_dir.join(&key)).await.is_ok(), None => false };
+            let ok = match &r.crop { Some(c) => st.files.put_file(&key, c).await.is_ok(), None => false };
             crop_keys.push(ok.then_some(key));
         }
         for n in 1..=*pages {
-            let _ = tokio::fs::copy(work.join(format!("view-{n}.jpg")), st.cfg.data_dir.join(format!("{keep_dir}/p{n}.jpg"))).await;
+            let _ = st.files.put_file(&format!("{keep_dir}/p{n}.jpg"), &work.join(format!("view-{n}.jpg"))).await;
         }
     }
     if std::env::var("OCR_KEEP_WORK").is_err() { let _ = tokio::fs::remove_dir_all(&work).await; }
@@ -568,6 +569,16 @@ pub async fn read_now(st: &AppState, src: &FsPath, mime: &str, tag: &str) -> Opt
     // OCR_KEEP_WORK=1 keeps the prepared page images for troubleshooting.
     if std::env::var("OCR_KEEP_WORK").is_err() { let _ = tokio::fs::remove_dir_all(&work).await; }
     Some(r)
+}
+
+/// `read_now` for a stored file (R2 or the files folder): read from a copy on this computer.
+pub async fn read_stored_now(st: &AppState, key: &str, mime: &str, tag: &str) -> Option<Result<Vec<Receipt>, String>> {
+    st.cfg.ocr.as_ref()?;
+    let dir = st.cfg.data_dir.join("ocr-work").join(format!("source-{tag}"));
+    let src = match st.files.local_copy(key, &dir).await { Ok(p) => p, Err(e) => return Some(Err(e.to_string())) };
+    let r = read_now(st, &src, mime, tag).await;
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    r
 }
 
 /// One page made ready for reading. All copies share the same size and geometry, so words read

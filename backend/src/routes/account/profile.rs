@@ -51,13 +51,13 @@ async fn set_avatar(State(st): State<AppState>, u: AuthUser, Json(b): Json<Avata
         }
     };
     crate::db::query("UPDATE users SET avatar = ? WHERE id = ?").bind(&v).bind(&u.id).execute(&st.db).await?;
-    let _ = tokio::fs::remove_file(photo_path(&st, &u.tenant_id, &u.id)).await;
+    let _ = st.files.delete(&photo_key(&u.tenant_id, &u.id)).await;
     u.audit(&st, "profile.avatar_changed", None, v.as_deref()).await;
     Ok(Json(json!({"avatar": v})))
 }
 
-fn photo_path(st: &AppState, tenant: &str, user: &str) -> std::path::PathBuf {
-    st.cfg.data_dir.join(format!("avatars/{tenant}/{user}.png"))
+pub fn photo_key(tenant: &str, user: &str) -> String {
+    format!("avatars/{tenant}/{user}.png")
 }
 
 /// Upload a photo: JPEG / PNG / WebP up to 5 MB, centre-cropped to a square and stored as 256×256 PNG.
@@ -70,7 +70,6 @@ async fn upload_photo(State(st): State<AppState>, u: AuthUser, mut mp: Multipart
     if data.len() > 5 * 1024 * 1024 { return Err(bad("The picture is larger than 5 MB.")); }
     let ok = data.starts_with(&[0xFF, 0xD8, 0xFF]) || data.starts_with(&[0x89, b'P', b'N', b'G']) || (data.len() > 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP");
     if !ok { return Err(bad("Use a JPEG, PNG or WebP picture.")); }
-    let path = photo_path(&st, &u.tenant_id, &u.id);
     let png = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
         let img = image::load_from_memory(&data).map_err(|_| "That picture couldn't be read.".to_string())?;
         let side = img.width().min(img.height());
@@ -79,8 +78,7 @@ async fn upload_photo(State(st): State<AppState>, u: AuthUser, mut mp: Multipart
         sq.write_to(&mut out, image::ImageFormat::Png).map_err(|e| e.to_string())?;
         Ok(out.into_inner())
     }).await.map_err(|e| anyhow::anyhow!(e.to_string()))?.map_err(bad)?;
-    tokio::fs::create_dir_all(path.parent().unwrap()).await.map_err(anyhow::Error::from)?;
-    tokio::fs::write(&path, &png).await.map_err(anyhow::Error::from)?;
+    st.files.put(&photo_key(&u.tenant_id, &u.id), png).await?;
     // The version makes browsers fetch the new picture instead of a cached one.
     let v = format!("photo:{}", chrono::Utc::now().timestamp());
     crate::db::query("UPDATE users SET avatar = ? WHERE id = ?").bind(&v).bind(&u.id).execute(&st.db).await?;
@@ -92,7 +90,7 @@ async fn upload_photo(State(st): State<AppState>, u: AuthUser, mut mp: Multipart
 async fn photo(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Response> {
     let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM users WHERE id = ? AND tenant_id = ?").bind(&id).bind(&u.tenant_id).fetch_one(&st.db).await?;
     if n == 0 { return Err(AppError::NotFound); }
-    let bytes = tokio::fs::read(photo_path(&st, &u.tenant_id, &id)).await.map_err(|_| AppError::NotFound)?;
+    let bytes = st.files.get(&photo_key(&u.tenant_id, &id)).await?;
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, "image/png")
         .header(header::CACHE_CONTROL, "private, max-age=86400")

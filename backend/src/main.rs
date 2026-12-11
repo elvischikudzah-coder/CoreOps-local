@@ -28,7 +28,7 @@ use tower_http::{
     set_header::SetResponseHeaderLayer,
 };
 
-use crate::state::{AppState, Config, SmtpConfig};
+use crate::state::{AppState, Config, EmailConfig};
 
 fn env(k: &str, d: &str) -> String {
     std::env::var(k).ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| d.to_string())
@@ -162,19 +162,17 @@ async fn main() -> anyhow::Result<()> {
     loopback_only(&app_bind, "APP_BIND")?;
     loopback_only(&console_bind, "CONSOLE_BIND")?;
 
-    let smtp = std::env::var("SMTP_HOST").ok().filter(|h| !h.is_empty()).map(|host| SmtpConfig {
-        host,
-        port: env("SMTP_PORT", "587").parse().unwrap_or(587),
-        user: env("SMTP_USER", ""),
-        pass: env("SMTP_PASS", ""),
-        from: env("SMTP_FROM", "Vantora <no-reply@vantora.local>"),
+    // Email: Resend when RESEND_API_KEY is set, else the local inbox only.
+    let email = std::env::var("RESEND_API_KEY").ok().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).map(|api_key| EmailConfig {
+        api_key,
+        from: env("EMAIL_FROM", "Vantora <no-reply@vantora.local>"),
     });
     let cfg = Config {
         app_url: env("APP_URL", &format!("http://localhost:{}", app_bind.port())),
         console_url: env("CONSOLE_URL", &format!("http://localhost:{}", console_bind.port())),
         web_dir: PathBuf::from(env("WEB_DIR", "../web/dist")),
         data_dir: data_dir.clone(),
-        smtp,
+        email,
         secure_cookies: false, // local http only
         google_maps_key: std::env::var("GOOGLE_MAPS_API_KEY").ok().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()),
         ocr: routes::receipts::ocr::detect_tools(),
@@ -232,7 +230,9 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!("Access restored: groups, departments and memberships match each account.");
         return Ok(());
     }
-    let st = AppState { db: pool, cfg };
+    let files = infra::files::Files::from_env(&data_dir)?;
+    tracing::info!("Files are kept in {}", files.place);
+    let st = AppState { db: pool, cfg, files };
 
     if env("SEED_DEMO", "true") == "true" {
         seed::demo(&st).await?;

@@ -348,7 +348,7 @@ async fn upload_receipt(State(st): State<AppState>, u: AuthUser, headers: axum::
         let (id, status, dup) = store_receipt(&st, &u, &name, &data, reading.clone(), source).await?;
         if let (true, Some(e)) = (single, &enhanced) {
             let ekey = format!("receipts/{}/{}-enhanced.{}", u.tenant_id, id, sniff(e).map(|x| x.1).unwrap_or("jpg"));
-            if tokio::fs::write(st.cfg.data_dir.join(&ekey), e).await.is_ok() {
+            if st.files.put(&ekey, e.clone()).await.is_ok() {
                 crate::db::query("UPDATE receipts SET enhanced_key = ? WHERE id = ?").bind(&ekey).bind(&id).execute(&st.db).await?;
             }
         }
@@ -377,9 +377,7 @@ pub(crate) async fn store_receipt(st: &AppState, u: &AuthUser, name: &str, data:
         .bind(&u.tenant_id).bind(&hash).fetch_one(&st.db).await?;
     let id = new_id();
     let key = format!("receipts/{}/{}.{}", u.tenant_id, id, ext);
-    let path = st.cfg.data_dir.join(&key);
-    tokio::fs::create_dir_all(path.parent().unwrap()).await.map_err(anyhow::Error::from)?;
-    tokio::fs::write(&path, data).await.map_err(anyhow::Error::from)?;
+    st.files.put(&key, data.to_vec()).await?;
     let status = if dup > 0 { "Flagged" } else { "Needs your review" };
     crate::db::query("INSERT INTO receipts (id, tenant_id, user_id, file_key, original_name, mime, size, sha256, status, created_at, device_reading, source) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
         .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(&key).bind(name).bind(mime).bind(data.len() as i64).bind(&hash).bind(status).bind(now()).bind(&reading).bind(source)
@@ -422,7 +420,7 @@ async fn read_receipt(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
             _ => break,
         }
     }
-    let Some(result) = crate::routes::receipts::ocr::read_now(&st, &st.cfg.data_dir.join(&key), &mime, &id).await else {
+    let Some(result) = crate::routes::receipts::ocr::read_stored_now(&st, &key, &mime, &id).await else {
         return Ok(Json(json!({"configured": false, "receipts": []})));
     };
     let list = result.map_err(bad)?;
@@ -449,7 +447,7 @@ async fn receipt_file(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
         (Some("enhanced"), None) => return Err(AppError::NotFound),
         _ => (key, mime),
     };
-    let bytes = tokio::fs::read(st.cfg.data_dir.join(key)).await.map_err(|_| AppError::NotFound)?;
+    let bytes = st.files.get(&key).await?;
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, mime)
         .header(header::CACHE_CONTROL, "private, no-store")

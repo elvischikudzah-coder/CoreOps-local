@@ -36,7 +36,7 @@ async fn overview(State(st): State<AppState>, _p: PlatformUser) -> AppResult<Jso
         "health": [
             {"service": "API", "status": "Operational"},
             {"service": "Database (SQLite)", "status": "Operational"},
-            {"service": "Email", "status": if st.cfg.smtp.is_some() { "SMTP + local inbox" } else { "Local inbox only" }},
+            {"service": "Email", "status": if st.cfg.email.is_some() { "Resend + local inbox" } else { "Local inbox only" }},
             {"service": "OCR (receipt reading)", "status": match &st.cfg.ocr {
                 Some(t) => format!("{} on this PC{}", t.version, if t.pdftoppm.is_some() { " · PDF on" } else { " · images only (install Poppler for PDF)" }),
                 None => "Not available — install Tesseract".to_string(),
@@ -193,7 +193,7 @@ async fn admin_status(State(st): State<AppState>, p: PlatformUser, Path(uid): Pa
 async fn admin_photo(State(st): State<AppState>, _p: PlatformUser, Path(uid): Path<String>) -> AppResult<axum::response::Response> {
     let tid = company_id(&st).await?;
     ensure_company_admin(&st, &tid, &uid).await?;
-    let bytes = tokio::fs::read(st.cfg.data_dir.join(format!("avatars/{tid}/{uid}.png"))).await.map_err(|_| AppError::NotFound)?;
+    let bytes = st.files.get(&crate::routes::account::profile::photo_key(&tid, &uid)).await?;
     Ok(axum::response::Response::builder().header(axum::http::header::CONTENT_TYPE, "image/png").header(axum::http::header::CACHE_CONTROL, "private, max-age=86400")
         .body(axum::body::Body::from(bytes)).unwrap())
 }

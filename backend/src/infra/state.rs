@@ -10,7 +10,8 @@ pub struct Config {
     pub console_url: String,
     pub data_dir: PathBuf,
     pub web_dir: PathBuf,
-    pub smtp: Option<SmtpConfig>,
+    /// Resend (email delivery). None = emails stay in the local inbox only.
+    pub email: Option<EmailConfig>,
     pub secure_cookies: bool,
     /// Google Maps JavaScript API browser key. None = styled OpenStreetMap fallback.
     pub google_maps_key: Option<String>,
@@ -28,11 +29,10 @@ pub struct OcrTools {
 }
 
 #[derive(Clone)]
-pub struct SmtpConfig {
-    pub host: String,
-    pub port: u16,
-    pub user: String,
-    pub pass: String,
+pub struct EmailConfig {
+    /// Resend API key (RESEND_API_KEY).
+    pub api_key: String,
+    /// Sender, e.g. "Vantora <no-reply@yourcompany.com>" (EMAIL_FROM; the domain must be verified in Resend).
     pub from: String,
 }
 
@@ -40,4 +40,6 @@ pub struct SmtpConfig {
 pub struct AppState {
     pub db: PgPool,
     pub cfg: Config,
+    /// Stored files: Cloudflare R2, or a folder on this computer.
+    pub files: crate::infra::files::Files,
 }

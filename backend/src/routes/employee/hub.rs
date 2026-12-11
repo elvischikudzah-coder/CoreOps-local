@@ -231,11 +231,10 @@ pub async fn delete(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
     crate::db::query("UPDATE vehicle_fuel_logs SET receipt_id = NULL WHERE receipt_id = ?").bind(&id).execute(&mut *tx).await?;
     crate::db::query("DELETE FROM receipts WHERE id = ?").bind(&id).execute(&mut *tx).await?;
     tx.commit().await?;
-    let dir = &st.cfg.data_dir;
-    for k in std::iter::once(key).chain(enhanced) { let _ = tokio::fs::remove_file(dir.join(k)).await; }
+    for k in std::iter::once(key).chain(enhanced) { let _ = st.files.delete(&k).await; }
     for (doc, k) in docs {
-        let _ = tokio::fs::remove_file(dir.join(k)).await;
-        let _ = tokio::fs::remove_dir_all(dir.join(format!("ocr/{}/{}", u.tenant_id, doc))).await;
+        let _ = st.files.delete(&k).await;
+        let _ = st.files.delete_all(&format!("ocr/{}/{}", u.tenant_id, doc)).await;
     }
     u.audit(&st, "receipt.deleted", Some(&id), None).await;
     Ok(Json(json!({"ok": true})))
