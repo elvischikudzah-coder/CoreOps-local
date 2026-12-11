@@ -1,6 +1,7 @@
 #include "receipt_reader.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include <winrt/base.h>
 #include <winrt/Windows.Foundation.h>
@@ -13,6 +14,58 @@
 namespace imaging = winrt::Windows::Graphics::Imaging;
 namespace ocr = winrt::Windows::Media::Ocr;
 namespace streams = winrt::Windows::Storage::Streams;
+
+namespace {
+
+struct Word {
+  std::wstring text;
+  double x, cy, h;
+};
+
+// Windows reads a receipt's labels and its amounts as separate blocks ("TOTAL" far from
+// "8.63"). Rebuild printed lines from where each word sits: words whose vertical centres are
+// within half a typical word height share a line, then each line is read left to right.
+std::vector<std::string> PrintedLines(const ocr::OcrResult& result) {
+  std::vector<Word> words;
+  for (auto const& line : result.Lines()) {
+    for (auto const& w : line.Words()) {
+      auto r = w.BoundingRect();
+      words.push_back({std::wstring(w.Text()), r.X, r.Y + r.Height / 2.0, r.Height});
+    }
+  }
+  std::vector<std::string> out;
+  if (words.empty()) return out;
+  std::vector<double> heights;
+  for (auto const& w : words) heights.push_back(w.h);
+  std::nth_element(heights.begin(), heights.begin() + heights.size() / 2, heights.end());
+  const double tolerance = heights[heights.size() / 2] * 0.5;
+
+  std::sort(words.begin(), words.end(), [](const Word& a, const Word& b) { return a.cy < b.cy; });
+  std::vector<std::vector<Word>> rows;
+  double row_cy = 0;
+  for (auto& w : words) {
+    if (!rows.empty() && std::abs(row_cy - w.cy) <= tolerance) {
+      auto& row = rows.back();
+      row.push_back(w);
+      row_cy += (w.cy - row_cy) / row.size();  // running mean of the row's centres
+    } else {
+      rows.push_back({w});
+      row_cy = w.cy;
+    }
+  }
+  for (auto& row : rows) {
+    std::sort(row.begin(), row.end(), [](const Word& a, const Word& b) { return a.x < b.x; });
+    std::wstring text;
+    for (auto const& w : row) {
+      if (!text.empty()) text += L' ';
+      text += w.text;
+    }
+    out.push_back(winrt::to_string(text));
+  }
+  return out;
+}
+
+}  // namespace
 
 bool ReadReceiptText(const uint8_t* data, size_t size, std::vector<std::string>* lines,
                      std::string* error) noexcept {
@@ -54,7 +107,7 @@ bool ReadReceiptText(const uint8_t* data, size_t size, std::vector<std::string>*
       return false;
     }
     auto result = engine.RecognizeAsync(bitmap).get();
-    for (auto const& line : result.Lines()) lines->push_back(winrt::to_string(line.Text()));
+    *lines = PrintedLines(result);
     winrt::uninit_apartment();
     return true;
   } catch (winrt::hresult_error const& e) {

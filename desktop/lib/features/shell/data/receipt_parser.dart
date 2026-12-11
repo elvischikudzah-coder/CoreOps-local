@@ -5,6 +5,9 @@ final _money = RegExp(r'(\d{1,3}(?:[ .,]\d{3})*[.,]\d{2})(?!\d)');
 final _iso = RegExp(r'\b(20\d{2})[-./ ]{1,2}(\d{1,2})[-./ ]{1,2}(\d{1,2})\b');
 final _dmy = RegExp(r'\b(\d{1,2})[-./](\d{1,2})[-./](20\d{2}|\d{2})\b');
 final _time = RegExp(r'\b([01]?\d|2[0-3])[:.]([0-5]\d)(?:[:.][0-5]\d)?\b');
+final _clock = RegExp(r'\b([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?\b');
+final _phone = RegExp(r'\b(TEL|PHONE|CELL|MOBILE|FAX|WHATSAPP|VAT\s*(REG|NO)|BP\s*NO|TIN)\b');
+final _numberLabel = RegExp(r'\b(NO|NUMBER|INVOICE|RECEIPT|REF|TRANS)\b|#');
 final _number = RegExp(r'\b([A-Z]{1,5}[- /]?\d{3,}[A-Z0-9-]*)\b');
 final _label = RegExp(r'^(receipt|invoice|tax|vat|date|time|description|amount|total|sub\s*total|change|cash|qty|item|thank|keep|tel|phone|www|cashier|till)\b', caseSensitive: false);
 
@@ -41,14 +44,17 @@ Map<String, String?> parseReceipt(List<String> lines) {
       break;
     }
   }
+  // Time: hh:mm anywhere (also on the date's line); hh.mm only next to the word "time", as
+  // prices look the same.
   for (final l in lines) {
-    if (_iso.hasMatch(l) || _dmy.hasMatch(l)) continue;
-    final m = _time.firstMatch(l);
+    final rest = l.replaceAll(_iso, ' ').replaceAll(_dmy, ' ');
+    final m = _clock.firstMatch(rest) ?? (RegExp(r'\btime\b', caseSensitive: false).hasMatch(rest) ? _time.firstMatch(rest) : null);
     if (m != null) { time = '${m.group(1)!.padLeft(2, '0')}:${m.group(2)}'; break; }
   }
-  for (final l in lines) {
-    final u = l.toUpperCase();
-    if (_iso.hasMatch(u) || _time.hasMatch(u) && !u.contains('NO')) continue;
+  // Receipt number: lines that name one first ("Receipt No", "Invoice #"), never phone or tax numbers.
+  final upper = lines.map((l) => l.toUpperCase()).where((u) => !_phone.hasMatch(u)).toList();
+  for (final u in [...upper.where(_numberLabel.hasMatch), ...upper.where((u) => !_numberLabel.hasMatch(u))]) {
+    if (_iso.hasMatch(u) || _clock.hasMatch(u) && !_numberLabel.hasMatch(u)) continue;
     final m = _number.firstMatch(u.replaceAll(RegExp(r'^.*?(NO|NUMBER|#)[:.]?\s*'), ''));
     if (m != null && !RegExp(r'^(USD|ZIG|ZWG|ZAR)').hasMatch(m.group(1)!)) { number = m.group(1)!.replaceAll(' ', ''); break; }
   }
