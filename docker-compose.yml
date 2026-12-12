@@ -10,6 +10,8 @@
 # The sites are published on this computer only (127.0.0.1):
 #   Company app       http://localhost:8080
 #   Operator console  http://localhost:8090   (Super Admin + local email inbox at /mailbox)
+# For phones on the same Wi-Fi (testing), set APP_HOST_IP=0.0.0.0 in .env: the company app is
+# then also at http://<this PC's Wi-Fi address>:8080. The console always stays on this computer.
 # Images and documents go to Cloudflare R2 and emails are sent with Resend once their keys are in
 # .env; until then files stay in the app-data volume and emails only in the local inbox.
 
@@ -80,7 +82,7 @@ services:
       - app-data:/data
       - ocr-work:/data/ocr-work
     ports:
-      - "127.0.0.1:${APP_PORT:-8080}:8080"
+      - "${APP_HOST_IP:-127.0.0.1}:${APP_PORT:-8080}:8080"
       - "127.0.0.1:${CONSOLE_PORT:-8090}:8090"
 
   # Optional public link for testing (docker compose --profile public up -d); the address is in
