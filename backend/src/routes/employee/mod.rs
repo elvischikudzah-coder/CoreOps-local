@@ -242,7 +242,6 @@ async fn finalize_submission(st: &AppState, u: &AuthUser, id: &str, amount: i64,
     add_event(st, &u.tenant_id, "expense", id, "Submitted", &u.name, None).await?;
     if p.auto {
         add_event(st, &u.tenant_id, "expense", id, "Auto-approved within policy", "Vantora", None).await?;
-        schedule_payment(st, &u.tenant_id, "expense", id).await?;
     } else if let Some(r) = &p.reason {
         add_event(st, &u.tenant_id, "expense", id, "Sent to Finance exceptions", "Vantora", Some(r)).await?;
     } else {
@@ -251,15 +250,23 @@ async fn finalize_submission(st: &AppState, u: &AuthUser, id: &str, amount: i64,
     Ok(p.message)
 }
 
+/// Puts something Finance has to pay on Payments: a petty cash float or a garage's invoice.
+/// (Expense claims are not paid here: the employee has already paid, and the receipt lives in
+/// Finance → Receipts.) Calling it again while the payment waits only updates the amount.
 pub async fn schedule_payment(st: &AppState, tenant: &str, source: &str, id: &str) -> AppResult<()> {
     let (payee, amount, currency): (String, i64, String) = match source {
-        "expense" => crate::db::query_as("SELECT u.name, e.amount, e.currency FROM expenses e JOIN users u ON u.id = e.user_id WHERE e.id = ? AND e.tenant_id = ?"),
         "petty_cash" => crate::db::query_as("SELECT u.name, r.amount, r.currency FROM requests r JOIN users u ON u.id = r.user_id WHERE r.id = ? AND r.tenant_id = ?"),
-        _ => crate::db::query_as("SELECT 'Garage ' || j.job_number, j.parts_total + j.labour_total, t.currency FROM garage_jobs j JOIN tenants t ON t.id = j.tenant_id WHERE j.id = ? AND j.tenant_id = ?"),
+        "garage_invoice" => crate::db::query_as("SELECT COALESCE(g.name, 'Garage') || ' · ' || j.job_number, j.parts_total + j.labour_total, t.currency FROM garage_jobs j JOIN tenants t ON t.id = j.tenant_id LEFT JOIN garage_partners g ON g.id = j.garage_id WHERE j.id = ? AND j.tenant_id = ?"),
+        _ => return Err(bad("Only petty cash and garage invoices are paid from Payments.")),
     }.bind(id).bind(tenant).fetch_one(&st.db).await?;
-    crate::db::query("INSERT INTO payments (id, tenant_id, source_type, source_id, payee, amount, currency, status, created_at) VALUES (?,?,?,?,?,?,?, 'Scheduled', ?)")
-        .bind(new_id()).bind(tenant).bind(source).bind(id).bind(payee).bind(amount).bind(currency).bind(now())
-        .execute(&st.db).await?;
+    let waiting = crate::db::query("UPDATE payments SET payee = ?, amount = ?, currency = ? WHERE tenant_id = ? AND source_type = ? AND source_id = ? AND status = 'Scheduled'")
+        .bind(&payee).bind(amount).bind(&currency).bind(tenant).bind(source).bind(id).execute(&st.db).await?.rows_affected();
+    if waiting == 0 {
+        crate::db::query("INSERT INTO payments (id, tenant_id, source_type, source_id, payee, amount, currency, status, created_at) VALUES (?,?,?,?,?,?,?, 'Scheduled', ?)")
+            .bind(new_id()).bind(tenant).bind(source).bind(id).bind(payee).bind(amount).bind(currency).bind(now())
+            .execute(&st.db).await?;
+    }
+    crate::infra::outbox::enqueue(&st.db, "live.company", json!({"tenant": tenant, "area": "payments"})).await;
     Ok(())
 }
 

@@ -105,14 +105,23 @@ async fn submit_invoice(State(st): State<AppState>, u: AuthUser, Path(id): Path<
         .bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
     if r.rows_affected() == 0 { return Err(bad("Complete the job and add parts or labour before submitting the invoice.")); }
     u.audit(&st, "garage_invoice.submitted", Some(&id), None).await;
-    let (num, reg, total): (String, String, i64) = crate::db::query_as("SELECT j.job_number, v.registration, j.parts_total + j.labour_total FROM garage_jobs j JOIN vehicles v ON v.id = j.vehicle_id WHERE j.id = ?")
-        .bind(&id).fetch_one(&st.db).await?;
-    let finance = crate::notify::people_with(&st.db, &u.tenant_id, "fin.garage_invoices", "approve").await;
-    crate::notify::send(&st, &u.tenant_id, &finance, &crate::notify::Note {
-        kind: "garage.invoice_submitted", title: format!("Garage invoice {num} to review"),
-        body: format!("{reg} · USD {:.2}", total as f64 / 100.0), link: Some(format!("/finance/garage-invoices?open={id}")), dedupe: None,
-    }).await;
+    send_to_finance(&st, &u.tenant_id, &id).await?;
     Ok(Json(json!({"ok": true})))
+}
+
+/// The garage's invoice goes to Finance: its amount waits on Payments until Finance pays it (with
+/// the bank reference) or disputes it, and the people who pay are told.
+pub(super) async fn send_to_finance(st: &AppState, tenant: &str, id: &str) -> AppResult<()> {
+    crate::routes::employee::schedule_payment(st, tenant, "garage_invoice", id).await?;
+    let (num, reg, total, currency): (String, String, i64, String) = crate::db::query_as("SELECT j.job_number, v.registration, j.parts_total + j.labour_total, t.currency FROM garage_jobs j JOIN vehicles v ON v.id = j.vehicle_id JOIN tenants t ON t.id = j.tenant_id WHERE j.id = ?")
+        .bind(id).fetch_one(&st.db).await?;
+    let mut finance = crate::notify::people_with(&st.db, tenant, "fin.payments", "manage").await;
+    for p in crate::notify::people_with(&st.db, tenant, "fin.garage_invoices", "approve").await { if !finance.contains(&p) { finance.push(p); } }
+    crate::notify::send(st, tenant, &finance, &crate::notify::Note {
+        kind: "garage.invoice_submitted", title: format!("Garage invoice {num} to pay"),
+        body: format!("{reg} · {currency} {:.2}", total as f64 / 100.0), link: Some("/finance/payments/pending".into()), dedupe: None,
+    }).await;
+    Ok(())
 }
 
 /// A job was completed: the vehicle's odometer and, for a service, its last service and the

@@ -439,6 +439,36 @@ export function Audit() {
   )
 }
 
+/** Every location on the map; the Company Admin takes wrong or closed ones off. Removal is soft:
+ *  the location and its inspections stay in the audit, but it no longer shows anywhere. */
+export function Locations() {
+  const { data, isLoading, error, refetch } = useApi<any>('/api/admin/locations')
+  const qc = useQueryClient()
+  const { busy, run } = useMutate()
+  const [picked, setPicked] = useState<any>(null)
+  const [reason, setReason] = useState('')
+  const remove = async () => {
+    const ok = await run(() => api('/api/compliance/locations/remove', { body: { ids: [picked.id], reason } }), `${picked.name} removed from the map.`)
+    if (ok) { setPicked(null); setReason(''); qc.invalidateQueries() }
+  }
+  return (
+    <>
+      <PageHeader title="Locations" description="Every booth and branch on the map. Remove one that is wrong or has closed: it disappears from the map and lists, and its inspections stay in the audit log. Provincial Managers can remove their own locations; heads of department and people you give “Remove locations” (Roles and Groups, or a person’s access) can remove any." />
+      <DataTable loading={isLoading} error={error} onRetry={refetch} rows={data?.items} searchKeys={['name', 'province', 'managers', 'address']} exportName="locations" columns={[
+        { key: 'name', header: 'Location', className: 'font-medium' }, { key: 'loc_type', header: 'Type' }, { key: 'province', header: 'Province' },
+        { key: 'managers', header: 'Provincial Managers', render: (r) => r.managers ?? '—' },
+        { key: 'score', header: 'Score', align: 'right', render: (r) => r.score == null ? '—' : `${r.score}%` },
+        { key: 'last_inspection', header: 'Last inspection', render: (r) => date(r.last_inspection) },
+        { key: 'act', header: '', sortable: false, render: (r) => data?.can_remove ? <button className="btn-ghost btn-sm text-error" onClick={() => setPicked(r)}><Trash2 className="h-4 w-4" /> Remove</button> : null },
+      ]} />
+      <Modal open={!!picked} onClose={() => setPicked(null)} title="Remove location" footer={<><button className="btn-secondary" onClick={() => setPicked(null)}>Cancel</button><button className="btn-danger" disabled={busy} onClick={remove}>Remove</button></>}>
+        {picked && <div className="space-y-4"><p>Remove <b>{picked.name}</b> ({picked.province}) from the map?</p>
+          <Field label="Reason" hint="Optional. Kept in the audit log.">{(id) => <input id={id} className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Closed, duplicate, wrong place" />}</Field></div>}
+      </Modal>
+    </>
+  )
+}
+
 /** Maps: OpenStreetMap via OpenFreeMap (no key). Street view needs the company's free Mapillary client token. */
 function MapsSettings({ on, settings }: { on: boolean; settings: any }) {
   const qc = useQueryClient()

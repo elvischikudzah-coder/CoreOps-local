@@ -130,6 +130,7 @@ const ROUTES: R[] = [
   ['/admin/groups/:id', () => L(A, 'GroupEditor')],
   ['/admin/policies', () => L(A, 'Policies')],
   ['/admin/modules', () => L(A, 'Modules')],
+  ['/admin/locations', () => L(A, 'Locations')],
   ['/admin/audit', () => L(A, 'Audit')],
   ['/admin/settings', () => L(A, 'Settings')],
   ['/garage/service', () => L(RS, 'RecordService')],

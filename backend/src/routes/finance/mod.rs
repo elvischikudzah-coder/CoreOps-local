@@ -92,7 +92,7 @@ async fn decide_expense(State(st): State<AppState>, u: AuthUser, Path(id): Path<
         }
         _ => return Err(bad("Unknown decision.")),
     };
-    // One transaction (all or nothing): the decision, the claim's timeline, the payment, the
+    // One transaction (all or nothing): the decision, the claim's timeline, the
     // employee's notification and — through the transactional outbox — the live updates. Guarded
     // by the status, so two people deciding at the same moment can't both win.
     let mut tx = st.db.begin().await?;
@@ -101,18 +101,12 @@ async fn decide_expense(State(st): State<AppState>, u: AuthUser, Path(id): Path<
     if changed == 0 { return Err(AppError::Conflict("Someone else has just decided this claim.".into())); }
     crate::db::query("INSERT INTO entity_events (tenant_id, entity_type, entity_id, event, actor_name, comment, created_at) VALUES (?,?,?,?,?,?,?)")
         .bind(&u.tenant_id).bind("expense").bind(&id).bind(label).bind(&u.name).bind(&note).bind(now()).execute(&mut *tx).await?;
-    if status == "Approved" {
-        let (payee, amount, currency): (String, i64, String) = crate::db::query_as("SELECT u.name, e.amount, e.currency FROM expenses e JOIN users u ON u.id = e.user_id WHERE e.id = ? AND e.tenant_id = ?")
-            .bind(&id).bind(&u.tenant_id).fetch_one(&mut *tx).await?;
-        crate::db::query("INSERT INTO payments (id, tenant_id, source_type, source_id, payee, amount, currency, status, created_at) VALUES (?,?,'expense',?,?,?,?, 'Scheduled', ?)")
-            .bind(new_id()).bind(&u.tenant_id).bind(&id).bind(payee).bind(amount).bind(currency).bind(now()).execute(&mut *tx).await?;
-    }
     crate::db::query("INSERT INTO notifications (id, tenant_id, user_id, kind, title, body, link, created_at) VALUES (?,?,?,?,?,?,?,?)")
         .bind(new_id()).bind(&u.tenant_id).bind(&owner).bind(if status == "Approved" { "expense.approved" } else { "expense.rejected" })
-        .bind(format!("Claim {reference} {}", if status == "Approved" { "approved — payment scheduled" } else { "rejected" }))
+        .bind(format!("Claim {reference} {}", if status == "Approved" { "approved" } else { "rejected" }))
         .bind(note.clone().unwrap_or_else(|| label.to_string())).bind(format!("/expenses/all?open={id}")).bind(now())
         .execute(&mut *tx).await?;
-    for area in ["notifications", "expenses", "payments"] {
+    for area in ["notifications", "expenses"] {
         crate::infra::outbox::enqueue_tx(&mut tx, "live.company", json!({"tenant": u.tenant_id, "area": area})).await?;
     }
     tx.commit().await?;
@@ -343,6 +337,34 @@ async fn mark_paid(State(st): State<AppState>, u: AuthUser, Path(id): Path<Strin
     Ok(Json(json!({"ok": true})))
 }
 
+async fn cancel_garage_payment(st: &AppState, tenant: &str, job: &str) -> AppResult<()> {
+    crate::db::query("UPDATE payments SET status = 'Cancelled' WHERE tenant_id = ? AND source_type = 'garage_invoice' AND source_id = ? AND status = 'Scheduled'")
+        .bind(tenant).bind(job).execute(&st.db).await?;
+    crate::infra::outbox::enqueue(&st.db, "live.company", json!({"tenant": tenant, "area": "payments"})).await;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct DisputeBody { note: Option<String> }
+
+/// Finance won't pay a garage's invoice as sent (wrong amount, work not done…): it comes off
+/// Payments and goes back to the garage, which corrects it and sends it again.
+async fn dispute_payment(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<DisputeBody>) -> AppResult<Json<Value>> {
+    u.require("fin.payments", "manage")?;
+    let note = b.note.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).ok_or_else(|| bad("Say what is wrong so the garage can correct it."))?;
+    let row: Option<(String, String)> = crate::db::query_as("SELECT source_type, source_id FROM payments WHERE id = ? AND tenant_id = ? AND status = 'Scheduled'")
+        .bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
+    let Some((stype, job)) = row else { return Err(AppError::NotFound) };
+    if stype != "garage_invoice" { return Err(bad("Only a garage's invoice can be disputed.")); }
+    crate::db::query("UPDATE payments SET status = 'Cancelled' WHERE id = ?").bind(&id).execute(&st.db).await?;
+    crate::db::query("UPDATE garage_jobs SET invoice_status = 'Disputed' WHERE id = ? AND tenant_id = ?").bind(&job).bind(&u.tenant_id).execute(&st.db).await?;
+    let num: String = crate::db::query_scalar("SELECT job_number FROM garage_jobs WHERE id = ?").bind(&job).fetch_one(&st.db).await?;
+    crate::routes::garage::notify_garage(&st, &u.tenant_id, &job, "garage.invoice", format!("Invoice {num} disputed by Finance"), note.clone(), "/garage/invoices").await;
+    crate::infra::outbox::enqueue(&st.db, "live.company", json!({"tenant": u.tenant_id, "area": "payments"})).await;
+    u.audit(&st, "payment.disputed", Some(&num), Some(&note)).await;
+    Ok(Json(json!({"ok": true})))
+}
+
 async fn petty_cash(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("fin.petty_cash", "view")?;
     let items = all(crate::db::query(
@@ -461,11 +483,14 @@ async fn decide_invoice(State(st): State<AppState>, u: AuthUser, Path(id): Path<
     let r = crate::db::query("UPDATE garage_jobs SET invoice_status = ? WHERE id = ? AND tenant_id = ? AND invoice_status = 'Submitted'")
         .bind(status).bind(&id).bind(&u.tenant_id).execute(&st.db).await?;
     if r.rows_affected() == 0 { return Err(AppError::NotFound); }
+    // The payment was queued when the garage sent the invoice; approving keeps it (or queues it,
+    // for invoices sent before that), disputing takes it off Payments.
     if status == "Approved" { schedule_payment(&st, &u.tenant_id, "garage_invoice", &id).await?; }
+    else { cancel_garage_payment(&st, &u.tenant_id, &id).await?; }
     u.audit(&st, &format!("garage_invoice.{}", b.decision), Some(&id), b.note.as_deref()).await;
     let num: String = crate::db::query_scalar("SELECT job_number FROM garage_jobs WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
     crate::routes::garage::notify_garage(&st, &u.tenant_id, &id, "garage.invoice",
-        if status == "Approved" { format!("Invoice {num} approved — payment scheduled") } else { format!("Invoice {num} disputed by Finance") },
+        if status == "Approved" { format!("Invoice {num} approved") } else { format!("Invoice {num} disputed by Finance") },
         b.note.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| if status == "Approved" { "Finance approved it.".into() } else { "Check it and submit it again.".into() }),
         "/garage/invoices").await;
     Ok(Json(json!({"ok": true})))
@@ -534,6 +559,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/finance/expenses/{id}/not-duplicate", post(claim_not_duplicate))
         .route("/api/finance/payments", get(payments))
         .route("/api/finance/payments/{id}/pay", post(mark_paid))
+        .route("/api/finance/payments/{id}/dispute", post(dispute_payment))
         .route("/api/finance/petty-cash", get(petty_cash))
         .route("/api/finance/petty-cash/departments", get(petty_departments))
         .route("/api/finance/petty-cash/issue", post(issue_to_department))

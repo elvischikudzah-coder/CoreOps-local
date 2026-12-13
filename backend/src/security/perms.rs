@@ -71,6 +71,8 @@ pub static FEATURES: &[Feature] = &[
     f!("ops.map", "Locations map", "employee", Some("compliance"), ["view"]),
     f!("ops.loc_add", "Add locations", "employee", Some("compliance"), ["create"]),
     f!("ops.loc_edit", "Edit locations", "employee", Some("compliance"), ["edit", "manage"]),
+    // Given by the Company Admin to people who may take any location off the map.
+    f!("ops.loc_remove", "Remove locations", "employee", Some("compliance"), ["manage"]),
     f!("ops.inspections", "Inspections and checklists", "employee", Some("compliance"), ["view", "create"]),
     f!("ops.kitchen", "Kitchen (meal marking)", "employee", Some("kitchen"), ["view", "create", "manage"]),
     f!("ops.fleet", "Fleet", "employee", Some("fleet_garage"), ["view", "create", "edit"]),
@@ -110,6 +112,7 @@ pub static FEATURES: &[Feature] = &[
     f!("adm.modules", "Modules and Features", "admin", None, ["view", "manage"]),
     f!("adm.settings", "Company Settings", "admin", None, ["view", "manage"]),
     f!("adm.audit", "Audit Log", "admin", None, ["view"]),
+    f!("adm.locations", "Locations", "admin", None, ["view", "manage"]),
 ];
 
 /// Umbrella grants: (umbrella feature, action) also grants (small module, action).
@@ -466,6 +469,7 @@ static NAV: &[Def] = &[
     ("admin", "Configuration", "modules", "Modules and Features", "puzzle", "/admin/modules", Some("adm.modules"), &[]),
     ("admin", "Configuration", "policies", "Policies", "scale", "/admin/policies", Some("adm.policies"), &[]),
     ("admin", "Configuration", "settings", "Company Settings", "settings", "/admin/settings", Some("adm.settings"), &[]),
+    ("admin", "Oversight", "alocations", "Locations", "map-pin", "/admin/locations", Some("adm.locations"), &[]),
     ("admin", "Oversight", "audit", "Audit log", "history", "/admin/audit", Some("adm.audit"), &[]),
     // ---- Garage
     ("garage", "Workshop", "gservice", "Record a service", "clipboard-plus", "/garage/service", Some("gar.jobs"), &[]),

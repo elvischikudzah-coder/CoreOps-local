@@ -118,6 +118,10 @@ async fn record(State(st): State<AppState>, u: AuthUser, Json(b): Json<ServiceIn
     let labour = b.labour.unwrap_or(0.0);
     if !(0.0..=1_000_000.0).contains(&labour) { return Err(bad("The labour amount looks wrong.")); }
     let parts_total: i64 = lines.iter().map(|l| (l.4 * l.5 as f64).round() as i64).sum();
+    // An outside garage is paid for its work: the record carries the amount, which goes straight
+    // to Finance → Payments. (The company's own workshop has nothing to invoice.)
+    let invoiced = garage.is_some();
+    if invoiced && parts_total + to_cents(labour) <= 0 { return Err(bad("Enter the amount: the parts' prices or the labour.")); }
 
     // The vehicle: found by plate, or registered now.
     let found: Option<(String, Option<i64>)> = crate::db::query_as(&format!("SELECT id, mileage FROM vehicles WHERE tenant_id = ? AND {PLATE_SQL} = ?"))
@@ -150,9 +154,9 @@ async fn record(State(st): State<AppState>, u: AuthUser, Json(b): Json<ServiceIn
     let ready = b.ready_for_collection.unwrap_or(false);
     crate::db::query("INSERT INTO garage_jobs (id, tenant_id, job_number, vehicle_id, job_type, description, status, technician, parts_total, labour_total, invoice_status,
                  opened_at, completed_at, mileage_at_service, work_summary, parts_replaced, recommendations, garage_id, created_by, ready_for_collection, ready_at)
-                 VALUES (?,?,?,?,?,?, 'Completed', ?,?,?, 'Draft', ?,?,?,?,?,?,?,?,?,?)")
+                 VALUES (?,?,?,?,?,?, 'Completed', ?,?,?,?, ?,?,?,?,?,?,?,?,?,?)")
         .bind(&job).bind(&t).bind(&num).bind(&vid).bind(&jt).bind(work.chars().take(200).collect::<String>())
-        .bind(txt(&b.technician).unwrap_or_else(|| u.name.clone())).bind(parts_total).bind(to_cents(labour))
+        .bind(txt(&b.technician).unwrap_or_else(|| u.name.clone())).bind(parts_total).bind(to_cents(labour)).bind(if invoiced { "Submitted" } else { "Draft" })
         .bind(&at).bind(&at).bind(km).bind(&work).bind((!parts_txt.is_empty()).then_some(&parts_txt)).bind(txt(&b.recommendations))
         .bind(&garage).bind(&u.id).bind(ready as i64).bind(ready.then(now))
         .execute(&mut *tx).await?;
@@ -176,6 +180,7 @@ async fn record(State(st): State<AppState>, u: AuthUser, Json(b): Json<ServiceIn
         body: format!("{gname} at {} km: {}", thousands(km), work.chars().take(140).collect::<String>()),
         link: Some(format!("/monitor/{vid}")), dedupe: None,
     }).await;
+    if invoiced { super::jobs::send_to_finance(&st, &t, &job).await?; }
     let notified = if ready { notify_ready(&st, &t, &job).await } else { 0 };
     u.audit(&st, "garage.service_recorded", Some(&num), Some(&format!("{plate} · {jt} · {km} km{}", if created { " · new vehicle" } else { "" }))).await;
     Ok(Json(json!({"id": job, "job_number": num, "vehicle_id": vid, "created_vehicle": created, "notified": notified})))

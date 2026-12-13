@@ -328,13 +328,6 @@ pub async fn demo(st: &AppState) -> anyhow::Result<()> {
             "Rejected" => ev(db, &t, "expense", &id, "Rejected by Finance", "Farai Chikwanha", Some("Above the per-claim limit without prior approval."), &created).await?,
             _ => ev(db, &t, "expense", &id, "Approved by Finance", "Farai Chikwanha", None, &created).await?,
         }
-        if matches!(status, "Paid" | "Approved" | "Auto-approved") {
-            let paid = status == "Paid";
-            crate::db::query("INSERT INTO payments (id, tenant_id, source_type, source_id, payee, amount, currency, status, reference, paid_at, created_at) VALUES (?,?, 'expense', ?, ?, ?, 'USD', ?, ?, ?, ?)")
-                .bind(new_id()).bind(&t).bind(&id).bind(&name).bind(amount).bind(if paid { "Paid" } else { "Scheduled" })
-                .bind(paid.then(|| format!("PAY-{:05}", 5000 + i))).bind(paid.then(|| created.clone())).bind(&created).execute(db).await?;
-            if paid { ev(db, &t, "expense", &id, "Paid", "Farai Chikwanha", None, &created).await?; }
-        }
     }
 
     // ---------------------------------------------------------------- requests & petty cash
@@ -444,9 +437,9 @@ pub async fn demo(st: &AppState) -> anyhow::Result<()> {
             .bind(&id).bind(&t).bind(format!("JOB-{:04}", 101 + i)).bind(&vids[*v]).bind(jt).bind(desc).bind(status).bind(parts).bind(labour).bind(inv)
             .bind(&opened).bind((today_d + Duration::days(3)).format("%Y-%m-%d").to_string()).bind((*status == "Completed").then(|| in_future(Duration::days(-ago + 2))))
             .execute(db).await?;
-        if matches!(*inv, Some("Paid") | Some("Approved")) {
+        if matches!(*inv, Some("Paid") | Some("Approved") | Some("Submitted")) {
             crate::db::query("INSERT INTO payments (id, tenant_id, source_type, source_id, payee, amount, currency, status, paid_at, created_at) VALUES (?,?, 'garage_invoice', ?, ?, ?, 'USD', ?, ?, ?)")
-                .bind(new_id()).bind(&t).bind(&id).bind(format!("Garage JOB-{:04}", 101 + i)).bind(parts + labour)
+                .bind(new_id()).bind(&t).bind(&id).bind(format!("Garage · JOB-{:04}", 101 + i)).bind(parts + labour)
                 .bind(if *inv == Some("Paid") { "Paid" } else { "Scheduled" }).bind((*inv == Some("Paid")).then(now)).bind(&opened).execute(db).await?;
         }
     }

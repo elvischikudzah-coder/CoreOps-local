@@ -163,7 +163,8 @@ export function RecordService() {
                 </span>
               </label>
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
-                <span className="text-[13px] text-ink-body">Parts {money(partsTotal)} · Labour {money(Number(f.labour) || 0)} · <b className="text-ink-strong">Total {money(total)}</b></span>
+                <span className="text-[13px] text-ink-body">Parts {money(partsTotal)} · Labour {money(Number(f.labour) || 0)} · <b className="text-ink-strong">Total {money(total)}</b>
+                  <span className="block text-ink-3">{total > 0 ? 'The total goes to the company’s Finance team for payment.' : 'Enter the parts’ prices or the labour: the total is what Finance pays you.'}</span></span>
                 <button className="btn-primary" disabled={!canSave || !!lowOdo} onClick={save}><CheckCircle2 aria-hidden className="h-4 w-4" />Save service</button>
               </div>
             </Card>

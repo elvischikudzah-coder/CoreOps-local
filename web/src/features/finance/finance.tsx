@@ -331,14 +331,20 @@ export function Payments({ status }: { status: 'all' | 'pending' | 'paid' }) {
   const [paying, setPaying] = useState<any>(null)
   const [view, setView] = useState<any>(null)
   const [ref, setRef] = useState('')
+  const [disputing, setDisputing] = useState<any>(null)
+  const [why, setWhy] = useState('')
   const c = data?.cards ?? {}
+  const dispute = async () => {
+    const ok = await run(() => api(`/api/finance/payments/${disputing.id}/dispute`, { body: { note: why } }), 'Sent back to the garage.')
+    if (ok) { setDisputing(null); setWhy(''); qc.invalidateQueries() }
+  }
   const pay = async () => {
     const ok = await run(() => api(`/api/finance/payments/${paying.id}/pay`, { body: { reference: ref } }), 'Payment recorded as paid.')
     if (ok) { setPaying(null); setRef(''); qc.invalidateQueries() }
   }
   return (
     <>
-      <PageHeader title={status === 'pending' ? 'Pending payments' : status === 'paid' ? 'Paid' : 'Payments'} description="Approved items are queued here automatically. Bank payment files are not part of this local build — record the bank reference when you pay." />
+      <PageHeader title={status === 'pending' ? 'Pending payments' : status === 'paid' ? 'Paid' : 'Payments'} description="What the company pays out: garages' invoices for vehicle services and petty cash floats. Mark each one paid with the bank reference, or dispute a garage's invoice to send it back. Expense claims are not paid here: the employee has already paid, and their receipts are in Finance → Receipts." />
       {status === 'all' && (
         <>
           <StatGrid source={data?.items} dateOf={(r) => r.paid_at ?? r.created_at}>
@@ -350,17 +356,23 @@ export function Payments({ status }: { status: 'all' | 'pending' | 'paid' }) {
         </>
       )}
       <DataTable loading={isLoading} error={error} onRetry={refetch} rows={data?.items} onRowClick={(r) => setView(r)} searchKeys={['payee', 'source_ref', 'reference']} exportName={`payments-${status}`} columns={[
-        { key: 'source_ref', header: 'For', className: 'font-medium' }, { key: 'source_type', header: 'Type', render: (r) => ({ expense: 'Expense', petty_cash: 'Petty cash', garage_invoice: 'Garage invoice' } as any)[r.source_type] },
+        { key: 'source_ref', header: 'For', className: 'font-medium' }, { key: 'source_type', header: 'Type', render: (r) => ({ expense: 'Expense', petty_cash: 'Petty cash', garage_invoice: 'Garage service' } as any)[r.source_type] },
         { key: 'payee', header: 'Payee' }, { key: 'amount', header: 'Amount', align: 'right', render: (r) => money(r.amount, r.currency) },
         { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status} /> },
         status === 'paid' ? { key: 'reference', header: 'Payment reference' } : { key: 'age_days', header: 'Age', align: 'right', render: (r) => `${r.age_days} d` },
         { key: 'paid_at', header: 'Paid', render: (r) => date(r.paid_at) },
-        { key: 'act', header: '', sortable: false, render: (r) => r.status === 'Scheduled' && can('fin.payments', 'manage') ? <button className="btn-secondary btn-sm" onClick={(e) => { e.stopPropagation(); setPaying(r) }}>Mark paid</button> : null },
+        { key: 'act', header: '', sortable: false, render: (r) => r.status === 'Scheduled' && can('fin.payments', 'manage') ? <div className="flex justify-end gap-2">
+          {r.source_type === 'garage_invoice' && <button className="btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); setDisputing(r) }}>Dispute</button>}
+          <button className="btn-secondary btn-sm" onClick={(e) => { e.stopPropagation(); setPaying(r) }}>Mark paid</button></div> : null },
       ]} />
       <PaymentDrawer p={view} onClose={() => setView(null)} />
       <Modal open={!!paying} onClose={() => setPaying(null)} title="Record payment" footer={<><button className="btn-secondary" onClick={() => setPaying(null)}>Cancel</button><button className="btn-primary" disabled={busy} onClick={pay}>Mark as paid</button></>}>
         {paying && <div className="space-y-4"><p>Pay <b>{paying.payee}</b> <span className="tabular">{money(paying.amount, paying.currency)}</span> for {paying.source_ref}.</p>
           <Field label="Bank or transfer reference" hint="Leave empty to generate one.">{(id) => <input id={id} className="input" value={ref} onChange={(e) => setRef(e.target.value)} />}</Field></div>}
+      </Modal>
+      <Modal open={!!disputing} onClose={() => setDisputing(null)} title="Dispute invoice" footer={<><button className="btn-secondary" onClick={() => setDisputing(null)}>Cancel</button><button className="btn-danger" disabled={busy || !why.trim()} onClick={dispute}>Send back to the garage</button></>}>
+        {disputing && <div className="space-y-4"><p><b>{disputing.payee}</b> asked for <span className="tabular">{money(disputing.amount, disputing.currency)}</span>. It comes off Payments until the garage corrects it and sends it again.</p>
+          <Field label="What is wrong" hint="The garage sees this.">{(id) => <textarea id={id} className="input min-h-24" value={why} onChange={(e) => setWhy(e.target.value)} placeholder="e.g. Labour should be USD 30, as quoted" />}</Field></div>}
       </Modal>
     </>
   )
@@ -502,7 +514,7 @@ export function GarageInvoices() {
   const one = items.find((r: any) => r.id === openId)
   useEffect(() => { if (one?.invoice_status) setTab(one.invoice_status) }, [one?.id, one?.invoice_status])
   const decide = async (id: string, decision: string) => {
-    const ok = await run(() => api(`/api/finance/garage-invoices/${id}/decision`, { body: { decision } }), decision === 'approve' ? 'Invoice approved and queued for payment.' : 'Invoice disputed. The garage can respond.')
+    const ok = await run(() => api(`/api/finance/garage-invoices/${id}/decision`, { body: { decision } }), decision === 'approve' ? 'Invoice approved. It waits on Payments until you pay it.' : 'Invoice disputed. The garage can respond.')
     if (ok) qc.invalidateQueries()
   }
   const sum = (s: string) => items.filter((r: any) => r.invoice_status === s).reduce((a: number, r: any) => a + r.total, 0)
@@ -623,7 +635,7 @@ export function PaymentDrawer({ p, onClose }: { p: any | null; onClose: () => vo
         </div>
         <ol className="mt-6 space-y-3 border-t border-line pt-5 text-[13px]">
           {[
-            ['Approved and queued for payment', p.created_at],
+            [p.source_type === 'garage_invoice' ? 'Sent by the garage' : 'Approved', p.created_at],
             [p.status === 'Failed' ? 'Payment failed' : 'Paid', p.paid_at],
           ].map(([label, when]) => (
             <li key={label} className="flex items-start gap-3">

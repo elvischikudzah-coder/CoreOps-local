@@ -413,6 +413,33 @@ class _LocationPageState extends State<LocationPage> {
     if (mounted) setState(() {});
   }
 
+  /// Takes the location off the map (its Provincial Managers, heads of department, the Company
+  /// Admin and people given "Remove locations"). Its inspections stay in the audit.
+  Future<void> _remove() async {
+    final reason = TextEditingController();
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Remove location?'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('${l['name']} will no longer show on the map or in lists. Its inspections stay in the audit log.'),
+        const SizedBox(height: 12),
+        TextField(controller: reason, decoration: const InputDecoration(labelText: 'Reason (optional)', hintText: 'e.g. Closed, duplicate')),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        FilledButton(style: FilledButton.styleFrom(backgroundColor: Theme.of(ctx).colorScheme.error), onPressed: () => Navigator.pop(ctx, true), child: const Text('Remove')),
+      ],
+    ));
+    if (ok != true || !mounted) return;
+    try {
+      await Api.post('/api/compliance/locations/remove', {'ids': [widget.id], 'reason': reason.text.trim()});
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${l['name']} removed from the map.')));
+      Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
   Future<void> _drawn() async {
     final c = ctl;
     if (c == null) return;
@@ -467,6 +494,10 @@ class _LocationPageState extends State<LocationPage> {
               _Circle(icon: Icons.arrow_back_rounded, onTap: () => Navigator.pop(context, changed)),
               const Expanded(child: Center(child: _Title('Location'))),
               _Circle(icon: Icons.center_focus_strong_outlined, tooltip: 'Centre', onTap: () => ctl?.animateCamera(CameraUpdate.newLatLngZoom(at, 14))),
+              if (data?['can_remove'] == true) ...[
+                const SizedBox(width: 10),
+                _Circle(icon: Icons.delete_outline_rounded, tooltip: 'Remove location', onTap: _remove),
+              ],
             ]),
           )),
           // ------------------------------------------------ sheet

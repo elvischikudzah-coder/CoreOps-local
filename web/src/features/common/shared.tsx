@@ -192,7 +192,7 @@ export function ExpenseDrawer({ id, onClose, financeMode }: { id: string | null;
   const e = data?.expense
   const canDecide = financeMode && e?.status === 'Pending approval' && (can('fin.exceptions', 'approve') || can('fin.expenses', 'approve')) && e?.user_id !== me.user.id
   const decide = async (decision: 'approve' | 'reject') => {
-    const ok = await run(() => api(`/api/finance/expenses/${id}/decision`, { body: { decision, note } }), decision === 'approve' ? 'Expense approved and queued for payment.' : 'Expense rejected.')
+    const ok = await run(() => api(`/api/finance/expenses/${id}/decision`, { body: { decision, note } }), decision === 'approve' ? 'Expense approved.' : 'Expense rejected.')
     if (ok) { setNote(''); qc.invalidateQueries(); onClose() }
   }
   const withdraw = async () => {

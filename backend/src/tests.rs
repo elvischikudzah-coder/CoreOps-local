@@ -312,7 +312,7 @@ async fn lockout_after_repeated_failures() {
 async fn expense_policy_and_finance_flow() {
     let (app, _, _) = setup().await;
     let (mut t, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
-    // Small claim: auto-approved and queued for payment.
+    // Small claim: auto-approved (the employee has already paid; nothing goes to Payments).
     let (s, r) = t.req("POST", "/api/expenses", Some(json!({"merchant": "Test Cafe", "expense_date": "2026-11-20", "category": "Meals", "amount": 12.5, "currency": "USD"}))).await;
     assert_eq!(s, StatusCode::OK);
     assert!(r["message"].as_str().unwrap().contains("auto-approved"));
@@ -328,8 +328,8 @@ async fn expense_policy_and_finance_flow() {
     // Exceptions need a note.
     assert_eq!(f.req("POST", &format!("/api/finance/expenses/{id}/decision"), Some(json!({"decision": "approve"}))).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(f.req("POST", &format!("/api/finance/expenses/{id}/decision"), Some(json!({"decision": "approve", "note": "Pre-approved trip"}))).await.0, StatusCode::OK);
-    let (_, p) = f.req("GET", "/api/finance/payments?status=pending", None).await;
-    assert!(p["items"].as_array().unwrap().iter().any(|x| x["payee"] == "Tariro Ncube"));
+    let (_, p) = f.req("GET", "/api/finance/payments", None).await;
+    assert!(!p["items"].as_array().unwrap().iter().any(|x| x["source_type"] == "expense"), "claims are not paid from Payments: {p}");
 }
 
 #[tokio::test]
@@ -866,8 +866,8 @@ async fn provincial_managers_remove_only_their_own_locations() {
     assert!(!list["items"].as_array().unwrap().iter().any(|l| l["id"] == mine.as_str()));
     assert!(list["items"].as_array().unwrap().iter().any(|l| l["id"] == other.as_str()));
     assert_eq!(c.req("GET", &format!("/api/compliance/locations/{mine}"), None).await.0, StatusCode::NOT_FOUND);
-    // An employee without location rights can't remove anything.
-    let (mut t, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
+    // An employee without location rights (and not a head of department) can't remove anything.
+    let (mut t, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
     assert_eq!(t.req("POST", "/api/compliance/locations/remove", Some(json!({"ids": [other]}))).await.0, StatusCode::FORBIDDEN);
 }
 
@@ -1176,21 +1176,22 @@ async fn finance_decision_is_all_or_nothing_and_its_events_go_through_the_outbox
     let before: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM event_outbox").fetch_one(&st.db).await.unwrap();
     let (s, r) = fin.req("POST", &format!("/api/finance/expenses/{eid}/decision"), Some(json!({"decision": "approve"}))).await;
     assert_eq!(s, StatusCode::OK, "{r}");
-    // Everything that belongs to the decision is there: payment, notification, outbox events.
+    // Everything that belongs to the decision is there: notification, outbox events (and no
+    // payment: the employee has already paid).
     let pay: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM payments WHERE source_id = ?").bind(&eid).fetch_one(&st.db).await.unwrap();
-    assert_eq!(pay, 1);
+    assert_eq!(pay, 0);
     let note: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'expense.approved'").bind(&owner).fetch_one(&st.db).await.unwrap();
     assert_eq!(note, 1);
     let after: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM event_outbox").fetch_one(&st.db).await.unwrap();
-    assert_eq!(after - before, 3, "live updates written with the change");
+    assert_eq!(after - before, 2, "live updates written with the change");
     // Deciding again is refused (the status guard), and nothing is doubled.
     let (s, _) = fin.req("POST", &format!("/api/finance/expenses/{eid}/decision"), Some(json!({"decision": "reject", "note": "x"}))).await;
     assert_ne!(s, StatusCode::OK);
-    let pay: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM payments WHERE source_id = ?").bind(&eid).fetch_one(&st.db).await.unwrap();
-    assert_eq!(pay, 1);
+    let note2: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM notifications WHERE user_id = ?").bind(&owner).fetch_one(&st.db).await.unwrap();
+    assert!(note2 >= 1);
     // The dispatcher delivers what's due.
     let n = crate::infra::outbox::dispatch_due(&st).await.unwrap();
-    assert!(n >= 3);
+    assert!(n >= 2);
     let waiting: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM event_outbox WHERE status = 'pending'").fetch_one(&st.db).await.unwrap();
     assert_eq!(waiting, 0);
 }
@@ -1240,7 +1241,7 @@ async fn garage_partner_service_and_monitoring() {
     let (_, notes) = driver.req("GET", "/api/notifications", None).await;
     assert!(notes["items"].as_array().unwrap().iter().any(|n| n["kind"] == "vehicle.ready" && n["title"].as_str().unwrap().contains("AEZ 4512")), "{notes}");
     // A lower odometer than an earlier service is refused.
-    let (s, _) = gar.req("POST", "/api/garage/services", Some(json!({"registration": "AEZ 4512", "mileage_at_service": 10, "work_summary": "x"}))).await;
+    let (s, _) = gar.req("POST", "/api/garage/services", Some(json!({"registration": "AEZ 4512", "mileage_at_service": 10, "work_summary": "x", "labour": 5}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
 
     // The garage only sees its own jobs; another garage's job is not found.
@@ -1466,4 +1467,68 @@ async fn duplicate_claims_point_finance_at_the_earlier_claim() {
     assert_eq!(fin.req("POST", &format!("/api/finance/expenses/{b}/not-duplicate"), Some(json!({}))).await.0, StatusCode::OK);
     let (_, second) = fin.req("GET", &format!("/api/expenses/{b}"), None).await;
     assert!(second["expense"]["exception_reason"].is_null());
+}
+
+/// An outside garage's service record carries its amount, which waits on Finance → Payments:
+/// Finance pays it with a reference, or disputes it and the garage sends it again.
+#[tokio::test]
+async fn garage_service_amount_goes_to_payments() {
+    let (app, _, st) = setup().await;
+    let (mut gar, _) = Client::login(&app, "garage@demo.co.zw", PW).await;
+    // No amount: refused.
+    let (s, _) = gar.req("POST", "/api/garage/services", Some(json!({"registration": "AEZ 4512", "mileage_at_service": 999990, "work_summary": "Check"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, r) = gar.req("POST", "/api/garage/services", Some(json!({"registration": "AEZ 4512", "job_type": "Repair", "mileage_at_service": 999990,
+        "work_summary": "Alternator replaced", "parts": [{"part": "Alternator", "unit_cost": 120}], "labour": 40}))).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let job = r["id"].as_str().unwrap().to_string();
+    let (mut fin, _) = Client::login(&app, "finance@demo.co.zw", PW).await;
+    let pay_of = |items: &Value| items["items"].as_array().unwrap().iter().find(|p| p["source_id"] == job.as_str()).cloned();
+    let (_, p) = fin.req("GET", "/api/finance/payments?status=pending", None).await;
+    let pay = pay_of(&p).expect("the garage's invoice waits on Payments");
+    assert_eq!(pay["amount"], json!(160.0));
+    let pid = pay["id"].as_str().unwrap().to_string();
+    // Dispute: needs a reason; the payment comes off and the invoice goes back to the garage.
+    assert_eq!(fin.req("POST", &format!("/api/finance/payments/{pid}/dispute"), Some(json!({}))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(fin.req("POST", &format!("/api/finance/payments/{pid}/dispute"), Some(json!({"note": "Labour is 30"}))).await.0, StatusCode::OK);
+    let inv: String = crate::db::query_scalar("SELECT invoice_status FROM garage_jobs WHERE id = ?").bind(&job).fetch_one(&st.db).await.unwrap();
+    assert_eq!(inv, "Disputed");
+    let (_, p) = fin.req("GET", "/api/finance/payments?status=pending", None).await;
+    assert!(pay_of(&p).is_none());
+    // Sent again: back on Payments, once; Finance pays it.
+    assert_eq!(gar.req("POST", &format!("/api/garage/jobs/{job}/invoice"), Some(json!({}))).await.0, StatusCode::OK);
+    let (_, p) = fin.req("GET", "/api/finance/payments?status=pending", None).await;
+    let pid = pay_of(&p).expect("sent again").get("id").unwrap().as_str().unwrap().to_string();
+    assert_eq!(fin.req("POST", &format!("/api/finance/payments/{pid}/pay"), Some(json!({"reference": "EFT-1"}))).await.0, StatusCode::OK);
+    let inv: String = crate::db::query_scalar("SELECT invoice_status FROM garage_jobs WHERE id = ?").bind(&job).fetch_one(&st.db).await.unwrap();
+    assert_eq!(inv, "Paid");
+}
+
+/// The Company Admin (Admin → Locations), heads of department and people given "Remove locations"
+/// can take any location off the map.
+#[tokio::test]
+async fn admins_heads_and_people_given_the_right_remove_any_location() {
+    let (app, _, st) = setup().await;
+    let ids: Vec<String> = crate::db::query_scalar("SELECT id FROM locations WHERE removed_at IS NULL ORDER BY id LIMIT 3").fetch_all(&st.db).await.unwrap();
+    let (mut admin, _) = Client::login(&app, "admin@demo.co.zw", PW).await;
+    let (s, list) = admin.req("GET", "/api/admin/locations", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(list["can_remove"], json!(true));
+    assert!(list["items"].as_array().unwrap().iter().any(|l| l["id"] == ids[0].as_str()));
+    let (s, r) = admin.req("POST", "/api/compliance/locations/remove", Some(json!({"ids": [ids[0]], "reason": "Closed"}))).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let (_, list) = admin.req("GET", "/api/admin/locations", None).await;
+    assert!(!list["items"].as_array().unwrap().iter().any(|l| l["id"] == ids[0].as_str()));
+    // A head of department (Tariro heads Sales).
+    let (mut head, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
+    assert_eq!(head.req("POST", "/api/compliance/locations/remove", Some(json!({"ids": [ids[1]]}))).await.0, StatusCode::OK);
+    // Someone the Company Admin gave the right.
+    let (mut chipo, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
+    assert_eq!(chipo.req("GET", "/api/admin/locations", None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(chipo.req("POST", "/api/compliance/locations/remove", Some(json!({"ids": [ids[2]]}))).await.0, StatusCode::FORBIDDEN);
+    let cid: String = crate::db::query_scalar("SELECT id FROM users WHERE email = 'chipo@demo.co.zw'").fetch_one(&st.db).await.unwrap();
+    let (s, r) = admin.req("PUT", &format!("/api/admin/users/{cid}/overrides"), Some(json!({"overrides": [{"feature": "ops.loc_remove", "action": "manage", "effect": "allow"}]}))).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let (mut chipo, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
+    assert_eq!(chipo.req("POST", "/api/compliance/locations/remove", Some(json!({"ids": [ids[2]]}))).await.0, StatusCode::OK);
 }

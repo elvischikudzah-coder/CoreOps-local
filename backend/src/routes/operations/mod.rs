@@ -89,7 +89,7 @@ async fn locations(State(st): State<AppState>, u: AuthUser, Query(q): Query<LocQ
     trend.reverse();
     let by_province = all(crate::db::query("SELECT province AS name, COUNT(*) AS value FROM locations WHERE tenant_id = ? AND removed_at IS NULL GROUP BY 1 ORDER BY 2 DESC").bind(&u.tenant_id), &st.db).await?;
     let managers = all(crate::db::query("SELECT DISTINCT u.id, u.name FROM location_managers lm JOIN users u ON u.id = lm.user_id WHERE lm.tenant_id = ? ORDER BY u.name").bind(&u.tenant_id), &st.db).await?;
-    let can_remove_any = u.perms.can("ops.loc_edit", "manage");
+    let can_remove_any = can_remove_any_location(&st, &u).await?;
     let can_remove_own = can_remove_any || u.perms.can("ops.loc_edit", "edit");
     Ok(Json(json!({"items": items, "trend": trend, "by_province": by_province, "managers": managers, "provinces": PROVINCES, "types": LOC_TYPES, "can_remove_any": can_remove_any, "can_remove_own": can_remove_own})))
 }
@@ -101,7 +101,7 @@ async fn location(State(st): State<AppState>, u: AuthUser, Path(id): Path<String
     let tellers = all(crate::db::query("SELECT id, name, is_head FROM tellers WHERE location_id = ? ORDER BY position").bind(&id), &st.db).await?;
     let inspections = all(crate::db::query("SELECT i.id, i.score, i.yes_count, i.no_count, i.na_count, i.answers, i.created_at, u.name AS submitted_by FROM inspections i JOIN users u ON u.id = i.submitted_by WHERE i.location_id = ? ORDER BY i.created_at DESC").bind(&id), &st.db).await?;
     let can_edit = u.perms.can("ops.loc_edit", "manage") || (u.perms.can("ops.loc_edit", "edit") && managers.iter().any(|m| m["id"].as_str() == Some(&u.id)));
-    Ok(Json(json!({"location": l, "managers": managers, "tellers": tellers, "inspections": inspections, "can_edit": can_edit, "can_remove": can_edit})))
+    Ok(Json(json!({"location": l, "managers": managers, "tellers": tellers, "inspections": inspections, "can_edit": can_edit, "can_remove": can_edit || can_remove_any_location(&st, &u).await?})))
 }
 
 async fn candidate_managers(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
@@ -295,25 +295,46 @@ async fn add_inspection(State(st): State<AppState>, u: AuthUser, Path(id): Path<
 #[derive(Deserialize)]
 struct RemoveBody { ids: Vec<String>, reason: Option<String> }
 
+/// Who may take any location off the map: the Company Admin, heads of department, people the
+/// Company Admin gave "Remove locations", and people with full manage rights on locations.
+pub(crate) async fn can_remove_any_location(st: &AppState, u: &AuthUser) -> AppResult<bool> {
+    if u.perms.can("adm.locations", "manage") || u.perms.can("ops.loc_remove", "manage") || u.perms.can("ops.loc_edit", "manage") { return Ok(true); }
+    let heads: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM departments WHERE tenant_id = ? AND head_user_id = ?").bind(&u.tenant_id).bind(&u.id).fetch_one(&st.db).await?;
+    Ok(heads > 0)
+}
+
 /// Remove locations from the map. Provincial Managers can remove the locations they are assigned
-/// to; people with full manage rights can remove any. Removal is soft: the record and its
+/// to; the people in `can_remove_any_location` can remove any. Removal is soft: the record and its
 /// inspection history stay (for the audit), but it no longer appears anywhere.
 async fn remove_locations(State(st): State<AppState>, u: AuthUser, Json(b): Json<RemoveBody>) -> AppResult<Json<Value>> {
-    u.require_any(&[("ops.loc_edit", "edit"), ("ops.loc_edit", "manage")])?;
+    let any = can_remove_any_location(&st, &u).await?;
+    if !any { u.require("ops.loc_edit", "edit")?; }
     if b.ids.is_empty() { return Err(bad("Choose at least one location.")); }
     if b.ids.len() > 1000 { return Err(bad("Remove at most 1,000 locations at a time.")); }
     let reason = b.reason.filter(|r| !r.trim().is_empty());
     let mut removed = Vec::new();
     let mut refused = 0;
     for id in &b.ids {
-        if can_edit_location(&st, &u, id).await.is_err() { refused += 1; continue; }
+        if !any && can_edit_location(&st, &u, id).await.is_err() { refused += 1; continue; }
         let name: Option<String> = crate::db::query_scalar("UPDATE locations SET removed_at = ?, removed_by = ?, removed_reason = ? WHERE id = ? AND tenant_id = ? AND removed_at IS NULL RETURNING name")
             .bind(now()).bind(&u.id).bind(&reason).bind(id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
         if let Some(n) = name { removed.push(n); }
     }
-    if removed.is_empty() { return Err(bad("You can only remove locations you are assigned to as a Provincial Manager.")); }
+    if removed.is_empty() { return Err(if any { AppError::NotFound } else { bad("You can only remove locations you are assigned to as a Provincial Manager.") }); }
     u.audit(&st, "location.removed", Some(&removed.join(", ").chars().take(400).collect::<String>()), Some(&format!("{} removed{}", removed.len(), reason.as_deref().map(|r| format!(" · {r}")).unwrap_or_default()))).await;
     Ok(Json(json!({"removed": removed.len(), "refused": refused})))
+}
+
+/// Company Admin → Locations: every location on the map, to take wrong or closed ones off.
+async fn admin_locations(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
+    u.require("adm.locations", "view")?;
+    let items = all(crate::db::query(
+        "SELECT l.id, l.name, l.loc_type, l.province, l.partner_status, l.address, l.score, l.created_at,
+           (SELECT string_agg(u.name, ', ') FROM location_managers lm JOIN users u ON u.id = lm.user_id WHERE lm.location_id = l.id) AS managers,
+           (SELECT MAX(created_at) FROM inspections WHERE location_id = l.id) AS last_inspection
+         FROM locations l WHERE l.tenant_id = ? AND l.removed_at IS NULL ORDER BY l.province, l.name"
+    ).bind(&u.tenant_id), &st.db).await?;
+    Ok(Json(json!({"items": items, "can_remove": u.perms.can("adm.locations", "manage")})))
 }
 
 async fn inspections(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
@@ -382,6 +403,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/compliance/locations", get(locations).post(create_location))
         .route("/api/compliance/locations/import", post(import_locations))
         .route("/api/compliance/locations/remove", post(remove_locations))
+        .route("/api/admin/locations", get(admin_locations))
         .route("/api/compliance/locations/{id}", get(location).put(update_location))
         .route("/api/compliance/locations/{id}/inspections", post(add_inspection))
         .route("/api/compliance/managers", get(candidate_managers))
