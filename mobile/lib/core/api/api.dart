@@ -213,9 +213,18 @@ class Api {
       if (body != null) req.body = jsonEncode(body);
       res = await http.Response.fromStream(await req.send().timeout(const Duration(seconds: 25)));
     } catch (_) {
-      throw ApiError(0, "You're offline or Vantora can't be reached.");
+      throw ApiError(0, _unreachable(url));
     }
     return _decode(res);
+  }
+
+  /// "localhost" on a phone is the phone itself, not the computer running Vantora.
+  static String _unreachable(String url) {
+    final host = Uri.tryParse(url)?.host ?? '';
+    if (host == 'localhost' || host.startsWith('127.')) {
+      return "Vantora can't be reached at $host. On a phone, \"$host\" is the phone itself: enter your computer's address instead, such as http://192.168.1.20:8080.";
+    }
+    return "You're offline or Vantora can't be reached.";
   }
 
   /// Uploads files (multipart), e.g. receipt photos.
@@ -249,7 +258,7 @@ class Api {
     try {
       res = await http.Response.fromStream(await req.send().timeout(const Duration(seconds: 120)));
     } catch (_) {
-      throw ApiError(0, "You're offline or Vantora can't be reached.");
+      throw ApiError(0, _unreachable(req.url.toString()));
     }
     return _decode(res);
   }
