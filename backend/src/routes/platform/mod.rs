@@ -20,11 +20,51 @@ use crate::{
 
 /// The one company this installation runs (the first one created).
 pub async fn company_id(st: &AppState) -> AppResult<String> {
-    crate::db::query_scalar("SELECT id FROM tenants ORDER BY created_at, id LIMIT 1").fetch_optional(&st.db).await?.ok_or(AppError::NotFound)
+    existing_company(st).await?.ok_or(AppError::NotFound)
+}
+
+async fn existing_company(st: &AppState) -> AppResult<Option<String>> {
+    Ok(crate::db::query_scalar("SELECT id FROM tenants ORDER BY created_at, id LIMIT 1").fetch_optional(&st.db).await?)
+}
+
+#[derive(Deserialize)]
+struct NewCompany { name: Option<String>, email_domain: Option<String>, currency: Option<String>, admin_name: Option<String>, admin_email: Option<String> }
+
+/// First start without demo data: creates the one company this installation runs, with every
+/// module on, the standard groups, and its first Company Admin (emailed a set-password link).
+async fn setup_company(State(st): State<AppState>, p: PlatformUser, Json(b): Json<NewCompany>) -> AppResult<Json<Value>> {
+    if existing_company(&st).await?.is_some() { return Err(bad("The company is already set up.")); }
+    let name = req_str(&b.name, "Company name")?;
+    let domain = req_str(&b.email_domain, "Email domain")?.trim().trim_start_matches('@').to_lowercase();
+    let valid_domain = domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.')
+        && domain.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+    if !valid_domain { return Err(bad("Enter the email domain, like yourcompany.co.zw.")); }
+    let currency = b.currency.as_deref().map(str::trim).filter(|c| !c.is_empty()).unwrap_or("USD").to_uppercase();
+    if !["USD", "ZWG", "ZAR"].contains(&currency.as_str()) { return Err(bad("Currency must be USD, ZWG or ZAR.")); }
+    let admin_name = req_str(&b.admin_name, "Admin name")?;
+    let admin_email = normalize_email(&req_str(&b.admin_email, "Admin email")?);
+    if email_domain(&admin_email).as_deref() != Some(domain.as_str()) { return Err(bad(format!("The admin's email must end in @{domain}."))); }
+
+    let tid = new_id();
+    let uid = new_id();
+    let mut tx = st.db.begin().await?;
+    crate::db::query("INSERT INTO tenants (id, name, email_domain, currency, created_at) VALUES (?,?,?,?,?)")
+        .bind(&tid).bind(&name).bind(&domain).bind(&currency).bind(now()).execute(&mut *tx).await?;
+    for (m, _) in MODULES {
+        crate::db::query("INSERT INTO tenant_modules (tenant_id, module, enabled_at) VALUES (?,?,?)").bind(&tid).bind(m).bind(now()).execute(&mut *tx).await?;
+    }
+    crate::db::query("INSERT INTO users (id, tenant_id, email, name, role, status, created_at) VALUES (?,?,?,?, 'company_admin', 'invited', ?)")
+        .bind(&uid).bind(&tid).bind(&admin_email).bind(&admin_name).bind(now()).execute(&mut *tx).await?;
+    tx.commit().await?;
+    crate::seed::default_groups(&st.db, &tid).await?;
+    auth::issue_password_link(&st, Realm::User, &uid, &admin_email, &admin_name, &name, true).await?;
+    p.audit(&st, Some(&tid), "tenant.created", Some(&name), None).await;
+    p.audit(&st, Some(&tid), "tenant.admin_added", Some(&admin_email), None).await;
+    Ok(Json(json!({"id": tid, "admin_id": uid})))
 }
 
 async fn overview(State(st): State<AppState>, _p: PlatformUser) -> AppResult<Json<Value>> {
-    let tid = company_id(&st).await?;
+    let Some(tid) = existing_company(&st).await? else { return Ok(Json(json!({"setup": true, "cards": {}}))) };
     let (name, status): (String, String) = crate::db::query_as("SELECT name, status FROM tenants WHERE id = ?").bind(&tid).fetch_one(&st.db).await?;
     let (users, active): (i64, i64) = crate::db::query_as("SELECT COUNT(*), COALESCE(SUM(status='active'),0) FROM users WHERE tenant_id = ? AND status <> 'deleted'").bind(&tid).fetch_one(&st.db).await?;
     let sessions: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM sessions WHERE tenant_id = ? AND expires_at > ?").bind(&tid).bind(now()).fetch_one(&st.db).await?;
@@ -49,7 +89,8 @@ async fn overview(State(st): State<AppState>, _p: PlatformUser) -> AppResult<Jso
 }
 
 async fn get_tenant(State(st): State<AppState>, _p: PlatformUser) -> AppResult<Json<Value>> {
-    let id = company_id(&st).await?;
+    // A new installation has no company yet: the console shows the set-up form.
+    let Some(id) = existing_company(&st).await? else { return Ok(Json(json!({"setup": true}))) };
     let t: Option<(String, String, String, String, String, String, String)> = crate::db::query_as(
         "SELECT id, name, email_domain, plan, status, currency, created_at FROM tenants WHERE id = ?",
     ).bind(&id).fetch_optional(&st.db).await?;
@@ -238,6 +279,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/console/overview", get(overview))
         .route("/api/console/company", get(get_tenant))
+        .route("/api/console/company/setup", post(setup_company))
         .route("/api/console/company/modules", put(put_modules))
         .route("/api/console/company/status", post(tenant_status))
         .route("/api/console/company/admins", post(add_admin))

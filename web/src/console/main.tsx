@@ -1,7 +1,7 @@
 import { LogoLoader } from '@/shared/components/logo'
 import '@/shared/lib/theme'
 import '@/shared/styles/styles.css'
-import { useEffect, useState } from 'react'
+import { FormEvent, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useNavigate } from 'react-router-dom'
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -61,6 +61,7 @@ function Mailbox() {
 function Overview() {
   const { data, isLoading } = useApi<any>('/api/console/overview')
   const c = data?.cards ?? {}
+  if (data?.setup) return <Navigate to="/company" replace />
   return (
     <>
       <PageHeader title="System overview" description={`${data?.company?.name ?? 'Your company'} on this installation. Employee records are not browsable from here.`} />
@@ -97,6 +98,38 @@ function Overview() {
   )
 }
 
+/** New installation without demo data: create the company and its first Company Admin. */
+function SetUpCompany() {
+  const qc = useQueryClient()
+  const { busy, run } = useMutate()
+  const [f, setF] = useState({ name: '', email_domain: '', currency: 'USD', admin_name: '', admin_email: '' })
+  const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }))
+  const domain = f.email_domain.trim().replace(/^@/, '').toLowerCase()
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    const r = await run(() => api('/api/console/company/setup', { body: f }), `Company created. ${f.admin_name || 'The admin'} was emailed a link to set their password.`)
+    if (r) qc.invalidateQueries()
+  }
+  return (
+    <>
+      <PageHeader title="Set up your company" description="This installation has no company yet. Create it and its first Company Admin; everyone signs in with an email on the company's domain." />
+      <Card className="max-w-2xl">
+        <form onSubmit={submit} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Field label="Company name" required className="sm:col-span-2">{(id) => <input id={id} className="input" value={f.name} onChange={(e) => set('name', e.target.value)} placeholder="e.g. Vantora Holdings" autoFocus />}</Field>
+          <Field label="Email domain" required hint="Everyone signs in with an email ending in this.">{(id) => <input id={id} className="input" value={f.email_domain} onChange={(e) => set('email_domain', e.target.value)} placeholder="yourcompany.co.zw" autoCapitalize="none" />}</Field>
+          <Field label="Currency" required>{(id) => <Select id={id} className="input" value={f.currency} onChange={(e) => set('currency', e.target.value)}>{['USD', 'ZWG', 'ZAR'].map((c) => <option key={c}>{c}</option>)}</Select>}</Field>
+          <Field label="Company Admin's name" required>{(id) => <input id={id} className="input" value={f.admin_name} onChange={(e) => set('admin_name', e.target.value)} />}</Field>
+          <Field label="Company Admin's email" required hint={domain ? `Must end in @${domain}.` : undefined}>{(id) => <input id={id} type="email" className="input" value={f.admin_email} onChange={(e) => set('admin_email', e.target.value)} placeholder={domain ? `name@${domain}` : ''} />}</Field>
+          <div className="sm:col-span-2">
+            <Notice>Every module starts switched on; change that afterwards under Modules. The admin's set-password link also appears in the <Link className="link" to="/mailbox" target="_blank">local inbox</Link>.</Notice>
+          </div>
+          <div className="sm:col-span-2"><button className="btn-primary" disabled={busy}><Building2 aria-hidden className="h-4 w-4" />Create company</button></div>
+        </form>
+      </Card>
+    </>
+  )
+}
+
 function Company() {
   const base = '/api/console/company'
   const { data, isLoading } = useApi<any>(base)
@@ -109,7 +142,8 @@ function Company() {
   const [deleting, setDeleting] = useState<string[] | null>(null)
   const snack = useSnack()
   const [na, setNa] = useState({ name: '', email: '' })
-  useEffect(() => { if (data) setMods(data.modules) }, [data])
+  useEffect(() => { if (data && !data.setup) setMods(data.modules) }, [data])
+  if (data?.setup) return <SetUpCompany />
   if (isLoading || !data || !mods) return <Skeleton className="h-64" />
   const refresh = () => qc.invalidateQueries()
   return (

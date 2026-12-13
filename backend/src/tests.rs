@@ -19,6 +19,11 @@ use crate::{
 const PW: &str = seed::DEMO_PASSWORD;
 
 async fn setup() -> (Router, Router, AppState) {
+    setup_with(true).await
+}
+
+/// `demo`: fill the database with the demo companies (as SEED_DEMO=true does), or start empty.
+async fn setup_with(demo: bool) -> (Router, Router, AppState) {
     let _ = tracing_subscriber::fmt().with_test_writer().with_env_filter(tracing_subscriber::EnvFilter::try_from_env("TEST_LOG").unwrap_or_else(|_| "warn".into())).try_init();
     let dir = std::env::temp_dir().join(format!("vantora-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -37,7 +42,7 @@ async fn setup() -> (Router, Router, AppState) {
         },
         files: crate::infra::files::Files::folder(&dir.join("files")).unwrap(),
     };
-    seed::demo(&st).await.unwrap();
+    if demo { seed::demo(&st).await.unwrap(); }
     seed::bootstrap(&st, "superadmin@vantora.local").await.unwrap();
     (app_router(st.clone()), console_router(st.clone()), st)
 }
@@ -1313,4 +1318,43 @@ async fn every_page_loads_for_every_demo_account() {
         }
     }
     assert!(broken.is_empty(), "server errors:\n{}", broken.join("\n"));
+}
+
+/// A new installation without demo data: the Super Admin creates the company and its first
+/// Company Admin in the console, and that admin can then sign in to the company app.
+#[tokio::test]
+async fn new_installation_sets_up_its_company_from_the_console() {
+    let (app, console, st) = setup_with(false).await;
+    let mut op = Client::new(&console);
+    let token = last_link(&st, "superadmin@vantora.local").await;
+    assert_eq!(op.req("POST", "/api/console/auth/set-password", Some(json!({"token": token, "password": "Console2026pw"}))).await.0, StatusCode::OK);
+    assert_eq!(op.req("POST", "/api/console/auth/login", Some(json!({"email": "superadmin@vantora.local", "password": "Console2026pw"}))).await.0, StatusCode::OK);
+
+    // No company yet: both pages ask for the set-up instead of failing.
+    let (s, v) = op.req("GET", "/api/console/company", None).await;
+    assert_eq!((s, v["setup"].as_bool()), (StatusCode::OK, Some(true)));
+    assert_eq!(op.req("GET", "/api/console/overview", None).await.1["setup"].as_bool(), Some(true));
+
+    let company = |admin: &str| json!({"name": "Acme", "email_domain": "@Acme.co.zw", "currency": "USD", "admin_name": "Ann Moyo", "admin_email": admin});
+    // The admin's email must be on the company's domain.
+    assert_eq!(op.req("POST", "/api/console/company/setup", Some(company("ann@gmail.com"))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(op.req("POST", "/api/console/company/setup", Some(company("ann@acme.co.zw"))).await.0, StatusCode::OK);
+    // Only once.
+    assert_eq!(op.req("POST", "/api/console/company/setup", Some(company("bob@acme.co.zw"))).await.0, StatusCode::BAD_REQUEST);
+
+    let (s, v) = op.req("GET", "/api/console/company", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!((v["name"].as_str(), v["email_domain"].as_str()), (Some("Acme"), Some("acme.co.zw")));
+    assert_eq!(v["modules"].as_array().unwrap().len(), crate::perms::MODULES.len());
+    assert_eq!(v["admins"].as_array().unwrap().len(), 1);
+
+    // The admin sets a password from the emailed link and signs in to the company app.
+    let token = last_link(&st, "ann@acme.co.zw").await;
+    let mut anon = Client::new(&app);
+    assert_eq!(anon.req("POST", "/api/auth/set-password", Some(json!({"token": token, "password": "AnnPassw0rd26"}))).await.0, StatusCode::OK);
+    let (mut ann, s) = Client::login(&app, "ann@acme.co.zw", "AnnPassw0rd26").await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, me) = ann.req("GET", "/api/me", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(nav_paths(&me).iter().any(|p| p.starts_with("/admin")), "the Company Admin gets the admin site");
 }
