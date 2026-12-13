@@ -96,11 +96,36 @@ pub async fn my_receipts(State(st): State<AppState>, u: AuthUser) -> AppResult<J
     Ok(Json(json!({"counts": {"reading": count("reading"), "review": count("review"), "done": count("done")}, "items": items})))
 }
 
+/// Once a receipt is read: another receipt in the company with the same shop, date and total
+/// (a second photo of the same slip) flags it as a possible duplicate, pointing at the earlier
+/// one. Not when Finance already cleared it, or it's flagged already.
+pub async fn flag_if_duplicate(st: &AppState, rid: &str) {
+    let earlier: Option<String> = crate::db::query_scalar(
+        "WITH mine AS (
+           SELECT r.tenant_id, r.created_at, lower(trim(o.shop_name)) AS shop, o.receipt_date AS day, o.total
+           FROM receipts r JOIN ocr_documents d ON d.source_receipt_id = r.id JOIN ocr_receipts o ON o.document_id = d.id AND o.seq = 1
+           WHERE r.id = ? AND r.status <> 'Flagged' AND r.duplicate_cleared_at IS NULL
+             AND o.shop_name IS NOT NULL AND trim(o.shop_name) <> '' AND o.receipt_date IS NOT NULL AND o.total IS NOT NULL)
+         SELECT x.id FROM mine
+         JOIN receipts x ON x.tenant_id = mine.tenant_id AND x.id <> ?
+         JOIN ocr_documents xd ON xd.source_receipt_id = x.id
+         JOIN ocr_receipts xo ON xo.document_id = xd.id AND xo.seq = 1
+         WHERE lower(trim(xo.shop_name)) = mine.shop AND xo.receipt_date = mine.day AND xo.total = mine.total
+           AND (x.created_at, x.id) < (mine.created_at, ?)
+         ORDER BY x.created_at, x.id LIMIT 1")
+        .bind(rid).bind(rid).bind(rid).fetch_optional(&st.db).await.ok().flatten();
+    if let Some(e) = earlier {
+        let _ = crate::db::query("UPDATE receipts SET status = 'Flagged', duplicate_of = ?, duplicate_reason = 'Same shop, date and total as another receipt' WHERE id = ? AND status <> 'Flagged'")
+            .bind(&e).bind(rid).execute(&st.db).await;
+    }
+}
+
 /// After the background read of an uploaded receipt: if it read cleanly, fill in a draft expense
 /// and mark the receipt checked. Called by the OCR runner; never fails loudly.
 pub async fn auto_review(st: &AppState, doc_id: &str) {
     let Ok(Some(rid)) = crate::db::query_scalar::<_, Option<String>>("SELECT source_receipt_id FROM ocr_documents WHERE id = ?")
         .bind(doc_id).fetch_optional(&st.db).await.map(|o| o.flatten()) else { return };
+    flag_if_duplicate(st, &rid).await;
     let Ok(rows) = all(crate::db::query(&format!("{HUB_SELECT} WHERE r.id = ?")).bind(&rid), &st.db).await else { return };
     let Some(r) = rows.into_iter().next() else { return };
     if !r["reviewed_at"].is_null() || !r["expense_id"].is_null() || !reasons(&r, true).is_empty() { return; }

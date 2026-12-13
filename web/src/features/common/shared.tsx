@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { FileText, ExternalLink, Upload } from 'lucide-react'
+import { CheckCircle2, FileText, ExternalLink, Upload } from 'lucide-react'
 import { api, isQueued } from '@/shared/lib/api'
-import { Badge, DetailList, Drawer, Field, Notice, Skeleton, StatusBadge, Timeline, useApi, useMutate, useSnack } from '@/shared/components/ui'
+import { Badge, DetailList, Drawer, Field, Modal, Notice, Skeleton, Spinner, StatusBadge, Timeline, useApi, useMutate, useSnack } from '@/shared/components/ui'
 import { date, dateTime, money, num, todayISO } from '@/shared/lib/format'
 import { Wrench } from 'lucide-react'
 import { useCan, useMe } from '@/app/session'
@@ -21,6 +21,34 @@ export function ReceiptPreview({ id, mime }: { id: string; mime: string }) {
 /** The receipt beside an expense: the image fills the panel; PDFs open in a new tab.
  *  With `attachTo` (the owner's expense, not yet approved), the person can attach or replace it:
  *  drop or choose a photo / PDF, or pick a receipt they uploaded earlier. */
+/** The scanned copy Vantora made of a receipt (cleaned-up photo, or the receipt cut out of the page), if any. */
+export const scannedUrl = (r: any): string | null =>
+  !r ? null : r.has_enhanced ? `/api/receipts/${r.id}/file?version=enhanced` : r.has_crop && r.ocr_id ? `/api/ocr/receipts/${r.ocr_id}/crop` : null
+
+/** One receipt image (or a PDF card), opening the full file in a new tab. */
+function ReceiptImage({ src, pdf, name, label }: { src: string; pdf?: boolean; name: string; label?: string }) {
+  if (pdf) return <div className="text-center"><FileText aria-hidden className="mx-auto mb-3 h-10 w-10 text-ink-3" /><p className="mb-4 font-medium text-ink-strong">PDF receipt</p><a href={src} target="_blank" rel="noreferrer" className="btn-primary"><ExternalLink aria-hidden className="h-4 w-4" />Open PDF</a></div>
+  return <a href={src} target="_blank" rel="noreferrer" title={`Open ${label?.toLowerCase() ?? 'receipt'} full size`} className="block max-h-full"><img src={src} alt={`${label ?? 'Receipt'}: ${name}`} className="max-h-[calc(100dvh-180px)] w-auto max-w-full rounded-xl border border-line bg-surface object-contain shadow-sm" /></a>
+}
+
+/** The original receipt and, beside it, the scanned copy Vantora read (when there is one). */
+export function ReceiptSideBySide({ receipt }: { receipt: any }) {
+  const url = `/api/receipts/${receipt.id}/file`
+  const pdf = receipt.mime === 'application/pdf'
+  const scanned = scannedUrl(receipt)
+  if (!scanned) return <ReceiptImage src={url} pdf={pdf} name={receipt.original_name} />
+  return (
+    <div className="grid h-full w-full grid-cols-1 gap-4 sm:grid-cols-2">
+      {([['Original', url, pdf], ['Scanned', scanned, false]] as const).map(([label, src, isPdf]) => (
+        <figure key={label} className="flex min-h-0 min-w-0 flex-col items-center gap-2">
+          <figcaption className="text-xs font-medium uppercase tracking-wide text-ink-2">{label}</figcaption>
+          <div className="flex min-h-0 w-full flex-1 items-center justify-center"><ReceiptImage src={src} pdf={isPdf} name={receipt.original_name} label={label} /></div>
+        </figure>
+      ))}
+    </div>
+  )
+}
+
 export function ReceiptPanel({ receipt, loading, attachTo }: { receipt?: any; loading?: boolean; attachTo?: string }) {
   const url = receipt ? `/api/receipts/${receipt.id}/file` : ''
   const [replacing, setReplacing] = useState(false)
@@ -39,11 +67,7 @@ export function ReceiptPanel({ receipt, loading, attachTo }: { receipt?: any; lo
           : showAttach ? <AttachReceipt expenseId={attachTo!} onDone={() => setReplacing(false)} />
           : !receipt ? (
             <div className="text-center"><FileText aria-hidden className="mx-auto mb-3 h-10 w-10 text-ink-4" /><p className="font-medium text-ink-strong">No receipt attached</p><p className="mt-1 text-[13px] text-ink-3">The employee didn’t upload evidence for this expense.</p></div>
-          ) : receipt.mime === 'application/pdf' ? (
-            <div className="text-center"><FileText aria-hidden className="mx-auto mb-3 h-10 w-10 text-ink-3" /><p className="mb-4 font-medium text-ink-strong">PDF receipt</p><a href={url} target="_blank" rel="noreferrer" className="btn-primary"><ExternalLink aria-hidden className="h-4 w-4" />Open PDF</a></div>
-          ) : (
-            <a href={url} target="_blank" rel="noreferrer" title="Open original receipt" className="block max-h-full"><img src={url} alt={`Receipt: ${receipt.original_name}`} className="max-h-[calc(100dvh-140px)] w-auto max-w-full rounded-xl border border-line bg-surface object-contain shadow-sm" /></a>
-          )}
+          ) : <ReceiptSideBySide receipt={receipt} />}
       </div>
       {receipt && !showAttach && <p className="border-t border-line px-6 py-3 text-[12px] text-ink-3">Original evidence, kept unchanged. Values were read on this PC and checked by the employee.</p>}
     </>
@@ -112,6 +136,51 @@ function AttachReceipt({ expenseId, onDone }: { expenseId: string; onDone: () =>
 }
 
 /** Expense detail drawer. Finance users with approve rights get the decision panel. */
+/**
+ * Finance only: a possible duplicate beside the receipt or claim it matches, to compare; clears a
+ * flag set by mistake. `url`: /api/finance/receipts/{id} or /api/finance/expenses/{id}.
+ */
+export function DuplicateCompare({ url, onClose }: { url: string; onClose: () => void }) {
+  const qc = useQueryClient()
+  const { busy, run } = useMutate()
+  const { data, isLoading, error } = useApi<any>(`${url}/duplicate`)
+  const clear = async () => {
+    const r = await run(() => api(`${url}/not-duplicate`, { body: {} }), 'Flag removed — this receipt isn’t a duplicate.')
+    if (r) { await qc.invalidateQueries(); onClose() }
+  }
+  const side = (title: string, r: any) => (
+    <section className="flex min-w-0 flex-col rounded-2xl border border-line">
+      <header className="border-b border-line px-4 py-3"><h3 className="text-sm font-semibold text-ink-strong">{title}</h3><p className="truncate text-xs text-ink-2">{r ? `${r.employee}${r.department ? ` · ${r.department}` : ''} · uploaded ${dateTime(r.created_at)}` : 'The matching one was deleted.'}</p></header>
+      {r && <>
+        <div className="flex h-[52vh] items-center justify-center overflow-auto bg-muted/40 p-3">
+          {!r.id ? <p className="text-[13px] text-ink-2">No receipt attached.</p>
+            : scannedUrl(r) ? <a href={scannedUrl(r)!} target="_blank" rel="noreferrer" className="block max-h-full"><img src={scannedUrl(r)!} alt={`Receipt: ${r.original_name}`} className="max-h-[48vh] w-auto max-w-full rounded-lg border border-line bg-surface object-contain" /></a>
+              : <ReceiptSideBySide receipt={r} />}
+        </div>
+        <dl className="grid grid-cols-2 gap-3 px-4 py-3 text-[13px]">
+          {[['Shop', r.merchant ?? r.read_shop], ['Date', r.expense_date ?? r.read_date], ['Total', (r.amount ?? r.read_total) != null ? money(r.amount ?? r.read_total, r.currency ?? r.read_currency ?? 'USD') : null], ['Claim', r.expense ? `${r.expense} · ${r.expense_status}` : 'Not claimed']].map(([k, v]) => (
+            <div key={k as string}><dt className="text-xs text-ink-3">{k}</dt><dd className="font-medium text-ink-strong">{v ?? '—'}</dd></div>
+          ))}
+        </dl>
+        {r.id && <a href={`/api/receipts/${r.id}/file`} target="_blank" rel="noreferrer" className="mx-4 mb-3 inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline"><ExternalLink aria-hidden className="h-3.5 w-3.5" />Open original</a>}
+      </>}
+    </section>
+  )
+  return (
+    <Modal open onClose={onClose} wide="xl" title="Compare possible duplicate" footer={<>
+      <button className="btn-secondary" onClick={onClose}>Close</button>
+      <button className="btn-primary" disabled={busy || !data} onClick={clear}><CheckCircle2 aria-hidden className="h-4 w-4" />Not a duplicate</button>
+    </>}>
+      {isLoading ? <div className="flex justify-center py-16"><Spinner /></div> : error ? <Notice tone="warning">{(error as Error).message}</Notice> : (
+        <>
+          <p className="mb-4 text-[13px] text-ink-2">{data.reason ?? 'Possible duplicate'}. If they are the same purchase, reject the second claim; if not, remove the flag.</p>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">{side('This receipt', data.receipt)}{side('Matches', data.original)}</div>
+        </>
+      )}
+    </Modal>
+  )
+}
+
 export function ExpenseDrawer({ id, onClose, financeMode }: { id: string | null; onClose: () => void; financeMode?: boolean }) {
   const { data, isLoading } = useApi<any>(id ? `/api/expenses/${id}` : null)
   const me = useMe()
@@ -119,6 +188,7 @@ export function ExpenseDrawer({ id, onClose, financeMode }: { id: string | null;
   const qc = useQueryClient()
   const { busy, run } = useMutate()
   const [note, setNote] = useState('')
+  const [compare, setCompare] = useState(false)
   const e = data?.expense
   const canDecide = financeMode && e?.status === 'Pending approval' && (can('fin.exceptions', 'approve') || can('fin.expenses', 'approve')) && e?.user_id !== me.user.id
   const decide = async (decision: 'approve' | 'reject') => {
@@ -159,7 +229,12 @@ export function ExpenseDrawer({ id, onClose, financeMode }: { id: string | null;
             <p className="tabular text-2xl font-semibold">{money(e.amount, e.currency)}</p>
             {e.tax !== null && <p className="text-xs text-ink-2">Includes tax {money(e.tax, e.currency)}</p>}
           </div>
-          {e.exception_reason && e.status === 'Pending approval' && <Notice tone="warning"><b>Check required:</b> {e.exception_reason}. Review the receipt and details before deciding.</Notice>}
+          {e.exception_reason && e.status === 'Pending approval' && (
+            <Notice tone="warning"><b>Check required:</b> {e.exception_reason}. Review the receipt and details before deciding.
+              {financeMode && e.exception_reason === 'Possible duplicate' && <span className="mt-2 flex"><button className="btn-secondary btn-sm" onClick={() => setCompare(true)}>Compare side by side</button></span>}
+            </Notice>
+          )}
+          {compare && <DuplicateCompare url={`/api/finance/expenses/${e.id}`} onClose={() => setCompare(false)} />}
           <DetailList items={[
             ['Employee', e.employee], ['Department', e.department], ['Date', date(e.expense_date)], ['Category', e.category],
             ['Description', e.description || '—'], ['Submitted', dateTime(e.created_at)], ['Decided by', e.decided_by], ['Decision note', e.decision_note],

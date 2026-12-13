@@ -133,7 +133,10 @@ async fn get_expense(State(st): State<AppState>, u: AuthUser, Path(id): Path<Str
     let events = all(crate::db::query("SELECT event, actor_name, comment, created_at FROM entity_events WHERE tenant_id = ? AND entity_type = 'expense' AND entity_id = ? ORDER BY id")
         .bind(&u.tenant_id).bind(&id), &st.db).await?;
     let receipt = match e["receipt_id"].as_str() {
-        Some(r) => one(crate::db::query("SELECT id, original_name, mime, size, status, created_at FROM receipts WHERE id = ? AND tenant_id = ?").bind(r).bind(&u.tenant_id), &st.db).await?,
+        Some(r) => one(crate::db::query("SELECT r.id, r.original_name, r.mime, r.size, r.status, r.created_at, (r.enhanced_key IS NOT NULL) AS has_enhanced,
+                 o.id AS ocr_id, o.crop_key IS NOT NULL AS has_crop
+             FROM receipts r LEFT JOIN ocr_documents d ON d.source_receipt_id = r.id LEFT JOIN ocr_receipts o ON o.document_id = d.id AND o.seq = 1
+             WHERE r.id = ? AND r.tenant_id = ? LIMIT 1").bind(r).bind(&u.tenant_id), &st.db).await?,
         None => None,
     };
     Ok(Json(json!({"expense": e, "events": events, "receipt": receipt})))
@@ -375,14 +378,17 @@ pub(crate) async fn store_receipt(st: &AppState, u: &AuthUser, name: &str, data:
     let (mime, ext) = sniff(data).ok_or_else(|| bad(format!("{name}: only JPEG, PNG or PDF files are accepted.")))?;
     if data.len() > 10 * 1024 * 1024 { return Err(bad(format!("{name} is larger than 10 MB."))); }
     let hash = sha256_hex(data);
-    let dup: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM receipts WHERE tenant_id = ? AND sha256 = ?")
-        .bind(&u.tenant_id).bind(&hash).fetch_one(&st.db).await?;
+    // The same file uploaded before (by anyone in the company): flagged, pointing at the first one.
+    let first: Option<String> = crate::db::query_scalar("SELECT id FROM receipts WHERE tenant_id = ? AND sha256 = ? ORDER BY created_at, id LIMIT 1")
+        .bind(&u.tenant_id).bind(&hash).fetch_optional(&st.db).await?;
+    let dup = i64::from(first.is_some());
     let id = new_id();
     let key = format!("receipts/{}/{}.{}", u.tenant_id, id, ext);
     st.files.put(&key, data.to_vec()).await?;
     let status = if dup > 0 { "Flagged" } else { "Needs your review" };
-    crate::db::query("INSERT INTO receipts (id, tenant_id, user_id, file_key, original_name, mime, size, sha256, status, created_at, device_reading, source) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+    crate::db::query("INSERT INTO receipts (id, tenant_id, user_id, file_key, original_name, mime, size, sha256, status, created_at, device_reading, source, duplicate_of, duplicate_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
         .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(&key).bind(name).bind(mime).bind(data.len() as i64).bind(&hash).bind(status).bind(now()).bind(&reading).bind(source)
+        .bind(&first).bind(first.as_ref().map(|_| "Same file uploaded before"))
         .execute(&st.db).await?;
     u.audit(st, "receipt.uploaded", Some(&id), Some(name)).await;
     crate::routes::receipts::ocr::queue_claim_receipt(st, &id).await;

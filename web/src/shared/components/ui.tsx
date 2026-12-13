@@ -538,13 +538,13 @@ function useFocusTrap(open: boolean) {
   return ref
 }
 
-export function Modal({ open, onClose, title, children, footer, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+export function Modal({ open, onClose, title, children, footer, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; wide?: boolean | 'xl' }) {
   useEscape(open, onClose)
   const ref = useFocusTrap(open)
   if (!open) return null
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center co-scrim p-0 sm:items-center sm:p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} className={`flex max-h-[92vh] w-full flex-col rounded-t-card bg-white sm:rounded-card ${wide ? 'sm:max-w-3xl' : 'sm:max-w-md'}`}>
+      <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} className={`flex max-h-[92vh] w-full flex-col rounded-t-card bg-white sm:rounded-card ${wide === 'xl' ? 'sm:max-w-6xl' : wide ? 'sm:max-w-3xl' : 'sm:max-w-md'}`}>
         <div className="flex items-center justify-between px-6 pb-2 pt-6">
           <h2 className="font-display text-xl font-medium text-ink-strong">{title}</h2>
           <button data-close className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-secondary-tint text-ink-strong hover:bg-secondary" aria-label="Close" onClick={onClose}><X aria-hidden className="h-4 w-4" /></button>

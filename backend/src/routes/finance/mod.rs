@@ -208,11 +208,92 @@ async fn department(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
 async fn receipts(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("fin.receipts", "view")?;
     use crate::routes::employee::hub::{HUB_SELECT, decorate};
-    let sql = format!("SELECT h.*, u.name AS employee, u.employee_number, u.avatar, dp.name AS department FROM ({HUB_SELECT} WHERE r.tenant_id = ?) h
+    // Finance also sees which receipt a possible duplicate matches (employees don't).
+    let sql = format!("SELECT h.*, u.name AS employee, u.employee_number, u.avatar, dp.name AS department, x.duplicate_of, x.duplicate_reason
+                       FROM ({HUB_SELECT} WHERE r.tenant_id = ?) h JOIN receipts x ON x.id = h.id
                        JOIN users u ON u.id = h.user_id LEFT JOIN departments dp ON dp.id = u.department_id ORDER BY h.created_at DESC LIMIT 2000");
     let items = decorate(all(crate::db::query(&sql).bind(&u.tenant_id), &st.db).await?, st.cfg.ocr.is_some());
     let by_status = all(crate::db::query("SELECT status AS name, COUNT(*) AS value FROM receipts WHERE tenant_id = ? GROUP BY 1").bind(&u.tenant_id), &st.db).await?;
     Ok(Json(json!({"items": items, "by_status": by_status})))
+}
+
+/// One receipt as Finance compares it: who uploaded it, when, what was read and claimed.
+async fn receipt_card(st: &AppState, tenant: &str, id: &str) -> AppResult<Option<Value>> {
+    use crate::routes::employee::hub::HUB_SELECT;
+    Ok(one(crate::db::query(&format!(
+        "SELECT h.*, u.name AS employee, dp.name AS department FROM ({HUB_SELECT} WHERE r.tenant_id = ? AND r.id = ?) h
+         JOIN users u ON u.id = h.user_id LEFT JOIN departments dp ON dp.id = u.department_id")).bind(tenant).bind(id), &st.db).await?)
+}
+
+/// A possible duplicate and the receipt it matches, for comparing side by side (Finance only).
+async fn receipt_duplicate(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
+    u.require("fin.receipts", "view")?;
+    let row: Option<(Option<String>, Option<String>)> = crate::db::query_as("SELECT duplicate_of, duplicate_reason FROM receipts WHERE id = ? AND tenant_id = ?")
+        .bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
+    let (Some(of), reason) = row.ok_or(AppError::NotFound)? else { return Err(bad("This receipt isn’t flagged as a duplicate.")) };
+    let receipt = receipt_card(&st, &u.tenant_id, &id).await?.ok_or(AppError::NotFound)?;
+    let original = receipt_card(&st, &u.tenant_id, &of).await?;
+    Ok(Json(json!({"reason": reason, "receipt": receipt, "original": original})))
+}
+
+#[derive(Deserialize)]
+struct ClearDup { note: Option<String> }
+
+/// Finance checked a flagged receipt and it isn't a duplicate: the flag goes and isn't set again.
+async fn receipt_not_duplicate(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<ClearDup>) -> AppResult<Json<Value>> {
+    u.require("fin.receipts", "verify")?;
+    let (status, of, expense): (String, Option<String>, Option<String>) = crate::db::query_as(
+        "SELECT r.status, r.duplicate_of, (SELECT e.id FROM expenses e WHERE e.receipt_id = r.id LIMIT 1) FROM receipts r WHERE r.id = ? AND r.tenant_id = ?")
+        .bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?.ok_or(AppError::NotFound)?;
+    if status != "Flagged" { return Err(bad("This receipt isn’t flagged as a duplicate.")); }
+    crate::db::query("UPDATE receipts SET status = CASE WHEN ? THEN 'Linked' ELSE 'Needs your review' END, duplicate_of = NULL, duplicate_reason = NULL,
+                        duplicate_cleared_by = ?, duplicate_cleared_at = ? WHERE id = ?")
+        .bind(expense.is_some()).bind(&u.id).bind(now()).bind(&id).execute(&st.db).await?;
+    let note = b.note.as_deref().map(str::trim).filter(|n| !n.is_empty()).map(String::from);
+    u.audit(&st, "receipt.duplicate_cleared", Some(&id), Some(&format!("was matched to {}{}", of.unwrap_or_default(), note.map(|n| format!(" · {n}")).unwrap_or_default()))).await;
+    crate::realtime::publish_company(&u.tenant_id, "ocr");
+    Ok(Json(json!({"ok": true})))
+}
+
+/// One claim as Finance compares it, with its receipt when it has one.
+async fn claim_card(st: &AppState, tenant: &str, id: &str) -> AppResult<Option<Value>> {
+    Ok(one(crate::db::query(
+        "SELECT r.id, r.original_name, r.mime, (r.enhanced_key IS NOT NULL) AS has_enhanced, o.id AS ocr_id, o.crop_key IS NOT NULL AS has_crop,
+                e.id AS expense_id, e.reference AS expense, e.status AS expense_status, e.merchant, e.expense_date, e.amount/100.0::float8 AS amount,
+                e.currency, e.created_at, u.name AS employee, dp.name AS department
+         FROM expenses e JOIN users u ON u.id = e.user_id LEFT JOIN departments dp ON dp.id = u.department_id
+         LEFT JOIN receipts r ON r.id = e.receipt_id LEFT JOIN ocr_documents d ON d.source_receipt_id = r.id LEFT JOIN ocr_receipts o ON o.document_id = d.id AND o.seq = 1
+         WHERE e.id = ? AND e.tenant_id = ? LIMIT 1").bind(id).bind(tenant), &st.db).await?)
+}
+
+/// A claim flagged "Possible duplicate" beside the earlier claim it matches (same person, shop,
+/// date and amount), for comparing side by side (Finance only).
+async fn claim_duplicate(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
+    u.require_any(&[("fin.exceptions", "view"), ("fin.expenses", "view")])?;
+    let row: Option<(Option<String>, String, String, String, i64)> = crate::db::query_as(
+        "SELECT exception_reason, user_id, merchant, expense_date, amount FROM expenses WHERE id = ? AND tenant_id = ?")
+        .bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
+    let (reason, user, merchant, day, amount) = row.ok_or(AppError::NotFound)?;
+    if reason.as_deref() != Some("Possible duplicate") { return Err(bad("This claim isn’t flagged as a duplicate.")); }
+    let earlier: Option<String> = crate::db::query_scalar(
+        "SELECT id FROM expenses WHERE tenant_id = ? AND user_id = ? AND lower(merchant) = lower(?) AND expense_date = ? AND amount = ?
+           AND status NOT IN ('Draft','Cancelled','Rejected') AND id <> ? ORDER BY created_at, id LIMIT 1")
+        .bind(&u.tenant_id).bind(&user).bind(&merchant).bind(&day).bind(amount).bind(&id).fetch_optional(&st.db).await?;
+    let receipt = claim_card(&st, &u.tenant_id, &id).await?;
+    let original = match earlier { Some(e) => claim_card(&st, &u.tenant_id, &e).await?, None => None };
+    Ok(Json(json!({"reason": "Same person, shop, date and amount as another claim", "receipt": receipt, "original": original})))
+}
+
+/// Finance checked a claim flagged as a duplicate and it isn't one: the flag goes (it is then
+/// decided like any other claim).
+async fn claim_not_duplicate(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(_b): Json<ClearDup>) -> AppResult<Json<Value>> {
+    u.require_any(&[("fin.exceptions", "approve"), ("fin.expenses", "approve")])?;
+    let n = crate::db::query("UPDATE expenses SET exception_reason = NULL, updated_at = ? WHERE id = ? AND tenant_id = ? AND exception_reason = 'Possible duplicate'")
+        .bind(now()).bind(&id).bind(&u.tenant_id).execute(&st.db).await?.rows_affected();
+    if n == 0 { return Err(bad("This claim isn’t flagged as a duplicate.")); }
+    let _ = crate::routes::employee::add_event(&st, &u.tenant_id, "expense", &id, "Not a duplicate: flag removed by Finance", &u.name, None).await;
+    u.audit(&st, "expense.duplicate_cleared", Some(&id), None).await;
+    Ok(Json(json!({"ok": true})))
 }
 
 #[derive(Deserialize)]
@@ -447,6 +528,10 @@ pub fn routes() -> Router<AppState> {
         .route("/api/finance/by-employee", get(by_employee))
         .route("/api/finance/departments/{id}", get(department))
         .route("/api/finance/receipts", get(receipts))
+        .route("/api/finance/receipts/{id}/duplicate", get(receipt_duplicate))
+        .route("/api/finance/receipts/{id}/not-duplicate", post(receipt_not_duplicate))
+        .route("/api/finance/expenses/{id}/duplicate", get(claim_duplicate))
+        .route("/api/finance/expenses/{id}/not-duplicate", post(claim_not_duplicate))
         .route("/api/finance/payments", get(payments))
         .route("/api/finance/payments/{id}/pay", post(mark_paid))
         .route("/api/finance/petty-cash", get(petty_cash))

@@ -1381,3 +1381,89 @@ async fn new_installation_sets_up_its_company_from_the_console() {
     assert_eq!(s, StatusCode::OK);
     assert!(nav_paths(&me).iter().any(|p| p.starts_with("/admin")), "the Company Admin gets the admin site");
 }
+
+/// Uploads one file to the person's Receipts (as the web page does) and returns its id.
+async fn upload_receipt(app: &Router, c: &Client, name: &str, data: &[u8]) -> String {
+    let b = "DupBoundary";
+    let mut body = format!("--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: image/png\r\n\r\n").into_bytes();
+    body.extend(data);
+    body.extend(format!("\r\n--{b}--\r\n").as_bytes());
+    let req = Request::builder().method("POST").uri("/api/receipts")
+        .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={b}"))
+        .header(header::COOKIE, c.cookie.clone().unwrap()).body(Body::from(body)).unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let v: Value = serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    v["items"][0]["id"].as_str().unwrap().to_string()
+}
+
+/// A possible duplicate points Finance at the receipt it matches (side by side); the employee is
+/// warned but never sees which receipt that is. Finance can clear a flag set by mistake.
+#[tokio::test]
+async fn duplicate_receipts_point_finance_at_the_match() {
+    let (app, _, st) = setup().await;
+    let (t, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
+    let png: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
+    let first = upload_receipt(&app, &t, "a.png", png).await;
+    let again = upload_receipt(&app, &t, "b.png", png).await;
+
+    // The employee: a warning, no reference.
+    let mut t = t;
+    let (_, mine) = t.req("GET", "/api/receipts", None).await;
+    let dup = mine["items"].as_array().unwrap().iter().find(|r| r["id"] == again.as_str()).unwrap().clone();
+    assert!(dup["reasons"].as_array().unwrap().iter().any(|r| r == "Possible duplicate"));
+    assert!(dup.get("duplicate_of").is_none(), "employees don't see which receipt it matches");
+    assert!(t.req("GET", &format!("/api/finance/receipts/{again}/duplicate"), None).await.0.is_client_error());
+
+    // Finance: the match, side by side.
+    let (mut fin, _) = Client::login(&app, "finance@demo.co.zw", PW).await;
+    let (_, all) = fin.req("GET", "/api/finance/receipts", None).await;
+    let row = all["items"].as_array().unwrap().iter().find(|r| r["id"] == again.as_str()).unwrap().clone();
+    assert_eq!(row["duplicate_of"], json!(first));
+    let (s, cmp) = fin.req("GET", &format!("/api/finance/receipts/{again}/duplicate"), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!((cmp["receipt"]["id"].as_str(), cmp["original"]["id"].as_str()), (Some(again.as_str()), Some(first.as_str())));
+
+    // Not a duplicate after all: the flag goes, and stays gone.
+    assert_eq!(fin.req("POST", &format!("/api/finance/receipts/{again}/not-duplicate"), Some(json!({"note": "Two separate purchases"}))).await.0, StatusCode::OK);
+    let (status, of): (String, Option<String>) = crate::db::query_as("SELECT status, duplicate_of FROM receipts WHERE id = ?").bind(&again).fetch_one(&st.db).await.unwrap();
+    assert_ne!(status, "Flagged");
+    assert!(of.is_none());
+    assert_eq!(fin.req("POST", &format!("/api/finance/receipts/{again}/not-duplicate"), Some(json!({}))).await.0, StatusCode::BAD_REQUEST);
+
+    // A second photo of the same slip (different file, same shop, date and total) is caught once read.
+    let other = upload_receipt(&app, &t, "c.png", &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 9, 9]).await;
+    let (tenant, user): (String, String) = crate::db::query_as("SELECT tenant_id, user_id FROM receipts WHERE id = ?").bind(&first).fetch_one(&st.db).await.unwrap();
+    for rid in [&first, &other] {
+        let doc = uuid::Uuid::new_v4().to_string();
+        crate::db::query("INSERT INTO ocr_documents (id, tenant_id, user_id, file_key, original_name, mime, size, sha256, status, created_at, source_receipt_id) VALUES (?,?,?,'k','x.png','image/png',1,'h','Done',?,?)")
+            .bind(&doc).bind(&tenant).bind(&user).bind(crate::util::now()).bind(rid).execute(&st.db).await.unwrap();
+        crate::db::query("INSERT INTO ocr_receipts (id, document_id, tenant_id, user_id, seq, shop_name, receipt_date, total, created_at, updated_at) VALUES (?,?,?,?,1,'Choppies ','2026-11-23',7890,?,?)")
+            .bind(uuid::Uuid::new_v4().to_string()).bind(&doc).bind(&tenant).bind(&user).bind(crate::util::now()).bind(crate::util::now()).execute(&st.db).await.unwrap();
+    }
+    crate::routes::employee::hub::flag_if_duplicate(&st, &other).await;
+    let (status, of): (String, Option<String>) = crate::db::query_as("SELECT status, duplicate_of FROM receipts WHERE id = ?").bind(&other).fetch_one(&st.db).await.unwrap();
+    assert_eq!((status.as_str(), of.as_deref()), ("Flagged", Some(first.as_str())));
+}
+
+/// A claim flagged "Possible duplicate" points Finance at the earlier claim; Finance can clear it.
+#[tokio::test]
+async fn duplicate_claims_point_finance_at_the_earlier_claim() {
+    let (app, _, _st) = setup().await;
+    let (mut t, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
+    let claim = json!({"merchant": "Twice Cafe", "expense_date": "2026-01-07", "category": "Meals", "amount": 9, "currency": "USD", "submit": true});
+    let (_, a) = t.req("POST", "/api/expenses", Some(claim.clone())).await;
+    let (_, b) = t.req("POST", "/api/expenses", Some(claim.clone())).await;
+    let (a, b) = (a["id"].as_str().unwrap().to_string(), b["id"].as_str().unwrap().to_string());
+    let (_, second) = t.req("GET", &format!("/api/expenses/{b}"), None).await;
+    assert_eq!(second["expense"]["exception_reason"], "Possible duplicate");
+    assert!(t.req("GET", &format!("/api/finance/expenses/{b}/duplicate"), None).await.0.is_client_error());
+
+    let (mut fin, _) = Client::login(&app, "finance@demo.co.zw", PW).await;
+    let (s, cmp) = fin.req("GET", &format!("/api/finance/expenses/{b}/duplicate"), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!((cmp["receipt"]["expense_id"].as_str(), cmp["original"]["expense_id"].as_str()), (Some(b.as_str()), Some(a.as_str())));
+    assert_eq!(fin.req("POST", &format!("/api/finance/expenses/{b}/not-duplicate"), Some(json!({}))).await.0, StatusCode::OK);
+    let (_, second) = fin.req("GET", &format!("/api/expenses/{b}"), None).await;
+    assert!(second["expense"]["exception_reason"].is_null());
+}

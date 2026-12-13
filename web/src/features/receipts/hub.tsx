@@ -13,7 +13,7 @@ import { Badge, Card, DataTable, Drawer, EmptyState, Field, Notice, PageHeader, 
 import { DateInput, Select } from '@/shared/components/pickers'
 import { CategoryPicker } from '@/shared/components/category'
 import { UserAvatar } from '@/shared/components/avatar'
-import { ReceiptPanel, ReceiptPreview, ExpenseDrawer } from '@/features/common/shared'
+import { DuplicateCompare, ReceiptPanel, ReceiptPreview, ExpenseDrawer } from '@/features/common/shared'
 import { dateTime, money, todayISO } from '@/shared/lib/format'
 import { useCan } from '@/app/session'
 import { addReceipts, readsOnThisDevice } from './device-reading'
@@ -440,6 +440,7 @@ export function FinanceReceiptGallery() {
   const [view, setView] = useState<'gallery' | 'table'>('gallery')
   const [open, setOpen] = useState<any>(null)
   const [expense, setExpense] = useState<string | null>(null)
+  const [compare, setCompare] = useState<string | null>(null)
   const [q, setQ] = useState('')
   const items: any[] = data?.items ?? []
   const people = useMemo(() => {
@@ -499,6 +500,12 @@ export function FinanceReceiptGallery() {
             {current.expense_id ? <button className="btn-primary" onClick={() => setExpense(current.expense_id)}>Open claim {current.expense}</button> : <button className="btn-primary" onClick={() => setOpen(null)}>Done</button>}
           </>}>
           <div className="space-y-4">
+            {current.duplicate_of && (
+              <Notice tone="warning">
+                <b>Possible duplicate.</b> {current.duplicate_reason ?? 'It matches another receipt.'}
+                <span className="mt-2 flex flex-wrap gap-2"><button className="btn-secondary btn-sm" onClick={() => setCompare(current.id)}>Compare side by side</button></span>
+              </Notice>
+            )}
             {current.stage === 'review' && current.reasons?.length > 0 && <Notice tone="warning"><b>Not checked yet.</b> {current.reasons.join(' · ')}</Notice>}
             {current.stage === 'review' && !current.reasons?.length && <Notice tone="blue">Read cleanly and filled in by Vantora; the employee hasn’t confirmed it yet.</Notice>}
             <dl className="grid grid-cols-2 gap-3 text-[13px]">
@@ -511,6 +518,7 @@ export function FinanceReceiptGallery() {
         </Drawer>
       )}
       <ExpenseDrawer id={expense} onClose={() => setExpense(null)} financeMode />
+      {compare && <DuplicateCompare url={`/api/finance/receipts/${compare}`} onClose={() => setCompare(null)} />}
     </>
   )
 }
