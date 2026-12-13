@@ -70,7 +70,7 @@ function Authed() {
   useEffect(() => {
     // (Receipt uploads say it themselves, with the number of receipts.)
     const queued = (e: Event) => (e as CustomEvent).detail?.path === '/api/receipts' || snack({ tone: 'info', title: 'Saved on this device', message: 'It will be sent when Vantora can be reached again.' })
-    const synced = (e: Event) => { qc.invalidateQueries(); const n = (e as CustomEvent).detail; snack({ tone: 'success', title: 'Back online', message: `${n} change${n === 1 ? '' : 's'} made offline ${n === 1 ? 'was' : 'were'} sent.` }) }
+    const synced = (e: Event) => { qc.invalidateQueries(); const n = (e as CustomEvent).detail; if (n) snack({ tone: 'success', title: 'Back online', message: `${n} change${n === 1 ? '' : 's'} made offline ${n === 1 ? 'was' : 'were'} sent.` }) }
     window.addEventListener('vantora:queued', queued); window.addEventListener('vantora:synced', synced)
     return () => { window.removeEventListener('vantora:queued', queued); window.removeEventListener('vantora:synced', synced) }
   }, [])

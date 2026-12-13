@@ -4,6 +4,8 @@
 // body, or every field and file of an upload — and sent in order when the connection is back. Each
 // change carries an Idempotency-Key, so a resend never creates a duplicate on the server. Changes
 // the server refuses (a 4xx) stay in the list with the server's reason until they are discarded.
+// Receipts always go through here, online too: picked files are kept first and sent from here, so
+// closing the app never loses them; they carry on the next time it opens.
 import { useSyncExternalStore } from 'react'
 
 export type FormPart = { name: string; value: string | Blob; filename?: string }
@@ -13,6 +15,10 @@ export type OutboxItem = {
   created: number; attempts: number; error?: string
   /** Who made the change: only their own changes are sent with their session. */
   user?: string
+  /** Not sent yet: this device is still reading it (receipt photos in the Windows app). */
+  hold?: boolean
+  /** Sent without the "made offline" notice (receipts, which show their own progress). */
+  quiet?: boolean
 }
 
 const DB = 'vantora-outbox'
@@ -84,6 +90,12 @@ export async function enqueue(it: Omit<OutboxItem, 'created' | 'attempts' | 'lab
   window.dispatchEvent(new CustomEvent('vantora:queued', { detail: item }))
 }
 
+/** Replaces a waiting change (e.g. a receipt photo once this device has read it). */
+export async function update(item: OutboxItem) {
+  await run('readwrite', (s) => s.put(item))
+  await reload()
+}
+
 export const formParts = (fd: FormData): FormPart[] =>
   [...fd.entries()].map(([name, v]) => (typeof v === 'string' ? { name, value: v } : { name, value: v, filename: (v as File).name }))
 
@@ -104,10 +116,10 @@ export async function clearOutbox() {
 export async function flush(): Promise<number> {
   if (sending || !user) return 0
   await reload()
-  const todo = items.filter((i) => !i.error)
+  const todo = items.filter((i) => !i.error && !i.hold)
   if (!todo.length) return 0
   sending = true; emit()
-  let sent = 0
+  let sent = 0, loud = 0
   try {
     for (const it of todo) {
       const init: RequestInit = { method: it.method, credentials: 'same-origin', headers: { 'Idempotency-Key': it.key, 'X-Vantora-Outbox': '1' } }
@@ -128,6 +140,7 @@ export async function flush(): Promise<number> {
       if (res.ok) {
         await run('readwrite', (s) => s.delete(it.key))
         sent++
+        if (!it.quiet) loud++
       } else {
         const data = await res.json().catch(() => null)
         await run('readwrite', (s) => s.put({ ...it, attempts: it.attempts + 1, error: data?.message ?? `Refused (${res.status})` }))
@@ -137,7 +150,10 @@ export async function flush(): Promise<number> {
     sending = false
     await reload()
   }
-  if (sent) window.dispatchEvent(new CustomEvent('vantora:synced', { detail: sent }))
+  // More became ready while sending (e.g. a receipt read meanwhile): go round again.
+  if (sent && items.some((i) => !i.error && !i.hold)) setTimeout(() => void flush(), 0)
+  // detail: how many changes made offline were sent (quiet ones refresh the pages without a notice).
+  if (sent) window.dispatchEvent(new CustomEvent('vantora:synced', { detail: loud }))
   return sent
 }
 
@@ -145,5 +161,5 @@ export async function flush(): Promise<number> {
 export function startOutbox() {
   reload().then(() => flush())
   window.addEventListener('online', () => flush())
-  setInterval(() => { if (items.some((i) => !i.error)) flush() }, 20_000)
+  setInterval(() => { if (items.some((i) => !i.error && !i.hold)) flush() }, 20_000)
 }

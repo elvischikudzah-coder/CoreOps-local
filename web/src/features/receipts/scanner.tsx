@@ -7,6 +7,7 @@ import {
   Loader2, Pencil, RefreshCw, Receipt, ScanText, Sparkles, Store, Trash2, Wallet,
 } from 'lucide-react'
 import { api, qs } from '@/shared/lib/api'
+import { enqueue, flush, newKey, useOutbox } from '@/shared/lib/outbox'
 import { Badge, DataTable, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, StatCard, StatGrid, StatusBadge, useApi, useMutate, useSnack } from '@/shared/components/ui'
 import { date, dateTime, dmy, num } from '@/shared/lib/format'
 import { Gauge, Progress } from '@/shared/components/charts'
@@ -36,49 +37,27 @@ export function OcrScan() {
   const anyBusy = items.some((d) => busy(d.status))
   // Reading progress arrives through live updates (the scanner announces start and finish).
   const [drag, setDrag] = useState(false)
-  const [uploading, setUploading] = useState(false)
-  const [progress, setProgress] = useState<{ done: number; total: number; failed: string[] } | null>(null)
+  const [added, setAdded] = useState(0)
+  // Files are kept on this device first and sent from there (one per request, never twice), so
+  // closing Vantora doesn't lose them: what wasn't sent yet goes the next time it opens.
+  const kept = useOutbox().filter((i) => i.method === 'POST' && i.path === '/api/ocr/documents')
+  const pending = kept.filter((i) => !i.error)
+  const refused = kept.filter((i) => i.error)
+  const uploading = pending.length > 0
+  const total = Math.max(added, pending.length + refused.length)
+  const progress = total ? { done: total - pending.length, total, failed: refused.map((i) => `${i.form?.find((p) => p.filename)?.filename ?? 'File'}: ${i.error}`) } : null
   const [reviewing, setReviewing] = useState(false)
   const input = useRef<HTMLInputElement>(null)
 
-  // Bulk upload: any number of files, sent a few at a time (each request stays well under the
-  // server's size limit), with progress. A file that fails doesn't stop the rest.
   const upload = async (files: FileList | File[] | null) => {
     if (!files || !files.length) return
     const all = Array.from(files)
-    const batches: File[][] = []
-    let cur: File[] = [], size = 0
-    for (const x of all) {
-      if (cur.length && (cur.length >= 5 || size + x.size > 35 * 1024 * 1024)) { batches.push(cur); cur = []; size = 0 }
-      cur.push(x); size += x.size
-    }
-    if (cur.length) batches.push(cur)
-    setUploading(true)
-    let sent = 0, dup = 0
-    const failed: string[] = []
-    setProgress({ done: 0, total: all.length, failed })
-    for (const b of batches) {
-      const f = new FormData()
-      b.forEach((x) => f.append('files', x, x.name))
-      try {
-        const r = await api<any>('/api/ocr/documents', { form: f })
-        sent += r.items.length
-        dup += r.items.filter((i: any) => i.duplicate).length
-      } catch (e) {
-        // Retry this batch one file at a time, so one bad file doesn't sink the others.
-        for (const x of b) {
-          const one = new FormData(); one.append('files', x, x.name)
-          try { const r = await api<any>('/api/ocr/documents', { form: one }); sent += r.items.length; dup += r.items.filter((i: any) => i.duplicate).length }
-          catch (err) { failed.push(`${x.name}: ${(err as Error).message}`) }
-        }
-      }
-      setProgress({ done: Math.min(all.length, sent + failed.length), total: all.length, failed: [...failed] })
-      qc.invalidateQueries({ queryKey: ['/api/ocr/documents'] })
-    }
-    setUploading(false)
+    for (const x of all) await enqueue({ key: newKey(), method: 'POST', path: '/api/ocr/documents', form: [{ name: 'files', value: x, filename: x.name }], quiet: true })
+    setAdded((n) => n + all.length)
     if (input.current) input.current.value = ''
-    const fresh = sent - dup
-    snack({ tone: failed.length ? 'error' : 'success', message: `${fresh} file${fresh === 1 ? '' : 's'} sent for reading.${dup ? ` ${dup} already scanned before.` : ''}${failed.length ? ` ${failed.length} couldn’t be uploaded.` : ''} Review them when reading finishes.` })
+    snack({ tone: 'success', message: `${all.length} file${all.length === 1 ? '' : 's'} added — sending ${all.length === 1 ? 'it' : 'them'} for reading now. Closing Vantora won’t lose ${all.length === 1 ? 'it' : 'them'}.` })
+    await flush()
+    qc.invalidateQueries({ queryKey: ['/api/ocr/documents'] })
   }
   const toCheck = (recs.data?.items ?? []).filter((r: any) => r.status === 'Extracted').length
 
@@ -109,13 +88,13 @@ export function OcrScan() {
         >
                     <div className="relative">
             <span className="chip mx-auto mb-3 h-14 w-14 bg-primary-tint text-primary">{uploading ? <LogoSpin className="h-6 w-6" /> : <CloudUpload aria-hidden className="h-6 w-6" />}</span>
-            <p className="text-base font-semibold">{uploading ? 'Uploading…' : 'Drop receipts here'}</p>
+            <p className="text-base font-semibold">{uploading ? 'Sending…' : 'Drop receipts here'}</p>
             <p className="mx-auto mt-1 max-w-md text-[13px] text-ink-2">JPEG, PNG, WebP, TIFF{st?.pdf === false ? '' : ' or PDF'}, up to {st?.max_mb ?? 20} MB each. A scanned PDF with dozens of receipts is fine — they are separated automatically.</p>
-            <button className="btn-primary mt-4" disabled={uploading || (st && !st.configured)} onClick={() => input.current?.click()}><ScanText aria-hidden className="h-4 w-4" />Choose files</button>
+            <button className="btn-primary mt-4" disabled={!!st && !st.configured} onClick={() => input.current?.click()}><ScanText aria-hidden className="h-4 w-4" />Choose files</button>
             <input ref={input} type="file" accept={ACCEPT} multiple className="sr-only" aria-label="Choose receipt files" onChange={(e) => upload(e.target.files)} />
             {progress && (
               <div className="mx-auto mt-5 max-w-md text-left">
-                <div className="mb-1.5 flex justify-between text-[12px] text-ink-2"><span>{uploading ? 'Uploading' : 'Uploaded'} {progress.done} of {progress.total}</span><span>{Math.round((progress.done / Math.max(1, progress.total)) * 100)}%</span></div>
+                <div className="mb-1.5 flex justify-between text-[12px] text-ink-2"><span>{uploading ? 'Sending' : 'Sent'} {progress.done} of {progress.total}{uploading && !navigator.onLine ? ' · waiting for a connection' : ''}</span><span>{Math.round((progress.done / Math.max(1, progress.total)) * 100)}%</span></div>
                 <Progress value={(progress.done / Math.max(1, progress.total)) * 100} />
                 {progress.failed.length > 0 && <details className="mt-2 text-[12px] text-error-ink"><summary className="cursor-pointer">{progress.failed.length} couldn’t be uploaded</summary><ul className="mt-1 list-disc pl-5">{progress.failed.map((f) => <li key={f}>{f}</li>)}</ul></details>}
                 {!uploading && toCheck > 0 && <button className="btn-primary mt-4 w-full" onClick={() => setReviewing(true)}><Check aria-hidden className="h-4 w-4" />Review {toCheck} receipt{toCheck === 1 ? '' : 's'} now</button>}

@@ -2,6 +2,7 @@
 // data last seen; the outbox keeps changes made offline. Saved data belongs to the person signed in
 // and is removed when they sign out or someone else signs in on this device.
 import { clearOutbox, setOutboxUser, startOutbox } from '@/shared/lib/outbox'
+import { sendWaitingReceipts } from '@/features/receipts/device-reading'
 
 const DATA_CACHES = ['co-data-v1', 'co-files-v1']
 const USER_KEY = 'co-offline-user'
@@ -29,6 +30,8 @@ export async function offlineFor(userId: string) {
   if (last && last !== userId) await clearData() // someone else used this browser before
   try { localStorage.setItem(USER_KEY, userId) } catch { /* storage blocked */ }
   setOutboxUser(userId)
+  // Receipts added before the app was closed carry on: read (Windows app) and sent.
+  void sendWaitingReceipts()
   if (navigator.onLine) setTimeout(() => WARM.forEach((u) => fetch(u, { credentials: 'same-origin' }).catch(() => {})), 4000)
 }
 

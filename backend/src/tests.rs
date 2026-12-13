@@ -957,6 +957,29 @@ async fn offline_outbox_resend_does_not_duplicate() {
     assert_eq!(c.req_key("POST", "/api/requests", json!({}), "outbox-abc-1").await.0, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
+/// The app was closed in the middle of sending: the server never finished that change. A resend
+/// soon after still waits ("in progress"); once the attempt is clearly abandoned it goes through.
+#[tokio::test]
+async fn change_cut_off_mid_way_can_be_sent_again() {
+    let (app, _, st) = setup().await;
+    let (mut c, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
+    let uid: String = crate::db::query_scalar("SELECT id FROM users WHERE email = 'tariro@demo.co.zw'").fetch_one(&st.db).await.unwrap();
+    let claim = json!({"merchant": "Cut Off Cafe", "expense_date": "2026-01-05", "category": "Meals", "amount": 7, "currency": "USD", "submit": false});
+    let started = |key: &'static str, at: String| {
+        let db = st.db.clone(); let uid = uid.clone();
+        async move {
+            crate::db::query("INSERT INTO idempotency_keys (user_id, key, scope, status, created_at) VALUES (?,?, 'POST /api/expenses', 0, ?)")
+                .bind(&uid).bind(key).bind(at).execute(&db).await.unwrap();
+        }
+    };
+    started("cut-recent", crate::util::now()).await;
+    assert_eq!(c.req_key("POST", "/api/expenses", claim.clone(), "cut-recent").await.0, StatusCode::CONFLICT);
+    started("cut-old", crate::util::in_future(-chrono::Duration::minutes(5))).await;
+    assert_eq!(c.req_key("POST", "/api/expenses", claim.clone(), "cut-old").await.0, StatusCode::OK);
+    let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM expenses WHERE merchant = 'Cut Off Cafe'").fetch_one(&st.db).await.unwrap();
+    assert_eq!(n, 1);
+}
+
 #[tokio::test]
 async fn fuel_fill_up_records_odometer_and_receipt() {
     let (app, _, st) = setup().await;

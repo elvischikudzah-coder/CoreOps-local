@@ -4,11 +4,11 @@
 // then Tesseract). Clear receipts get their draft claim filled in; unclear
 // ones say why. Only a person's confirmation gives the green tick. Reviewed receipts are listed
 // side by side (or by date) and can be opened and edited. Uploads continue while you browse.
-import { FormEvent, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, CloudOff, ExternalLink, FileText, ImageIcon, LayoutGrid, List, Monitor, ScanText, Search, ShieldCheck, Smartphone, Sparkles, Upload, UserCheck } from 'lucide-react'
-import { api, isQueued } from '@/shared/lib/api'
-import { useOutbox } from '@/shared/lib/outbox'
+import { api } from '@/shared/lib/api'
+import { useOutbox, useSending } from '@/shared/lib/outbox'
 import { Badge, Card, DataTable, Drawer, EmptyState, Field, Notice, PageHeader, Spinner, StatusBadge, useApi, useSnack } from '@/shared/components/ui'
 import { DateInput, Select } from '@/shared/components/pickers'
 import { CategoryPicker } from '@/shared/components/category'
@@ -16,64 +16,10 @@ import { UserAvatar } from '@/shared/components/avatar'
 import { ReceiptPanel, ReceiptPreview, ExpenseDrawer } from '@/features/common/shared'
 import { dateTime, money, todayISO } from '@/shared/lib/format'
 import { useCan } from '@/app/session'
-import { readOnThisDevice, readsOnThisDevice } from './device-reading'
+import { addReceipts, readsOnThisDevice } from './device-reading'
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-
-// ------------------------------------------------------------------ uploads that outlive the page
-
-type UploadState = { busy: boolean; done: number; total: number; failed: string[]; reading?: boolean }
-let uploadState: UploadState = { busy: false, done: 0, total: 0, failed: [] }
-const subs = new Set<() => void>()
-const setUpload = (s: Partial<UploadState>) => { uploadState = { ...uploadState, ...s }; subs.forEach((f) => f()) }
-const useUploads = () => useSyncExternalStore((cb) => { subs.add(cb); return () => subs.delete(cb) }, () => uploadState)
-
-/**
- * Sends files in small batches (≤5 files, ≤35 MB); a failed batch is retried file by file.
- * In the Windows app, photos are first read on the PC and each is sent alone with its reading.
- */
-async function uploadAll(files: File[], onDone: (added: any[], failed: string[], kept: number) => void) {
-  if (!files.length || uploadState.busy) return
-  const readings = new Map<File, string>()
-  if (readsOnThisDevice()) {
-    setUpload({ busy: true, done: 0, total: files.length, failed: [], reading: true })
-    let n = 0
-    for (const f of files) {
-      const r = await readOnThisDevice(f)
-      if (r) readings.set(f, r)
-      setUpload({ done: ++n })
-    }
-  }
-  const batches: File[][] = files.filter((f) => readings.has(f)).map((f) => [f])
-  let cur: File[] = [], size = 0
-  for (const f of files.filter((f) => !readings.has(f))) {
-    if (cur.length && (cur.length >= 5 || size + f.size > 35 * 1024 * 1024)) { batches.push(cur); cur = []; size = 0 }
-    cur.push(f); size += f.size
-  }
-  if (cur.length) batches.push(cur)
-  // Offline, a batch is kept on this device (outbox) and sent later: counted as kept, not failed.
-  let kept = 0
-  const send = async (b: File[]) => {
-    const fd = new FormData(); b.forEach((f) => fd.append('file', f))
-    const reading = b.length === 1 ? readings.get(b[0]) : undefined
-    if (reading) fd.append('reading', reading)
-    const r = await api<any>('/api/receipts', { form: fd })
-    if (isQueued(r)) { kept += b.length; return [] }
-    return r.items as any[]
-  }
-  setUpload({ busy: true, done: 0, total: files.length, failed: [], reading: false })
-  const added: any[] = [], failed: string[] = []
-  let done = 0
-  for (const b of batches) {
-    try { added.push(...await send(b)) }
-    catch { for (const f of b) { try { added.push(...await send([f])) } catch (e) { failed.push(`${f.name}: ${(e as Error).message}`) } } }
-    done += b.length
-    setUpload({ done })
-  }
-  setUpload({ busy: false, failed })
-  onDone(added, failed, kept)
-}
 
 // ------------------------------------------------------------------ pieces
 
@@ -142,29 +88,34 @@ function Thumb({ r, onOpen, who, selected }: { r: any; onOpen: () => void; who?:
   )
 }
 
-/** Receipts added offline, kept on this device until they can be sent. */
+/** Receipts kept on this device until they're read (Windows app) and sent; they survive closing the app. */
 function useWaitingReceipts() {
   const out = useOutbox()
   return useMemo(() => out.filter((i) => i.method === 'POST' && i.path === '/api/receipts' && i.form).flatMap((i) =>
-    i.form!.filter((p) => typeof p.value !== 'string').map((p, n) => ({ id: `${i.key}-${n}`, file: p.value as Blob, name: p.filename ?? 'Receipt', error: i.error }))), [out])
+    i.form!.filter((p) => typeof p.value !== 'string').map((p, n) => ({ id: `${i.key}-${n}`, file: p.value as Blob, name: p.filename ?? 'Receipt', error: i.error, hold: !!i.hold }))), [out])
 }
 
-function WaitingThumb({ file, name, refused }: { file: Blob; name: string; refused?: string }) {
+function WaitingThumb({ file, name, refused, hold }: { file: Blob; name: string; refused?: string; hold?: boolean }) {
+  const sending = useSending()
   const [url, setUrl] = useState<string | null>(null)
   useEffect(() => { const u = URL.createObjectURL(file); setUrl(u); return () => URL.revokeObjectURL(u) }, [file])
   const pdf = file.type === 'application/pdf'
   return (
-    <div className="co-receipt-frame flex w-full min-w-0 flex-col overflow-hidden rounded-2xl border border-dashed border-warning/60 bg-surface p-2" title={refused ? `Not accepted: ${refused}` : 'Kept on this device — sent when Vantora can be reached'}>
+    <div className={`co-receipt-frame flex w-full min-w-0 flex-col overflow-hidden rounded-2xl border border-dashed bg-surface p-2 ${refused ? 'border-error/60' : hold || sending ? 'border-primary/50' : 'border-warning/60'}`}
+      title={refused ? `Not accepted: ${refused}` : 'Kept on this device until it’s sent — closing Vantora doesn’t lose it'}>
       <span className="relative block h-44 w-full shrink-0 overflow-hidden rounded-xl bg-[linear-gradient(160deg,rgb(var(--c-bg)),rgb(var(--c-muted)))]">
         {pdf || !url ? <span className="flex h-full items-center justify-center text-ink-3"><FileText aria-hidden className="h-8 w-8" /></span>
           : <img src={url} alt="" className="absolute inset-0 h-full w-full object-contain p-1.5 opacity-80" />}
-        <span className="absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-full border border-white/70 bg-surface/90 px-1.5 py-0.5 text-[10.5px] font-medium text-warning shadow backdrop-blur">
-          <CloudOff aria-hidden className="h-3 w-3" />{refused ? 'Not accepted' : 'Waiting to send'}
+        <span className={`absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-full border border-white/70 bg-surface/90 px-1.5 py-0.5 text-[10.5px] font-medium shadow backdrop-blur ${refused ? 'text-error' : hold || sending ? 'text-primary' : 'text-warning'}`}>
+          {refused ? <><CloudOff aria-hidden className="h-3 w-3" />Not accepted</>
+            : hold ? <><Spinner label="Reading" />Reading on this PC</>
+              : sending ? <><Spinner label="Sending" />Sending</>
+                : <><CloudOff aria-hidden className="h-3 w-3" />Waiting to send</>}
         </span>
       </span>
       <span className="mt-2 block h-[38px] min-w-0 px-0.5">
         <span className="block truncate text-[13px] font-medium leading-5 text-ink-strong">{name}</span>
-        <span className="block truncate text-xs leading-[18px] text-ink-2">{refused ?? 'Read once it’s sent'}</span>
+        <span className="block truncate text-xs leading-[18px] text-ink-2">{refused ?? (hold ? 'Then it’s sent' : sending ? 'Read once it’s sent' : 'Sent when Vantora can be reached')}</span>
       </span>
     </div>
   )
@@ -325,7 +276,6 @@ export function ReceiptHub() {
   const qc = useQueryClient()
   const snack = useSnack()
   const can = useCan()
-  const up = useUploads()
   const [drag, setDrag] = useState(false)
   const [sel, setSel] = useState<string | null>(null)
   const { data, isLoading } = useApi<any>('/api/receipts', { refetchInterval: 2000 })
@@ -338,18 +288,19 @@ export function ReceiptHub() {
     setSel(rest[0]?.id ?? null)
   }
   const form = useReceiptForm(current?.stage === 'review' ? current : null, next)
-  const pick = (files: FileList | File[]) => uploadAll(Array.from(files), (added, failed, kept) => {
-    qc.invalidateQueries({ queryKey: ['/api/receipts'] })
-    if (kept) snack({ tone: 'info', title: 'Saved on this device', message: `${kept} receipt${kept > 1 ? 's' : ''} will be sent and read when Vantora can be reached again.` })
-    if (added.length) snack({ tone: 'success', message: `${added.length} receipt${added.length > 1 ? 's' : ''} uploaded — reading them now.` })
-    if (failed.length) snack({ tone: 'error', message: `${failed.length} file${failed.length > 1 ? 's' : ''} could not be uploaded — ${failed[0]}` })
-  })
+  const pick = (list: FileList | File[]) => {
+    const files = Array.from(list)
+    if (!files.length) return
+    const n = files.length
+    snack({ tone: 'success', message: `${n} receipt${n > 1 ? 's' : ''} added — ${readsOnThisDevice() ? 'reading and sending' : 'sending'} ${n > 1 ? 'them' : 'it'} now. Closing Vantora won’t lose ${n > 1 ? 'them' : 'it'}.` })
+    void addReceipts(files).then(() => qc.invalidateQueries({ queryKey: ['/api/receipts'] }))
+  }
   const drop = {
     onDragOver: (e: React.DragEvent) => { e.preventDefault(); setDrag(true) },
     onDragLeave: () => setDrag(false),
     onDrop: (e: React.DragEvent) => { e.preventDefault(); setDrag(false); pick(e.dataTransfer.files) },
   }
-  const input = <input type="file" multiple accept="image/jpeg,image/png,image/webp,application/pdf" className="sr-only" disabled={!can('emp.receipts', 'create') || up.busy} onChange={(e) => { if (e.target.files) pick(e.target.files); e.target.value = '' }} />
+  const input = <input type="file" multiple accept="image/jpeg,image/png,image/webp,application/pdf" className="sr-only" disabled={!can('emp.receipts', 'create')} onChange={(e) => { if (e.target.files) pick(e.target.files); e.target.value = '' }} />
 
   return (
     <>
@@ -359,12 +310,11 @@ export function ReceiptHub() {
       <div className="-mx-1 mb-6 flex gap-3 overflow-x-auto px-1 pb-2 pt-1">
         <label {...drop} className={`flex h-auto w-40 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-2xl border-2 border-dashed text-center text-xs transition-colors ${drag ? 'border-primary bg-primary-tint' : 'border-line hover:border-primary hover:bg-primary-tint'}`}>
           <Upload aria-hidden className="h-5 w-5 text-primary" />
-          <span className="font-medium text-ink-strong">{up.busy ? `${up.reading ? 'Reading ' : ''}${up.done} / ${up.total}` : 'Add receipts'}</span>
-          {up.busy && <span className="h-1 w-16 overflow-hidden rounded-full bg-muted"><span className="block h-full bg-primary" style={{ width: `${(up.done / Math.max(up.total, 1)) * 100}%` }} /></span>}
+          <span className="font-medium text-ink-strong">Add receipts</span>
           {input}
         </label>
         {waiting.map((w) => (
-          <div key={w.id} className="w-40 shrink-0"><WaitingThumb file={w.file} name={w.name} refused={w.error} /></div>
+          <div key={w.id} className="w-40 shrink-0"><WaitingThumb file={w.file} name={w.name} refused={w.error} hold={w.hold} /></div>
         ))}
         {queue.map((r) => (
           <div key={r.id} className="w-40 shrink-0">

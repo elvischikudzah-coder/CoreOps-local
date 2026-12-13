@@ -22,6 +22,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:vantora/features/receipts/data/enhance.dart';
 import 'package:vantora/features/receipts/data/receipt_parser.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:workmanager/workmanager.dart';
 
 import 'package:vantora/core/api/api.dart';
 
@@ -125,6 +126,26 @@ class Receipts extends ChangeNotifier {
   static final Receipts i = Receipts._();
   final List<Scan> scans = [];
   bool _syncing = false;
+  Timer? _alive;
+
+  /// While the app runs it says so every 20 s; the background task leaves receipts to the app then
+  /// (the two would otherwise overwrite each other's list).
+  static const _aliveKey = 'receipts_app_alive';
+  void _heartbeat() {
+    Future<void> beat() async => (await SharedPreferences.getInstance()).setInt(_aliveKey, DateTime.now().millisecondsSinceEpoch);
+    unawaited(beat());
+    _alive ??= Timer.periodic(const Duration(seconds: 20), (_) => beat());
+  }
+
+  /// Receipts just added are sent by Android soon after the app is closed (once there's a
+  /// connection), not only at the next 15-minute background run.
+  void _sendSoonEvenIfClosed() {
+    if (!Platform.isAndroid) return;
+    unawaited(Workmanager().registerOneOffTask('sync-receipts-now', 'sync-receipts',
+        initialDelay: const Duration(minutes: 1),
+        constraints: Constraints(networkType: NetworkType.connected),
+        existingWorkPolicy: ExistingWorkPolicy.replace).catchError((_) {}));
+  }
   StreamSubscription? _net;
 
   int get pending => scans.where((s) => s.status != 'Synced').length;
@@ -138,6 +159,10 @@ class Receipts extends ChangeNotifier {
           .where((s) => File(s.path).existsSync() || (s.status == 'Synced' && s.serverId != null)));
     // Sync whenever the connection comes back.
     _net ??= Connectivity().onConnectivityChanged.listen((r) { if (!r.contains(ConnectivityResult.none)) sync(); });
+    _heartbeat();
+    // Closed while sending: send again (the same Idempotency-Key, so the server never keeps it twice).
+    for (final s in scans.where((s) => s.status == 'Uploading')) { s.status = 'Waiting for internet'; }
+    // Closed while reading: read it now.
     for (final s in scans.where((s) => s.status == 'Reading')) { unawaited(_read(s)); }
     notifyListeners();
     unawaited(sync().then((_) => tidy()));
@@ -184,6 +209,7 @@ class Receipts extends ChangeNotifier {
     final s = Scan(id: id, path: f.path, takenAt: DateTime.now());
     scans.insert(0, s);
     await _save();
+    _sendSoonEvenIfClosed();
     unawaited(_read(s).then((_) => sync()));
     return s;
   }
@@ -207,6 +233,7 @@ class Receipts extends ChangeNotifier {
       added.add(s);
     }
     await _save();
+    if (added.isNotEmpty) _sendSoonEvenIfClosed();
     unawaited(() async {
       for (final s in added.where((s) => !s.isPdf)) { await _read(s); }
       await sync();
@@ -297,7 +324,10 @@ class Receipts extends ChangeNotifier {
         notifyListeners();
         try {
           final enhanced = s.enhancedPath != null && File(s.enhancedPath!).existsSync() ? {'enhanced': File(s.enhancedPath!)} : const <String, File>{};
-          final r = await Api.upload('/api/receipts', [File(s.path)], fields: {if (!s.isPdf) 'reading': jsonEncode(s.reading)}, extra: enhanced);
+          // The phone's reading goes with the photo; a photo the phone hasn't read yet (the app was
+          // closed first) is read by the server instead.
+          final read = !s.isPdf && s.text.isNotEmpty;
+          final r = await Api.upload('/api/receipts', [File(s.path)], fields: {if (read) 'reading': jsonEncode(s.reading)}, extra: enhanced, key: 'receipt-${s.id}');
           s.serverId = ((r['items'] as List).first as Map)['id'] as String?;
           s.status = 'Synced';
           s.error = null;
@@ -358,16 +388,22 @@ class Receipts extends ChangeNotifier {
   }
 }
 
-/// Background task (app closed): upload whatever is waiting. Text is read again on the server.
+/// Background task (app closed): upload whatever is waiting. Photos the phone hadn't read yet are
+/// read on the server.
 Future<bool> backgroundSync() async {
   await Session.i.load();
   if (!Session.i.signedIn) return true;
   final r = Receipts.i;
   final p = await SharedPreferences.getInstance();
+  await p.reload();
+  // The app is open (it said so in the last minute): it sends its own receipts.
+  final alive = p.getInt(Receipts._aliveKey) ?? 0;
+  if (DateTime.now().millisecondsSinceEpoch - alive < 60 * 1000) return true;
   r.scans
     ..clear()
     ..addAll(((jsonDecode(p.getString('scans') ?? '[]') as List).cast<Map<String, dynamic>>()).map(Scan.fromJson).where((s) => File(s.path).existsSync()));
-  for (final s in r.scans.where((s) => s.status == 'Reading')) { s.status = 'Waiting for internet'; }
+  // Not read on the phone yet, or closed while sending: send it (the server reads unread photos).
+  for (final s in r.scans.where((s) => s.status == 'Reading' || s.status == 'Uploading')) { s.status = 'Waiting for internet'; }
   await r.sync();
   return true;
 }

@@ -4,7 +4,9 @@
 //! them when the connection is back — possibly more than once (a send can time out after the server
 //! already did the work). Each change carries an `Idempotency-Key` header; the first response for
 //! a key is stored, and any repeat from the same person gets that same response instead of doing
-//! the work again. Server errors (5xx) are not stored, so the app can simply try again.
+//! the work again. Server errors (5xx) are not stored, so the app can simply try again. A change
+//! whose sender went away mid-way (the app was closed during an upload) never finishes: after
+//! `ABANDONED_AFTER` its key is freed, so the app's next try goes through.
 
 use axum::{
     body::{Body, to_bytes},
@@ -15,9 +17,11 @@ use axum::{
 };
 use serde_json::json;
 
-use crate::{auth::AuthUser, state::AppState, util::now};
+use crate::{auth::AuthUser, state::AppState, util::{in_future, now}};
 
 const MAX_STORED: usize = 2 * 1024 * 1024;
+/// Longer than any upload takes; a key still "in progress" after this was abandoned.
+const ABANDONED_AFTER: chrono::Duration = chrono::Duration::minutes(2);
 
 pub async fn layer(State(st): State<AppState>, req: Request, next: Next) -> Response {
     if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) { return next.run(req).await; }
@@ -27,6 +31,9 @@ pub async fn layer(State(st): State<AppState>, req: Request, next: Next) -> Resp
     let Ok(u) = AuthUser::from_request_parts(&mut parts, &st).await else { return next.run(Request::from_parts(parts, body)).await };
     let scope = format!("{} {}", parts.method, parts.uri.path());
 
+    // Free keys whose request was cut off before it finished (never stored a response).
+    let _ = crate::db::query("DELETE FROM idempotency_keys WHERE user_id = ? AND key = ? AND status = 0 AND created_at < ?")
+        .bind(&u.id).bind(&key).bind(in_future(-ABANDONED_AFTER)).execute(&st.db).await;
     let row: Option<(i64, Option<Vec<u8>>, Option<String>, String)> = crate::db::query_as(
         "SELECT status, body, content_type, scope FROM idempotency_keys WHERE user_id = ? AND key = ?")
         .bind(&u.id).bind(&key).fetch_optional(&st.db).await.ok().flatten();
