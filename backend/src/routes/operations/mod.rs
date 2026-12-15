@@ -5,6 +5,7 @@
 pub mod vehicles;
 /// Reading the fuel form's photos (odometer number, fuel receipt).
 mod fuel_read;
+mod import_file;
 mod odometer;
 pub mod maptiles;
 /// Vehicle monitoring: service schedule, fuel per month, value and problem predictions.
@@ -402,6 +403,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/compliance/template", get(template))
         .route("/api/compliance/locations", get(locations).post(create_location))
         .route("/api/compliance/locations/import", post(import_locations))
+        .route("/api/compliance/locations/read-file", post(import_file::read_file))
+        .route("/api/compliance/locations/template.xlsx", get(import_file::template))
         .route("/api/compliance/locations/remove", post(remove_locations))
         .route("/api/admin/locations", get(admin_locations))
         .route("/api/compliance/locations/{id}", get(location).put(update_location))

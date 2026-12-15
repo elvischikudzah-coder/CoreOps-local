@@ -9,11 +9,12 @@ import { PanelToggle, usePanelOpen } from '@/features/operations/map-split'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import {
   ArrowLeft, Building2, CalendarCheck, Check, ChevronDown, Info, LocateFixed, Plus, Search, ShieldCheck, SlidersHorizontal, Store, Users, House, X,
-  Navigation, Upload, Trash2,
+  Navigation, Trash2,
 } from 'lucide-react'
 import { Field, Modal, useApi, useMutate, useSnack } from '@/shared/components/ui'
 import { provinceBounds, showProvinces } from '@/features/operations/provinces'
 import { api } from '@/shared/lib/api'
+import { ImportLocations } from '@/features/operations/import-locations'
 import { useQueryClient } from '@tanstack/react-query'
 import { VantoraMark } from '@/shared/components/logo'
 import { qs } from '@/shared/lib/api'
@@ -423,51 +424,5 @@ function LocationCard({ l, d, route, x, y, w, h, onClose, onMore, onNavigate }: 
         <button className="h-10 cursor-pointer rounded-xl border border-white/15 bg-white/5 text-[13px] font-medium text-white transition hover:bg-white/10" onClick={onMore}>More Details</button>
       </div>
     </div>
-  )
-}
-
-/** Import many locations from a file (JSON {"items": [...]} or a CSV with columns
- *  name, loc_type, province, partner_status, partner_name, lat, lng, address). They are added
- *  without an inspection; ones already on the map (same name, same place) are skipped. */
-function ImportLocations() {
-  const snack = useSnack()
-  const qc = useQueryClient()
-  const input = useRef<HTMLInputElement>(null)
-  const [busy, setBusy] = useState(false)
-  const parse = (text: string, file: string): any[] => {
-    if (file.toLowerCase().endsWith('.json') || text.trim().startsWith('{') || text.trim().startsWith('[')) {
-      const j = JSON.parse(text)
-      return Array.isArray(j) ? j : j.items ?? []
-    }
-    // CSV with a header row; quoted fields may contain commas.
-    const rows = text.split(/\r?\n/).filter((l) => l.trim())
-    const cells = (l: string) => { const out: string[] = []; let cur = '', q = false
-      for (let i = 0; i < l.length; i++) { const c = l[i]; if (q) { if (c === '"' && l[i + 1] === '"') { cur += '"'; i++ } else if (c === '"') q = false; else cur += c } else if (c === '"') q = true; else if (c === ',') { out.push(cur); cur = '' } else cur += c }
-      out.push(cur); return out.map((x) => x.trim()) }
-    const head = cells(rows[0]).map((h) => h.toLowerCase())
-    return rows.slice(1).map((l) => { const v = cells(l); const o: any = {}; head.forEach((h, i) => { o[h] = v[i] }); o.lat = parseFloat(o.lat); o.lng = parseFloat(o.lng); if (!o.partner_name) delete o.partner_name; if (!o.partner_status) delete o.partner_status; return o })
-  }
-  const pick = async (f: File) => {
-    setBusy(true)
-    try {
-      const items = parse(await f.text(), f.name)
-      if (!items.length) throw new Error('No locations found in the file.')
-      const r = await api<any>('/api/compliance/locations/import', { body: { items } })
-      qc.invalidateQueries()
-      snack({ tone: r.rejected ? 'warning' : 'success', message: `${r.added} location${r.added === 1 ? '' : 's'} added${r.skipped ? `, ${r.skipped} already on the map` : ''}${r.rejected ? `, ${r.rejected} not added (${(r.problems ?? [])[0] ?? 'check the file'})` : ''}.` })
-    } catch (e) {
-      snack({ tone: 'error', message: e instanceof SyntaxError ? 'That file could not be read. Use a JSON or CSV file.' : (e as Error).message })
-    } finally {
-      setBusy(false)
-      if (input.current) input.current.value = ''
-    }
-  }
-  return (
-    <>
-      <button className="btn-ghost shrink-0 px-3" disabled={busy} onClick={() => input.current?.click()} title="Import locations from a file (JSON or CSV)" aria-label="Import locations from a file">
-        {busy ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" /> : <Upload aria-hidden className="h-4 w-4" />}Import
-      </button>
-      <input ref={input} type="file" accept=".json,.csv,application/json,text/csv" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) pick(f) }} />
-    </>
   )
 }

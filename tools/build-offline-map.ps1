@@ -1,4 +1,4 @@
-# Builds Vantora' offline map of Zimbabwe: map tiles + label fonts in backend\data\maps.
+﻿# Builds Vantora' offline map of Zimbabwe: map tiles + label fonts in backend\data\maps.
 # Vantora then serves the map itself, so maps work with no internet for everyone on this server.
 #
 #   powershell -ExecutionPolicy Bypass -File tools\build-offline-map.ps1
@@ -32,7 +32,9 @@ function Get-File($url, $out) {
 # 1. Zimbabwe OpenStreetMap data (verified against Geofabrik's MD5).
 $pbf = Join-Path $Work 'zimbabwe-latest.osm.pbf'
 Get-File 'https://download.geofabrik.de/africa/zimbabwe-latest.osm.pbf' $pbf
-$md5 = ((Invoke-WebRequest -UseBasicParsing 'https://download.geofabrik.de/africa/zimbabwe-latest.osm.pbf.md5').Content -split '\s+')[0]
+$md5 = (Invoke-WebRequest -UseBasicParsing 'https://download.geofabrik.de/africa/zimbabwe-latest.osm.pbf.md5').Content
+if ($md5 -is [byte[]]) { $md5 = [Text.Encoding]::ASCII.GetString($md5) } # Windows PowerShell returns this file as bytes
+$md5 = ($md5.Trim() -split '\s+')[0]
 if ((Get-FileHash -Algorithm MD5 $pbf).Hash.ToLower() -ne $md5.ToLower()) {
   Remove-Item $pbf; throw 'The Zimbabwe download is damaged or out of date (checksum mismatch). Run the script again.'
 }

@@ -1532,3 +1532,49 @@ async fn admins_heads_and_people_given_the_right_remove_any_location() {
     let (mut chipo, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
     assert_eq!(chipo.req("POST", "/api/compliance/locations/remove", Some(json!({"ids": [ids[2]]}))).await.0, StatusCode::OK);
 }
+
+/// Importing locations: Excel is converted into rows (titles above the header are skipped), the
+/// template reads back empty, and people who can't add locations can't use either.
+#[tokio::test]
+async fn excel_files_of_locations_are_converted_into_rows() {
+    async fn read(app: &Router, c: &Client, name: &str, data: &[u8]) -> (StatusCode, Value) {
+        let b = "XlBoundary";
+        let mut body = format!("--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n").into_bytes();
+        body.extend(data);
+        body.extend(format!("\r\n--{b}--\r\n").as_bytes());
+        let req = Request::builder().method("POST").uri("/api/compliance/locations/read-file")
+            .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={b}"))
+            .header(header::COOKIE, c.cookie.clone().unwrap()).body(Body::from(body)).unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        let s = res.status();
+        (s, serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap_or(Value::Null))
+    }
+    let (app, _, _) = setup().await;
+    let (c, _) = Client::login(&app, "compliance@demo.co.zw", PW).await;
+
+    let mut wb = rust_xlsxwriter::Workbook::new();
+    let ws = wb.add_worksheet();
+    ws.write(0, 0, "Our booths, December").unwrap();
+    for (i, h) in ["Location name", "Type", "Province", "Latitude", "Longitude"].iter().enumerate() { ws.write(2, i as u16, *h).unwrap(); }
+    for (i, v) in ["Test Booth", "Booth", "Harare"].iter().enumerate() { ws.write(3, i as u16, *v).unwrap(); }
+    ws.write(3, 3, -17.81).unwrap();
+    ws.write(3, 4, 31.05).unwrap();
+    let file = wb.save_to_buffer().unwrap();
+    let (s, r) = read(&app, &c, "booths.xlsx", &file).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["rows"], json!([{"Location name": "Test Booth", "Type": "Booth", "Province": "Harare", "Latitude": -17.81, "Longitude": 31.05}]));
+
+    // The template, sent back unfilled: its columns and no rows.
+    let req = Request::builder().uri("/api/compliance/locations/template.xlsx").header(header::COOKIE, c.cookie.clone().unwrap()).body(Body::empty()).unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let tpl = res.into_body().collect().await.unwrap().to_bytes();
+    let (s, r) = read(&app, &c, "template.xlsx", &tpl).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["headers"][0], "name");
+    assert_eq!(r["rows"], json!([]));
+
+    assert_eq!(read(&app, &c, "notes.xlsx", b"not a spreadsheet").await.0, StatusCode::BAD_REQUEST);
+    let (t, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
+    assert_eq!(read(&app, &t, "booths.xlsx", &file).await.0, StatusCode::FORBIDDEN);
+}
