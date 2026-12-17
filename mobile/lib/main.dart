@@ -1,14 +1,17 @@
-// Vantora phone app: starting again from a blank screen.
+// Vantora phone app (new). Signed out: sign in. Signed in: receipts.
 //
-// Kept from the previous app (lib/core): the connection to the Vantora server and the sign-in
+// lib/core comes from the previous app: the connection to the Vantora server and the sign-in
 // session (api.dart), offline sending and the read cache (offline_store.dart), and device storage
-// housekeeping (storage.dart). Everything else is to be rebuilt.
+// housekeeping (storage.dart).
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 
 import 'package:vantora/core/api/api.dart';
 import 'package:vantora/core/offline/storage.dart';
+import 'package:vantora/features/receipts/receipts_screen.dart';
+import 'package:vantora/features/signin/signin_screen.dart';
+import 'package:vantora/ui/theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -24,8 +27,15 @@ class VantoraApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
         title: 'Vantora',
         debugShowCheckedModeBanner: false,
-        theme: ThemeData(colorSchemeSeed: const Color(0xFF1E3A8A), useMaterial3: true),
-        darkTheme: ThemeData(colorSchemeSeed: const Color(0xFF1E3A8A), brightness: Brightness.dark, useMaterial3: true),
-        home: const Scaffold(body: Center(child: Text('Vantora'))),
+        theme: buildTheme(Brightness.light),
+        darkTheme: buildTheme(Brightness.dark),
+        home: ListenableBuilder(
+          listenable: Session.i,
+          builder: (context, _) => !Session.i.signedIn
+              ? const SignInScreen()
+              : Session.i.mustChangePassword
+                  ? const NewPasswordScreen()
+                  : const ReceiptsScreen(),
+        ),
       );
 }

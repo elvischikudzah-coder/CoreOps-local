@@ -1,0 +1,217 @@
+// One receipt: the photo (clean copy or original), what Vantora read, and the details to check.
+// "Save" keeps the details; "Confirm and send" also sends the claim to Finance. Approved receipts
+// are final: shown, never edited.
+import 'package:flutter/material.dart';
+
+import 'package:vantora/core/api/api.dart';
+import 'package:vantora/features/receipts/receipt_model.dart';
+import 'package:vantora/ui/theme.dart';
+
+class ReceiptDetail extends StatefulWidget {
+  final Receipt r;
+  const ReceiptDetail({super.key, required this.r});
+  @override
+  State<ReceiptDetail> createState() => _ReceiptDetailState();
+}
+
+class _ReceiptDetailState extends State<ReceiptDetail> {
+  late final Receipt r = widget.r;
+  late final shop = TextEditingController(text: r.j['merchant'] ?? r.j['read_shop'] ?? '');
+  late final amount = TextEditingController(text: r.total?.toStringAsFixed(2) ?? '');
+  late String date = _startDate();
+  late String currency = r.currency;
+  late String? category = (r.j['category'] ?? r.j['read_category']) as String?;
+  List<String> categories = const [];
+  List<String> currencies = const ['USD', 'ZWG', 'ZAR'];
+  bool original = false, busy = false;
+  final errors = <String, String>{};
+
+  /// Editable while it's not approved and its claim hasn't gone to Finance.
+  bool get editable => !r.approved && !r.reading && (r.claimStatus == null || r.claimStatus == 'Draft');
+
+  String _startDate() {
+    final today = DateTime.now().toIso8601String().substring(0, 10);
+    final d = (r.j['expense_date'] ?? r.j['read_date']) as String?;
+    return d != null && d.compareTo(today) <= 0 ? d : today;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    Api.get('/api/options').then((o) {
+      if (!mounted) return;
+      setState(() {
+        categories = [for (final c in (o['categories'] as List? ?? const [])) '$c'];
+        currencies = [for (final c in (o['currencies'] as List? ?? currencies)) '$c'];
+        if (category != null && !categories.contains(category)) category = null;
+      });
+    }).catchError((_) {});
+  }
+
+  Future<void> _save(bool send) async {
+    errors.clear();
+    final total = double.tryParse(amount.text.replaceAll(',', '.').trim());
+    if (shop.text.trim().isEmpty) errors['shop'] = 'Enter the shop name.';
+    if (category == null) errors['category'] = 'Choose a category.';
+    if (total == null || total <= 0) errors['amount'] = 'Enter an amount above zero.';
+    setState(() {});
+    if (errors.isNotEmpty) return;
+    setState(() => busy = true);
+    try {
+      final res = await Api.post('/api/receipts/${r.id}/review', {
+        'merchant': shop.text.trim(), 'expense_date': date, 'category': category, 'amount': total, 'currency': currency, 'submit': send,
+      });
+      if (!mounted) return;
+      toast(context, (res is Map ? res['message'] : null) as String? ?? (send ? 'Sent to Finance.' : 'Saved.'));
+      Navigator.pop(context, true);
+    } on ApiError catch (e) {
+      if (mounted) toast(context, e.message, error: true);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _delete() async {
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Delete this receipt?'),
+      content: const Text('The photo and its details are removed.'),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete'))],
+    ));
+    if (ok != true) return;
+    try {
+      await Api.delete('/api/receipts/${r.id}');
+      if (mounted) { toast(context, 'Receipt deleted.'); Navigator.pop(context, true); }
+    } on ApiError catch (e) {
+      if (mounted) toast(context, e.message, error: true);
+    }
+  }
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final d = await showDatePicker(context: context, firstDate: DateTime(now.year - 2), lastDate: now, initialDate: DateTime.tryParse(date) ?? now);
+    if (d != null) setState(() => date = d.toIso8601String().substring(0, 10));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(r.reading ? 'Reading…' : r.shop, maxLines: 1, overflow: TextOverflow.ellipsis),
+        actions: [if (editable) IconButton(tooltip: 'Delete', onPressed: _delete, icon: const Icon(Icons.delete_outline))],
+      ),
+      body: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 32), children: [
+        // ---- the picture
+        Card(
+          clipBehavior: Clip.antiAlias,
+          child: Column(children: [
+            GestureDetector(
+              onTap: r.isPdf ? null : () => Navigator.push(context, MaterialPageRoute(builder: (_) => _FullPhoto(path: r.filePath(original: original)))),
+              child: Container(
+                height: 320, width: double.infinity, color: t.colorScheme.surfaceContainerHighest,
+                child: r.isPdf
+                    ? Column(mainAxisAlignment: MainAxisAlignment.center, children: [Icon(Icons.picture_as_pdf_outlined, size: 44, color: t.colorScheme.onSurfaceVariant), const SizedBox(height: 8), Text('${r.j['original_name']}')])
+                    : serverImage(r.filePath(original: original), fit: BoxFit.contain),
+              ),
+            ),
+            if (!r.isPdf && r.j['has_enhanced'] == true) Padding(
+              padding: const EdgeInsets.all(8),
+              child: SegmentedButton<bool>(
+                segments: const [ButtonSegment(value: false, label: Text('Clean copy')), ButtonSegment(value: true, label: Text('Original'))],
+                selected: {original},
+                onSelectionChanged: (s) => setState(() => original = s.first),
+              ),
+            ),
+          ]),
+        ),
+        const SizedBox(height: 12),
+        // ---- where it stands
+        Wrap(spacing: 6, runSpacing: 6, children: [r.chip(context), if (r.checkValues) StatusChip('Check values', color: Tone.error(context), icon: Icons.warning_amber_rounded)]),
+        if (r.forName != null) _Note('This is ${r.forName}’s receipt. You added it for them.'),
+        if (r.addedBy != null) _Note('${r.addedBy} added this receipt for you. It counts as your petty cash; tell Finance if it isn’t yours.'),
+        if (r.reading) Padding(padding: const EdgeInsets.only(top: 12), child: LinearProgressIndicator(value: r.percent / 100)),
+        if (r.toCheck && r.reasons.isNotEmpty) _Box(color: Tone.warning(context), title: 'Please check', lines: r.reasons),
+        if (r.changes.isNotEmpty) _Box(color: r.checkValues ? Tone.error(context) : Tone.info(context), title: r.checkValues ? 'These values don’t match the receipt' : 'Values were corrected', lines: r.changes),
+        if (r.approved) _Note('${r.approvedText}. It can’t be changed.'),
+        if (!editable && !r.approved && !r.reading && r.claimStatus != null) _Note('Sent to Finance (${r.claimStatus}), so it can’t be changed here.'),
+        const SizedBox(height: 16),
+        // ---- the details
+        if (!r.reading) ...[
+          TextField(controller: shop, enabled: editable, textCapitalization: TextCapitalization.words,
+              decoration: InputDecoration(labelText: 'Shop', errorText: errors['shop'])),
+          const SizedBox(height: 12),
+          Row(children: [
+            Expanded(child: InkWell(
+              onTap: editable ? _pickDate : null,
+              borderRadius: BorderRadius.circular(14),
+              child: InputDecorator(decoration: const InputDecoration(labelText: 'Date on receipt', suffixIcon: Icon(Icons.calendar_today_outlined, size: 18)), isEmpty: false,
+                  child: Text(niceDate(date))),
+            )),
+            const SizedBox(width: 12),
+            SizedBox(width: 110, child: DropdownButtonFormField<String>(
+              initialValue: currencies.contains(currency) ? currency : currencies.first,
+              decoration: const InputDecoration(labelText: 'Currency'),
+              items: [for (final c in currencies) DropdownMenuItem(value: c, child: Text(c == 'ZWG' ? 'ZiG' : c))],
+              onChanged: editable ? (v) => setState(() => currency = v!) : null,
+            )),
+          ]),
+          const SizedBox(height: 12),
+          TextField(controller: amount, enabled: editable, keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(labelText: 'Total', errorText: errors['amount'])),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            initialValue: category,
+            isExpanded: true,
+            decoration: InputDecoration(labelText: 'Category', errorText: errors['category']),
+            items: [for (final c in categories) DropdownMenuItem(value: c, child: Text(c))],
+            onChanged: editable ? (v) => setState(() => category = v) : null,
+          ),
+          if (editable) ...[
+            const SizedBox(height: 24),
+            FilledButton(onPressed: busy ? null : () => _save(true), child: busy ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4)) : const Text('Confirm and send')),
+            const SizedBox(height: 10),
+            OutlinedButton(onPressed: busy ? null : () => _save(false), child: const Text('Save for later')),
+          ],
+        ],
+      ]),
+    );
+  }
+}
+
+class _Note extends StatelessWidget {
+  final String text;
+  const _Note(this.text);
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Text(text, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+      );
+}
+
+class _Box extends StatelessWidget {
+  final Color color;
+  final String title;
+  final List<String> lines;
+  const _Box({required this.color, required this.title, required this.lines});
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.only(top: 12),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: color.withValues(alpha: .10), borderRadius: BorderRadius.circular(14), border: Border.all(color: color.withValues(alpha: .35))),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title, style: TextStyle(fontWeight: FontWeight.w600, color: color)),
+          for (final l in lines) Padding(padding: const EdgeInsets.only(top: 4), child: Text('• $l')),
+        ]),
+      );
+}
+
+class _FullPhoto extends StatelessWidget {
+  final String path;
+  const _FullPhoto({required this.path});
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white),
+        body: InteractiveViewer(maxScale: 6, child: Center(child: serverImage(path, fit: BoxFit.contain))),
+      );
+}
