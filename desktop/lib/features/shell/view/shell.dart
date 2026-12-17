@@ -15,7 +15,6 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:vantora_desktop/core/ui/logo.dart';
 import 'package:vantora_desktop/core/ui/theme.dart';
-import 'package:vantora_desktop/core/data/settings.dart';
 import 'package:vantora_desktop/features/notifications/data/notify.dart';
 import 'package:vantora_desktop/features/shell/bloc/shell_cubit.dart';
 import 'package:vantora_desktop/features/shell/data/page_scripts.dart';
@@ -53,6 +52,18 @@ class _ShellState extends State<_ShellView> {
   /// gets its own browser profile folder. localhost is secure already and keeps the default profile.
   WebViewEnvironment? _env;
   bool _envReady = false;
+  /// The page's look, reported by the page: its background colour, dark or light, and style.
+  Color? _pageColor;
+  bool? _pageDark;
+  String _pageStyle = 'glass';
+
+  static Color? _cssColor(String? s) {
+    final m = RegExp(r'rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+))?').firstMatch(s ?? '');
+    if (m == null) return null;
+    final a = m[4] == null ? 1.0 : double.parse(m[4]!);
+    if (a < .05) return null; // transparent: keep the app's own colours
+    return Color.fromARGB(255, double.parse(m[1]!).round(), double.parse(m[2]!).round(), double.parse(m[3]!).round());
+  }
   bool get _needsEnv => Platform.isWindows && _origin.scheme == 'http' && !const {'localhost', '127.0.0.1', '::1'}.contains(_origin.host);
 
   Future<void> _makeEnv() async {
@@ -223,13 +234,14 @@ class _ShellState extends State<_ShellView> {
 
   @override
   Widget build(BuildContext context) {
-    final c = C.of(context);
+    final c = _pageDark == null ? C.of(context) : (_pageDark! ? C.dark : C.light);
     final shell = Scaffold(
       body: BlocListener<ShellCubit, ShellState>(
         listenWhen: (a, b) => b.reconnects != a.reconnects,
         listener: (_, _) => web?.reload(),
         child: Column(children: [
         BlocBuilder<ShellCubit, ShellState>(builder: (context, st) => _Toolbar(
+          c: c, pageColor: _pageColor, neumorphic: _pageStyle == 'neumorphic',
           title: st.title, host: _origin.host + (_origin.hasPort ? ':${_origin.port}' : ''), offline: st.offline || st.serverDown, progress: st.progress, zoom: st.zoom,
           canBack: st.canBack, canForward: st.canForward,
           onBack: () => web?.goBack(), onForward: () => web?.goForward(), onReload: () => web?.reload(),
@@ -267,6 +279,15 @@ class _ShellState extends State<_ShellView> {
                 web = ctl;
                 ctl.addJavaScriptHandler(handlerName: 'desktopKey', callback: (args) { if (args.isNotEmpty) _key(args.first.toString()); return null; });
                 // The page says when Vantora stops or starts answering (it keeps working from what it saved).
+                ctl.addJavaScriptHandler(handlerName: 'desktopLook', callback: (args) {
+                  if (!mounted) return null;
+                  setState(() {
+                    _pageColor = _cssColor(args.isNotEmpty ? '${args[0]}' : null);
+                    _pageDark = args.length > 1 ? args[1] == true : null;
+                    _pageStyle = args.length > 2 ? '${args[2]}' : 'glass';
+                  });
+                  return null;
+                });
                 ctl.addJavaScriptHandler(handlerName: 'desktopNet', callback: (args) { cubit.serverReachable(args.isNotEmpty && args.first == true); return null; });
                 // Receipt photos are read on this PC (Windows' own text reader), like the phone reads its own.
                 ctl.addJavaScriptHandler(handlerName: 'readReceipt', callback: (args) => ReceiptReader.read(args.isEmpty ? null : args.first));
@@ -301,7 +322,8 @@ class _ShellState extends State<_ShellView> {
         ),
       ]),
       ),
-      backgroundColor: c.frame,
+      // The window behind the page: the page's own colour, so no black edges show.
+      backgroundColor: _pageColor ?? c.page,
     );
     if (!Platform.isMacOS) return shell;
     // macOS: the app's own menu bar.
@@ -328,20 +350,34 @@ class _ShellState extends State<_ShellView> {
 }
 
 class _Toolbar extends StatelessWidget {
+  final C c;
+  final Color? pageColor;
+  final bool neumorphic;
   final String title, host;
   final bool offline, canBack, canForward;
   final double progress, zoom;
   final VoidCallback onBack, onForward, onReload, onHome, onOpenInBrowser, onChangeServer;
   final void Function(double delta) onZoom;
-  const _Toolbar({required this.title, required this.host, required this.offline, required this.canBack, required this.canForward, required this.progress, required this.zoom,
+  const _Toolbar({required this.c, this.pageColor, this.neumorphic = false, required this.title, required this.host, required this.offline, required this.canBack, required this.canForward, required this.progress, required this.zoom,
       required this.onBack, required this.onForward, required this.onReload, required this.onHome, required this.onOpenInBrowser, required this.onChangeServer, required this.onZoom});
 
   @override
   Widget build(BuildContext context) {
-    final c = C.of(context);
-    Widget btn(IconData i, String tip, VoidCallback? f) => IconButton(icon: Icon(i, size: 18), tooltip: tip, onPressed: f, color: c.inkBody, visualDensity: VisualDensity.compact);
+    final dark = c == C.dark;
+    // Neumorphic: the bar is moulded from the page colour; soft light and dark shadows, no lines.
+    final base = pageColor;
+    final lo = dark ? const Color(0xB3080C14) : const Color(0x99A3B1C6);
+    final hi = dark ? const Color(0x733C4C68) : const Color(0xE6FFFFFF);
+    final barColor = base ?? (dark ? Colors.black.withValues(alpha: .55) : Colors.white.withValues(alpha: .55));
+    final pill = neumorphic && base != null
+        ? BoxDecoration(color: base, borderRadius: BorderRadius.circular(999), boxShadow: [BoxShadow(color: lo, offset: const Offset(3, 3), blurRadius: 7), BoxShadow(color: hi, offset: const Offset(-3, -3), blurRadius: 7)])
+        : BoxDecoration(color: (dark ? Colors.white : Colors.white).withValues(alpha: dark ? .08 : .75), borderRadius: BorderRadius.circular(999), border: Border.all(color: dark ? const Color(0x22FFFFFF) : const Color(0xE6FFFFFF)));
+    Widget btn(IconData i, String tip, VoidCallback? f) => IconButton(icon: Icon(i, size: 18), tooltip: tip, onPressed: f, color: c.inkBody, disabledColor: c.ink3, visualDensity: VisualDensity.compact);
     return Container(
-      decoration: BoxDecoration(color: Colors.white.withValues(alpha: .55), border: const Border(bottom: BorderSide(color: Color(0xCCFFFFFF)))),
+      decoration: BoxDecoration(
+        color: barColor,
+        border: neumorphic && base != null ? null : Border(bottom: BorderSide(color: dark ? const Color(0x22FFFFFF) : const Color(0xCCFFFFFF))),
+      ),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         SizedBox(
           height: 44,
@@ -356,7 +392,7 @@ class _Toolbar extends StatelessWidget {
             Expanded(child: Text(title, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.inkStrong))),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(color: Colors.white.withValues(alpha: .75), borderRadius: BorderRadius.circular(999), border: Border.all(color: const Color(0xE6FFFFFF))),
+              decoration: pill,
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Container(width: 7, height: 7, decoration: BoxDecoration(shape: BoxShape.circle, color: offline ? c.error : c.success)),
                 const SizedBox(width: 6),

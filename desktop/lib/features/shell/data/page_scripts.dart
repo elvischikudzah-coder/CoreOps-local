@@ -30,6 +30,24 @@ const pageScript = r'''
     e.preventDefault();
     if (e.type === 'mouseup' && window.flutter_inappwebview) window.flutter_inappwebview.callHandler('desktopKey', e.button === 3 ? 'back' : 'forward');
   };
+  // The page's look (background colour, dark or light, style) so the app's own bar and window
+  // edges match it: e.g. the soft grey of Neumorphic instead of a white bar.
+  let lastLook = '';
+  const look = () => {
+    if (!window.flutter_inappwebview || !document.body) return;
+    const root = document.documentElement;
+    let bg = getComputedStyle(root).backgroundColor;
+    if (!bg || bg === 'transparent' || /rgba\(.*,\s*0\)$/.test(bg)) bg = getComputedStyle(document.body).backgroundColor;
+    const v = JSON.stringify([bg, root.dataset.theme === 'dark', root.dataset.style || 'glass']);
+    if (v === lastLook) return;
+    lastLook = v;
+    window.flutter_inappwebview.callHandler('desktopLook', ...JSON.parse(v));
+  };
+  new MutationObserver(look).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-style', 'class', 'style'] });
+  window.addEventListener('DOMContentLoaded', look);
+  window.addEventListener('load', look);
+  window.addEventListener('flutterInAppWebViewPlatformReady', look);
+  setTimeout(look, 1500);
   window.addEventListener('mousedown', side, true);
   window.addEventListener('mouseup', side, true);
   // Two-finger touchpad scrolling, passed in by the app (Windows sends it as a pan gesture the web

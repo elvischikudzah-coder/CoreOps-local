@@ -461,6 +461,7 @@ h1 { font-weight: 400 !important; letter-spacing: -0.02em; }
 :root[data-style='neumorphic'] .card:hover { box-shadow: 10px 10px 22px var(--neu-lo), -10px -10px 22px var(--neu-hi) !important; }
 :root[data-style='neumorphic'] .input, :root[data-style='neumorphic'] .bg-bg, :root[data-style='neumorphic'] .bg-muted { background-color: rgb(var(--neu)) !important; border-color: transparent !important; box-shadow: inset 4px 4px 9px var(--neu-lo), inset -4px -4px 9px var(--neu-hi) !important; }
 :root[data-style='neumorphic'] .btn-secondary, :root[data-style='neumorphic'] .co-icon-btn { background-color: rgb(var(--neu)) !important; border-color: transparent !important; box-shadow: 4px 4px 10px var(--neu-lo), -4px -4px 10px var(--neu-hi) !important; }
+:root[data-style='neumorphic'] .bg-primary-tint { background-color: rgb(var(--neu)) !important; box-shadow: inset 4px 4px 9px var(--neu-lo), inset -4px -4px 9px var(--neu-hi) !important; }
 :root[data-style='neumorphic'] .btn-secondary:active, :root[data-style='neumorphic'] .co-icon-btn:active { box-shadow: inset 3px 3px 7px var(--neu-lo), inset -3px -3px 7px var(--neu-hi) !important; }
 /* Material: solid layers with elevation; cards rise further on hover. */
 :root[data-style='material'] .card, :root[data-style='material'] .bg-surface { background-color: rgb(var(--glass)) !important; backdrop-filter: none !important; border-color: transparent !important; border-radius: 16px; box-shadow: 0 1px 3px rgba(20, 30, 50, .12), 0 4px 12px rgba(20, 30, 50, .08) !important; }
