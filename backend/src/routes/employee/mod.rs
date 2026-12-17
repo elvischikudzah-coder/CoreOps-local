@@ -133,7 +133,7 @@ async fn get_expense(State(st): State<AppState>, u: AuthUser, Path(id): Path<Str
     let events = all(crate::db::query("SELECT event, actor_name, comment, created_at FROM entity_events WHERE tenant_id = ? AND entity_type = 'expense' AND entity_id = ? ORDER BY id")
         .bind(&u.tenant_id).bind(&id), &st.db).await?;
     let mut receipt = match e["receipt_id"].as_str() {
-        Some(r) => one(crate::db::query("SELECT r.id, r.original_name, r.mime, r.size, r.status, r.created_at, (r.enhanced_key IS NOT NULL) AS has_enhanced,
+        Some(r) => one(crate::db::query("SELECT r.id, r.original_name, r.mime, r.size, r.status, r.duplicate_reason, r.created_at, (r.enhanced_key IS NOT NULL) AS has_enhanced,
                  o.id AS ocr_id, o.crop_key IS NOT NULL AS has_crop,
                  (SELECT name FROM users WHERE id = r.uploaded_by) AS uploaded_by_name
              FROM receipts r LEFT JOIN ocr_documents d ON d.source_receipt_id = r.id LEFT JOIN ocr_receipts o ON o.document_id = d.id AND o.seq = 1
@@ -167,6 +167,13 @@ pub async fn check_policy(st: &AppState, u: &AuthUser, owner: &str, amount: i64,
     let dup: i64 = crate::db::query_scalar(
         "SELECT COUNT(*) FROM expenses WHERE tenant_id = ? AND user_id = ? AND lower(merchant) = lower(?) AND expense_date = ? AND amount = ? AND status NOT IN ('Draft','Cancelled','Rejected') AND id != ?",
     ).bind(&u.tenant_id).bind(owner).bind(merchant).bind(date).bind(amount).bind(exclude.unwrap_or("")).fetch_one(&st.db).await?;
+    // The claim's receipt itself is flagged (the same slip was uploaded before, by anyone): Finance looks first.
+    let flagged: i64 = match exclude {
+        Some(eid) => crate::db::query_scalar("SELECT COUNT(*) FROM expenses e JOIN receipts r ON r.id = e.receipt_id WHERE e.id = ? AND r.status = 'Flagged'")
+            .bind(eid).fetch_one(&st.db).await?,
+        None => 0,
+    };
+    let dup = dup + flagged;
     let reason = if dup > 0 { Some("Possible duplicate") } else if !has_receipt { Some("Missing receipt") } else { None };
     Ok(match reason {
         Some(r) => PolicyResult { auto: false, reason: Some(r.into()), message: format!("Needs Finance review: {r}.") },

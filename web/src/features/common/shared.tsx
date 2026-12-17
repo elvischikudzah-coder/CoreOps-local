@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, FileText, ExternalLink, Upload } from 'lucide-react'
 import { api, isQueued } from '@/shared/lib/api'
@@ -217,6 +217,10 @@ export function ExpenseDrawer({ id, onClose, financeMode }: { id: string | null;
   }
   // Approved automatically: a Finance person looks at it and puts their own name to it.
   const canConfirm = financeMode && e?.status === 'Auto-approved' && !e?.decided_by && (can('fin.exceptions', 'approve') || can('fin.expenses', 'approve')) && e?.user_id !== me.user.id
+  // An automatically approved claim can still be rejected, e.g. when its receipt is a duplicate.
+  const canReject = canDecide || (financeMode && e?.status === 'Auto-approved' && (can('fin.exceptions', 'approve') || can('fin.expenses', 'approve')) && e?.user_id !== me.user.id)
+  const dupReceipt = data?.receipt?.status === 'Flagged'
+  useEffect(() => { if (canReject && dupReceipt && !note) setNote('Duplicate receipt: this slip was already uploaded.') }, [canReject, dupReceipt]) // eslint-disable-line react-hooks/exhaustive-deps
   const confirm = async () => {
     const ok = await run(() => api(`/api/finance/expenses/${id}/confirm`, { method: 'POST' }), 'Confirmed in your name.')
     if (ok) { qc.invalidateQueries(); onClose() }
@@ -240,6 +244,11 @@ export function ExpenseDrawer({ id, onClose, financeMode }: { id: string | null;
           <button className="btn-secondary" disabled={busy || !note.trim()} onClick={() => decide('reject')}>Reject</button>
           <button className="btn-primary" disabled={busy || (!!e.exception_reason && !note.trim())} onClick={() => decide('approve')}>{e.exception_reason ? 'Approve as exception' : 'Approve'}</button>
         </>
+      ) : canReject ? (
+        <>
+          <button className="btn-secondary" disabled={busy || !note.trim()} onClick={() => decide('reject')}>Reject</button>
+          {canConfirm && <button className="btn-primary" disabled={busy} onClick={confirm}>Confirm approval</button>}
+        </>
       ) : canConfirm ? <button className="btn-primary" disabled={busy} onClick={confirm}>Confirm approval</button>
       : !financeMode && e.user_id === me.user.id && ['Draft', 'Pending approval', 'Submitted'].includes(e.status) ? (
         <>
@@ -261,6 +270,9 @@ export function ExpenseDrawer({ id, onClose, financeMode }: { id: string | null;
               {financeMode && e.exception_reason === 'Possible duplicate' && <span className="mt-2 flex"><button className="btn-secondary btn-sm" onClick={() => setCompare(true)}>Compare side by side</button></span>}
             </Notice>
           )}
+          {dupReceipt && !(e.exception_reason && e.status === 'Pending approval') && (
+            <Notice tone="warning"><b>Possible duplicate.</b> {data.receipt.duplicate_reason ?? 'This receipt matches one that was already uploaded.'}{canReject ? ' If it is the same purchase, reject this claim.' : ''}</Notice>
+          )}
           {compare && <DuplicateCompare url={`/api/finance/expenses/${e.id}`} onClose={() => setCompare(false)} />}
           {data.receipt && <ChangedValues r={{ ...data.receipt, approved: ['Approved', 'Auto-approved', 'Paid'].includes(e.status), approved_by: e.decided_by }} />}
           {data.receipt?.uploaded_by_name && <p className="text-[13px] text-ink-2">Receipt added for {e.employee} by {data.receipt.uploaded_by_name}.</p>}
@@ -279,8 +291,8 @@ export function ExpenseDrawer({ id, onClose, financeMode }: { id: string | null;
               ? <AttachReceipt expenseId={e.id} onDone={() => {}} />
               : <p className="text-ink-2">No receipt attached.</p>}
           </section>
-          {canDecide && (
-            <Field label={e.exception_reason ? 'Decision note' : 'Note'} required={!!e.exception_reason} hint="Required to reject, and to approve an exception.">
+          {canReject && (
+            <Field label={e.exception_reason ? 'Decision note' : canDecide ? 'Note' : 'Reason to reject'} required={!!e.exception_reason} hint={canDecide ? 'Required to reject, and to approve an exception.' : 'Only needed if you reject it.'}>
               {(fid) => <textarea id={fid} className="input h-20 py-2" value={note} onChange={(x) => setNote(x.target.value)} />}
             </Field>
           )}

@@ -590,7 +590,11 @@ export function FinanceReceiptGallery() {
             {isDuplicate(current) && (
               <Notice tone="warning">
                 <b>Possible duplicate.</b> {current.duplicate_reason ?? 'It matches another receipt.'}
-                <span className="mt-2 flex flex-wrap gap-2"><button className="btn-secondary btn-sm" onClick={() => setCompare(current.id)}>Compare side by side</button></span>
+                {!current.expense_id && ' It isn’t claimed yet, so there is nothing to reject.'}
+                <span className="mt-2 flex flex-wrap gap-2">
+                  <button className="btn-secondary btn-sm" onClick={() => setCompare(current.id)}>Compare side by side</button>
+                  {current.expense_id && !['Rejected', 'Cancelled', 'Draft'].includes(current.expense_status) && <button className="btn-primary btn-sm" onClick={() => setExpense(current.expense_id)}>Open claim to reject</button>}
+                </span>
               </Notice>
             )}
             {current.approved && <Notice tone="success"><b>{approvedText(current)}.</b> {current.approved_by ? 'This receipt is final and can’t be edited.' : 'No Finance person has confirmed it yet. Open the claim to confirm it in your name.'}</Notice>}

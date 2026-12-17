@@ -76,9 +76,12 @@ struct Decision { decision: String, note: Option<String> }
 
 async fn decide_expense(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<Decision>) -> AppResult<Json<Value>> {
     u.require_any(&[("fin.exceptions", "approve"), ("fin.expenses", "approve")])?;
-    let row: Option<(String, String, Option<String>)> = crate::db::query_as("SELECT user_id, reference, exception_reason FROM expenses WHERE id = ? AND tenant_id = ? AND status = 'Pending approval'")
+    // Waiting claims can be approved or rejected. An automatically approved claim can still be
+    // rejected (for example, it turns out to be a duplicate).
+    let row: Option<(String, String, Option<String>, String)> = crate::db::query_as("SELECT user_id, reference, exception_reason, status FROM expenses WHERE id = ? AND tenant_id = ? AND status IN ('Pending approval','Auto-approved')")
         .bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
-    let Some((owner, reference, reason)) = row else { return Err(AppError::NotFound) };
+    let Some((owner, reference, reason, was)) = row else { return Err(AppError::NotFound) };
+    if was != "Pending approval" && b.decision != "reject" { return Err(bad("This claim was approved automatically. You can confirm it or reject it.")); }
     if owner == u.id { return Err(bad("You cannot approve or reject your own claim.")); }
     if added_by(&st, &id, &u.id).await? { return Err(bad("You added this receipt for a colleague, so another Finance person has to decide.")); }
     let note = b.note.clone().filter(|s| !s.trim().is_empty());
@@ -97,8 +100,8 @@ async fn decide_expense(State(st): State<AppState>, u: AuthUser, Path(id): Path<
     // employee's notification and — through the transactional outbox — the live updates. Guarded
     // by the status, so two people deciding at the same moment can't both win.
     let mut tx = st.db.begin().await?;
-    let changed = crate::db::query("UPDATE expenses SET status = ?, decided_by = ?, decided_at = ?, decision_note = ?, updated_at = ? WHERE id = ? AND tenant_id = ? AND status = 'Pending approval'")
-        .bind(status).bind(&u.id).bind(now()).bind(&note).bind(now()).bind(&id).bind(&u.tenant_id).execute(&mut *tx).await?.rows_affected();
+    let changed = crate::db::query("UPDATE expenses SET status = ?, decided_by = ?, decided_at = ?, decision_note = ?, updated_at = ? WHERE id = ? AND tenant_id = ? AND status = ?")
+        .bind(status).bind(&u.id).bind(now()).bind(&note).bind(now()).bind(&id).bind(&u.tenant_id).bind(&was).execute(&mut *tx).await?.rows_affected();
     if changed == 0 { return Err(AppError::Conflict("Someone else has just decided this claim.".into())); }
     crate::db::query("INSERT INTO entity_events (tenant_id, entity_type, entity_id, event, actor_name, comment, created_at) VALUES (?,?,?,?,?,?,?)")
         .bind(&u.tenant_id).bind("expense").bind(&id).bind(label).bind(&u.name).bind(&note).bind(now()).execute(&mut *tx).await?;
