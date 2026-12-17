@@ -178,12 +178,32 @@ class _ReceiptsScreenState extends State<ReceiptsScreen> with WidgetsBindingObse
                 trailing: TextButton(onPressed: _sendWaiting, child: const Text('Send now')),
               )),
             ),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(children: [
-                for (final (s, label) in [(_Show.all, 'All'), (_Show.check, toCheck > 0 ? 'To check ($toCheck)' : 'To check'), (_Show.waiting, 'Not approved yet'), (_Show.approved, 'Approved')])
-                  Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(label: Text(label), selected: show == s, onSelected: (_) => setState(() => show = s))),
-              ]),
+            if (Api.offline) Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Card(
+                color: Tone.warning(context).withValues(alpha: .15),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Icon(Icons.cloud_off_outlined, color: Tone.warning(context)),
+                      const SizedBox(width: 10),
+                      const Expanded(child: Text('Can’t reach Vantora', style: TextStyle(fontWeight: FontWeight.w600))),
+                    ]),
+                    const SizedBox(height: 4),
+                    Text('Showing the copy saved on this phone. Vantora isn’t answering at ${Session.i.server}. If its address changed, update it here.'),
+                    Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                      TextButton(onPressed: load, child: const Text('Try again')),
+                      TextButton(onPressed: _changeServer, child: const Text('Change address')),
+                    ]),
+                  ]),
+                ),
+              ),
+            ),
+            _Tabs(
+              value: show,
+              onChanged: (s) => setState(() => show = s),
+              tabs: [(_Show.all, 'All', 0), (_Show.check, 'To check', toCheck), (_Show.waiting, 'Waiting', 0), (_Show.approved, 'Approved', 0)],
             ),
             const SizedBox(height: 12),
             if (items == null && error == null)
@@ -214,12 +234,52 @@ class _ReceiptsScreenState extends State<ReceiptsScreen> with WidgetsBindingObse
     if (changed == true) load();
   }
 
+  /// Points the app at a new Vantora address, staying signed in.
+  Future<void> _changeServer() async {
+    final field = TextEditingController(text: Session.i.server ?? '');
+    String? problem;
+    var busy = false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, set) => AlertDialog(
+        title: const Text('Vantora address'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text('Use the address shown on the Vantora sign-in code screen, for example http://192.168.1.80:8080.'),
+          const SizedBox(height: 12),
+          TextField(controller: field, keyboardType: TextInputType.url, autocorrect: false, decoration: InputDecoration(labelText: 'Address', errorText: problem, errorMaxLines: 3)),
+        ]),
+        actions: [
+          TextButton(onPressed: busy ? null : () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: busy ? null : () async {
+              set(() { busy = true; problem = null; });
+              try {
+                await Session.i.changeServer(field.text);
+                if (ctx.mounted) Navigator.pop(ctx, true);
+              } on ApiError catch (e) {
+                set(() { busy = false; problem = e.offline ? 'Vantora isn’t answering at that address. Check it and that this phone is on the same Wi-Fi.' : e.status == 401 ? 'That Vantora doesn’t know this sign-in. Sign out and sign in there instead.' : e.message; });
+              }
+            },
+            child: Text(busy ? 'Checking…' : 'Save'),
+          ),
+        ],
+      )),
+    );
+    if (ok == true && mounted) { toast(context, 'Connected to ${Session.i.server}.'); load(); }
+  }
+
   void _account() => showModalBottomSheet(
         context: context,
         showDragHandle: true,
         builder: (ctx) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
           ListTile(leading: CircleAvatar(child: Text(_initials(Session.i.name))), title: Text(Session.i.name), subtitle: Text(Session.i.company ?? '')),
-          ListTile(leading: const Icon(Icons.dns_outlined), title: const Text('Vantora address'), subtitle: Text(Session.i.server ?? '')),
+          ListTile(
+            leading: const Icon(Icons.dns_outlined),
+            title: const Text('Vantora address'),
+            subtitle: Text(Session.i.server ?? ''),
+            trailing: const Icon(Icons.edit_outlined, size: 20),
+            onTap: () { Navigator.pop(ctx); _changeServer(); },
+          ),
           ListTile(
             leading: Icon(Icons.logout_rounded, color: Theme.of(ctx).colorScheme.error),
             title: Text('Sign out', style: TextStyle(color: Theme.of(ctx).colorScheme.error)),
@@ -293,6 +353,61 @@ class _Empty extends StatelessWidget {
         const SizedBox(height: 12),
         Text(text, textAlign: TextAlign.center, style: t.textTheme.bodyMedium?.copyWith(color: t.colorScheme.onSurfaceVariant)),
         if (action != null) Padding(padding: const EdgeInsets.only(top: 12), child: TextButton(onPressed: action!.$2, child: Text(action!.$1))),
+      ]),
+    );
+  }
+}
+
+/// The filters: four equal tabs across the full width, so none is cut off at the edge.
+class _Tabs extends StatelessWidget {
+  final _Show value;
+  final ValueChanged<_Show> onChanged;
+  final List<(_Show, String, int)> tabs;
+  const _Tabs({required this.value, required this.onChanged, required this.tabs});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      height: 44,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(color: cs.surfaceContainerHighest.withValues(alpha: .6), borderRadius: BorderRadius.circular(14)),
+      child: Row(children: [
+        for (final (s, label, count) in tabs)
+          Expanded(
+            child: Semantics(
+              selected: s == value,
+              button: true,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => onChanged(s),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: s == value ? cs.surface : Colors.transparent,
+                    borderRadius: BorderRadius.circular(10),
+                    boxShadow: s == value ? [BoxShadow(color: Colors.black.withValues(alpha: .12), blurRadius: 4, offset: const Offset(0, 1))] : null,
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Text(label, maxLines: 1, style: TextStyle(fontSize: 13.5, fontWeight: s == value ? FontWeight.w600 : FontWeight.w500, color: s == value ? cs.onSurface : cs.onSurfaceVariant)),
+                      if (count > 0) ...[
+                        const SizedBox(width: 5),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                          decoration: BoxDecoration(color: Tone.warning(context), borderRadius: BorderRadius.circular(99)),
+                          child: Text('$count', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white)),
+                        ),
+                      ],
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+          ),
       ]),
     );
   }

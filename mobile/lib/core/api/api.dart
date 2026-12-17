@@ -113,6 +113,21 @@ class Session extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Moves to a new Vantora address (for example, the PC's Wi-Fi address changed) and stays
+  /// signed in: the new address must answer for this sign-in first.
+  Future<void> changeServer(String input) async {
+    final s = cleanServer(input);
+    if (s.isEmpty) throw ApiError(400, 'Enter the Vantora address.');
+    final me = await Api.raw('GET', '$s/api/me');
+    server = s;
+    if (me is Map) this.me = Map<String, dynamic>.from(me);
+    final p = await SharedPreferences.getInstance();
+    await p.setString('server', s);
+    if (this.me != null) await p.setString('me', jsonEncode(this.me));
+    Api.offline = false;
+    notifyListeners();
+  }
+
   Future<void> signOut() async {
     try { await Api.post('/api/mobile/logout', {}); } catch (_) {}
     token = null;
@@ -138,14 +153,19 @@ class Api {
   /// Who the device cache belongs to (server + person), so people never see each other's data.
   static String get _scope => '${Session.i.server}|${Session.i.me?['user']?['id'] ?? ''}';
 
+  /// True when the last read couldn't reach Vantora and the copy on the device was shown.
+  static bool offline = false;
+
   /// Reads from Vantora and keeps a copy on the device; offline, the last copy is returned.
   static Future<dynamic> get(String path) async {
     try {
       final data = await raw('GET', '${Session.i.server}$path');
       ReadCache.put(_scope, path, data);
+      offline = false;
       return data;
     } on ApiError catch (e) {
       if (e.status != 0) rethrow;
+      offline = true;
       final cached = await ReadCache.get(_scope, path);
       if (cached == null) rethrow;
       return cached.$1;
