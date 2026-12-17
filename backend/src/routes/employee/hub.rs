@@ -89,7 +89,8 @@ pub fn decorate(mut rows: Vec<Value>, ocr_on: bool) -> Vec<Value> {
         let by_finance = r["review_status"] == "Approved";
         let approved = by_finance || matches!(r["expense_status"].as_str(), Some("Approved" | "Auto-approved" | "Paid"));
         r["approved"] = json!(approved);
-        r["approved_by"] = if !approved { Value::Null } else if by_finance && !r["reviewer"].is_null() { r["reviewer"].clone() } else { r["claim_decided_by"].clone() };
+        // The claim's decision is the approval; the scanner reviewer only when the claim has none.
+        r["approved_by"] = if !approved { Value::Null } else if !r["claim_decided_by"].is_null() { r["claim_decided_by"].clone() } else if by_finance { r["reviewer"].clone() } else { Value::Null };
         if let Some(o) = r.as_object_mut() { for k in ["read_fields", "reviewer", "claim_decided_by"] { o.remove(k); } }
     }
     rows
