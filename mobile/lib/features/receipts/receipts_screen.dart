@@ -10,6 +10,7 @@ import 'package:image_picker/image_picker.dart';
 
 import 'package:vantora/core/api/api.dart';
 import 'package:vantora/core/offline/offline_store.dart';
+import 'package:vantora/features/notifications/bell.dart';
 import 'package:vantora/features/receipts/receipt_detail.dart';
 import 'package:vantora/features/receipts/receipt_model.dart';
 import 'package:vantora/ui/theme.dart';
@@ -36,6 +37,7 @@ class _ReceiptsScreenState extends State<ReceiptsScreen> with WidgetsBindingObse
     Outbox.i.addListener(_changed);
     Outbox.i.load().then((_) => _sendWaiting());
     load();
+    Bell.i.start();
   }
 
   @override
@@ -43,12 +45,14 @@ class _ReceiptsScreenState extends State<ReceiptsScreen> with WidgetsBindingObse
     WidgetsBinding.instance.removeObserver(this);
     Outbox.i.removeListener(_changed);
     _follow?.cancel();
+    Bell.i.stop();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
-    if (s == AppLifecycleState.resumed) { _sendWaiting(); load(); }
+    if (s == AppLifecycleState.resumed) { _sendWaiting(); load(); Bell.i.start(); }
+    if (s == AppLifecycleState.paused) Bell.i.stop();
   }
 
   void _changed() { if (mounted) setState(() {}); }
@@ -157,7 +161,7 @@ class _ReceiptsScreenState extends State<ReceiptsScreen> with WidgetsBindingObse
     return Scaffold(
       appBar: AppBar(
         title: const Text('Receipts'),
-        actions: [IconButton(tooltip: 'Account', onPressed: _account, icon: CircleAvatar(radius: 16, child: Text(_initials(Session.i.name), style: const TextStyle(fontSize: 13))))],
+        actions: [BellButton(onReceipts: load), IconButton(tooltip: 'Account', onPressed: _account, icon: CircleAvatar(radius: 16, child: Text(_initials(Session.i.name), style: const TextStyle(fontSize: 13))))],
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: adding ? null : _add,
