@@ -244,7 +244,7 @@ class _Row extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
-    final sub = [niceDate(r.date), if (r.forName != null) 'For ${r.forName}', if (r.addedBy != null) 'Added by ${r.addedBy}'].where((s) => s.isNotEmpty).join(' · ');
+    final sub = [niceDate(r.date), if (r.forName != null) 'On behalf of ${r.forName}', if (r.addedBy != null) 'Uploaded by ${r.addedBy} for you'].where((s) => s.isNotEmpty).join(' · ');
     return InkWell(
       onTap: onTap,
       child: Padding(
@@ -268,6 +268,7 @@ class _Row extends StatelessWidget {
             const SizedBox(height: 6),
             Wrap(spacing: 6, runSpacing: 4, children: [
               r.chip(context),
+              if (r.duplicate) StatusChip('Possible duplicate', color: Tone.warning(context), icon: Icons.copy_all_rounded),
               if (r.checkValues) StatusChip('Check values', color: Tone.error(context), icon: Icons.warning_amber_rounded),
             ]),
           ])),

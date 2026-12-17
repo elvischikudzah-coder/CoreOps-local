@@ -11,9 +11,10 @@
 
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::HeaderMap,
-    routing::post,
+    response::Html,
+    routing::{get, post},
 };
 use chrono::Duration;
 use serde::Deserialize;
@@ -71,7 +72,39 @@ async fn issue(st: &AppState, h: &HeaderMap, tenant: &str, user: &str, by: &str,
     let payload = json!({"vantora": "signin", "server": server, "code": code}).to_string();
     let qr = qrcode::QrCode::new(payload.as_bytes()).map_err(|e| AppError::Internal(anyhow::anyhow!("qr: {e}")))?
         .render::<qrcode::render::svg::Color>().min_dimensions(240, 240).quiet_zone(true).build();
-    Ok(json!({"code": code, "server": server, "expires_at": expires, "qr_svg": qr}))
+    let link = format!("{server}/app-signin?code={}", normalise(&code));
+    Ok(json!({"code": code, "server": server, "expires_at": expires, "qr_svg": qr, "link": link}))
+}
+
+/// Percent-encodes everything but letters, digits and `-._~` (for the app link).
+fn enc(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+#[derive(Deserialize)]
+struct LinkQ { code: Option<String> }
+
+/// The sign-in link sent to a phone (WhatsApp, email, SMS): opened on an Android phone it hands
+/// the code to the Vantora app (vantora://app/signin?…), which signs in by itself. Elsewhere it
+/// shows the code to type. The code is checked only when the app uses it.
+async fn link_page(State(st): State<AppState>, h: HeaderMap, Query(q): Query<LinkQ>) -> Html<String> {
+    let code = normalise(q.code.as_deref().unwrap_or_default());
+    let code = if (8..=16).contains(&code.len()) { code } else { String::new() };
+    let server = server_url(&st, &h);
+    let app = format!("vantora://app/signin?server={}&code={code}", enc(&server));
+    let intent = format!("intent://app/signin?server={}&code={code}#Intent;scheme=vantora;package=co.vantora.app;end", enc(&server));
+    let shown = if code.len() == 10 { format!("{}-{}", &code[..5], &code[5..]) } else { code.clone() };
+    let body = if code.is_empty() {
+        "<p>This sign-in link is not complete. Ask for a new one.</p>".to_string()
+    } else {
+        format!(r#"<p>Opening the Vantora app…</p><p><a class="btn" href="{intent}">Open in the Vantora app</a></p>
+<p class="small">If nothing happens, open the Vantora app, choose <b>Sign in with a code</b> and type:</p><p class="code">{shown}</p>
+<script>var a=/Android/i.test(navigator.userAgent);location.href=a?{intent:?}:{app:?};</script>"#)
+    };
+    Html(format!(r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Sign in to Vantora</title><style>body{{font-family:system-ui,sans-serif;max-width:420px;margin:15vh auto;padding:0 24px;text-align:center;color:#13285B}}
+.btn{{display:inline-block;background:#2F5BEA;color:#fff;padding:14px 22px;border-radius:14px;text-decoration:none;font-weight:600}}.code{{font:600 24px monospace;letter-spacing:.2em}}.small{{color:#556}}</style></head>
+<body><h1>Vantora</h1>{body}</body></html>"#))
 }
 
 /// Settings → Mobile app: a code for yourself (15 minutes).
@@ -156,6 +189,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/mobile/signin", post(signin))
         .route("/api/mobile/login", post(login))
         .route("/api/mobile/logout", post(logout))
+        .route("/app-signin", get(link_page))
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 // One-time sign-in for the Vantora mobile app: a QR code to scan with the app, or a short code to type.
 import { useEffect, useState } from 'react'
-import { Copy, QrCode, RefreshCw, Smartphone } from 'lucide-react'
+import { Copy, ExternalLink, Link2, QrCode, RefreshCw, Share2, Smartphone } from 'lucide-react'
 import { api } from '@/shared/lib/api'
 import { Modal, useMutate, useSnack } from '@/shared/components/ui'
 import { dateTime } from '@/shared/lib/format'
@@ -26,6 +26,19 @@ export function AppCodeView({ data, onNew, busy, forName }: { data: any; onNew: 
         title="Copy code" onClick={() => { navigator.clipboard?.writeText(data.code); snack({ tone: 'success', message: 'Code copied.' }) }}>
         {data.code}<Copy aria-hidden className="h-4 w-4 text-ink-3" />
       </button>
+      {data.link && !expired && (
+        <div className="flex w-full flex-col items-center gap-2 rounded-xl border border-line px-3 py-2.5">
+          <p className="text-[12px] text-ink-2">Or send this link to {forName ? `${forName}'s` : 'your'} phone. Opening it there signs in by itself, no typing:</p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <a className="btn-primary btn-sm" href={data.link}><ExternalLink aria-hidden className="h-4 w-4" />Open in the Vantora app</a>
+            <button type="button" className="btn-secondary btn-sm" onClick={() => { navigator.clipboard?.writeText(data.link); snack({ tone: 'success', message: 'Link copied.' }) }}><Link2 aria-hidden className="h-4 w-4" />Copy link</button>
+            {typeof navigator !== 'undefined' && 'share' in navigator && (
+              <button type="button" className="btn-secondary btn-sm" onClick={() => navigator.share({ title: 'Vantora sign-in', text: 'Open this on your phone to sign in to the Vantora app:', url: data.link }).catch(() => {})}><Share2 aria-hidden className="h-4 w-4" />Share</button>
+            )}
+          </div>
+          <p className="text-[11px] text-ink-3">If you copy the code instead, the app fills it in when it opens.</p>
+        </div>
+      )}
       {/\/\/(localhost|127\.)/.test(data.server) && (
         <p className="rounded-xl border border-warning/40 px-3 py-2 text-[12px] text-ink-body">
           Phones can't use this code yet: the server address is this computer's own "localhost". Open Vantora at this computer's network address and make a new code, or run tools\set-phone-address.ps1.

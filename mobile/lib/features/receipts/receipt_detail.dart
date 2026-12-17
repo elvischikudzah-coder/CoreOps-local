@@ -126,9 +126,13 @@ class _ReceiptDetailState extends State<ReceiptDetail> {
         ),
         const SizedBox(height: 12),
         // ---- where it stands
-        Wrap(spacing: 6, runSpacing: 6, children: [r.chip(context), if (r.checkValues) StatusChip('Check values', color: Tone.error(context), icon: Icons.warning_amber_rounded)]),
-        if (r.forName != null) _Note('This is ${r.forName}’s receipt. You added it for them.'),
-        if (r.addedBy != null) _Note('${r.addedBy} added this receipt for you. It counts as your petty cash; tell Finance if it isn’t yours.'),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          r.chip(context),
+          if (r.duplicate) StatusChip('Possible duplicate', color: Tone.warning(context), icon: Icons.copy_all_rounded),
+          if (r.checkValues) StatusChip('Check values', color: Tone.error(context), icon: Icons.warning_amber_rounded),
+        ]),
+        if (r.onBehalf != null) _Box(color: Tone.info(context), title: r.onBehalf!, lines: [r.forName != null ? 'It counts as ${r.forName}’s petty cash.' : 'It counts as your petty cash. Tell Finance if it isn’t yours.']),
+        if (r.duplicate) _Box(color: Tone.warning(context), title: 'Possible duplicate', lines: const ['It looks like a receipt that was already uploaded. Finance will check it.']),
         if (r.reading) Padding(padding: const EdgeInsets.only(top: 12), child: LinearProgressIndicator(value: r.percent / 100)),
         if (r.toCheck && r.reasons.isNotEmpty) _Box(color: Tone.warning(context), title: 'Please check', lines: r.reasons),
         if (r.changes.isNotEmpty) _Box(color: r.checkValues ? Tone.error(context) : Tone.info(context), title: r.checkValues ? 'These values don’t match the receipt' : 'Values were corrected', lines: r.changes),

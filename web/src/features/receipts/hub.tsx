@@ -23,6 +23,12 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
 // ------------------------------------------------------------------ pieces
 
+/** Flagged as a possible duplicate of another receipt. */
+const isDuplicate = (r: any) => !!r.duplicate_of || r.status === 'Flagged'
+/** Added by someone other than the person whose receipt it is. */
+const onBehalf = (r: any) => !!r.uploaded_by && r.uploaded_by !== r.user_id
+const onBehalfText = (r: any) => `Uploaded by ${r.uploaded_by_name ?? 'a colleague'} on behalf of ${r.owner_name ?? r.employee ?? 'the employee'}`
+
 const thumb = (r: any) => r.has_crop && r.ocr_id ? `/api/ocr/receipts/${r.ocr_id}/crop` : `/api/receipts/${r.id}/file${r.has_enhanced ? '?version=enhanced' : ''}`
 
 /** "Approved by Herbert", or that only the automatic approval stands so far. */
@@ -66,8 +72,12 @@ function Thumb({ r, onOpen, who, selected }: { r: any; onOpen: () => void; who?:
       <span className="relative block h-60 w-full shrink-0 overflow-hidden rounded-xl bg-[linear-gradient(160deg,rgb(var(--c-bg)),rgb(var(--c-muted)))]">
         {pdf ? <span className="flex h-full items-center justify-center text-ink-3"><FileText aria-hidden className="h-8 w-8" /></span>
           : <img src={thumb(r)} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-contain p-1.5 drop-shadow-sm transition duration-300 group-hover:scale-[1.03]" />}
-        {r.check_values && (
-          <span title="The saved values don’t match the receipt" className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 rounded-full bg-error px-2 py-0.5 text-[11px] font-medium text-white shadow"><AlertTriangle aria-hidden className="h-3 w-3" />Check values</span>
+        {(r.check_values || isDuplicate(r) || onBehalf(r)) && (
+          <span className="absolute bottom-1.5 left-1.5 right-1.5 flex flex-wrap gap-1">
+            {isDuplicate(r) && <span title={r.duplicate_reason ?? 'It matches another receipt'} className="inline-flex items-center gap-1 rounded-full bg-warning px-2 py-0.5 text-[11px] font-medium text-white shadow"><AlertTriangle aria-hidden className="h-3 w-3" />Possible duplicate</span>}
+            {r.check_values && <span title="The saved values don’t match the receipt" className="inline-flex items-center gap-1 rounded-full bg-error px-2 py-0.5 text-[11px] font-medium text-white shadow"><AlertTriangle aria-hidden className="h-3 w-3" />Check values</span>}
+            {onBehalf(r) && <span title={onBehalfText(r)} className="inline-flex max-w-full items-center gap-1 truncate rounded-full bg-ink-strong/80 px-2 py-0.5 text-[11px] font-medium text-white shadow"><UserCheck aria-hidden className="h-3 w-3 shrink-0" /><span className="truncate">By {r.uploaded_by_name ?? 'a colleague'}</span></span>}
+          </span>
         )}
         {r.source === 'desktop' && (
           <span title="Uploaded and read in the Vantora Windows app" className="absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-full border border-white/70 bg-surface/90 px-1.5 py-0.5 text-[10.5px] font-medium text-primary shadow backdrop-blur">
@@ -191,7 +201,8 @@ function ReviewDrawer({ r, onClose, list = [], go }: { r: any | null; onClose: (
         {r.approved ? <Notice tone="success"><b>{approvedText(r)}.</b> This receipt is final and can’t be edited.</Notice>
           : locked && <Notice>This claim was submitted ({r.expense_status}), so it can’t be edited here. Withdraw it from Receipts to change it.</Notice>}
         <ChangedValues r={r} />
-        {r.uploaded_by_name && <p className="text-[13px] text-ink-2">{r.owner_name}’s receipt, added by {r.uploaded_by_name}.</p>}
+        {onBehalf(r) && <Notice tone="blue"><b>{onBehalfText(r)}.</b> It counts as {r.owner_name}’s petty cash.</Notice>}
+        {isDuplicate(r) && <Notice tone="warning"><b>Possible duplicate.</b> It looks like a receipt that was already uploaded. Finance will check it.</Notice>}
         <DetailsFields form={form} locked={locked} />
         <p className="text-xs text-ink-3">{r.original_name} · uploaded {dateTime(r.created_at)}</p>
       </div>
@@ -575,7 +586,8 @@ export function FinanceReceiptGallery() {
             {current.expense_id ? <button className="btn-primary" onClick={() => setExpense(current.expense_id)}>Open claim {current.expense}</button> : <button className="btn-primary" onClick={() => setOpen(null)}>Done</button>}
           </>}>
           <div className="space-y-4">
-            {current.duplicate_of && (
+            {onBehalf(current) && <Notice tone="blue"><b>{onBehalfText(current)}.</b> It counts as {current.owner_name ?? current.employee}’s petty cash.</Notice>}
+            {isDuplicate(current) && (
               <Notice tone="warning">
                 <b>Possible duplicate.</b> {current.duplicate_reason ?? 'It matches another receipt.'}
                 <span className="mt-2 flex flex-wrap gap-2"><button className="btn-secondary btn-sm" onClick={() => setCompare(current.id)}>Compare side by side</button></span>

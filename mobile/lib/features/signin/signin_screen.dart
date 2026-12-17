@@ -4,6 +4,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'package:vantora/core/api/api.dart';
@@ -20,8 +21,24 @@ class _SignInScreenState extends State<SignInScreen> {
   final email = TextEditingController(text: Session.i.lastEmail ?? '');
   final password = TextEditingController();
   final code = TextEditingController();
-  bool busy = false, hide = true, withCode = false;
+  bool busy = false, hide = true, withCode = false, pasted = false;
   String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    _fromClipboard();
+  }
+
+  /// A sign-in code that was copied (from the web, a message or an email) is filled in by itself.
+  Future<void> _fromClipboard() async {
+    try {
+      final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim() ?? '';
+      final m = RegExp(r'\b([A-HJ-NP-Z2-9]{5})-?([A-HJ-NP-Z2-9]{5})\b').firstMatch(text.toUpperCase());
+      if (m == null || !mounted) return;
+      setState(() { code.text = '${m[1]}-${m[2]}'; withCode = true; pasted = true; });
+    } catch (_) {}
+  }
 
   Future<void> _run(Future<void> Function() f) async {
     FocusScope.of(context).unfocus();
@@ -119,7 +136,7 @@ class _SignInScreenState extends State<SignInScreen> {
                       textAlign: TextAlign.center,
                       style: const TextStyle(fontSize: 20, letterSpacing: 4, fontWeight: FontWeight.w600),
                       onSubmitted: (_) => _code(),
-                      decoration: const InputDecoration(labelText: 'Or type the code'),
+                      decoration: InputDecoration(labelText: 'Or type the code', helperText: pasted ? 'Filled in from the code you copied' : null),
                     ),
                   ],
                   if (error != null) Padding(
@@ -144,6 +161,56 @@ class _SignInScreenState extends State<SignInScreen> {
       ),
     );
   }
+}
+
+/// Opened from a sign-in link: signs in with its code straight away, then shows the app.
+class LinkSignIn extends StatefulWidget {
+  final String server, code;
+  const LinkSignIn({super.key, required this.server, required this.code});
+  @override
+  State<LinkSignIn> createState() => _LinkSignInState();
+}
+
+class _LinkSignInState extends State<LinkSignIn> {
+  String? problem;
+
+  @override
+  void initState() {
+    super.initState();
+    if (Session.i.signedIn) {
+      problem = 'You’re already signed in as ${Session.i.name}. Sign out first to use this link.';
+    } else if (widget.server.isEmpty || widget.code.isEmpty) {
+      problem = 'This sign-in link isn’t complete. Ask for a new one.';
+    } else {
+      _go();
+    }
+  }
+
+  Future<void> _go() async {
+    try {
+      await Session.i.signIn(widget.server, widget.code);
+      if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
+    } on ApiError catch (e) {
+      if (mounted) setState(() => problem = e.message);
+    } catch (_) {
+      if (mounted) setState(() => problem = 'Something went wrong. Try again, or type the code.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(),
+        body: Center(child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: problem == null
+              ? const Column(mainAxisSize: MainAxisSize.min, children: [CircularProgressIndicator(), SizedBox(height: 16), Text('Signing you in…')])
+              : Column(mainAxisSize: MainAxisSize.min, children: [
+                  Text(problem!, textAlign: TextAlign.center),
+                  const SizedBox(height: 16),
+                  FilledButton(onPressed: () => Navigator.of(context).popUntil((r) => r.isFirst), child: const Text('OK')),
+                ]),
+        )),
+      );
 }
 
 /// The Vantora mark: a navy tile with a V.

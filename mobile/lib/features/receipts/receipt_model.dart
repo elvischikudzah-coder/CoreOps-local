@@ -15,6 +15,10 @@ class Receipt {
   bool get approved => j['approved'] == true;
   String? get approvedBy => j['approved_by'] as String?;
   bool get checkValues => j['check_values'] == true;
+  /// Looks like a receipt that was already uploaded (Finance checks it).
+  bool get duplicate => j['status'] == 'Flagged' || j['duplicate_of'] != null;
+  /// "Uploaded by Tariro on behalf of Chipo", when someone added it for a colleague.
+  String? get onBehalf => j['uploaded_by'] != null && j['uploaded_by'] != j['user_id'] ? 'Uploaded by ${j['uploaded_by_name'] ?? 'a colleague'} on behalf of ${j['owner_name'] ?? 'a colleague'}' : null;
   bool get isPdf => j['mime'] == 'application/pdf';
   String? get claimStatus => j['expense_status'] as String?;
   /// Someone else's receipt that I added for them.

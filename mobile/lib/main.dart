@@ -29,6 +29,13 @@ class VantoraApp extends StatelessWidget {
         debugShowCheckedModeBanner: false,
         theme: buildTheme(Brightness.light),
         darkTheme: buildTheme(Brightness.dark),
+        // A sign-in link (vantora://app/signin?server=…&code=…) opens here and signs in by itself.
+        onGenerateRoute: (s) {
+          final uri = Uri.tryParse(s.name ?? '');
+          if (uri == null || uri.path != '/signin') return null;
+          return MaterialPageRoute(builder: (_) => LinkSignIn(server: uri.queryParameters['server'] ?? '', code: uri.queryParameters['code'] ?? ''));
+        },
+        onUnknownRoute: (_) => MaterialPageRoute(builder: (_) => const SizedBox.shrink()),
         home: ListenableBuilder(
           listenable: Session.i,
           builder: (context, _) => !Session.i.signedIn

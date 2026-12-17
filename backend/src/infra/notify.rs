@@ -8,6 +8,7 @@ use sqlx::PgPool;
 
 use crate::{perms, state::AppState};
 
+#[allow(dead_code)] // kept for when notifications are switched on again
 pub struct Note<'a> {
     pub kind: &'a str,
     pub title: String,
