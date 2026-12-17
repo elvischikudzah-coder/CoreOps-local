@@ -79,7 +79,7 @@ async fn decide_expense(State(st): State<AppState>, u: AuthUser, Path(id): Path<
     let row: Option<(String, String, Option<String>)> = crate::db::query_as("SELECT user_id, reference, exception_reason FROM expenses WHERE id = ? AND tenant_id = ? AND status = 'Pending approval'")
         .bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
     let Some((owner, reference, reason)) = row else { return Err(AppError::NotFound) };
-    if owner == u.id { return Err(bad("You cannot approve or reject your own expense.")); }
+    if owner == u.id { return Err(bad("You cannot approve or reject your own claim.")); }
     if added_by(&st, &id, &u.id).await? { return Err(bad("You added this receipt for a colleague, so another Finance person has to decide.")); }
     let note = b.note.clone().filter(|s| !s.trim().is_empty());
     let (status, label) = match b.decision.as_str() {
@@ -102,12 +102,7 @@ async fn decide_expense(State(st): State<AppState>, u: AuthUser, Path(id): Path<
     if changed == 0 { return Err(AppError::Conflict("Someone else has just decided this claim.".into())); }
     crate::db::query("INSERT INTO entity_events (tenant_id, entity_type, entity_id, event, actor_name, comment, created_at) VALUES (?,?,?,?,?,?,?)")
         .bind(&u.tenant_id).bind("expense").bind(&id).bind(label).bind(&u.name).bind(&note).bind(now()).execute(&mut *tx).await?;
-    crate::db::query("INSERT INTO notifications (id, tenant_id, user_id, kind, title, body, link, created_at) VALUES (?,?,?,?,?,?,?,?)")
-        .bind(new_id()).bind(&u.tenant_id).bind(&owner).bind(if status == "Approved" { "expense.approved" } else { "expense.rejected" })
-        .bind(format!("Claim {reference} {}", if status == "Approved" { "approved" } else { "rejected" }))
-        .bind(note.clone().unwrap_or_else(|| label.to_string())).bind(format!("/expenses/all?open={id}")).bind(now())
-        .execute(&mut *tx).await?;
-    for area in ["notifications", "expenses"] {
+    for area in ["expenses"] {
         crate::infra::outbox::enqueue_tx(&mut tx, "live.company", json!({"tenant": u.tenant_id, "area": area})).await?;
     }
     tx.commit().await?;
@@ -130,7 +125,7 @@ async fn confirm_expense(State(st): State<AppState>, u: AuthUser, Path(id): Path
     let row: Option<(String, String)> = crate::db::query_as("SELECT user_id, reference FROM expenses WHERE id = ? AND tenant_id = ? AND status = 'Auto-approved'")
         .bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
     let Some((owner, reference)) = row else { return Err(AppError::NotFound) };
-    if owner == u.id { return Err(bad("You cannot confirm your own expense.")); }
+    if owner == u.id { return Err(bad("You cannot confirm your own claim.")); }
     if added_by(&st, &id, &u.id).await? { return Err(bad("You added this receipt for a colleague, so another Finance person has to confirm it.")); }
     let mut tx = st.db.begin().await?;
     let changed = crate::db::query("UPDATE expenses SET decided_by = ?, decided_at = ?, updated_at = ? WHERE id = ? AND tenant_id = ? AND status = 'Auto-approved' AND decided_by IS NULL")

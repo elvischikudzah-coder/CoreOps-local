@@ -13,7 +13,6 @@ import {
 import { UserAvatar } from '@/shared/components/avatar'
 import { date, dateTime, num, relative, todayISO } from '@/shared/lib/format'
 import { DateInput, TimeInput } from '@/shared/components/pickers'
-import { ForYouCard } from '@/shared/components/for-you'
 
 // ------------------------------------------------------------------ dashboard
 
@@ -42,7 +41,6 @@ export function KitchenDashboard() {
         <StatCard label="Participation" value={c.eligible ? `${c.participation}%` : '—'} icon={Percent} rows={[['People who ate', num(c.eaters)], ['Eligible', num(c.eligible)]]} />
       </StatGrid>
       <div className="mb-6 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2 xl:grid-cols-3">
-        <ForYouCard />
         <ChartCard title="Meals per day" description={`${date(data?.period?.from)} – ${date(data?.period?.to)}`} data={(data?.per_day ?? []).map((d: any) => ({ name: d.name.slice(5), value: d.value }))} kind="line" loading={isLoading} />
         <ChartCard title="Meals by department" description="In the period" data={data?.by_department} kind="hbar" loading={isLoading} />
       </div>

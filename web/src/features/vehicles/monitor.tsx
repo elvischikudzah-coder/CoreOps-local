@@ -196,7 +196,7 @@ export function Monitors() {
         { key: 'job_title', header: 'Job title' }, { key: 'department', header: 'Department' },
         { key: 'act', header: '', sortable: false, render: (r) => <button className="btn-ghost btn-sm" onClick={() => remove(r)}><UserMinus aria-hidden className="h-4 w-4" />Remove</button> },
       ]} />
-      {!isLoading && <p className="mt-3 flex items-center gap-2 text-[12px] text-ink-3"><CheckCircle2 aria-hidden className="h-4 w-4" />They are notified when added, and see Vehicle monitoring in their menu.</p>}
+      {!isLoading && <p className="mt-3 flex items-center gap-2 text-[12px] text-ink-3"><CheckCircle2 aria-hidden className="h-4 w-4" />They see Vehicle monitoring in their menu once added.</p>}
     </>
   )
 }

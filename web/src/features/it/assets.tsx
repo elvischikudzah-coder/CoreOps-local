@@ -9,7 +9,6 @@ import { Card, DataTable, Field, Modal, PageHeader, StatCard, StatGrid, StatusBa
 import { date, money, num } from '@/shared/lib/format'
 import { useCan } from '@/app/session'
 import { DateInput, Select } from '@/shared/components/pickers'
-import { ForYouCard } from '@/shared/components/for-you'
 
 // ================================================================== IT assets
 
@@ -27,7 +26,6 @@ export function AssetsOverview() {
         <StatCard label="Warranty ending in 30 days" to="/it-assets/registry" value={num(soon)} icon={AlertTriangle} tone="warning" />
       </StatGrid>
       <div className="mb-6 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
-        <ForYouCard />
         <ChartCard title="Devices by type" data={data?.by_type} kind="hbar" loading={isLoading} />
       </div>
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">

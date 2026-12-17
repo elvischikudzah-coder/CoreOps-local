@@ -5,7 +5,6 @@ import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:vantora/core/api/api.dart';
-import 'package:vantora/core/notify/phone_alerts.dart';
 
 class HomeState extends Equatable {
   final Map<String, dynamic>? home;
@@ -27,20 +26,11 @@ class HomeState extends Equatable {
 }
 
 class HomeCubit extends Cubit<HomeState> {
-  HomeCubit() : super(const HomeState()) {
-    // New notifications reach the phone's notification shade while the app is open.
-    _poll = Timer.periodic(const Duration(seconds: 20), (_) { if (Session.i.signedIn) loadNotifications(); });
-  }
-  Timer? _poll;
-
-  @override
-  Future<void> close() {
-    _poll?.cancel();
-    return super.close();
-  }
+  // Notifications are switched off: no polling and nothing in the phone's notification shade.
+  HomeCubit() : super(const HomeState());
 
   Future<void> load() async {
-    await Future.wait([loadHome(), loadNotifications()]);
+    await loadHome();
   }
 
   Future<void> loadHome() async {
@@ -51,7 +41,6 @@ class HomeCubit extends Cubit<HomeState> {
     try {
       final items = (await Api.get('/api/notifications'))['items'] as List;
       emit(state.copyWith(notifications: items, notificationsLoading: false));
-      await PhoneAlerts.showNew(items);
     } catch (_) {
       emit(state.copyWith(notificationsLoading: false));
     }

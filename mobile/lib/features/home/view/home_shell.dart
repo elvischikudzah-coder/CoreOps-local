@@ -188,7 +188,6 @@ class _TabBar extends StatelessWidget {
       if (others.isNotEmpty) (others.first.id, others.first.iconData, others.first.short, false),
       if (mapModule != null) (mapModule.id, Icons.map_rounded, 'Map', false)
       else if (others.length > 1) (others[1].id, others[1].iconData, others[1].short, false),
-      ('activity', Icons.notifications_rounded, 'Activity', unread > 0),
     ];
     final items = <Widget>[for (final e in entries) item(e.$2, e.$3, onTap: () => onTap(e.$1), on: tab == e.$1, dot: e.$4)];
     items.insert((items.length / 2).ceil(), item(Icons.menu_rounded, 'Menu', onTap: onMenu));
@@ -222,7 +221,6 @@ class _MenuPanel extends StatelessWidget {
     final c = C.of(context);
     final s = Session.i;
     final nav = Navigator.of(context);
-    final unread = context.select<HomeCubit, int>((b) => b.state.unread);
     // Finance and Kitchen both have a "Dashboard": the same name twice also says whose it is.
     String name(Module m) => modules.where((o) => o.label == m.label).length > 1 ? '${m.portalName.replaceAll(' Portal', '')} ${m.label.toLowerCase()}' : m.label;
     Widget heading(String t) => Padding(
@@ -283,7 +281,6 @@ class _MenuPanel extends StatelessWidget {
                 grid([
                   tile(Icons.home_outlined, 'Home', () => onTab('home'), on: tab == 'home'),
                   for (final m in modules) tile(m.iconData, name(m), () => onTab(m.id), on: tab == m.id),
-                  tile(Icons.notifications_none_rounded, 'Activity', () => onTab('activity'), on: tab == 'activity', dot: unread > 0),
                 ]),
               ]),
             ),
@@ -363,8 +360,6 @@ class HomeTab extends StatelessWidget {
                   const SizedBox(width: 10),
                   Expanded(child: Text(s.company ?? 'Vantora', maxLines: 1, overflow: TextOverflow.ellipsis,
                       style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w500))),
-                  _HeaderButton(icon: Icons.notifications_none_rounded, dot: st.unread > 0, onTap: () => onTab('activity')),
-                  const SizedBox(width: 10),
                   Semantics(button: true, label: 'Profile and settings', child: GestureDetector(onTap: openProfile, child: Initials(s.name, size: 40))),
                 ]),
               ),
@@ -573,27 +568,6 @@ class _SeeMore extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Round translucent button on the navy header.
-class _HeaderButton extends StatelessWidget {
-  final IconData icon;
-  final bool dot;
-  final VoidCallback onTap;
-  const _HeaderButton({required this.icon, required this.onTap, this.dot = false});
-  @override
-  Widget build(BuildContext context) => Material(
-        color: Colors.white.withValues(alpha: .16),
-        shape: const CircleBorder(),
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: onTap,
-          child: SizedBox(width: 40, height: 40, child: Badge(
-            isLabelVisible: dot, smallSize: 9, backgroundColor: const Color(0xFFFF6B6B), alignment: const AlignmentDirectional(.45, -.45),
-            child: Icon(icon, color: Colors.white, size: 21),
-          )),
-        ),
-      );
 }
 
 /// Activity: the person's notifications.

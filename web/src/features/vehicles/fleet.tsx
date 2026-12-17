@@ -209,7 +209,7 @@ function AssignDriver({ open, onClose, vehicleId, current }: { open: boolean; on
           {!people.length && <li className="px-3 py-6 text-center text-[13px] text-ink-3">No one matches.</li>}
         </ul>
         <Field label="Note">{(id) => <input id={id} className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. pool vehicle for the Manicaland team" />}</Field>
-        <p className="text-[12px] text-ink-3">The driver is notified and gets My Vehicle in their menu. A person can drive several vehicles, and a vehicle can have several drivers.</p>
+        <p className="text-[12px] text-ink-3">The driver gets My Vehicle in their menu. A person can drive several vehicles, and a vehicle can have several drivers.</p>
       </div>
     </Modal>
   )

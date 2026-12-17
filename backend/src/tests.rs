@@ -471,7 +471,7 @@ async fn my_vehicle_is_driver_only_and_server_checked() {
     let iid = r["id"].as_str().unwrap().to_string();
     let (mut f, _) = Client::login(&app, "fleet@demo.co.zw", PW).await;
     let (_, notes) = f.req("GET", "/api/notifications", None).await;
-    assert!(notes["items"].as_array().unwrap().iter().any(|x| x["kind"] == "vehicle.issue_reported"));
+    assert!(notes["items"].as_array().unwrap().is_empty(), "notifications are off");
     let (s, _) = f.req("POST", &format!("/api/fleet/issues/{iid}"), Some(json!({"message": "Check pads first", "internal": true}))).await;
     assert_eq!(s, StatusCode::OK);
     let (s, _) = f.req("POST", &format!("/api/fleet/issues/{iid}"), Some(json!({"status": "Scheduled", "message": "Booked for Thursday", "create_job": true}))).await;
@@ -481,7 +481,7 @@ async fn my_vehicle_is_driver_only_and_server_checked() {
     assert!(issue["updates"].as_array().unwrap().iter().all(|u| u["internal"] == 0));
     assert!(issue.get("garage_job_id").is_none());
     let (_, tn) = t.req("GET", "/api/notifications", None).await;
-    assert!(tn["items"].as_array().unwrap().iter().any(|x| x["kind"] == "vehicle.issue_update"));
+    assert!(tn["items"].as_array().unwrap().is_empty(), "notifications are off");
 
     // Unassigning removes access straight away.
     let (_, v) = f.req("GET", &format!("/api/fleet/vehicles/{hilux}"), None).await;
@@ -591,7 +591,7 @@ async fn mdm_enroll_then_track_only_when_lost() {
     assert_eq!(owner.req("GET", "/api/devices/lost", None).await.0, StatusCode::FORBIDDEN);
     assert_eq!(owner.req("GET", &format!("/api/devices/lost/{rid}"), None).await.0, StatusCode::FORBIDDEN);
     let (_, notes) = it.req("GET", "/api/notifications", None).await;
-    assert!(notes["items"].as_array().unwrap().iter().any(|x| x["kind"] == "device.lost"));
+    assert!(notes["items"].as_array().unwrap().is_empty(), "notifications are off");
 
     // Reported is not tracked yet: still no location accepted.
     let (_, ci) = phone_req(&app, "POST", "/api/device/checkin", Some(&token), json!({})).await;
@@ -629,7 +629,7 @@ async fn mdm_enroll_then_track_only_when_lost() {
     assert_eq!(ci["lost"], false);
     assert_eq!(phone_req(&app, "POST", "/api/device/locations", Some(&token), json!({"points": [{"lat": -18.0, "lng": 31.0}]})).await.1["accepted"], 0);
     let (_, on) = owner.req("GET", "/api/notifications", None).await;
-    assert!(on["items"].as_array().unwrap().iter().any(|x| x["kind"] == "device.tracking"));
+    assert!(on["items"].as_array().unwrap().is_empty(), "notifications are off");
 
     // Factory reset → same serial enrolls again: reset detected, same device and asset kept; old secret stops working.
     let (_, e2) = phone_req(&app, "POST", "/api/device/enroll", None, json!({"code": c, "serial": "R58W30ABCD1", "device_owner": true})).await;
@@ -721,7 +721,7 @@ async fn lunch_today_only_marked_automatically_and_on_the_sheet() {
     // Chipo was told, sees it and cancels: the mark goes too.
     let (mut c, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
     let (_, n) = c.req("GET", "/api/notifications", None).await;
-    assert!(n["items"].as_array().unwrap().iter().any(|x| x["kind"] == "meal.ordered"));
+    assert!(n["items"].as_array().unwrap().is_empty(), "notifications are off");
     let (_, co) = c.req("GET", "/api/meals/orders", None).await;
     let cid = co["orders"][0]["id"].as_str().unwrap().to_string();
     assert_eq!(c.req("DELETE", &format!("/api/meals/orders/{cid}"), None).await.0, StatusCode::OK);
@@ -743,7 +743,7 @@ async fn lunch_today_only_marked_automatically_and_on_the_sheet() {
     assert_eq!(not_yet, 0);
     let (mut f, _) = Client::login(&app, "finance@demo.co.zw", PW).await;
     let (_, fnots) = f.req("GET", "/api/notifications", None).await;
-    assert!(fnots["items"].as_array().unwrap().iter().any(|x| x["kind"] == "meal.suggested"));
+    assert!(fnots["items"].as_array().unwrap().is_empty(), "notifications are off");
     let (_, fo) = f.req("GET", "/api/meals/orders", None).await;
     assert!(fo["orders"].as_array().unwrap().iter().any(|o| o["id"] == json!(fid) && o["status"] == "Suggested"));
     // Only Farai answers; accepted, it is their lunch.
@@ -758,7 +758,7 @@ async fn lunch_today_only_marked_automatically_and_on_the_sheet() {
     assert_eq!(s, StatusCode::OK, "{r2}");
     assert_eq!(f.req("POST", &format!("/api/meals/orders/{}/reply", r2["id"].as_str().unwrap()), Some(json!({"accept": false}))).await.0, StatusCode::OK);
     let (_, knots) = k.req("GET", "/api/notifications", None).await;
-    assert!(knots["items"].as_array().unwrap().iter().any(|x| x["kind"] == "meal.declined"));
+    assert!(knots["items"].as_array().unwrap().is_empty(), "notifications are off");
     let (_, tk) = k.req("GET", &format!("/api/kitchen/orders?date={tomorrow}"), None).await;
     assert!(tk["items"].as_array().unwrap().iter().all(|x| x["name"] != "Farai Moyo" || x["status"] != "Declined"));
     let (_, ko) = k.req("GET", &format!("/api/kitchen/orders?date={today}"), None).await;
@@ -1225,17 +1225,17 @@ async fn finance_decision_is_all_or_nothing_and_its_events_go_through_the_outbox
     let pay: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM payments WHERE source_id = ?").bind(&eid).fetch_one(&st.db).await.unwrap();
     assert_eq!(pay, 0);
     let note: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'expense.approved'").bind(&owner).fetch_one(&st.db).await.unwrap();
-    assert_eq!(note, 1);
+    assert_eq!(note, 0, "notifications are off");
     let after: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM event_outbox").fetch_one(&st.db).await.unwrap();
-    assert_eq!(after - before, 2, "live updates written with the change");
+    assert_eq!(after - before, 1, "live update written with the change");
     // Deciding again is refused (the status guard), and nothing is doubled.
     let (s, _) = fin.req("POST", &format!("/api/finance/expenses/{eid}/decision"), Some(json!({"decision": "reject", "note": "x"}))).await;
     assert_ne!(s, StatusCode::OK);
     let note2: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM notifications WHERE user_id = ?").bind(&owner).fetch_one(&st.db).await.unwrap();
-    assert!(note2 >= 1);
+    assert_eq!(note2, 0);
     // The dispatcher delivers what's due.
     let n = crate::infra::outbox::dispatch_due(&st).await.unwrap();
-    assert!(n >= 2);
+    assert!(n >= 1);
     let waiting: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM event_outbox WHERE status = 'pending'").fetch_one(&st.db).await.unwrap();
     assert_eq!(waiting, 0);
 }
@@ -1278,12 +1278,12 @@ async fn garage_partner_service_and_monitoring() {
         "work_summary": "Brake pads replaced", "parts": [{"part": "Front brake pads", "action": "Replaced", "quantity": 1, "unit_cost": 48}, {"part": "Wiper blades", "action": "Added"}],
         "labour": 30, "ready_for_collection": true}))).await;
     assert_eq!(s, StatusCode::OK, "{r}");
-    assert!(r["notified"].as_i64().unwrap() >= 1);
+    assert_eq!(r["notified"].as_i64(), Some(0), "notifications are off");
     let cats: Vec<String> = crate::db::query_scalar("SELECT category FROM garage_job_parts WHERE job_id = ? ORDER BY category").bind(r["id"].as_str().unwrap()).fetch_all(&st.db).await.unwrap();
     assert_eq!(cats, vec!["Brake pads", "Wiper blades"]);
     let (mut driver, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
     let (_, notes) = driver.req("GET", "/api/notifications", None).await;
-    assert!(notes["items"].as_array().unwrap().iter().any(|n| n["kind"] == "vehicle.ready" && n["title"].as_str().unwrap().contains("AEZ 4512")), "{notes}");
+    assert!(notes["items"].as_array().unwrap().is_empty(), "notifications are off");
     // A lower odometer than an earlier service is refused.
     let (s, _) = gar.req("POST", "/api/garage/services", Some(json!({"registration": "AEZ 4512", "mileage_at_service": 10, "work_summary": "x", "labour": 5}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);

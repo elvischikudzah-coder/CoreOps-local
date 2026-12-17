@@ -53,6 +53,16 @@ class ReceiptsTab extends StatelessWidget {
             QuickAction(icon: Icons.folder_open_outlined, label: 'Files', onTap: () => importReceipts(context, files: true)),
             QuickAction(icon: Icons.people_outline_rounded, label: 'For a colleague', onTap: () => _forColleague(context)),
           ]),
+          if (scans.any((s) => s.forName != null)) Padding(
+            padding: const EdgeInsets.only(top: Space.gap),
+            child: Glass(child: GlassRow(
+              leading: const IconBubble(Icons.people_outline_rounded),
+              title: 'Colleagues’ receipts',
+              subtitle: '${scans.where((s) => s.forName != null && s.approved).length} approved · ${scans.where((s) => s.forName != null).length} added for colleagues',
+              trailing: Icon(Icons.chevron_right_rounded, color: c.ink3),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ColleagueReceipts())),
+            )),
+          ),
           if (st.importing) const Padding(padding: EdgeInsets.only(top: Space.gap), child: Glass(child: Loading(height: 90))),
           if (scans.isEmpty)
             const Padding(padding: EdgeInsets.only(top: Space.section), child: EmptyNote('No receipts yet. Scan one, or pick many from your gallery or files — they’re read on your phone, even offline.', icon: Icons.receipt_long_outlined))
@@ -132,6 +142,59 @@ Future<void> _forColleague(BuildContext context) async {
   }
 }
 
+/// Receipts I added for colleagues, by colleague: approved ones first by default. They are each
+/// colleague's own receipts (in their app too); here I follow what was approved, and by whom.
+class ColleagueReceipts extends StatefulWidget {
+  const ColleagueReceipts({super.key});
+  @override
+  State<ColleagueReceipts> createState() => _ColleagueReceiptsState();
+}
+
+class _ColleagueReceiptsState extends State<ColleagueReceipts> {
+  bool approvedOnly = true;
+  @override
+  Widget build(BuildContext context) {
+    final c = C.of(context);
+    return BlocBuilder<ReceiptsCubit, ReceiptsState>(builder: (context, st) {
+      final all = st.scans.where((s) => s.forName != null).toList();
+      final shown = approvedOnly ? all.where((s) => s.approved).toList() : all;
+      final people = <String, List<Scan>>{};
+      for (final s in shown) { (people[s.forName!] ??= []).add(s); }
+      final names = people.keys.toList()..sort();
+      return GlassPage(
+        title: 'Colleagues’ receipts',
+        onRefresh: context.read<ReceiptsCubit>().sync,
+        children: [
+          SegmentedButton<bool>(
+            segments: [
+              ButtonSegment(value: true, label: Text('Approved (${all.where((s) => s.approved).length})')),
+              ButtonSegment(value: false, label: Text('All (${all.length})')),
+            ],
+            selected: {approvedOnly},
+            onSelectionChanged: (v) => setState(() => approvedOnly = v.first),
+          ),
+          if (names.isEmpty)
+            Padding(padding: const EdgeInsets.only(top: Space.section), child: EmptyNote(approvedOnly ? 'None of the receipts you added for colleagues is approved yet.' : 'You haven’t added receipts for colleagues yet.', icon: Icons.people_outline_rounded))
+          else
+            for (final n in names) ...[
+              SectionTitle(n, action: '${people[n]!.length} receipt${people[n]!.length == 1 ? '' : 's'}'),
+              Glass(
+                padding: const EdgeInsets.all(12),
+                child: LayoutBuilder(builder: (context, box) {
+                  const cols = 3;
+                  final w = (box.maxWidth - (cols - 1) * 8) / cols;
+                  return Wrap(spacing: 8, runSpacing: 8, children: [for (final s in people[n]!) SizedBox(width: w, child: _Thumb(s: s))]);
+                }),
+              ),
+              const SizedBox(height: Space.gap),
+            ],
+          Padding(padding: const EdgeInsets.only(top: Space.gap), child: Text('These are your colleagues’ receipts: they see them in their own app too.', style: TextStyle(fontSize: 12.5, color: c.ink2))),
+        ],
+      );
+    });
+  }
+}
+
 class _PickColleague extends StatefulWidget {
   final List<Map> people;
   const _PickColleague({required this.people});
@@ -197,6 +260,7 @@ class _Thumb extends StatelessWidget {
         Text(s.shop ?? (s.status == 'Reading' ? 'Reading…' : 'Receipt'), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: c.inkStrong, fontWeight: FontWeight.w500)),
         Text(s.total == null ? '—' : '${s.currency ?? ''} ${s.total}'.trim(), maxLines: 1, style: TextStyle(fontSize: 11.5, color: c.ink2)),
         if (s.forName != null) Text('For ${s.forName}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: c.ink2)),
+        if (s.addedBy != null) Text('Added by ${s.addedBy}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: c.ink2)),
         if (s.approved) Text(s.approvedText, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: c.success)),
       ]),
     );
@@ -270,6 +334,7 @@ class _ReceiptViewState extends State<ReceiptView> {
           ])),
         ]))),
         if (s.forName != null) Padding(padding: const EdgeInsets.only(top: Space.gap), child: Text('This is ${s.forName}’s receipt. You added it for them.', style: TextStyle(fontSize: 13, color: c.ink2))),
+        if (s.addedBy != null) Padding(padding: const EdgeInsets.only(top: Space.gap), child: Text('${s.addedBy} added this receipt for you. It counts as your petty cash; tell Finance if it isn’t yours.', style: TextStyle(fontSize: 13, color: c.ink2))),
         const SectionTitle('Read on the phone'),
         Glass(
           padding: kListCard,

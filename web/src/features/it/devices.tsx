@@ -316,7 +316,7 @@ function ReportLostModal({ open, onClose, assets }: { open: boolean; onClose: ()
   useEffect(() => { if (open) setF({ asset_id: assets?.length === 1 ? assets[0].id : '', lost_on: new Date().toISOString().slice(0, 10), last_place: '', circumstances: '' }) }, [open])
   const list = (assets ?? data?.items ?? []).filter((a: any) => ['Phone', 'Tablet'].includes(a.device_type) && a.status !== 'Lost')
   const save = async () => {
-    const r = await run(() => api<any>('/api/devices/lost', { body: f }), 'Reported. IT has been notified.')
+    const r = await run(() => api<any>('/api/devices/lost', { body: f }), 'Reported. IT will see it in Lost phones.')
     if (r) { qc.invalidateQueries(); onClose(); if (!assets) nav(`/it-assets/lost/${r.id}`) }
   }
   return (
@@ -328,7 +328,7 @@ function ReportLostModal({ open, onClose, assets }: { open: boolean; onClose: ()
           <Field label="Last known place">{(id) => <input id={id} className="input" value={f.last_place} onChange={(e) => setF({ ...f, last_place: e.target.value })} />}</Field>
         </div>
         <Field label="What happened">{(id) => <textarea id={id} rows={3} className="input" value={f.circumstances} onChange={(e) => setF({ ...f, circumstances: e.target.value })} />}</Field>
-        <p className="text-[12px] text-ink-3">IT is notified. If the phone is managed by Vantora, IT can lock it and start locating it. Location is collected only until it's found or the report is closed.</p>
+        <p className="text-[12px] text-ink-3">IT sees it in Lost phones. If the phone is managed by Vantora, IT can lock it and start locating it. Location is collected only until it's found or the report is closed.</p>
       </div>
     </Modal>
   )

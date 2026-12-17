@@ -11,7 +11,6 @@ import { ExpenseDrawer, approvedBy, ReceiptPanel, ReceiptPreview, RequestDrawer 
 import { ReviewPerson } from '@/features/receipts/review'
 import { UserAvatar } from '@/shared/components/avatar'
 import { DateInput, Select } from '@/shared/components/pickers'
-import { ForYouCard } from '@/shared/components/for-you'
 
 const usd = (v: number) => money(v)
 
@@ -55,7 +54,6 @@ export function Dashboard() {
         <StatCard label="Auto-processed rate" to="/finance/stats" value={`${num(c.auto_rate)}%`} icon={Gauge} tone="success" />
       </StatGrid>
       <div className="mb-6 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2 xl:grid-cols-3">
-        <ForYouCard />
         <ChartCard title="Total spend" description="Track company spend over time" panelLabel="Spend by month" data={data?.over_time} kind="line" loading={isLoading} format={usd} />
         <ChartCard title="Spend by department" data={data?.by_department} kind="hbar" loading={isLoading} format={usd} />
       </div>

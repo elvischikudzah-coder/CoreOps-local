@@ -36,7 +36,7 @@ final _slides = [
         GlassRow(leading: const IconBubble(Icons.receipt_long_outlined), title: 'OK Zimbabwe', subtitle: 'Today, 1:42 PM', trailing: Text(money(18.75), style: const TextStyle(fontWeight: FontWeight.w500))),
         GlassRow(leading: const IconBubble(Icons.local_gas_station_outlined), title: 'Zuva Petroleum', subtitle: 'Yesterday, 5:05 PM', trailing: Text(money(40), style: const TextStyle(fontWeight: FontWeight.w500))),
       ]))),
-  _Slide('Approvals in\nYour Pocket', 'Request petty cash, approve your team’s requests and get notified the moment something changes.', 'Requests',
+  _Slide('Approvals in\nYour Pocket', 'Request petty cash, approve your team’s requests and follow each one as it changes.', 'Requests',
       'Ask, approve, move on', (ctx) => Glass(padding: const EdgeInsets.all(14), child: Column(children: [
         for (final (i, s) in ['You submit', 'Your manager approves', 'Finance pays'].indexed)
           Padding(padding: const EdgeInsets.symmetric(vertical: 5), child: Row(children: [

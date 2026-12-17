@@ -397,7 +397,7 @@ static NAV: &[Def] = &[
     // One receipts page for everything: adding and checking receipts, and the claims they make
     // (waiting, approved, rejected). Id "receipts" is the Vantora app's native receipt tab.
     ("employee", "Money", "receipts", "Receipts", "scan-line", "/ocr", Some("emp.receipts"), &[
-        ("Add and check receipts", "/ocr", V), ("My receipts", "/ocr/receipts", V),
+        ("Add and check receipts", "/ocr", V), ("My receipts", "/ocr/receipts", V), ("Colleagues' receipts", "/ocr/colleagues", V),
         ("Summary", "/expenses", "emp.expenses:view"), ("Waiting for Finance", "/expenses/pending", "emp.expenses:view"),
         ("Approved", "/expenses/approved", "emp.expenses:view"), ("Rejected", "/expenses/rejected", "emp.expenses:view"),
         ("All claims", "/expenses/all", "emp.expenses:view"), ("Enter a receipt by hand", "/expenses/new", "emp.expenses:create")]),

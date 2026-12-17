@@ -91,7 +91,7 @@ function Thumb({ r, onOpen, who, selected }: { r: any; onOpen: () => void; who?:
       <span className="mt-2 block h-[38px] min-w-0 px-0.5">
         {r.stage === 'reading' ? <ReadProgress r={r} compact /> : <>
           <span className="block truncate text-[13px] font-medium leading-5 text-ink-strong">{r.merchant ?? r.read_shop ?? r.original_name}</span>
-          <span className="block truncate text-xs leading-[18px] text-ink-2">{amount != null ? money(amount, cur ?? 'USD') : '—'}{who && r.employee ? ` · ${r.employee}` : !who && r.mine === false ? ` · for ${r.owner_name}` : ''}</span></>}
+          <span className="block truncate text-xs leading-[18px] text-ink-2">{amount != null ? money(amount, cur ?? 'USD') : '—'}{who && r.employee ? ` · ${r.employee}` : !who && r.mine === false ? ` · for ${r.owner_name}` : !who && r.uploaded_by_name ? ` · added by ${r.uploaded_by_name}` : ''}</span></>}
       </span>
     </button>
   )
@@ -391,7 +391,9 @@ export function ExtractedReceipts() {
   const [q, setQ] = useState('')
   const [byDate, setByDate] = useState(false)
   const { data, isLoading } = useApi<any>('/api/receipts')
-  const items: any[] = (data?.items ?? []).filter((r: any) => r.stage === 'done' && (!q || `${r.merchant ?? ''} ${r.original_name} ${r.expense ?? ''} ${r.category ?? ''}`.toLowerCase().includes(q.toLowerCase())))
+  // My own receipts, including ones a colleague added for me; those I added for colleagues are
+  // under Colleagues' receipts.
+  const items: any[] = (data?.items ?? []).filter((r: any) => r.stage === 'done' && r.mine !== false && (!q ||`${r.merchant ?? ''} ${r.original_name} ${r.expense ?? ''} ${r.category ?? ''}`.toLowerCase().includes(q.toLowerCase())))
   const current = open ? (data?.items ?? []).find((r: any) => r.id === open.id) ?? open : null
   return (
     <>
@@ -407,6 +409,54 @@ export function ExtractedReceipts() {
         : !items.length ? <div className="card"><EmptyState title={q ? 'Nothing matches' : 'No reviewed receipts yet'} text="Receipts appear here once you confirm them in Review receipts." /></div>
           : byDate ? <Gallery items={items} onOpen={setOpen} />
             : <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,220px),1fr))] gap-4">{items.map((r) => <Thumb key={r.id} r={r} onOpen={() => setOpen(r)} />)}</div>}
+      <ReviewDrawer r={current} onClose={() => setOpen(null)} list={items} go={setOpen} />
+    </>
+  )
+}
+
+/**
+ * Colleagues' receipts (/ocr/colleagues): receipts I added for colleagues, by colleague. They are
+ * the colleague's own receipts (in their portal too); here I follow which ones were approved.
+ */
+export function ColleagueReceipts() {
+  const [open, setOpen] = useState<any>(null)
+  const [show, setShow] = useState<'approved' | 'waiting' | 'all'>('approved')
+  const [q, setQ] = useState('')
+  const { data, isLoading } = useApi<any>('/api/receipts')
+  const mine: any[] = (data?.items ?? []).filter((r: any) => r.mine === false)
+  const items = mine.filter((r) => (show === 'all' || (show === 'approved') === !!r.approved)
+    && (!q || `${r.owner_name ?? ''} ${r.merchant ?? r.read_shop ?? ''} ${r.original_name} ${r.expense ?? ''}`.toLowerCase().includes(q.toLowerCase())))
+  const people = useMemo(() => {
+    const m = new Map<string, { name: string; items: any[] }>()
+    for (const r of items) {
+      const k = r.user_id ?? r.owner_name
+      if (!m.has(k)) m.set(k, { name: r.owner_name ?? 'Colleague', items: [] })
+      m.get(k)!.items.push(r)
+    }
+    return [...m.values()].sort((a, b) => a.name.localeCompare(b.name))
+  }, [items])
+  const count = (f: (r: any) => boolean) => mine.filter(f).length
+  const current = open ? mine.find((r) => r.id === open.id) ?? open : null
+  return (
+    <>
+      <PageHeader title="Colleagues’ receipts" description="Receipts you added for colleagues. They are in each colleague’s own receipts too; here you can see which were approved and by whom."
+        actions={<>
+          <label className="relative"><Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-3" /><input className="input h-9 w-52 pl-9" placeholder="Search colleague or shop" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+          <div role="tablist" aria-label="Show" className="seg">
+            <button role="tab" aria-selected={show === 'approved'} onClick={() => setShow('approved')}>Approved ({count((r) => !!r.approved)})</button>
+            <button role="tab" aria-selected={show === 'waiting'} onClick={() => setShow('waiting')}>Not approved yet ({count((r) => !r.approved)})</button>
+            <button role="tab" aria-selected={show === 'all'} onClick={() => setShow('all')}>All ({mine.length})</button>
+          </div>
+        </>} />
+      {isLoading ? <div className="card flex justify-center py-12"><Spinner /></div>
+        : !people.length ? <div className="card"><EmptyState title={q ? 'Nothing matches' : show === 'approved' ? 'No approved receipts yet' : 'No receipts here'}
+            text={mine.length ? 'Try another tab above.' : 'In Add and check receipts, choose a colleague under “Whose receipts are you adding?”, then add their receipts.'} /></div>
+          : <div className="space-y-6">{people.map((p) => (
+              <section key={p.name} aria-label={p.name}>
+                <h2 className="mb-3 flex items-center gap-2 text-[15px] font-semibold text-ink-strong"><UserAvatar name={p.name} size={28} />{p.name}<span className="text-[13px] font-normal text-ink-2">· {p.items.length} receipt{p.items.length === 1 ? '' : 's'}</span></h2>
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,220px),1fr))] gap-4">{p.items.map((r) => <Thumb key={r.id} r={r} onOpen={() => setOpen(r)} />)}</div>
+              </section>
+            ))}</div>}
       <ReviewDrawer r={current} onClose={() => setOpen(null)} list={items} go={setOpen} />
     </>
   )

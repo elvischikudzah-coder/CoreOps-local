@@ -445,7 +445,7 @@ export function ReportIssue() {
   const set = (k: string, v: any) => setF({ ...f, [k]: v })
   return (
     <>
-      <PageHeader title="Report a vehicle issue" description="Tell the fleet team what's wrong. You'll be notified when they respond." />
+      <PageHeader title="Report a vehicle issue" description="Tell the fleet team what's wrong. Their reply shows under My reports." />
       <Card className="max-w-3xl">
         {f.safety_risk && <div className="mb-4"><Notice tone="error">If the vehicle is unsafe, stop driving it and call your fleet contact now{data?.vehicle?.fleet_contact ? `: ${data.vehicle.fleet_contact}` : ''}.</Notice></div>}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

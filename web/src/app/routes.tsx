@@ -62,6 +62,7 @@ const ROUTES: R[] = [
   ['/compliance/:id/edit', () => L(O, 'LocationCapture')],
   ['/ocr', () => L(RH, 'ReceiptHub')],
   ['/ocr/receipts', () => L(RH, 'ExtractedReceipts')],
+  ['/ocr/colleagues', () => L(RH, 'ColleagueReceipts')],
   ['/ocr/:id', () => L(OC, 'OcrDocument')],
   ['/finance/ocr', () => L(OC, 'OcrReceipts'), { scope: 'all' }],
   ['/finance/ocr/review', () => L(RV, 'ReviewPeople')],

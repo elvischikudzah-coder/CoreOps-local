@@ -8,7 +8,6 @@ import { ActivityIndicator, Badge, Skeleton, useApi } from '@/shared/components/
 import { roleLabel } from '@/shared/lib/format'
 import { setAppearance, setTheme, useTheme } from '@/shared/lib/theme'
 import { UserAvatar } from '@/shared/components/avatar'
-import { NotificationBell } from '@/shared/components/notifications'
 import { allowedPaths, locate, Me, NavItem, PortalNav } from '@/app/session'
 import { resolvePage } from '@/app/routes'
 import NotFound from '@/features/common/NotFound'
@@ -463,7 +462,6 @@ export default function Shell({ me }: { me: Me }) {
           <div className={`${pill} shrink-0 gap-1 px-1.5`}>
             <span className="hidden xl:block"><PageSearch me={me} /></span>
             <button className={`${iconBtn} xl:hidden`} aria-label="Search" title="Search (Ctrl+K)" onClick={() => setSearchOpen(true)}><Search aria-hidden className="h-3.5 w-3.5" /></button>
-            <NotificationBell className={iconBtn} />
             <ThemeToggle />
           </div>
           <UserPill me={me} portal={loc?.portal ?? me.nav[0]} />

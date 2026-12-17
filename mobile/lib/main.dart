@@ -8,8 +8,6 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:workmanager/workmanager.dart';
 
 import 'package:vantora/core/api/api.dart';
-import 'package:vantora/core/notify/phone_alerts.dart';
-import 'package:vantora/core/notify/service_call.dart';
 import 'package:vantora/core/offline/offline_store.dart';
 import 'package:vantora/core/offline/storage.dart';
 import 'package:vantora/core/ui/glass.dart';
@@ -31,7 +29,6 @@ void callbackDispatcher() {
   Workmanager().executeTask((task, _) async {
     WidgetsFlutterBinding.ensureInitialized();
     if (task == 'sync-receipts') {
-      await PhoneAlerts.backgroundCheck();
       return backgroundSync();
     }
     return true;
@@ -42,7 +39,6 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Small on the device: image memory capped, old temporary files and excess cache removed.
   unawaited(DeviceStorage.startup());
-  unawaited(PhoneAlerts.init(askPermission: true));
   runApp(MultiBlocProvider(
     providers: [
       BlocProvider(create: (_) => AuthCubit(Session.i)..start(registerBackground: () => registerReceiptSync(callbackDispatcher))),
@@ -68,8 +64,7 @@ class VantoraApp extends StatelessWidget {
         darkTheme: buildTheme(Brightness.dark),
         themeMode: look.mode, // follows the phone unless set in Profile → Appearance
         // The soft grey-blue backdrop sits behind every screen.
-        builder: (context, child) => ServiceCallLayer(
-            onOpen: (link) => PhoneAlerts.tapped.value = link, child: Backdrop(child: child ?? const SizedBox())),
+        builder: (context, child) => Backdrop(child: child ?? const SizedBox()),
         home: const Root(),
       ));
 }

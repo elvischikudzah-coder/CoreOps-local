@@ -77,7 +77,7 @@ export function RecordService() {
           <CheckCircle2 aria-hidden className="h-12 w-12 text-success" />
           <p className="text-lg font-semibold text-ink-strong">{done.job_number} · {done.registration}</p>
           {done.created_vehicle && <p className="text-[13px] text-ink-body">The vehicle was added to the company's records.</p>}
-          {done.ready ? <p className="flex items-center gap-2 text-[13px] text-ink-body"><BellRing aria-hidden className="h-4 w-4 text-primary" />{done.notified ? 'The driver was told on their phone to come and collect the vehicle.' : 'The fleet manager was told the vehicle is ready (it has no driver).'}</p>
+          {done.ready ? <p className="flex items-center gap-2 text-[13px] text-ink-body"><BellRing aria-hidden className="h-4 w-4 text-primary" />Marked ready for collection. The driver sees it under My Vehicle.</p>
             : <p className="text-[13px] text-ink-3">When the vehicle is ready, tick "Ready for collection" on the job in Jobs to tell the driver.</p>}
           <div className="mt-2 flex gap-2"><button className="btn-primary" onClick={again}>Record another service</button><Link className="btn-secondary" to="/garage/jobs/completed">Completed jobs</Link></div>
         </div>
@@ -159,7 +159,7 @@ export function RecordService() {
                 <input type="checkbox" className="mt-0.5 h-5 w-5" checked={f.ready_for_collection} onChange={(e) => setF({ ...f, ready_for_collection: e.target.checked })} />
                 <span>
                   <span className="flex items-center gap-2 font-medium text-ink-strong"><BellRing aria-hidden className="h-4 w-4" />Ready for collection</span>
-                  <span className="block text-[13px] text-ink-3">The driver gets a notification on their phone (and an email) to come and collect the vehicle.</span>
+                  <span className="block text-[13px] text-ink-3">The driver sees it under My Vehicle.</span>
                 </span>
               </label>
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">

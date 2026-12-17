@@ -76,7 +76,8 @@ class _ShellState extends State<_ShellView> {
     DesktopNotifications.onOpen = (link) {
       if (link != null && link.startsWith('/')) web?.loadUrl(urlRequest: URLRequest(url: WebUri('${widget.server}$link')));
     };
-    _poll = Timer.periodic(const Duration(seconds: 60), (_) { _checkNotifications(); _checkWifi(); });
+    // Notifications are switched off (no Windows pop-ups); only the Wi-Fi check runs.
+    _poll = Timer.periodic(const Duration(seconds: 60), (_) => _checkWifi());
   }
 
   @override
@@ -178,27 +179,6 @@ class _ShellState extends State<_ShellView> {
     } catch (e) {
       _toast('The download failed. Try again.');
     }
-  }
-
-  // ---------------------------------------------------------------- notifications
-
-  Future<void> _checkNotifications() async {
-    if (web == null || cubit.state.offline) return;
-    try {
-      final res = await web!.callAsyncJavaScript(functionBody: unreadNotifications);
-      final items = (res?.value is Map) ? ((res!.value as Map)['items'] as List? ?? const []) : const [];
-      final seen = Settings.seenNotifications;
-      var changed = false;
-      for (final raw in items.take(5)) {
-        final n = Map<String, dynamic>.from(raw as Map);
-        final id = n['id']?.toString() ?? '';
-        if (id.isEmpty || seen.contains(id)) continue;
-        seen.add(id);
-        changed = true;
-        await DesktopNotifications.show(id.hashCode & 0x7fffffff, n['title']?.toString() ?? 'Vantora', n['body']?.toString() ?? '', n['link']?.toString());
-      }
-      if (changed) await Settings.setSeenNotifications(seen);
-    } catch (_) {/* signed out or page not ready */}
   }
 
   // ---------------------------------------------------------------- pop-ups (target=_blank)

@@ -8,7 +8,6 @@ import { Badge, DataTable, DetailList, Drawer, Field, Modal, Notice, PageHeader,
 import { date, money, num, relative } from '@/shared/lib/format'
 import { useCan } from '@/app/session'
 import { DateInput, Select } from '@/shared/components/pickers'
-import { ForYouCard } from '@/shared/components/for-you'
 
 const usd = (v: number) => money(v)
 const JOB_TYPES = ['Service', 'Repair', 'Inspection', 'Accident']
@@ -61,7 +60,7 @@ function JobDrawer({ job, onClose }: { job: any; onClose: () => void }) {
           <DetailList items={[['Vehicle', `${j.registration} · ${j.vehicle}`], ['Job type', j.job_type], ['Reported issue', j.description], ['Opened', date(j.opened_at)], ['Due', date(j.due_at)], ['Completed', date(j.completed_at)],
             ...(j.garage ? [['Garage', j.garage] as [string, string]] : []), ...(j.parts_list ? [['Parts fitted', j.parts_list] as [string, string]] : []),
             ...(j.next_service_km ? [['Next service at', `${num(j.next_service_km)} km`] as [string, string]] : []),
-            ['Collection', j.collected_at ? `Collected ${date(j.collected_at)}` : j.ready_for_collection ? `Ready since ${date(j.ready_at)}, driver notified` : 'Not ready yet']]} />
+            ['Collection', j.collected_at ? `Collected ${date(j.collected_at)}` : j.ready_for_collection ? `Ready since ${date(j.ready_at)}` : 'Not ready yet']]} />
           {j.invoice_status === 'Disputed' && <Notice tone="warning">Finance disputed this invoice. Update the amounts if needed, then resubmit.</Notice>}
           {editable ? (
             <div className="grid grid-cols-2 gap-4">
@@ -109,7 +108,6 @@ export function JobsOverview() {
         <StatCard label="Completed this month" of={(j) => j.status === 'Completed'} value={num(items.filter((j: any) => j.completed_at?.startsWith(month)).length)} icon={CheckCircle2} tone="success" onClick={() => nav('/garage/jobs/completed')} />
       </StatGrid>
       <div className="mb-6 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
-        <ForYouCard />
         <ChartCard title="Jobs over time" data={data?.over_time} loading={isLoading} />
       </div>
       <DataTable loading={isLoading} rows={items.filter((j: any) => j.status !== 'Completed')} columns={jobCols} onRowClick={(r: any) => setOpenId(r.id)} emptyTitle="No active jobs" />

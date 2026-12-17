@@ -10,7 +10,6 @@ import { date, money, num, todayISO } from '@/shared/lib/format'
 import { useCan } from '@/app/session'
 import { fleetVehicleCols } from '@/features/common/shared'
 import { DateInput, Select } from '@/shared/components/pickers'
-import { ForYouCard } from '@/shared/components/for-you'
 import { FuelTable } from '@/features/vehicles/my-vehicle'
 
 const usd = (v: number) => money(v)
@@ -36,7 +35,6 @@ export function FleetOverview() {
         <StatCard label="Service cost this month" to="/fleet/records" value={usd(costMonth)} icon={Car} />
       </StatGrid>
       <div className="mb-6 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
-        <ForYouCard />
         <ChartCard title="Service jobs over time" data={jobs?.over_time} loading={!jobs} />
       </div>
       <div className="mb-3 flex items-center justify-between"><h2 className="text-lg font-semibold">Needs attention</h2><Link to="/fleet/vehicles" className="link text-[13px]">All vehicles</Link></div>

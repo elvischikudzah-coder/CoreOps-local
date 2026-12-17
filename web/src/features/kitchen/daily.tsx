@@ -10,7 +10,6 @@ import { date, num, relative, todayISO } from '@/shared/lib/format'
 import { useCan } from '@/app/session'
 import { RequestsPerDayCard } from '@/features/kitchen/lunch'
 import { DateInput } from '@/shared/components/pickers'
-import { ForYouCard } from '@/shared/components/for-you'
 
 // ================================================================== Kitchen
 
@@ -30,7 +29,6 @@ export function KitchenOverview() {
         <RequestsPerDayCard />
       </StatGrid>
       <div className="mb-6 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
-        <ForYouCard />
         <ChartCard title="Meals per day" description="This month" data={perDay} loading={isLoading} />
       </div>
     </>

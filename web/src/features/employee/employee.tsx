@@ -12,7 +12,6 @@ import { useCan, useMe } from '@/app/session'
 import { ExpenseDrawer, approvedBy, ReceiptPreview, RequestDrawer } from '@/features/common/shared'
 import { DateInput, Select } from '@/shared/components/pickers'
 import { CategoryPicker } from '@/shared/components/category'
-import { ForYouCard } from '@/shared/components/for-you'
 
 const usd = (v: number) => money(v)
 
@@ -55,7 +54,6 @@ export function Home() {
       )}
       <div className="mb-6 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
         {can('emp.expenses') && <ChartCard title="My spend" description="Track your claims over time" panelLabel="Spend by month" data={data?.by_month} loading={isLoading} format={usd} />}
-        <ForYouCard />
       </div>
       <h2 className="mb-3 font-sans text-lg font-medium text-ink-strong">Recent activities</h2>
       <DataTable

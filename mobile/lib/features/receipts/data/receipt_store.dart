@@ -102,6 +102,8 @@ class Scan {
   bool approved = false;
   /// A colleague's receipt I'm adding: theirs once sent ([forId] goes with the upload).
   String? forId, forName;
+  /// A colleague who added this receipt of mine for me.
+  String? addedBy;
   /// What was saved differently from the receipt ("Total: the receipt reads 43.21, saved as 49.69…").
   List<String> changes = const [];
   bool checkValues = false;
@@ -125,7 +127,7 @@ class Scan {
 
   Map<String, dynamic> toJson() => {'id': id, 'path': path, 'takenAt': takenAt.toIso8601String(), 'status': status, 'shop': shop, 'date': date, 'total': total, 'error': error,
         'serverId': serverId, 'lines': lines, 'number': number, 'time': time, 'currency': currency, 'text': text, 'enhanced': enhancedPath, 'ops': ops, 'mime': mime,
-        'approved': approved, 'approvedBy': approvedBy, 'forId': forId, 'forName': forName, 'changes': changes, 'checkValues': checkValues};
+        'approved': approved, 'approvedBy': approvedBy, 'forId': forId, 'forName': forName, 'addedBy': addedBy, 'changes': changes, 'checkValues': checkValues};
   static Scan fromJson(Map<String, dynamic> j) => Scan(id: j['id'], path: j['path'], takenAt: DateTime.parse(j['takenAt']), status: j['status'], shop: j['shop'], date: j['date'],
       total: j['total'], error: j['error'], serverId: j['serverId'], lines: j['lines'] ?? 0, number: j['number'], time: j['time'], currency: j['currency'],
       text: ((j['text'] as List?) ?? const []).cast<String>(), enhancedPath: j['enhanced'] as String?, ops: ((j['ops'] as List?) ?? const []).cast<String>(),
@@ -134,6 +136,7 @@ class Scan {
     ..approvedBy = j['approvedBy'] as String?
     ..forId = j['forId'] as String?
     ..forName = j['forName'] as String?
+    ..addedBy = j['addedBy'] as String?
     ..changes = ((j['changes'] as List?) ?? const []).cast<String>()
     ..checkValues = j['checkValues'] == true;
 
@@ -142,6 +145,7 @@ class Scan {
     approved = it['approved'] == true;
     approvedBy = it['approved_by'] as String?;
     forName = it['mine'] == false ? it['owner_name'] as String? : null;
+    addedBy = it['mine'] != false && it['uploaded_by'] != null && it['uploaded_by'] != it['user_id'] ? it['uploaded_by_name'] as String? : null;
     checkValues = it['check_values'] == true;
     changes = [for (final c in (it['changes'] as List?) ?? const [])
       '${c['field']}: the receipt reads ${c['read']}, saved as ${c['saved']}${c['by'] != null ? ', by ${c['by']}' : ''}.${c['on_receipt'] == false ? ' ${c['saved']} isn’t printed on the receipt.' : ''}'];

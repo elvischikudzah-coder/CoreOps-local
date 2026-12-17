@@ -39,7 +39,6 @@ export function Dashboard() {
         <StatCard label="Enabled modules" value={num(c.modules)} icon={Puzzle} onClick={() => nav('/admin/modules')} />
       </StatGrid>
       <div className="mb-6 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
-        <ForYouCard />
         <ChartCard title="People" description="Where your users work" panelLabel="Users by department" data={data?.by_department} kind="hbar" loading={isLoading} />
       </div>
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
@@ -353,7 +352,6 @@ export function Departments() {
 
 export { Groups, GroupEditor } from '@/features/admin/groups'
 import { UserGroups } from '@/features/admin/groups'
-import { ForYouCard } from '@/shared/components/for-you'
 
 export function PortalMatrix() {
   const { data, isLoading } = useApi<any>('/api/admin/groups')
