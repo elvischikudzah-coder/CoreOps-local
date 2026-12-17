@@ -16,8 +16,9 @@
 //! Behind a reverse proxy (the Cloudflare link) set `TRUST_PROXY=true`: the client's address is then
 //! taken from `CF-Connecting-IP`, else the last `X-Forwarded-For` entry (the one the proxy added;
 //! earlier entries are whatever the client sent). Those headers are only believed when the
-//! connection comes from the proxy, never from the shared gateway, so nobody on the Wi-Fi can fake
-//! an address. Otherwise the connection's own address is used (it can't be spoofed).
+//! connection comes from our own proxy (another container on Vantora's Docker network, or this PC
+//! when not in Docker), never from the gateway or the Wi-Fi, so nobody can fake an address. That
+//! makes it safe to leave on. Otherwise the connection's own address is used (it can't be spoofed).
 
 use std::{
     collections::HashMap,
@@ -74,12 +75,40 @@ fn parse_gateway(route: &str) -> Option<IpAddr> {
     })
 }
 
+/// The container network itself (address, mask) from the routing table: where other containers
+/// (the Cloudflare link) connect from.
+fn parse_subnet(route: &str) -> Option<(u32, u32)> {
+    route.lines().skip(1).find_map(|l| {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        if f.get(2) != Some(&"00000000") || f.get(1) == Some(&"00000000") { return None; }
+        let dest = u32::from_str_radix(f.get(1)?, 16).ok()?;
+        let mask = u32::from_str_radix(f.get(7)?, 16).ok()?;
+        Some((u32::from_be_bytes(dest.to_le_bytes()), u32::from_be_bytes(mask.to_le_bytes())))
+    })
+}
+
+fn route_table() -> Option<&'static str> {
+    static R: OnceLock<Option<String>> = OnceLock::new();
+    R.get_or_init(|| {
+        if !std::path::Path::new("/.dockerenv").exists() { return None; }
+        std::fs::read_to_string("/proc/net/route").ok()
+    }).as_deref()
+}
+
 fn docker_gateway() -> Option<IpAddr> {
     static G: OnceLock<Option<IpAddr>> = OnceLock::new();
-    *G.get_or_init(|| {
-        if !std::path::Path::new("/.dockerenv").exists() { return None; }
-        std::fs::read_to_string("/proc/net/route").ok().as_deref().and_then(parse_gateway)
-    })
+    *G.get_or_init(|| route_table().and_then(parse_gateway))
+}
+
+/// Whether a connection comes from a proxy we run ourselves: another container on Vantora's own
+/// Docker network (never the gateway, which is everyone outside), or this PC when not in Docker.
+fn from_our_proxy(peer: IpAddr, table: Option<&str>, gateway: Option<IpAddr>) -> bool {
+    match (table, peer) {
+        (None, p) => p.is_loopback(),
+        (Some(t), IpAddr::V4(p)) => Some(IpAddr::V4(p)) != gateway
+            && parse_subnet(t).is_some_and(|(net, mask)| u32::from(p) & mask == net & mask),
+        _ => false,
+    }
 }
 
 /// An address that stands for many people (see the top of this file).
@@ -95,7 +124,7 @@ fn forwarded(h: &axum::http::HeaderMap) -> Option<IpAddr> {
 
 fn client_ip(req: &Request) -> Option<IpAddr> {
     let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip());
-    if trust_proxy() && peer.is_some_and(|p| Some(p) != docker_gateway()) {
+    if trust_proxy() && peer.is_some_and(|p| from_our_proxy(p, route_table(), docker_gateway())) {
         if let Some(ip) = forwarded(req.headers()) { return Some(ip); }
     }
     peer
@@ -245,6 +274,19 @@ mod tests {
         let route = "Iface\tDestination\tGateway \tFlags\neth0\t00000000\t010012AC\t0003\neth0\t000012AC\t00000000\t0001\n";
         assert_eq!(parse_gateway(route), Some("172.18.0.1".parse().unwrap()));
         assert_eq!(parse_gateway("Iface\tDestination\tGateway\neth0\t000012AC\t00000000\n"), None);
+    }
+
+    #[test]
+    fn only_our_own_proxy_may_say_who_the_visitor_is() {
+        let route = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\neth0\t00000000\t010012AC\t0003\t0\t0\t0\t00000000\neth0\t000012AC\t00000000\t0001\t0\t0\t0\t0000FFFF\n";
+        let gw = parse_gateway(route);
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        assert!(from_our_proxy(ip("172.18.0.5"), Some(route), gw), "the Cloudflare link's container");
+        assert!(!from_our_proxy(ip("172.18.0.1"), Some(route), gw), "the gateway: everyone on the Wi-Fi");
+        assert!(!from_our_proxy(ip("192.168.1.50"), Some(route), gw), "a phone seen directly");
+        assert!(!from_our_proxy(ip("127.0.0.1"), Some(route), gw));
+        assert!(from_our_proxy(ip("127.0.0.1"), None, None), "not in Docker: a proxy on this PC");
+        assert!(!from_our_proxy(ip("192.168.1.50"), None, None));
     }
 
     #[test]

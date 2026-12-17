@@ -58,10 +58,10 @@ async fn fresh_database() -> String {
     CLEANED.get_or_init(|| async {
         let old: Vec<String> = sqlx::query_scalar("SELECT datname FROM pg_database WHERE datname LIKE 'vantora\\_test\\_%' AND datname NOT LIKE $1")
             .bind(format!("{run}%")).fetch_all(&admin).await.unwrap();
-        for d in old { let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS {d} WITH (FORCE)")).execute(&admin).await; }
+        for d in old { let _ = sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE IF EXISTS {d} WITH (FORCE)"))).execute(&admin).await; }
     }).await;
     let name = format!("{run}{}", uuid::Uuid::new_v4().simple());
-    sqlx::query(&format!("CREATE DATABASE {name}")).execute(&admin).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}"))).execute(&admin).await.unwrap();
     admin.close().await;
     format!("{}/{name}", &base[..base.rfind('/').unwrap()])
 }
@@ -1774,4 +1774,20 @@ async fn local_inbox_needs_a_sign_in_for_company_emails() {
     assert_eq!(op.req("POST", "/api/console/auth/login", Some(json!({"email": "superadmin@vantora.local", "password": "Console2026pw"}))).await.0, StatusCode::OK);
     assert!(to(&anon.req("GET", "/api/dev/mailbox", None).await.1).is_empty(), "nothing once the Super Admin has a password");
     assert!(to(&op.req("GET", "/api/dev/mailbox", None).await.1).contains(&"inbox.test@demo.co.zw".to_string()));
+}
+
+/// Signing in never reveals whether an email has an account: an unknown email, a wrong password
+/// and a locked account all get the same answer.
+#[tokio::test]
+async fn sign_in_answers_never_reveal_accounts() {
+    let (app, _, _) = setup().await;
+    let mut c = Client::new(&app);
+    let msg = |v: &Value| v["message"].as_str().unwrap_or_default().to_string();
+    let (_, unknown) = c.req("POST", "/api/auth/login", Some(json!({"email": "nobody@demo.co.zw", "password": "Wrong123!"}))).await;
+    let (_, wrong) = c.req("POST", "/api/auth/login", Some(json!({"email": "chipo@demo.co.zw", "password": "Wrong123!"}))).await;
+    for _ in 0..6 { c.req("POST", "/api/auth/login", Some(json!({"email": "chipo@demo.co.zw", "password": "Wrong123!"}))).await; }
+    let (s, locked) = c.req("POST", "/api/auth/login", Some(json!({"email": "chipo@demo.co.zw", "password": PW}))).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED, "locked even with the right password");
+    assert_eq!(msg(&unknown), msg(&wrong));
+    assert_eq!(msg(&unknown), msg(&locked));
 }

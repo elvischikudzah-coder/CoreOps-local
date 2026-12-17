@@ -66,7 +66,7 @@ services:
       # tools/set-phone-address.ps1 fills it in with this PC's Wi-Fi address.
       PHONE_URL: ${PHONE_URL:-}
       CONSOLE_URL: ${CONSOLE_URL:-http://localhost:8090}
-      TRUST_PROXY: ${TRUST_PROXY:-false}
+      TRUST_PROXY: ${TRUST_PROXY:-true} # visitor addresses from the Cloudflare link (only believed from our own containers)
       SUPERADMIN_EMAIL: ${SUPERADMIN_EMAIL:-superadmin@vantora.local}
       SEED_DEMO: ${SEED_DEMO:-false}
       DATA_DIR: /data
@@ -89,7 +89,7 @@ services:
       - "127.0.0.1:${CONSOLE_PORT:-8090}:8090"
 
   # Optional public link for testing (docker compose --profile public up -d); the address is in
-  # `docker compose logs tunnel`. Set APP_URL in .env to it and TRUST_PROXY=true, then restart app.
+  # `docker compose logs tunnel`. Set APP_URL in .env to it, then restart app.
   tunnel:
     image: cloudflare/cloudflared:latest
     profiles: ["public"]

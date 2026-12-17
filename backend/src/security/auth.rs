@@ -353,7 +353,9 @@ pub struct ChangePwBody {
     new_password: String,
 }
 
-const BAD_LOGIN: &str = "Email or password is incorrect.";
+/// The same answer for an unknown email, a wrong password and a locked account, so nobody can
+/// find out which emails have accounts. It still tells a locked-out person what to do.
+const BAD_LOGIN: &str = "Email or password is incorrect. After 5 wrong tries the account is locked for 15 minutes; you can reset your password.";
 
 #[derive(sqlx::FromRow)]
 struct LoginRow {
@@ -416,9 +418,8 @@ pub async fn verify_login(st: &AppState, realm: Realm, email_in: &str, password:
     };
     if let Some(l) = &u.locked_until {
         if !is_past(l) {
-            return Err(AppError::Unauthorized(
-                "Too many attempts. Try again in 15 minutes, or reset your password.".into(),
-            ));
+            dummy_verify();
+            return Err(AppError::Unauthorized(BAD_LOGIN.into()));
         }
     }
     // Company users must sign in with their company email domain.
