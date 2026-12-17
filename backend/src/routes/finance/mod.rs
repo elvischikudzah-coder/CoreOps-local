@@ -105,7 +105,13 @@ async fn decide_expense(State(st): State<AppState>, u: AuthUser, Path(id): Path<
     if changed == 0 { return Err(AppError::Conflict("Someone else has just decided this claim.".into())); }
     crate::db::query("INSERT INTO entity_events (tenant_id, entity_type, entity_id, event, actor_name, comment, created_at) VALUES (?,?,?,?,?,?,?)")
         .bind(&u.tenant_id).bind("expense").bind(&id).bind(label).bind(&u.name).bind(&note).bind(now()).execute(&mut *tx).await?;
-    for area in ["expenses"] {
+    // The person whose claim it is sees the decision in their bell.
+    crate::db::query("INSERT INTO notifications (id, tenant_id, user_id, kind, title, body, link, created_at) VALUES (?,?,?,?,?,?,?,?)")
+        .bind(new_id()).bind(&u.tenant_id).bind(&owner).bind(if status == "Approved" { "expense.approved" } else { "expense.rejected" })
+        .bind(format!("Claim {reference} {}", if status == "Approved" { "approved" } else { "rejected" }))
+        .bind(note.clone().unwrap_or_else(|| label.to_string())).bind(format!("/ocr/receipts")).bind(now())
+        .execute(&mut *tx).await?;
+    for area in ["notifications", "expenses"] {
         crate::infra::outbox::enqueue_tx(&mut tx, "live.company", json!({"tenant": u.tenant_id, "area": area})).await?;
     }
     tx.commit().await?;

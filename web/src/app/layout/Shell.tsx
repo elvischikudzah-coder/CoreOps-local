@@ -26,6 +26,7 @@ import { EMBED } from '@/shared/lib/embed'
 import { outboxItems } from '@/shared/lib/outbox'
 import { forgetOffline } from '@/shared/lib/offline-app'
 import { signInPath } from '@/shared/components/auth-pages'
+import { NotificationBell } from '@/shared/components/notifications'
 
 function useSignOut() {
   const qc = useQueryClient()
@@ -463,6 +464,7 @@ export default function Shell({ me }: { me: Me }) {
           <div className={`${pill} shrink-0 gap-1 px-1.5`}>
             <span className="hidden xl:block"><PageSearch me={me} /></span>
             <button className={`${iconBtn} xl:hidden`} aria-label="Search" title="Search (Ctrl+K)" onClick={() => setSearchOpen(true)}><Search aria-hidden className="h-3.5 w-3.5" /></button>
+            <NotificationBell className={iconBtn} />
             <ThemeToggle />
           </div>
           <UserPill me={me} portal={loc?.portal ?? me.nav[0]} />

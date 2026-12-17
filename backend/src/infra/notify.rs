@@ -6,9 +6,13 @@
 
 use sqlx::PgPool;
 
-use crate::{perms, state::AppState};
+use crate::{
+    perms,
+    realtime,
+    state::AppState,
+    util::{new_id, now},
+};
 
-#[allow(dead_code)] // kept for when notifications are switched on again
 pub struct Note<'a> {
     pub kind: &'a str,
     pub title: String,
@@ -19,15 +23,32 @@ pub struct Note<'a> {
     pub dedupe: Option<String>,
 }
 
-/// Notifications are switched off (17 Dec 2026: the company asked for no bell, phone pop-ups or
-/// service-done calls). Callers still say what they would announce, so turning them back on is
-/// this one place; nothing is stored or sent.
+/// Sends a notification to each person: it goes in their bell list only. Nothing pops up on
+/// screen and nothing goes to phones or Windows (the company asked for the bell only, 17 Dec 2026).
+/// Never fails the calling request: a notification that can't be stored is logged and skipped.
 pub async fn send(st: &AppState, tenant: &str, users: &[String], note: &Note<'_>) {
     send_db(&st.db, tenant, users, note).await;
 }
 
-pub async fn send_db(_db: &PgPool, _tenant: &str, _users: &[String], _note: &Note<'_>) -> usize {
-    0
+pub async fn send_db(db: &PgPool, tenant: &str, users: &[String], note: &Note<'_>) -> usize {
+    let mut sent = 0;
+    for u in users {
+        let r = crate::db::query(
+            "INSERT INTO notifications (id, tenant_id, user_id, kind, title, body, link, dedupe_key, created_at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
+        )
+        .bind(new_id()).bind(tenant).bind(u).bind(note.kind).bind(&note.title).bind(&note.body)
+        .bind(&note.link).bind(&note.dedupe).bind(now())
+        .execute(db)
+        .await;
+        match r {
+            Ok(r) => sent += r.rows_affected() as usize,
+            Err(e) => tracing::warn!("notification not stored: {e}"),
+        }
+    }
+    if sent > 0 {
+        realtime::publish_company(tenant, "notifications");
+    }
+    sent
 }
 
 /// Active people in a company who hold (feature, action) — e.g. the Fleet Managers.
