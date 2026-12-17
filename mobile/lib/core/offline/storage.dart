@@ -1,6 +1,5 @@
-// Keeps Vantora small on the device: limits for the read cache and memory, temporary files
-// cleared, and "Free up space". Receipts already sent are removed from the device after a while
-// (they stay on the server and are shown from there) — see Receipts.tidy().
+// Keeps Vantora small on the device: limits for the read cache and memory, and old temporary
+// files (picker copies, camera shots) cleared.
 import 'dart:io';
 
 import 'package:flutter/painting.dart';
@@ -53,24 +52,4 @@ class DeviceStorage {
     } catch (_) {}
   }
 
-  static Future<int> _size(Directory d) async {
-    var n = 0;
-    try {
-      if (!await d.exists()) return 0;
-      await for (final e in d.list(recursive: true, followLinks: false)) { if (e is File) n += await e.length(); }
-    } catch (_) {}
-    return n;
-  }
-
-  /// Space Vantora uses on this device, in bytes: (receipts, cache, temporary).
-  static Future<(int, int, int)> usage() async {
-    final docs = await getApplicationDocumentsDirectory();
-    return (
-      await _size(Directory('${docs.path}${Platform.pathSeparator}receipts')),
-      await _size(await _cacheDir()),
-      await _size(await getTemporaryDirectory()),
-    );
-  }
-
-  static String human(int bytes) => bytes < 1024 * 1024 ? '${(bytes / 1024).ceil()} KB' : '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB';
 }

@@ -69,11 +69,14 @@ class _ReceiptsScreenState extends State<ReceiptsScreen> with WidgetsBindingObse
       final list = [for (final x in (r['items'] as List? ?? const [])) Receipt(Map<String, dynamic>.from(x as Map))];
       if (!mounted) return;
       setState(() { items = list; error = null; });
+      if (Outbox.i.waiting > 0 && !Outbox.i.sending) _sendWaiting();
       // While the server is reading receipts, follow its progress.
       _follow?.cancel();
       if (list.any((x) => x.reading)) _follow = Timer(const Duration(seconds: 4), load);
     } on ApiError catch (e) {
       if (mounted) setState(() => error = e.message);
+    } catch (_) {
+      if (mounted) setState(() => error = 'Vantora sent something this app can’t read. Pull down to try again.');
     }
   }
 
@@ -143,8 +146,8 @@ class _ReceiptsScreenState extends State<ReceiptsScreen> with WidgetsBindingObse
 
   bool _shown(Receipt r) => switch (show) {
         _Show.all => true,
-        _Show.check => r.toCheck || r.reading,
-        _Show.waiting => !r.approved && !r.toCheck && !r.reading,
+        _Show.check => r.needsMe,
+        _Show.waiting => r.waiting,
         _Show.approved => r.approved,
       };
 
@@ -152,12 +155,14 @@ class _ReceiptsScreenState extends State<ReceiptsScreen> with WidgetsBindingObse
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     final list = (items ?? const <Receipt>[]).where(_shown).toList();
-    final toCheck = (items ?? const <Receipt>[]).where((r) => r.toCheck).length;
-    // Grouped by month of upload, newest first.
+    final toCheck = (items ?? const <Receipt>[]).where((r) => r.needsMe && !r.reading).length;
+    // Grouped by the month on the receipt, newest first.
+    list.sort((a, b) => b.day.compareTo(a.day));
     final groups = <String, List<Receipt>>{};
     for (final r in list) {
-      (groups['${months[r.created.month - 1]} ${r.created.year}'] ??= []).add(r);
+      (groups['${months[r.day.month - 1]} ${r.day.year}'] ??= []).add(r);
     }
+    final failed = Outbox.i.items.where((x) => x.error != null).toList();
     return Scaffold(
       appBar: AppBar(
         title: const Text('Receipts'),
@@ -181,6 +186,28 @@ class _ReceiptsScreenState extends State<ReceiptsScreen> with WidgetsBindingObse
                 subtitle: const Text('They go by themselves when you’re online.'),
                 trailing: TextButton(onPressed: _sendWaiting, child: const Text('Send now')),
               )),
+            ),
+            for (final f in failed) Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Card(
+                color: t.colorScheme.errorContainer.withValues(alpha: .5),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Icon(Icons.error_outline_rounded, color: t.colorScheme.error),
+                      const SizedBox(width: 10),
+                      Expanded(child: Text('${f.label} wasn’t sent', style: const TextStyle(fontWeight: FontWeight.w600))),
+                    ]),
+                    const SizedBox(height: 4),
+                    Text('Vantora said: ${f.error}'),
+                    Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                      TextButton(onPressed: () => _discard(f), child: const Text('Discard')),
+                      TextButton(onPressed: () async { if (await Outbox.i.retry(f) > 0) load(); }, child: const Text('Try again')),
+                    ]),
+                  ]),
+                ),
+              ),
             ),
             if (Api.offline) Padding(
               padding: const EdgeInsets.only(bottom: 12),
@@ -272,6 +299,35 @@ class _ReceiptsScreenState extends State<ReceiptsScreen> with WidgetsBindingObse
     if (ok == true && mounted) { toast(context, 'Connected to ${Session.i.server}.'); load(); }
   }
 
+  Future<void> _discard(OutboxItem f) async {
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Discard it?'),
+      content: Text('${f.label} from ${niceDate(f.created.toIso8601String())} is deleted from this phone and never sent.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep')),
+        TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Discard')),
+      ],
+    ));
+    if (ok == true) await Outbox.i.discard(f);
+  }
+
+  /// Signing out deletes what's saved on this phone and not sent yet, so ask first.
+  Future<void> _signOut() async {
+    final n = Outbox.i.items.length;
+    if (n > 0) {
+      final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('Sign out?'),
+        content: Text('$n ${n == 1 ? 'change hasn’t' : 'changes haven’t'} been sent to Vantora yet. Signing out deletes ${n == 1 ? 'it' : 'them'} from this phone.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text('Sign out anyway', style: TextStyle(color: Theme.of(ctx).colorScheme.error))),
+        ],
+      ));
+      if (ok != true) return;
+    }
+    await Session.i.signOut();
+  }
+
   void _account() => showModalBottomSheet(
         context: context,
         showDragHandle: true,
@@ -287,7 +343,7 @@ class _ReceiptsScreenState extends State<ReceiptsScreen> with WidgetsBindingObse
           ListTile(
             leading: Icon(Icons.logout_rounded, color: Theme.of(ctx).colorScheme.error),
             title: Text('Sign out', style: TextStyle(color: Theme.of(ctx).colorScheme.error)),
-            onTap: () { Navigator.pop(ctx); Session.i.signOut(); },
+            onTap: () { Navigator.pop(ctx); _signOut(); },
           ),
           const SizedBox(height: 8),
         ])),

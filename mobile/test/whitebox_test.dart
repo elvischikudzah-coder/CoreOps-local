@@ -1,6 +1,6 @@
 // White-box tests: the phone app's own logic, branch by branch (no server, no device).
-// Each group names the code it covers. Tests marked "FINDING" document current behaviour that
-// the review report flags as a problem: they pass today and should change when it's fixed.
+// Each group names the code it covers. Tests marked "FIXED" check a problem from the white-box
+// review report (17 Dec 2026) stays fixed.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -13,7 +13,7 @@ Receipt rc(Map<String, dynamic> j) => Receipt({'id': 'r1', 'user_id': 'u1', ...j
 OutboxItem item(String k) => OutboxItem(key: k, method: 'POST', path: '/api/receipts', body: const {}, label: 'x', created: DateTime(2026));
 
 /// The clipboard pattern used by the sign-in screen (signin_screen.dart _fromClipboard).
-final clip = RegExp(r'\b([A-HJ-NP-Z2-9]{5})-?([A-HJ-NP-Z2-9]{5})\b');
+final clip = RegExp(r'\b([A-HJKMNP-Z2-9]{5})-?([A-HJKMNP-Z2-9]{5})\b');
 /// The server's code alphabet (backend/src/routes/account/mobile.rs ALPHABET).
 const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
@@ -29,11 +29,14 @@ void main() {
     test('adds https for anything else', () => expect(Session.cleanServer('co.vantora.app'), 'https://co.vantora.app'));
     test('trims spaces and trailing slashes', () => expect(Session.cleanServer('  http://x.y:1/// '), 'http://x.y:1'));
     test('keeps an empty input empty', () => expect(Session.cleanServer('   '), ''));
-    test('FINDING: 172.16–31.x private addresses get https (a LAN server there would not answer)', () {
-      expect(Session.cleanServer('172.16.0.10:8080'), 'https://172.16.0.10:8080');
+    test('FIXED: 172.16–31.x private addresses get http; 172.32 does not', () {
+      expect(Session.cleanServer('172.16.0.10:8080'), 'http://172.16.0.10:8080');
+      expect(Session.cleanServer('172.31.255.1'), 'http://172.31.255.1');
+      expect(Session.cleanServer('172.32.0.1'), 'https://172.32.0.1');
     });
-    test('FINDING: "HTTP://" in capitals is treated as no scheme', () {
-      expect(Session.cleanServer('HTTP://192.168.1.80:8080'), 'https://HTTP://192.168.1.80:8080');
+    test('FIXED: "HTTP://" in capitals is understood', () {
+      expect(Session.cleanServer('HTTP://192.168.1.80:8080'), 'http://192.168.1.80:8080');
+      expect(Session.cleanServer('Https://co.vantora.app/'), 'https://co.vantora.app');
     });
   });
 
@@ -43,9 +46,10 @@ void main() {
       expect(Api.labelFor('/api/expenses/1/submit'), 'Submit claim');
       expect(Api.labelFor('/api/notifications/read-all'), 'Mark notifications read');
     });
-    test('FINDING: a receipt photo waiting to send is labelled only "Change"', () {
-      expect(Api.labelFor('/api/receipts'), 'Change');
-      expect(Api.labelFor('/api/receipts/1/review'), 'Change');
+    test('FIXED: receipts waiting to send say what they are', () {
+      expect(Api.labelFor('/api/receipts'), 'Receipt photo');
+      expect(Api.labelFor('/api/receipts/1/review'), 'Receipt details');
+      expect(Api.labelFor('/api/receipts/1', 'DELETE'), 'Delete receipt');
     });
   });
 
@@ -89,12 +93,25 @@ void main() {
       final r = rc({'changes': [{'field': 'Total', 'read': '10', 'saved': '12', 'by': 'Ann', 'on_receipt': false}]});
       expect(r.changes.single, 'Total: the receipt reads 10, saved as 12, by Ann. 12 isn’t printed on the receipt.');
     });
-    test('FINDING: created falls back to "now" when the date is missing or bad', () {
-      final before = DateTime.now();
-      expect(rc({'created_at': 'garbage'}).created.isBefore(before), isFalse);
+    test('FIXED: a missing or bad upload time sorts as oldest, not as "now"', () {
+      expect(rc({'created_at': 'garbage'}).created.isBefore(DateTime(2001)), isTrue);
     });
-    test('FINDING: a non-numeric total crashes (cast error) instead of showing "—"', () {
-      expect(() => rc({'amount': '12.50'}).total, throwsA(isA<TypeError>()));
+    test('FIXED: unexpected values don\'t crash', () {
+      expect(rc({'amount': '12.50'}).total, 12.5);
+      expect(rc({'amount': 'abc'}).amountText, '—');
+      final odd = rc({'merchant': 5, 'currency': 1, 'progress': 'x', 'reasons': 'x', 'changes': [1, 'x'], 'expense_status': 3});
+      expect(() => [odd.shop, odd.currency, odd.percent, odd.step, odd.reasons, odd.changes, odd.claimStatus], returnsNormally);
+    });
+    test('FIXED: grouped by the date on the receipt, else the upload date', () {
+      expect(rc({'expense_date': '2026-10-03', 'created_at': '2026-12-01T10:00:00Z'}).day, DateTime(2026, 10, 3));
+      expect(rc({'read_date': '2026-09-09'}).day, DateTime(2026, 9, 9));
+      expect(rc({'created_at': '2026-12-01T10:00:00Z'}).day.month, 12);
+    });
+    test('FIXED: tabs — Waiting is only what Finance has; rejected, withdrawn and unsent need me', () {
+      for (final s in ['Submitted', 'Pending approval']) { expect((rc({'expense_status': s}).waiting, rc({'expense_status': s}).needsMe), (true, false), reason: s); }
+      for (final s in ['Rejected', 'Cancelled', 'Draft', null]) { expect((rc({'expense_status': s}).waiting, rc({'expense_status': s}).needsMe), (false, true), reason: '$s'); }
+      expect(rc({'stage': 'review'}).needsMe, isTrue);
+      expect((rc({'approved': true}).waiting, rc({'approved': true}).needsMe), (false, false));
     });
   });
 
@@ -132,22 +149,29 @@ void main() {
     test('every server alphabet letter is accepted', () {
       for (final ch in alphabet.split('')) { expect(clip.hasMatch('${ch * 5}-${ch * 5}'), isTrue, reason: ch); }
     });
-    test('FINDING: accepts L, which the server never uses (ordinary text can be taken for a code)', () {
-      expect(alphabet.contains('L'), isFalse);
-      expect(clip.hasMatch('THANK-SMALL'), isTrue);
-      expect(clip.hasMatch('walks-parks'.toUpperCase()), isTrue);
+    test('FIXED: letters the server never uses (I, L, O) are not taken for a code', () {
+      for (final ch in 'ILO01'.split('')) { expect(clip.hasMatch('${ch * 5}-${ch * 5}'), isFalse, reason: ch); }
+      expect(clip.hasMatch('THANK-SMALL'), isFalse);
+      expect(clip.hasMatch('walks-parks'.toUpperCase()), isFalse);
     });
   });
 
   group('Outbox (offline_store.dart)', () {
-    test('FINDING: nothing sets Outbox.sender, so flush() never sends anything', () async {
+    test('FIXED: a refused change can be tried again, or discarded', () async {
       final o = Outbox.i;
-      expect(o.sender, isNull);
-      await o.add(item('k1'));
-      expect(o.waiting, 1);
-      expect(await o.flush(), 0);
-      expect(o.waiting, 1, reason: 'the receipt stays waiting forever');
       await o.clear();
+      await o.add(item('r'));
+      await o.add(item('s'));
+      var refuse = true;
+      o.sender = (it) async { if (refuse) throw ApiError(422, 'Not allowed'); return {}; };
+      expect(await o.flush(), 0);
+      expect(o.failed, 2);
+      refuse = false;
+      expect(await o.retry(o.items.first), 1);
+      expect(o.items.map((x) => x.key), ['s']);
+      await o.discard(o.items.single);
+      expect(o.items, isEmpty);
+      o.sender = null;
     });
     test('with a sender: sends in order, stops at the first offline, keeps refused ones with the reason', () async {
       final o = Outbox.i;

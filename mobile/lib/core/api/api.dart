@@ -25,9 +25,6 @@ class Session extends ChangeNotifier {
 
   String? server, token, company, lastEmail;
   Map<String, dynamic>? me; // /api/me: user, permissions, modules, nav
-  bool onboarded = false;
-  /// Unlock with fingerprint / face when the app opens (on by default where the phone supports it).
-  bool biometric = true;
   /// The server asked for a new password (first sign-in with a temporary one).
   bool mustChangePassword = false;
   // The sign-in token lives in the phone's secure storage (Android Keystore / iOS Keychain).
@@ -42,25 +39,27 @@ class Session extends ChangeNotifier {
     server = p.getString('server');
     company = p.getString('company');
     lastEmail = p.getString('last_email');
-    onboarded = p.getBool('onboarded') ?? false;
-    biometric = p.getBool('biometric') ?? true;
     try { token = await _secure.read(key: 'token'); } catch (_) {}
     // Older versions kept the token in plain settings: move it to secure storage.
     final old = p.getString('token');
     if (old != null) { token ??= old; await _secure.write(key: 'token', value: token); await p.remove('token'); }
     final m = p.getString('me');
-    if (m != null) me = jsonDecode(m) as Map<String, dynamic>;
+    if (m != null) { try { me = jsonDecode(m) as Map<String, dynamic>; } catch (_) {} }
+    // A temporary password still has to be changed, even after the app was closed.
+    mustChangePassword = p.getBool('must_change') ?? (me?['user']?['must_change_password'] == true);
   }
 
-  Future<void> setOnboarded() async {
-    onboarded = true;
-    (await SharedPreferences.getInstance()).setBool('onboarded', true);
-    notifyListeners();
+  Future<void> _setMustChange(bool v) async {
+    mustChangePassword = v;
+    (await SharedPreferences.getInstance()).setBool('must_change', v);
   }
 
   static String cleanServer(String input) {
     var s = input.trim().replaceAll(RegExp(r'/+$'), '');
-    if (s.isNotEmpty && !s.startsWith('http')) s = '${RegExp(r'^(localhost|127\.|10\.|192\.168\.)').hasMatch(s) ? 'http' : 'https'}://$s';
+    final scheme = RegExp(r'^(https?)://', caseSensitive: false).firstMatch(s);
+    if (scheme != null) return '${scheme[1]!.toLowerCase()}://${s.substring(scheme.end)}';
+    final local = RegExp(r'^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)', caseSensitive: false).hasMatch(s);
+    if (s.isNotEmpty) s = '${local ? 'http' : 'https'}://$s';
     return s;
   }
 
@@ -82,33 +81,33 @@ class Session extends ChangeNotifier {
 
   Future<void> _start(String s, Map r) async {
     server = s;
-    token = r['token'] as String;
+    final t = r['token'];
+    if (t is! String || t.isEmpty) throw ApiError(500, 'Vantora didn’t send a sign-in. Try again.');
+    token = t;
     company = r['company'] as String?;
-    mustChangePassword = r['must_change_password'] == true;
+    await _setMustChange(r['must_change_password'] == true);
     final p = await SharedPreferences.getInstance();
     await p.setString('server', s);
     await p.setString('company', company ?? '');
     await _secure.write(key: 'token', value: token);
     await refreshMe();
+    // Changes left waiting by an earlier session go only if it was this same person on this server.
+    final owner = p.getString('outbox_owner');
+    if (owner != null && owner != Api.scope) await Outbox.i.clear();
+    await p.remove('outbox_owner');
     notifyListeners();
   }
 
   Future<void> changePassword(String current, String next) async {
     await Api.post('/api/auth/change-password', {'current_password': current, 'new_password': next});
-    mustChangePassword = false;
+    await _setMustChange(false);
     await refreshMe();
-    notifyListeners();
-  }
-
-  Future<void> setBiometric(bool on) async {
-    biometric = on;
-    (await SharedPreferences.getInstance()).setBool('biometric', on);
     notifyListeners();
   }
 
   Future<void> refreshMe() async {
     me = await Api.get('/api/me');
-    if (me?['user']?['must_change_password'] == true) mustChangePassword = true;
+    if (me?['user']?['must_change_password'] == true) await _setMustChange(true);
     (await SharedPreferences.getInstance()).setString('me', jsonEncode(me));
     notifyListeners();
   }
@@ -118,7 +117,7 @@ class Session extends ChangeNotifier {
   Future<void> changeServer(String input) async {
     final s = cleanServer(input);
     if (s.isEmpty) throw ApiError(400, 'Enter the Vantora address.');
-    final me = await Api.raw('GET', '$s/api/me');
+    final me = await Api.raw('GET', '$s/api/me', endSessionOn401: false);
     server = s;
     if (me is Map) this.me = Map<String, dynamic>.from(me);
     final p = await SharedPreferences.getInstance();
@@ -128,17 +127,34 @@ class Session extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> signOut() async {
-    try { await Api.post('/api/mobile/logout', {}); } catch (_) {}
-    token = null;
-    me = null;
-    mustChangePassword = false;
-    final p = await SharedPreferences.getInstance();
-    await p.remove('me');
-    try { await _secure.delete(key: 'token'); } catch (_) {}
-    // Nothing of this person's stays on the device.
-    await ReadCache.clear();
-    await Outbox.i.clear();
+  bool _signingOut = false;
+
+  /// Signs out. [keepWaiting]: the session ended by itself (expired, or signed out from the web),
+  /// so changes waiting to send are kept, and sent if the same person signs in again; anyone
+  /// else signing in on this phone never gets them. A person signing out deletes them (the app
+  /// asks first).
+  Future<void> signOut({bool keepWaiting = false}) async {
+    if (_signingOut) return;
+    _signingOut = true;
+    try {
+      final p = await SharedPreferences.getInstance();
+      if (keepWaiting && Outbox.i.items.isNotEmpty) {
+        await p.setString('outbox_owner', Api.scope);
+      } else {
+        try { await Api.raw('POST', '$server/api/mobile/logout', body: const {}, endSessionOn401: false); } catch (_) {}
+        await Outbox.i.clear();
+        await p.remove('outbox_owner');
+      }
+      token = null;
+      me = null;
+      await _setMustChange(false);
+      await p.remove('me');
+      try { await _secure.delete(key: 'token'); } catch (_) {}
+      // Nothing else of this person's stays on the device.
+      await ReadCache.clear();
+    } finally {
+      _signingOut = false;
+    }
     notifyListeners();
   }
 }
@@ -151,7 +167,7 @@ class Api {
       };
 
   /// Who the device cache belongs to (server + person), so people never see each other's data.
-  static String get _scope => '${Session.i.server}|${Session.i.me?['user']?['id'] ?? ''}';
+  static String get scope => '${Session.i.server}|${Session.i.me?['user']?['id'] ?? ''}';
 
   /// True when the last read couldn't reach Vantora and the copy on the device was shown.
   static bool offline = false;
@@ -160,25 +176,15 @@ class Api {
   static Future<dynamic> get(String path) async {
     try {
       final data = await raw('GET', '${Session.i.server}$path');
-      ReadCache.put(_scope, path, data);
+      ReadCache.put(scope, path, data);
       offline = false;
       return data;
     } on ApiError catch (e) {
       if (e.status != 0) rethrow;
       offline = true;
-      final cached = await ReadCache.get(_scope, path);
+      final cached = await ReadCache.get(scope, path);
       if (cached == null) rethrow;
       return cached.$1;
-    }
-  }
-
-  /// Fetches the main pages in the background (kept on the device for offline use). Pages the
-  /// person isn't allowed to see are simply skipped.
-  static Future<void> warm() async {
-    const pages = ['/api/home', '/api/receipts', '/api/expenses', '/api/requests', '/api/options', '/api/notifications', '/api/meals/orders',
-      '/api/my-vehicle', '/api/compliance/locations', '/api/compliance/template', '/api/requests/approvers', '/api/requests/to-approve'];
-    for (final p in pages) {
-      try { await get(p); } catch (_) {}
     }
   }
 
@@ -194,14 +200,16 @@ class Api {
       return await raw(method, '${Session.i.server}$path', body: method == 'DELETE' ? null : body, key: key);
     } on ApiError catch (e) {
       if (e.status != 0 || path.startsWith('/api/auth/') || path.startsWith('/api/mobile/')) rethrow;
-      await Outbox.i.add(OutboxItem(key: key, method: method, path: path, body: body, label: labelFor(path), created: DateTime.now()));
+      await Outbox.i.add(OutboxItem(key: key, method: method, path: path, body: body, label: labelFor(path, method), created: DateTime.now()));
       return {'queued': true, 'message': 'Saved on this device. It will be sent when you’re back online.'};
     }
   }
 
-  /// A short name for a waiting change ("Expense claim", "Food order"…).
-  static String labelFor(String path) {
-    if (path.startsWith('/api/expenses')) return path.endsWith('/submit') ? 'Submit claim' : path.endsWith('/withdraw') ? 'Withdraw claim' : 'Expense claim';
+  /// A short name for a waiting change ("Receipt photo", "Withdraw claim"…).
+  static String labelFor(String path, [String method = 'POST']) {
+    if (path == '/api/receipts') return 'Receipt photo';
+    if (path.startsWith('/api/receipts/')) return method == 'DELETE' ? 'Delete receipt' : path.endsWith('/review') ? 'Receipt details' : 'Receipt';
+    if (path.startsWith('/api/expenses')) return path.endsWith('/submit') ? 'Submit claim' : path.endsWith('/withdraw') ? 'Withdraw claim' : 'Claim';
     if (path.startsWith('/api/requests')) return path.contains('decision') ? 'Approval' : path.endsWith('/cancel') ? 'Cancel request' : 'Request';
     if (path.startsWith('/api/meals')) return 'Food order';
     if (path.startsWith('/api/notifications')) return 'Mark notifications read';
@@ -218,12 +226,15 @@ class Api {
       }
       return await raw(item.method, '${Session.i.server}${item.path}', body: item.method == 'DELETE' ? null : item.body, key: item.key);
     } on ApiError catch (e) {
-      if (e.status == 0 || e.status == 409 || e.status == 429 || e.status >= 500) throw OfflineError();
+      // Not reachable, busy, or signed out: keep it waiting (it goes after the next sign-in).
+      if (e.status == 0 || e.status == 401 || e.status == 409 || e.status == 429 || e.status >= 500) throw OfflineError();
       rethrow;
     }
   }
 
-  static Future<dynamic> raw(String method, String url, {Map<String, dynamic>? body, String? key}) async {
+  /// [endSessionOn401]: a "not signed in" answer ends this session (it expired or was signed out
+  /// on the web). Off when asking another Vantora (changing the address) or when signing out.
+  static Future<dynamic> raw(String method, String url, {Map<String, dynamic>? body, String? key, bool endSessionOn401 = true}) async {
     http.Response res;
     try {
       final req = http.Request(method, Uri.parse(url))..headers.addAll(_headers());
@@ -233,7 +244,7 @@ class Api {
     } catch (_) {
       throw ApiError(0, _unreachable(url));
     }
-    return _decode(res);
+    return _decode(res, endSessionOn401);
   }
 
   /// "localhost" on a phone is the phone itself, not the computer running Vantora.
@@ -281,13 +292,13 @@ class Api {
     return _decode(res);
   }
 
-  static dynamic _decode(http.Response res) {
+  static dynamic _decode(http.Response res, [bool endSessionOn401 = true]) {
     dynamic data;
     try { data = res.body.isEmpty ? null : jsonDecode(res.body); } catch (_) {}
     if (res.statusCode >= 400) {
-      if (res.statusCode == 401 && Session.i.token != null) {
-        // Session ended (signed out from the web, or expired).
-        Session.i.signOut();
+      if (res.statusCode == 401 && endSessionOn401 && Session.i.token != null) {
+        // Session ended (signed out from the web, or expired): what's waiting to send is kept.
+        Session.i.signOut(keepWaiting: true);
       }
       throw ApiError(res.statusCode, (data is Map ? data['message'] : null) as String? ?? 'Request failed (${res.statusCode}).');
     }

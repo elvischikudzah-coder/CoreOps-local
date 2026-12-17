@@ -1718,3 +1718,35 @@ async fn receipts_for_a_colleague_and_changed_values() {
     let (_, l) = other.req("GET", "/api/receipts", None).await;
     assert!(!l.to_string().contains("rc2"));
 }
+
+/// A withdrawn or rejected claim isn't stuck: correcting its receipt reopens it as a draft (the
+/// old decision cleared, the history kept) and it can be sent again.
+#[tokio::test]
+async fn withdrawn_or_rejected_claims_can_be_corrected_and_sent_again() {
+    let (app, _, st) = setup().await;
+    let (mut t, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
+    let (owner, tenant): (String, String) = crate::db::query_as("SELECT id, tenant_id FROM users WHERE email = 'tariro@demo.co.zw'").fetch_one(&st.db).await.unwrap();
+    let now = crate::util::now();
+    for (n, status) in [("3", "Pending approval"), ("4", "Rejected")] {
+        crate::db::query(&format!("INSERT INTO receipts (id, tenant_id, user_id, file_key, original_name, mime, size, sha256, status, created_at) VALUES ('rc{n}', ?, ?, 'k', 'slip.jpg', 'image/jpeg', 1, 'h{n}', 'Linked', ?)"))
+            .bind(&tenant).bind(&owner).bind(&now).execute(&st.db).await.unwrap();
+        crate::db::query(&format!("INSERT INTO expenses (id, tenant_id, user_id, reference, merchant, expense_date, category, amount, currency, status, processing, decision_note, receipt_id, created_at, updated_at) VALUES ('ex{n}', ?, ?, 'EXP-R{n}', 'Fix Shop', '2026-11-20', 'Meals', 900, 'USD', ?, 'Manual', 'Wrong total', 'rc{n}', ?, ?)"))
+            .bind(&tenant).bind(&owner).bind(status).bind(&now).bind(&now).execute(&st.db).await.unwrap();
+    }
+    let edit = json!({"merchant": "Fix Shop", "expense_date": "2026-11-20", "category": "Meals", "amount": 12.5, "currency": "USD"});
+    // Waiting for Finance: withdraw first.
+    assert_ne!(t.req("POST", "/api/receipts/rc3/review", Some(edit.clone())).await.0, StatusCode::OK);
+    assert_eq!(t.req("POST", "/api/expenses/ex3/withdraw", Some(json!({}))).await.0, StatusCode::OK);
+    for n in ["3", "4"] {
+        let (s, r) = t.req("POST", &format!("/api/receipts/rc{n}/review"), Some(edit.clone())).await;
+        assert_eq!(s, StatusCode::OK, "{r}");
+        let (status, amount, note): (String, i64, Option<String>) = crate::db::query_as("SELECT status, amount, decision_note FROM expenses WHERE id = ?").bind(format!("ex{n}")).fetch_one(&st.db).await.unwrap();
+        assert_eq!((status.as_str(), amount, note), ("Draft", 1250, None));
+        let events: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM entity_events WHERE entity_id = ? AND event = 'Reopened to correct'").bind(format!("ex{n}")).fetch_one(&st.db).await.unwrap();
+        assert_eq!(events, 1);
+    }
+    let (s, r) = t.req("POST", "/api/receipts/rc4/review", Some(json!({"merchant": "Fix Shop", "expense_date": "2026-11-20", "category": "Meals", "amount": 12.5, "currency": "USD", "submit": true}))).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let status: String = crate::db::query_scalar("SELECT status FROM expenses WHERE id = 'ex4'").fetch_one(&st.db).await.unwrap();
+    assert_ne!(status, "Draft", "sent again");
+}

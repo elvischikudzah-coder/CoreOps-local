@@ -189,7 +189,8 @@ function ReviewDrawer({ r, onClose, list = [], go }: { r: any | null; onClose: (
   const form = useReceiptForm(r, onClose)
   const step = useStep(go ? list : [], r, go ?? (() => {}))
   if (!r) return null
-  const locked = r.approved || (!!r.expense_status && r.expense_status !== 'Draft')
+  // A withdrawn or rejected claim opens again for correcting; one with Finance stays locked.
+  const locked = r.approved || (!!r.expense_status && !['Draft', 'Cancelled', 'Rejected'].includes(r.expense_status))
   return (
     <Drawer open onClose={onClose} title={r.merchant ?? r.read_shop ?? r.original_name} subtitle={<div className="flex flex-wrap items-center gap-2"><CheckedBadge r={r} />{r.expense && <Badge>{r.expense}</Badge>}<span className="ml-auto"><StepNav step={step} go={go ?? (() => {})} /></span></div>}
       aside={<div key={r.id} className="co-flyout flex h-full flex-col" {...step.swipe}><ReceiptImage r={r} /></div>}
@@ -199,7 +200,9 @@ function ReviewDrawer({ r, onClose, list = [], go }: { r: any | null; onClose: (
       </>}>
       <div className="space-y-5">
         {r.approved ? <Notice tone="success"><b>{approvedText(r)}.</b> This receipt is final and can’t be edited.</Notice>
-          : locked && <Notice>This claim was submitted ({r.expense_status}), so it can’t be edited here. Withdraw it from Receipts to change it.</Notice>}
+          : locked ? <Notice>This claim was submitted ({r.expense_status}), so it can’t be edited here. Withdraw it from Receipts to change it.</Notice>
+          : r.expense_status === 'Rejected' ? <Notice tone="warning"><b>Finance rejected this claim.</b> Correct the details and submit it again.</Notice>
+          : r.expense_status === 'Cancelled' && <Notice>You withdrew this claim. Correct the details and submit it again.</Notice>}
         <ChangedValues r={r} />
         {onBehalf(r) && <Notice tone="blue"><b>{onBehalfText(r)}.</b> It counts as {r.owner_name}’s petty cash.</Notice>}
         {isDuplicate(r) && <Notice tone="warning"><b>Possible duplicate.</b> It looks like a receipt that was already uploaded. Finance will check it.</Notice>}

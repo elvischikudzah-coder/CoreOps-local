@@ -269,7 +269,12 @@ pub async fn review(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
 
     let expense_id = match r["expense_id"].as_str() {
         Some(eid) => {
-            if r["expense_status"] != "Draft" {
+            // A withdrawn or rejected claim is reopened: corrected here, it can be sent again.
+            if r["expense_status"] == "Cancelled" || r["expense_status"] == "Rejected" {
+                crate::db::query("UPDATE expenses SET status = 'Draft', exception_reason = NULL, decided_by = NULL, decided_at = NULL, decision_note = NULL, updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('Cancelled', 'Rejected')")
+                    .bind(now()).bind(eid).bind(&owner).execute(&st.db).await?;
+                add_event(&st, &u.tenant_id, "expense", eid, "Reopened to correct", &u.name, None).await?;
+            } else if r["expense_status"] != "Draft" {
                 return Err(bad(format!("The claim {} was already submitted ({}). Withdraw it first to change it.", r["expense"].as_str().unwrap_or(""), r["expense_status"].as_str().unwrap_or(""))));
             }
             crate::db::query("UPDATE expenses SET merchant = ?, expense_date = ?, category = ?, amount = ?, currency = ?, tax = ?, description = ?, updated_at = ? WHERE id = ? AND user_id = ?")

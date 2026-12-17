@@ -34,7 +34,7 @@ class _SignInScreenState extends State<SignInScreen> {
   Future<void> _fromClipboard() async {
     try {
       final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim() ?? '';
-      final m = RegExp(r'\b([A-HJ-NP-Z2-9]{5})-?([A-HJ-NP-Z2-9]{5})\b').firstMatch(text.toUpperCase());
+      final m = RegExp(r'\b([A-HJKMNP-Z2-9]{5})-?([A-HJKMNP-Z2-9]{5})\b').firstMatch(text.toUpperCase());
       if (m == null || !mounted) return;
       setState(() { code.text = '${m[1]}-${m[2]}'; withCode = true; pasted = true; });
     } catch (_) {}

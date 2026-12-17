@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:vantora/core/api/api.dart';
 import 'package:vantora/ui/theme.dart';
 
+num? _num(Object? v) => v is num ? v : v == null ? null : num.tryParse('$v');
+
 class Receipt {
   final Map<String, dynamic> j;
   Receipt(this.j);
@@ -13,32 +15,42 @@ class Receipt {
   bool get reading => stage == 'reading';
   bool get toCheck => stage == 'review';
   bool get approved => j['approved'] == true;
-  String? get approvedBy => j['approved_by'] as String?;
+  String? get approvedBy => j['approved_by']?.toString();
   bool get checkValues => j['check_values'] == true;
   /// Looks like a receipt that was already uploaded (Finance checks it).
   bool get duplicate => j['status'] == 'Flagged' || j['duplicate_of'] != null;
   /// "Uploaded by Tariro on behalf of Chipo", when someone added it for a colleague.
   String? get onBehalf => j['uploaded_by'] != null && j['uploaded_by'] != j['user_id'] ? 'Uploaded by ${j['uploaded_by_name'] ?? 'a colleague'} on behalf of ${j['owner_name'] ?? 'a colleague'}' : null;
   bool get isPdf => j['mime'] == 'application/pdf';
-  String? get claimStatus => j['expense_status'] as String?;
+  String? get claimStatus => j['expense_status']?.toString();
   /// Someone else's receipt that I added for them.
-  String? get forName => j['mine'] == false ? j['owner_name'] as String? : null;
+  String? get forName => j['mine'] == false ? j['owner_name']?.toString() : null;
   /// A colleague added this receipt of mine for me.
-  String? get addedBy => j['mine'] != false && j['uploaded_by'] != null && j['uploaded_by'] != j['user_id'] ? j['uploaded_by_name'] as String? : null;
+  String? get addedBy => j['mine'] != false && j['uploaded_by'] != null && j['uploaded_by'] != j['user_id'] ? j['uploaded_by_name']?.toString() : null;
 
-  String get shop => (j['merchant'] ?? j['read_shop'] ?? j['original_name'] ?? 'Receipt') as String;
-  String? get date => (j['expense_date'] ?? j['read_date']) as String?;
-  num? get total => (j['amount'] ?? j['read_total']) as num?;
-  String get currency => (j['currency'] ?? j['read_currency'] ?? 'USD') as String;
+  String get shop => '${j['merchant'] ?? j['read_shop'] ?? j['original_name'] ?? 'Receipt'}';
+  String? get date => (j['expense_date'] ?? j['read_date'])?.toString();
+  num? get total => _num(j['amount']) ?? _num(j['read_total']);
+  String get currency => '${j['currency'] ?? j['read_currency'] ?? 'USD'}';
   String get amountText => total == null ? '—' : '$currency ${total!.toStringAsFixed(2)}';
-  int get percent => ((j['progress'] as Map?)?['percent'] as num?)?.toInt() ?? 0;
-  String get step => ((j['progress'] as Map?)?['step'] ?? 'Reading') as String;
-  List<String> get reasons => [for (final r in (j['reasons'] as List?) ?? const []) '$r'];
+  Map? get _progress => j['progress'] is Map ? j['progress'] as Map : null;
+  int get percent => _num(_progress?['percent'])?.toInt() ?? 0;
+  String get step => '${_progress?['step'] ?? 'Reading'}';
+  List<String> get reasons => [for (final r in (j['reasons'] is List ? j['reasons'] as List : const [])) '$r'];
   List<String> get changes => [
-        for (final c in (j['changes'] as List?) ?? const [])
+        for (final c in (j['changes'] is List ? j['changes'] as List : const []))
+          if (c is Map)
           '${c['field']}: the receipt reads ${c['read']}, saved as ${c['saved']}${c['by'] != null ? ', by ${c['by']}' : ''}.${c['on_receipt'] == false ? ' ${c['saved']} isn’t printed on the receipt.' : ''}'
       ];
-  DateTime get created => DateTime.tryParse('${j['created_at']}') ?? DateTime.now();
+  /// When it was uploaded; a missing or broken time sorts as oldest, never as "now".
+  DateTime get created => DateTime.tryParse('${j['created_at']}') ?? DateTime(2000);
+  /// The day on the receipt (else the upload day): lists are grouped and sorted by it.
+  DateTime get day => DateTime.tryParse(date ?? '') ?? created;
+
+  /// Waiting for Finance: sent and not decided yet.
+  bool get waiting => !approved && !reading && !toCheck && (claimStatus == 'Submitted' || claimStatus == 'Pending approval');
+  /// Needs something from me: being read, to confirm, not sent, rejected or withdrawn.
+  bool get needsMe => !approved && !waiting;
 
   /// The picture: the scanner's crop, else the cleaned-up copy, else the original.
   String get thumbPath => j['has_crop'] == true && j['ocr_id'] != null

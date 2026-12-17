@@ -29,8 +29,10 @@ class _ReceiptDetailState extends State<ReceiptDetail> {
   Map<String, dynamic>? claim;
   List<Map<String, dynamic>> events = const [];
 
-  /// Editable while it's not approved and its claim hasn't gone to Finance.
-  bool get editable => !r.approved && !r.reading && (r.claimStatus == null || r.claimStatus == 'Draft');
+  /// Editable while it's not approved and its claim isn't with Finance (a withdrawn or rejected
+  /// claim reopens when it's corrected).
+  bool get editable => !r.approved && !r.reading && (r.claimStatus == null || const ['Draft', 'Cancelled', 'Rejected'].contains(r.claimStatus));
+  bool get reopened => const ['Cancelled', 'Rejected'].contains(r.claimStatus);
 
   String _startDate() {
     final today = DateTime.now().toIso8601String().substring(0, 10);
@@ -137,7 +139,7 @@ class _ReceiptDetailState extends State<ReceiptDetail> {
     return Scaffold(
       appBar: AppBar(
         title: Text(r.reading ? 'Reading…' : r.shop, maxLines: 1, overflow: TextOverflow.ellipsis),
-        actions: [if (editable) IconButton(tooltip: 'Delete', onPressed: _delete, icon: const Icon(Icons.delete_outline))],
+        actions: [if (editable && !reopened) IconButton(tooltip: 'Delete', onPressed: _delete, icon: const Icon(Icons.delete_outline))],
       ),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 32), children: [
         // ---- the picture
@@ -175,7 +177,8 @@ class _ReceiptDetailState extends State<ReceiptDetail> {
         if (r.reading) Padding(padding: const EdgeInsets.only(top: 12), child: LinearProgressIndicator(value: r.percent / 100)),
         if (r.toCheck && r.reasons.isNotEmpty) _Box(color: Tone.warning(context), title: 'Please check', lines: r.reasons),
         if (r.changes.isNotEmpty) _Box(color: r.checkValues ? Tone.error(context) : Tone.info(context), title: r.checkValues ? 'These values don’t match the receipt' : 'Values were corrected', lines: r.changes),
-        if (r.claimStatus == 'Rejected') _Box(color: Tone.error(context), title: 'Rejected${claim?['decided_by'] != null ? ' by ${claim!['decided_by']}' : ''}', lines: [(claim?['decision_note'] as String?) ?? 'Finance didn’t give a reason.']),
+        if (r.claimStatus == 'Rejected') _Box(color: Tone.error(context), title: 'Rejected${claim?['decided_by'] != null ? ' by ${claim!['decided_by']}' : ''}', lines: [claim?['decision_note']?.toString() ?? 'Finance didn’t give a reason.', 'Correct the details below and send it again.']),
+        if (r.claimStatus == 'Cancelled') _Box(color: Tone.info(context), title: 'You withdrew this claim', lines: const ['Finance doesn’t see it. Correct the details below and send it again.']),
         const SizedBox(height: 16),
         // ---- sent or approved: shown, not edited
         if (!r.reading && !editable) ...[
@@ -227,6 +230,12 @@ class _ReceiptDetailState extends State<ReceiptDetail> {
             FilledButton(onPressed: busy ? null : () => _save(true), child: busy ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4)) : const Text('Confirm and send')),
             const SizedBox(height: 10),
             OutlinedButton(onPressed: busy ? null : () => _save(false), child: const Text('Save for later')),
+          ],
+          if (events.isNotEmpty) ...[
+            const SizedBox(height: 24),
+            Text('History', style: t.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 8),
+            _History(events: events),
           ],
         ],
       ]),

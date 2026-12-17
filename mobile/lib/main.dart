@@ -8,6 +8,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'package:vantora/core/api/api.dart';
+import 'package:vantora/core/offline/offline_store.dart';
 import 'package:vantora/core/offline/storage.dart';
 import 'package:vantora/features/receipts/receipts_screen.dart';
 import 'package:vantora/features/signin/signin_screen.dart';
@@ -17,6 +18,8 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   unawaited(DeviceStorage.startup());
   await Session.i.load();
+  // Changes saved offline (receipt photos, details, withdrawals) are sent by this.
+  Outbox.i.sender = Api.sendQueued;
   runApp(const VantoraApp());
 }
 

@@ -141,6 +141,14 @@ class Outbox extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Puts a change Vantora refused back in the queue and tries again.
+  Future<int> retry(OutboxItem item) async {
+    item.error = null;
+    await _save();
+    notifyListeners();
+    return flush();
+  }
+
   /// Sends everything waiting, oldest first. Stops at the first "can't reach Vantora"; a change
   /// the server refuses (e.g. no longer allowed) is kept with the reason so the person can see it.
   Future<int> flush() async {
