@@ -108,7 +108,11 @@ impl Client {
     }
     async fn login(app: &Router, email: &str, pw: &str) -> (Self, StatusCode) {
         let mut c = Client::new(app);
-        let (s, _) = c.req("POST", "/api/auth/login", Some(json!({"email": email, "password": pw}))).await;
+        let (mut s, r) = c.req("POST", "/api/auth/login", Some(json!({"email": email, "password": pw}))).await;
+        // Garage accounts sign in on the garage page.
+        if r["message"].as_str() == Some(crate::security::auth::GARAGE_PAGE_ONLY) {
+            s = c.req("POST", "/api/auth/login", Some(json!({"email": email, "password": pw, "garage": true}))).await.0;
+        }
         (c, s)
     }
 }
@@ -1518,6 +1522,13 @@ async fn duplicate_claims_point_finance_at_the_earlier_claim() {
 #[tokio::test]
 async fn garage_service_amount_goes_to_payments() {
     let (app, _, st) = setup().await;
+    // Garage people sign in only on the garage page; staff only on the main page.
+    let (st1, r1) = Client::new(&app).req("POST", "/api/auth/login", Some(json!({"email": "garage@demo.co.zw", "password": PW}))).await;
+    assert_eq!(st1, StatusCode::UNAUTHORIZED, "{r1}");
+    let (st2, _) = Client::new(&app).req("POST", "/api/auth/login", Some(json!({"email": "garage@demo.co.zw", "password": PW, "garage": true}))).await;
+    assert_eq!(st2, StatusCode::OK);
+    let (st3, r3) = Client::new(&app).req("POST", "/api/auth/login", Some(json!({"email": "admin@demo.co.zw", "password": PW, "garage": true}))).await;
+    assert_eq!(st3, StatusCode::UNAUTHORIZED, "{r3}");
     let (mut gar, _) = Client::login(&app, "garage@demo.co.zw", PW).await;
     // No amount: refused.
     let (s, _) = gar.req("POST", "/api/garage/services", Some(json!({"registration": "AEZ 4512", "mileage_at_service": 999990, "work_summary": "Check"}))).await;

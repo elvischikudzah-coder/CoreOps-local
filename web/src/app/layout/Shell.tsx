@@ -25,6 +25,7 @@ import { OfflineBar } from '@/shared/components/offline-bar'
 import { EMBED } from '@/shared/lib/embed'
 import { outboxItems } from '@/shared/lib/outbox'
 import { forgetOffline } from '@/shared/lib/offline-app'
+import { signInPath } from '@/shared/components/auth-pages'
 
 function useSignOut() {
   const qc = useQueryClient()
@@ -34,7 +35,7 @@ function useSignOut() {
     await api('/api/auth/logout', { method: 'POST' }).catch(() => {})
     await forgetOffline()
     qc.clear()
-    window.location.href = '/login'
+    window.location.href = signInPath()
   }
 }
 

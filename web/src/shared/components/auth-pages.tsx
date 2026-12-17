@@ -8,6 +8,13 @@ import { Field, Notice, Spinner, useSnack } from '@/shared/components/ui'
 
 export type AuthVariant = { base: string; product: string; tagline: string; emailHint: string }
 
+/** Garage people sign in on their own page. This device remembers that, so signing out and
+ *  "sign in again" go back to the garage page. */
+const GARAGE_KEY = 'vantora.garage'
+export const GARAGE_SIGNIN = '/garage-sign-in'
+export const signInPath = () => (localStorage.getItem(GARAGE_KEY) ? GARAGE_SIGNIN : '/login')
+const GARAGE_ACCOUNT = 'This is a garage account.'
+
 /** Vantora mark: teal tile with the white Vantora arcs. */
 function MarkTile({ className = 'h-8 w-8' }: { className?: string }) {
   return <VantoraMark className={className} round={12} />
@@ -194,7 +201,7 @@ function AccessArt() {
 
 /** Sign-in screens (Kezak reference): white frame on a cool grey page; left = form panel,
  *  right = deep-teal showcase with floating preview cards and rotating messages. */
-export function AuthLayout({ v, children, tab }: { v: AuthVariant; children: ReactNode; tab?: 'signin' | 'link' }) {
+export function AuthLayout({ v, children, tab, signInTo = '/login' }: { v: AuthVariant; children: ReactNode; tab?: 'signin' | 'link'; signInTo?: string }) {
   const [slide, setSlide] = useState(0)
   useEffect(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
@@ -210,7 +217,7 @@ export function AuthLayout({ v, children, tab }: { v: AuthVariant; children: Rea
           <div className="mx-auto flex w-full max-w-[350px] flex-1 flex-col justify-center py-10">
             {tab && (
               <div role="tablist" aria-label="Sign in options" className="mb-6 grid grid-cols-2 rounded-xl border border-line bg-surface p-1">
-                <Link to="/login" role="tab" aria-selected={tab === 'signin'} className={`rounded-full py-2 text-center text-[13px] ${tab === 'signin' ? 'bg-primary-tint font-medium text-ink-strong' : 'text-ink-2 hover:text-ink'}`}>Sign In</Link>
+                <Link to={signInTo} role="tab" aria-selected={tab === 'signin'} className={`rounded-full py-2 text-center text-[13px] ${tab === 'signin' ? 'bg-primary-tint font-medium text-ink-strong' : 'text-ink-2 hover:text-ink'}`}>Sign In</Link>
                 <Link to="/forgot" role="tab" aria-selected={tab === 'link'} className={`rounded-full py-2 text-center text-[13px] ${tab === 'link' ? 'bg-primary-tint font-medium text-ink-strong' : 'text-ink-2 hover:text-ink'}`}>First time? Get a link</Link>
               </div>
             )}
@@ -283,7 +290,8 @@ function PasswordInput({ id, value, onChange, autoComplete, invalid, placeholder
   )
 }
 
-export function LoginPage({ v, onSuccess }: { v: AuthVariant; onSuccess: () => void }) {
+export function LoginPage({ v, onSuccess, garage }: { v: AuthVariant; onSuccess: () => void; garage?: boolean }) {
+  const nav = useNavigate()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
@@ -296,7 +304,8 @@ export function LoginPage({ v, onSuccess }: { v: AuthVariant; onSuccess: () => v
     setError('')
     setBusy(true)
     try {
-      await api(`${v.base}/login`, { body: { email, password } })
+      await api(`${v.base}/login`, { body: garage ? { email, password, garage: true } : { email, password } })
+      if (v.base === '/api/auth') { if (garage) localStorage.setItem(GARAGE_KEY, '1'); else localStorage.removeItem(GARAGE_KEY) }
       setOk(true)
       setTimeout(onSuccess, 650)
     } catch (err) {
@@ -307,14 +316,17 @@ export function LoginPage({ v, onSuccess }: { v: AuthVariant; onSuccess: () => v
   }
   const edit = (f: (x: string) => void) => (x: string) => { f(x); if (error) setError('') }
   return (
-    <AuthLayout v={v} tab="signin">
-      <AuthHeading title="Welcome to Vantora" sub={v.emailHint} />
-      {error && <div role="alert" className="mb-4"><Notice tone="error" title="Couldn’t sign you in">{error}</Notice></div>}
+    <AuthLayout v={v} tab="signin" signInTo={garage ? GARAGE_SIGNIN : '/login'}>
+      <AuthHeading title={garage ? 'Garage sign-in' : 'Welcome to Vantora'} sub={garage ? 'For workshops that service company vehicles. Use the email the Fleet Manager added for you.' : v.emailHint} />
+      {error && <div role="alert" className="mb-4"><Notice tone="error" title="Couldn’t sign you in">{error}
+        {error.startsWith(GARAGE_ACCOUNT) && <button type="button" className="mt-2 block font-medium text-primary hover:underline" onClick={() => { setError(''); nav(GARAGE_SIGNIN) }}>Go to the garage sign-in page</button>}
+        {garage && error.startsWith('This page is for garages') && <Link to="/login" className="mt-2 block font-medium text-primary hover:underline">Go to the main sign-in page</Link>}
+      </Notice></div>}
       {ok && <div role="status" className="mb-4"><Notice tone="success" title="Signed in">Opening Vantora…</Notice></div>}
       <form key={error ? `e-${error}` : 'f'} onSubmit={submit} className="space-y-4" noValidate data-state={state}>
         <div>
           <AuthLabel htmlFor="login-email">Email Address</AuthLabel>
-          <IconInput icon={Mail} id="login-email" type="email" value={email} onChange={(e) => edit(setEmail)(e.target.value)} aria-invalid={!!error} autoComplete="username" placeholder="Enter your company email address" required autoFocus />
+          <IconInput icon={Mail} id="login-email" type="email" value={email} onChange={(e) => edit(setEmail)(e.target.value)} aria-invalid={!!error} autoComplete="username" placeholder={garage ? 'Enter your garage email address' : 'Enter your company email address'} required autoFocus />
         </div>
         <div>
           <AuthLabel htmlFor="login-password">Password</AuthLabel>
@@ -324,7 +336,10 @@ export function LoginPage({ v, onSuccess }: { v: AuthVariant; onSuccess: () => v
         <button className={AUTH_BTN} disabled={busy || ok || !email || !password}>{busy && <Spinner />}{ok ? 'Signed in' : 'Sign In'}</button>
       </form>
       <div className="my-6 flex items-center gap-3 text-xs text-ink-3"><span className="h-px flex-1 bg-line" />New here?<span className="h-px flex-1 bg-line" /></div>
-      <p className="text-center text-xs leading-relaxed text-ink-2">Accounts are created by your Company Admin. Use <Link to="/forgot" className="text-primary hover:underline">First time? Get a link</Link> to set your password.</p>
+      <p className="text-center text-xs leading-relaxed text-ink-2">{garage ? 'Garage accounts are created by the company’s Fleet Manager.' : 'Accounts are created by your Company Admin.'} Use <Link to="/forgot" className="text-primary hover:underline">First time? Get a link</Link> to set your password.</p>
+      {v.base === '/api/auth' && (garage
+        ? <p className="mt-3 text-center text-xs text-ink-2">Company staff? <Link to="/login" className="text-primary hover:underline">Sign in here</Link></p>
+        : <p className="mt-3 text-center text-xs text-ink-2">Outside garage? <Link to={GARAGE_SIGNIN} className="text-primary hover:underline">Garage sign-in</Link></p>)}
     </AuthLayout>
   )
 }
@@ -354,7 +369,7 @@ export function ForgotPage({ v, inboxHint }: { v: AuthVariant; inboxHint?: React
         <div className="space-y-4">
           <Notice tone="success">{done}</Notice>
           {inboxHint}
-          <Link to="/login" className="flex items-center justify-center gap-1 text-[13px] text-primary hover:underline"><ArrowLeft aria-hidden className="h-3.5 w-3.5" />Back to sign in</Link>
+          <Link to={v.base === '/api/auth' ? signInPath() : '/login'} className="flex items-center justify-center gap-1 text-[13px] text-primary hover:underline"><ArrowLeft aria-hidden className="h-3.5 w-3.5" />Back to sign in</Link>
         </div>
       ) : (
         <form onSubmit={submit} className="space-y-4">
@@ -411,7 +426,7 @@ export function SetPasswordPage({ v }: { v: AuthVariant }) {
     try {
       await api(`${v.base}/set-password`, { body: { token, password: pw } })
       snack({ tone: 'success', message: 'Password set. You can now sign in.' })
-      nav('/login')
+      nav(v.base === '/api/auth' ? signInPath() : '/login')
     } catch (err) {
       setError((err as Error).message)
     } finally {

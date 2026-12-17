@@ -11,7 +11,7 @@ import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tan
 import { KeyRound, LogOut } from 'lucide-react'
 import { api, ApiError, onAuthError } from '@/shared/lib/api'
 import { isLive, useLiveUpdates } from '@/shared/lib/realtime'
-import { AuthLayout, ChangePasswordForm, ForgotPage, LoginPage, SetPasswordPage } from '@/shared/components/auth-pages'
+import { AuthLayout, ChangePasswordForm, ForgotPage, GARAGE_SIGNIN, LoginPage, SetPasswordPage, signInPath } from '@/shared/components/auth-pages'
 import { Notice, SnackbarProvider, Spinner, useSnack } from '@/shared/components/ui'
 import { TooltipLayer } from '@/shared/components/tooltip'
 import { allowedPaths, Me, MeCtx } from '@/app/session'
@@ -47,7 +47,7 @@ function ForcedPasswordChange({ me }: { me: Me }) {
       <h2 className="text-2xl font-bold tracking-tight">Set a new password</h2>
       <p className="mt-1 mb-6 text-ink-2">Hi {me.user.name.split(' ')[0]}, your administrator gave you a temporary password. Choose your own to continue.</p>
       <ChangePasswordForm base="/api/auth" forced onDone={() => { snack({ tone: 'success', message: 'Password updated.' }); qc.invalidateQueries() }} />
-      <button className="btn-ghost mt-4" onClick={async () => { await api('/api/auth/logout', { method: 'POST' }); window.location.href = '/login' }}><LogOut aria-hidden className="h-4 w-4" />Sign out</button>
+      <button className="btn-ghost mt-4" onClick={async () => { await api('/api/auth/logout', { method: 'POST' }); window.location.href = signInPath() }}><LogOut aria-hidden className="h-4 w-4" />Sign out</button>
     </AuthLayout>
   )
 }
@@ -76,7 +76,7 @@ function Authed() {
   }, [])
 
   useEffect(() => onAuthError((e) => {
-    if (e.status === 401) { qc.clear(); clearData(); nav('/login', { replace: true }) }
+    if (e.status === 401) { qc.clear(); clearData(); nav(signInPath(), { replace: true }) }
     else qc.invalidateQueries({ queryKey: ['me'] })
   }), [nav])
 
@@ -94,7 +94,7 @@ function Authed() {
   }, [me?.perm_version])
 
   if (isLoading) return <LogoLoader />
-  if (error || !me) return <Navigate to="/login" replace />
+  if (error || !me) return <Navigate to={signInPath()} replace />
   if (me.user.must_change_password) return <ForcedPasswordChange me={me} />
   if (me.needs_details?.length) return <CompleteDetails name={me.user.name} missing={me.needs_details} v={variant} />
   return <MeCtx.Provider value={me}><Shell me={me} /></MeCtx.Provider>
@@ -105,6 +105,7 @@ function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage v={variant} onSuccess={() => { qc.clear(); nav('/', { replace: true }) }} />} />
+      <Route path={GARAGE_SIGNIN} element={<LoginPage v={variant} garage onSuccess={() => { qc.clear(); nav('/', { replace: true }) }} />} />
       <Route path="/forgot" element={<ForgotPage v={variant} inboxHint={inboxHint} />} />
       <Route path="/set-password" element={<SetPasswordPage v={variant} />} />
       <Route path="*" element={<Authed />} />

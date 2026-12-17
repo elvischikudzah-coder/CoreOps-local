@@ -322,7 +322,14 @@ async fn create_session(st: &AppState, realm: Realm, user_id: &str, tenant_id: O
 pub struct LoginBody {
     email: String,
     password: String,
+    /// Sent from the garage sign-in page. Garage accounts sign in only there, staff only on the
+    /// main page.
+    #[serde(default)]
+    garage: bool,
 }
+
+pub const GARAGE_PAGE_ONLY: &str = "This is a garage account. Sign in on the garage sign-in page.";
+pub const STAFF_PAGE_ONLY: &str = "This page is for garages. Company staff sign in on the main Vantora sign-in page.";
 
 #[derive(Deserialize)]
 pub struct EmailBody {
@@ -366,6 +373,12 @@ struct LoginRow {
 
 async fn login_impl(st: &AppState, realm: Realm, jar: CookieJar, body: LoginBody) -> AppResult<(CookieJar, Json<Value>)> {
     let (id, tenant_id, email) = verify_login(st, realm, &body.email, &body.password).await?;
+    if realm == Realm::User {
+        // Checked after the password, so the pages don't tell a stranger which kind an email is.
+        let role: String = crate::db::query_scalar("SELECT role FROM users WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
+        if role == "garage" && !body.garage { return Err(AppError::Unauthorized(GARAGE_PAGE_ONLY.into())); }
+        if role != "garage" && body.garage { return Err(AppError::Unauthorized(STAFF_PAGE_ONLY.into())); }
+    }
     let token = create_session(st, realm, &id, tenant_id.as_deref()).await?;
     audit::log(&st.db, tenant_id.as_deref(), realm.subject(), Some(&id), Some(&email), "auth.login", None, None).await;
     Ok((jar.add(session_cookie(st, realm, token)), Json(json!({ "ok": true }))))
@@ -375,7 +388,7 @@ async fn login_impl(st: &AppState, realm: Realm, jar: CookieJar, body: LoginBody
 /// attempts, inactive accounts and companies, expired guests). Used by the web and the mobile app.
 /// Returns (user id, company id, email).
 pub async fn verify_login(st: &AppState, realm: Realm, email_in: &str, password: &str) -> AppResult<(String, Option<String>, String)> {
-    let body = LoginBody { email: email_in.to_string(), password: password.to_string() };
+    let body = LoginBody { email: email_in.to_string(), password: password.to_string(), garage: false };
     let email = normalize_email(&body.email);
     if !valid_email(&email) {
         return Err(bad("Enter your company email address."));

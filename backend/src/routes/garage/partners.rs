@@ -117,7 +117,7 @@ async fn add_person(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
     auth::admin_set_user_password(&st, &uid, &pw).await?;
     crate::routes::admin::bump_perm_version(&st, &u.tenant_id).await?;
     // The password is not emailed: the Fleet Manager gives it to the person.
-    let link = st.cfg.app_url.trim_end_matches('/').to_string();
+    let link = format!("{}/garage-sign-in", st.cfg.app_url.trim_end_matches('/'));
     mail::send(&st, &email, &format!("Your {} Garage portal account", u.tenant_name),
         &format!("Hello {name},\n\n{} has given {gname} access to the {} Garage portal, to record services on company vehicles.\n\nSign in with this email address and the temporary password {} gave you. You will choose your own password the first time you sign in.\n",
             u.name, u.tenant_name, u.name), Some(&link)).await;

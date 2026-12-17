@@ -3,9 +3,9 @@
 // and they choose their own the first time they sign in.
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { Building2, KeyRound, Pencil, Plus, UserPlus, Wrench } from 'lucide-react'
+import { Building2, Copy, KeyRound, Pencil, Plus, UserPlus, Wrench } from 'lucide-react'
 import { api } from '@/shared/lib/api'
-import { Badge, Card, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, StatusBadge, useApi, useMutate } from '@/shared/components/ui'
+import { Badge, Card, EmptyState, Field, Modal, Notice, PageHeader, Skeleton, StatusBadge, useApi, useMutate, useSnack } from '@/shared/components/ui'
 import { date, money, num, relative } from '@/shared/lib/format'
 import { useCan } from '@/app/session'
 
@@ -108,6 +108,7 @@ export function Garages() {
     <>
       <PageHeader title="Garages" description="Outside garages that service company vehicles. Add the people at each garage: they sign in to the Garage portal to record services and tell drivers when a vehicle is ready."
         actions={edit && <button className="btn-primary" onClick={() => setForm(null)}><Plus aria-hidden className="h-4 w-4" />Add a garage</button>} />
+      <GarageSignInAddress />
       {isLoading ? <Skeleton className="h-48" /> : !items.length ? (
         <EmptyState title="No garages yet" text="Add the garages you use, then give their staff an account." action={edit && <button className="btn-primary" onClick={() => setForm(null)}><Plus aria-hidden className="h-4 w-4" />Add a garage</button>} />
       ) : (
@@ -152,5 +153,18 @@ export function Garages() {
       {adding && <PersonForm g={adding} onClose={() => setAdding(null)} />}
       {reset && <ResetPassword p={reset} onClose={() => setReset(null)} />}
     </>
+  )
+}
+
+/** Where garage people sign in: their own page, not the staff one. */
+function GarageSignInAddress() {
+  const snack = useSnack()
+  const url = `${window.location.origin}/garage-sign-in`
+  return (
+    <div className="mb-4"><Notice tone="blue">
+      <b>Garage sign-in page:</b> <span className="font-mono">{url}</span>
+      <button type="button" className="ml-2 inline-flex items-center gap-1 font-medium text-primary hover:underline" onClick={() => { navigator.clipboard?.writeText(url); snack({ tone: 'success', message: 'Address copied.' }) }}><Copy aria-hidden className="h-3.5 w-3.5" />Copy</button>
+      <span className="block text-[12px] text-ink-2">Garage people sign in only there; company staff can’t use it. New garage accounts get this address by email.</span>
+    </Notice></div>
   )
 }
