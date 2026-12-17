@@ -273,7 +273,7 @@ class _ShellState extends State<_ShellView> {
               },
               onProgressChanged: (_, p) => cubit.progress(p / 100),
               onTitleChanged: (_, t) { if (t != null) cubit.title(t); },
-              onLoadStop: (_, _) { cubit.pageLoaded(); _applyZoom(); _refreshNav(); _checkNotifications(); Future.delayed(const Duration(seconds: 4), _checkWifi); },
+              onLoadStop: (_, _) { cubit.pageLoaded(); _applyZoom(); _refreshNav(); Future.delayed(const Duration(seconds: 4), _checkWifi); },
               onUpdateVisitedHistory: (_, _, _) => _refreshNav(),
               onReceivedError: (_, req, err) { if (req.isForMainFrame ?? true) cubit.wentOffline(); },
               shouldOverrideUrlLoading: (_, nav) async {
