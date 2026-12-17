@@ -17,6 +17,20 @@ import { UserAvatar } from '@/shared/components/avatar'
 import { date, roleLabel } from '@/shared/lib/format'
 
 const PORTAL_LABEL: Record<string, string> = { employee: 'Employee', finance: 'Finance', garage: 'Garage', kitchen: 'Kitchen' }
+/** Lists of groups are shown by area: the most specific site a group opens (Kitchen, Garage,
+ *  Finance before the everyday Employee app); guest groups together at the end. */
+const AREA_ORDER = ['Employee', 'Finance', 'Kitchen', 'Garage', 'Guests', 'No site yet']
+const siteAreaOf = (g: any) => g.is_guest ? 'Guests'
+  : (['kitchen', 'garage', 'finance', 'employee'].map((p) => (g.portals ?? []).includes(p) ? PORTAL_LABEL[p] : null).find(Boolean) ?? 'No site yet')
+function byArea<T>(list: T[]): [string, T[]][] {
+  const m = new Map<string, T[]>()
+  for (const g of list) { const a = siteAreaOf(g); if (!m.has(a)) m.set(a, []); m.get(a)!.push(g) }
+  return [...m.entries()].sort((a, b) => AREA_ORDER.indexOf(a[0]) - AREA_ORDER.indexOf(b[0]))
+}
+/** The heading row of one area in a table. */
+const AreaRow = ({ area, count, cols }: { area: string; count: number; cols: number }) => (
+  <tr className="border-b border-line bg-muted/30"><td colSpan={cols} className="px-4 py-2 text-[12px] font-semibold uppercase tracking-wide text-ink-2">{area} <span className="font-normal normal-case tracking-normal text-ink-3">· {count}</span></td></tr>
+)
 const PORTAL_HELP: Record<string, string> = {
   employee: 'The everyday app: receipts, requests, meals and the areas below.',
   finance: 'The finance site: approvals, payments and reports.',
@@ -104,7 +118,7 @@ export function Groups({ openId }: { openId?: string } = {}) {
               <tr><th className="px-4 py-2.5 font-medium">Group name</th><th className="hidden px-4 py-2.5 font-medium md:table-cell">Type</th><th className="px-4 py-2.5 font-medium">Members</th><th className="hidden px-4 py-2.5 font-medium lg:table-cell">Access</th><th className="hidden px-4 py-2.5 font-medium xl:table-cell">Created</th><th className="w-10" /></tr>
             </thead>
             <tbody>
-              {shown.map((g) => (
+              {byArea(shown).map(([area, list]) => [<AreaRow key={`a-${area}`} area={area} count={list.length} cols={6} />, ...list.map((g) => (
                 <tr key={g.id} className={`cursor-pointer border-b border-line last:border-0 transition hover:bg-muted/50 ${openId === g.id ? 'bg-muted/60' : ''}`} onClick={() => open(g.id)}>
                   <td className="px-4 py-3">
                     <button className="flex items-center gap-3 text-left" onClick={(e) => { e.stopPropagation(); open(g.id) }}>
@@ -118,7 +132,7 @@ export function Groups({ openId }: { openId?: string } = {}) {
                   <td className="hidden px-4 py-3 text-ink-3 xl:table-cell">{g.created_at ? date(g.created_at) : '—'}</td>
                   <td className="px-2 py-3 text-ink-3"><ChevronRight aria-hidden className="h-4 w-4" /></td>
                 </tr>
-              ))}
+              ))])}
             </tbody>
           </table>
         )}
@@ -605,7 +619,7 @@ export function UserGroups({ userId, name, memberOf }: { userId: string; name: s
               </tr>
             </thead>
             <tbody>
-              {mine.map((g) => {
+              {byArea(mine).map(([area, list]) => [<AreaRow key={`a-${area}`} area={area} count={list.length} cols={6} />, ...list.map((g) => {
                 const on = sel.includes(g.id)
                 return (
                   <tr key={g.id} className={`border-b border-line last:border-0 ${on ? 'bg-muted/60' : 'hover:bg-muted/40'}`}>
@@ -621,7 +635,7 @@ export function UserGroups({ userId, name, memberOf }: { userId: string; name: s
                     <td className="px-4 py-3"><AvatarStack people={g.preview ?? []} total={g.members} /></td>
                   </tr>
                 )
-              })}
+              })])}
             </tbody>
           </table>
         )}
