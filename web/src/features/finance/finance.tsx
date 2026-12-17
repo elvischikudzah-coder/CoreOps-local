@@ -185,7 +185,7 @@ export function AllExpenses() {
     <>
       <PageHeader title="All receipts" description="Every submitted receipt claim in the company." />
       <Tabs label="Status" value={status} onChange={setStatus} tabs={[{ value: 'all', label: 'All' }, { value: 'pending', label: 'Pending' }, { value: 'approved', label: 'Approved' }, { value: 'rejected', label: 'Rejected' }]} />
-      <DataTable loading={isLoading} error={error} onRetry={refetch} rows={data?.items} columns={finExpenseCols} onRowClick={(r) => setOpen(r.id)} searchKeys={['reference', 'employee', 'merchant', 'department', 'category']} exportName="all-expenses" />
+      <DataTable loading={isLoading} error={error} onRetry={refetch} rows={data?.items} columns={finExpenseCols} onRowClick={(r) => setOpen(r.id)} groupBy={(r: any) => r.department} searchKeys={['reference', 'employee', 'merchant', 'department', 'category']} exportName="all-expenses" />
       <ExpenseDrawer id={open} onClose={() => setOpen(null)} financeMode />
     </>
   )

@@ -60,7 +60,7 @@ export function AssetRegistry() {
   return (
     <>
       <PageHeader title="Asset registry" />
-      <DataTable loading={isLoading} rows={data?.items} searchKeys={['asset_tag', 'serial', 'make', 'model', 'assigned_name']} exportName="it-assets" columns={[
+      <DataTable loading={isLoading} rows={data?.items} searchKeys={['asset_tag', 'serial', 'make', 'model', 'assigned_name']} exportName="it-assets" groupBy={(r: any) => r.device_type} columns={[
         { key: 'asset_tag', header: 'Asset tag', className: 'font-medium' }, { key: 'device_type', header: 'Type' }, { key: 'device', header: 'Device', render: (r) => `${r.make} ${r.model}` },
         { key: 'serial', header: 'Serial number' }, { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status} /> }, { key: 'assigned_name', header: 'Assigned to' },
         { key: 'cost', header: 'Cost', align: 'right', render: (r) => r.cost !== null ? money(r.cost, r.currency) : '—' }, { key: 'warranty_end', header: 'Warranty end', render: (r) => date(r.warranty_end) },

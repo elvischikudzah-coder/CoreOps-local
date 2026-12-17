@@ -726,10 +726,12 @@ function ColumnsMenu<T>({ cols }: { cols: ReturnType<typeof useColumnLayout<T>> 
 }
 
 export function DataTable<T extends Record<string, any>>({
-  columns, rows, loading, error, onRetry, onRowClick, searchKeys, pageSize = 25, emptyTitle = 'Nothing here yet', emptyText, toolbar, exportName, rowKey = 'id',
+  columns, rows, loading, error, onRetry, onRowClick, searchKeys, pageSize = 25, emptyTitle = 'Nothing here yet', emptyText, toolbar, exportName, rowKey = 'id', groupBy,
 }: {
   columns: Column<T>[]; rows?: T[]; loading?: boolean; error?: Error | null; onRetry?: () => void; onRowClick?: (r: T) => void; searchKeys?: string[]
   pageSize?: number; emptyTitle?: string; emptyText?: string; toolbar?: ReactNode; exportName?: string; rowKey?: string
+  /** Rows under a heading per group (department, province…), groups A–Z, rows in their order within. */
+  groupBy?: (r: T) => string | null | undefined
 }) {
   const [q, setQ] = useState('')
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null)
@@ -789,8 +791,18 @@ export function DataTable<T extends Record<string, any>>({
       const c = columns.find((x) => x.key === sort.key)
       if (c) out = [...out].sort((a, b) => { const x = val(a, c), y = val(b, c); return (x === y ? 0 : x === null || x === undefined ? 1 : y === null || y === undefined ? -1 : x > y ? 1 : -1) * sort.dir })
     }
+    if (groupBy) {
+      // Groups A–Z, rows without one last; the order inside a group stays as it was.
+      const g = (r: T) => groupBy(r) || ''
+      out = out.map((r, i) => [r, i] as const).sort((a, b) => { const x = g(a[0]), y = g(b[0]); return x === y ? a[1] - b[1] : !x ? 1 : !y ? -1 : x.localeCompare(y) }).map(([r]) => r)
+    }
     return out
-  }, [rows, q, sort, searchKeys, columns, picked, range, dateCol])
+  }, [rows, q, sort, searchKeys, columns, picked, range, dateCol, groupBy])
+  const groupCount = useMemo(() => {
+    const m = new Map<string, number>()
+    if (groupBy) for (const r of filtered) { const k = groupBy(r) || ''; m.set(k, (m.get(k) ?? 0) + 1) }
+    return m
+  }, [filtered, groupBy])
   useEffect(() => setPage(0), [q, rows?.length, picked, range])
   const chips = [
     ...(q ? [{ key: 'q', label: `Search: “${q}”`, onRemove: () => setQ('') }] : []),
@@ -870,7 +882,14 @@ export function DataTable<T extends Record<string, any>>({
               {loading && Array.from({ length: 5 }).map((_, i) => (
                 <tr key={i}>{cols.visible.map((c) => <td key={c.key} className="border-b border-line px-4 py-3.5"><Skeleton /></td>)}</tr>
               ))}
-              {!loading && shown.map((r, i) => (
+              {!loading && shown.map((r, i) => {
+                const grp = groupBy ? groupBy(r) || '' : null
+                const heading = grp !== null && (i === 0 || (groupBy!(shown[i - 1]) || '') !== grp)
+                return [heading && (
+                  <tr key={`group-${grp}-${i}`}><td colSpan={cols.visible.length} className="border-b border-line bg-bg/60 px-4 pb-2 pt-4 text-[12px] font-semibold uppercase tracking-wide text-ink-2">
+                    {grp || 'Not set'} <span className="font-normal normal-case tracking-normal text-ink-3">· {groupCount.get(grp!) ?? 0}</span>
+                  </td></tr>
+                ), (
                 <tr
                   key={r[rowKey] ?? i}
                   onClick={onRowClick ? () => onRowClick(r) : undefined}
@@ -882,7 +901,7 @@ export function DataTable<T extends Record<string, any>>({
                     <td key={c.key} className={`border-b border-line px-4 py-3.5 align-middle text-[13px] ${cols.layout.widths[c.key] ? 'truncate' : ''} ${c.align === 'right' ? 'tabular text-right' : ''} ${c.className ?? ''}`}>{c.render ? c.render(r) : r[c.key] ?? '—'}</td>
                   ))}
                 </tr>
-              ))}
+              )]})}
             </tbody>
           </table>
           {!loading && !filtered.length && <EmptyState title={chips.length ? 'No results' : emptyTitle} text={chips.length ? 'Try a different search or clear some filters.' : emptyText} action={chips.length ? <button className="btn-secondary btn-sm" onClick={clearAll}>Clear all filters</button> : undefined} />}

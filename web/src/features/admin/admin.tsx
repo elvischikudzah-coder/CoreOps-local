@@ -84,7 +84,7 @@ export function Users({ guests }: { guests: boolean }) {
   return (
     <>
       <PageHeader title={guests ? 'Guests' : 'Users'} description={guests ? 'Guests have time-limited access that ends automatically on the expiry date.' : 'Everyone in your company. Open someone to manage their access, groups and password.'} />
-      <UserTable title={guests ? 'Guest details' : 'User details'} rows={rows} loading={isLoading} error={error} onRetry={refetch}
+      <UserTable title={guests ? 'Guest details' : 'User details'} rows={rows} loading={isLoading} error={error} onRetry={refetch} groupBy={guests ? undefined : (r) => r.department}
         onView={(r) => nav(`/admin/users/${r.id}`)} onEdit={(r) => nav(`/admin/users/${r.id}`)}
         onAccess={canManage ? access : undefined} canAccess={(r) => r.id !== me.user.id}
         onDelete={canManage ? (rs) => setDeleting(rs.map((r) => r.id)) : undefined}
@@ -436,7 +436,7 @@ export function Locations() {
   return (
     <>
       <PageHeader title="Locations" description="Every booth and branch on the map. Remove one that is wrong or has closed: it disappears from the map and lists, and its inspections stay in the audit log. Provincial Managers can remove their own locations; heads of department and people you give “Remove locations” (Roles and Groups, or a person’s access) can remove any." />
-      <DataTable loading={isLoading} error={error} onRetry={refetch} rows={data?.items} searchKeys={['name', 'province', 'managers', 'address']} exportName="locations" columns={[
+      <DataTable loading={isLoading} error={error} onRetry={refetch} rows={data?.items} searchKeys={['name', 'province', 'managers', 'address']} exportName="locations" groupBy={(r: any) => r.province} columns={[
         { key: 'name', header: 'Location', className: 'font-medium' }, { key: 'loc_type', header: 'Type' }, { key: 'province', header: 'Province' },
         { key: 'managers', header: 'Provincial Managers', render: (r) => r.managers ?? '—' },
         { key: 'score', header: 'Score', align: 'right', render: (r) => r.score == null ? '—' : `${r.score}%` },

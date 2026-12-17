@@ -58,7 +58,7 @@ function RowMenu({ items }: { items: MenuItem[] }) {
   )
 }
 
-export function UserTable({ title = 'User details', rows, loading, error, onRetry, onView, onEdit, onAccess, canAccess, onDelete, menu, actions, extra, emptyText, pageSize = 10 }: {
+export function UserTable({ title = 'User details', rows, loading, error, onRetry, onView, onEdit, onAccess, canAccess, onDelete, menu, actions, extra, emptyText, pageSize = 10, groupBy }: {
   title?: string; rows?: UserRowT[]; loading?: boolean; error?: Error | null; onRetry?: () => void
   onView?: (r: UserRowT) => void; onEdit?: (r: UserRowT) => void
   /** Turn a person's access on (true) or off (false). */
@@ -72,6 +72,8 @@ export function UserTable({ title = 'User details', rows, loading, error, onRetr
   /** One extra column (e.g. guests' access end date). */
   extra?: { header: string; render: (r: UserRowT) => ReactNode }
   emptyText?: string; pageSize?: number
+  /** People under a heading per group (e.g. department), groups A–Z, those without one last. */
+  groupBy?: (r: UserRowT) => string | null | undefined
 }) {
   const all = rows ?? []
   const [q, setQ] = useState('')
@@ -92,7 +94,15 @@ export function UserTable({ title = 'User details', rows, loading, error, onRetr
     return all.filter((r) => (!s || `${r.name} ${r.email} ${r.sub ?? ''} ${r.department ?? ''}`.toLowerCase().includes(s))
       && Object.entries(picked).every(([k, v]) => !v.length || v.includes(String((r as any)[k] ?? '')))
       && (!b || ((r.created_at ?? '').slice(0, 10) >= b[0] && (r.created_at ?? '').slice(0, 10) <= b[1])))
-  }, [all, q, picked, range])
+      .map((r, i) => [r, i] as const)
+      .sort((a, b) => { if (!groupBy) return a[1] - b[1]; const x = groupBy(a[0]) || '', y = groupBy(b[0]) || ''; return x === y ? a[1] - b[1] : !x ? 1 : !y ? -1 : x.localeCompare(y) })
+      .map(([r]) => r)
+  }, [all, q, picked, range, groupBy])
+  const groupCount = useMemo(() => {
+    const m = new Map<string, number>()
+    if (groupBy) for (const r of filtered) { const k = groupBy(r) || ''; m.set(k, (m.get(k) ?? 0) + 1) }
+    return m
+  }, [filtered, groupBy])
   useEffect(() => setPage(0), [q, picked, range, all.length])
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize))
   const shown = filtered.slice(page * pageSize, page * pageSize + pageSize)
@@ -162,10 +172,16 @@ export function UserTable({ title = 'User details', rows, loading, error, onRetr
             </thead>
             <tbody>
               {loading && Array.from({ length: 5 }).map((_, i) => <tr key={i}><td colSpan={10} className="border-b border-line px-3 py-4"><Skeleton /></td></tr>)}
-              {!loading && shown.map((r) => {
+              {!loading && shown.map((r, i) => {
                 const on = r.status !== 'suspended'
                 const can = !!onAccess && (canAccess?.(r) ?? true)
-                return (
+                const grp = groupBy ? groupBy(r) || '' : null
+                const heading = grp !== null && (i === 0 || (groupBy!(shown[i - 1]) || '') !== grp)
+                return [heading && (
+                  <tr key={`group-${grp}`}><td colSpan={10} className="border-b border-line px-3 pb-2 pt-4 text-[12px] font-semibold uppercase tracking-wide text-ink-2">
+                    {grp || 'No department'} <span className="font-normal normal-case tracking-normal text-ink-3">· {groupCount.get(grp!) ?? 0}</span>
+                  </td></tr>
+                ), (
                   <tr key={r.id} onClick={onView ? () => onView(r) : undefined} className={`text-[13px] text-ink-body ${onView ? 'cursor-pointer hover:bg-bg/60' : ''} ${sel.has(r.id) ? 'bg-primary-tint/50' : ''}`}>
                     <td className="border-b border-line px-3 py-3" onClick={(e) => e.stopPropagation()}>
                       <button type="button" role="checkbox" aria-checked={sel.has(r.id)} aria-label={`Select ${r.name}`} className="cursor-pointer"
@@ -188,7 +204,7 @@ export function UserTable({ title = 'User details', rows, loading, error, onRetr
                     </td>}
                     <td className="border-b border-line px-3 py-3 text-right" onClick={(e) => e.stopPropagation()}><span className="inline-flex"><RowMenu items={(menu ?? defaultMenu)(r)} /></span></td>
                   </tr>
-                )
+                )]
               })}
             </tbody>
           </table>
