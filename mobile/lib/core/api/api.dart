@@ -9,7 +9,6 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:vantora/core/offline/offline_store.dart';
-import 'package:vantora/features/map/data/offline_maps.dart';
 
 class ApiError implements Exception {
   final int status;
@@ -124,7 +123,6 @@ class Session extends ChangeNotifier {
     try { await _secure.delete(key: 'token'); } catch (_) {}
     // Nothing of this person's stays on the device.
     await ReadCache.clear();
-    await OfflineMaps.clear(); // the maps of this person's locations
     await Outbox.i.clear();
     notifyListeners();
   }
