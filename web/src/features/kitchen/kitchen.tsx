@@ -4,9 +4,9 @@ import { M365Settings } from '@/features/kitchen/lunch'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { CalendarDays, ChefHat, Clock, MapPin, Percent, Plus, Settings2, UserRoundPlus, Users, Utensils, X } from 'lucide-react'
+import { CalendarDays, ChefHat, Clock, MapPin, Percent, Plus, Settings2, Users, Utensils } from 'lucide-react'
 import { api, qs } from '@/shared/lib/api'
-import { ChartCard, ChartGrid } from '@/shared/components/charts'
+import { ChartCard } from '@/shared/components/charts'
 import {
   Badge, Card, EmptyState, Field, Modal, Notice, PageHeader, PillSelect, Skeleton, StatCard, StatGrid, Tabs, useApi, useMutate,
 } from '@/shared/components/ui'
@@ -65,68 +65,6 @@ export function KitchenDashboard() {
         </Card>
       </div>
     </>
-  )
-}
-
-// ------------------------------------------------------------------ staff
-
-export function KitchenStaff() {
-  const { data, isLoading } = useApi<any>('/api/kitchen/staff')
-  const qc = useQueryClient()
-  const { busy, run } = useMutate()
-  const [adding, setAdding] = useState<string | null>(null)
-  const remove = async (role: any, m: any) => {
-    if (!confirm(`Remove ${m.name} from ${role.name}?`)) return
-    if (await run(() => api(`/api/kitchen/staff/${m.id}/${role.key}`, { method: 'DELETE' }), `${m.name} removed from ${role.name}.`)) qc.invalidateQueries()
-  }
-  return (
-    <>
-      <PageHeader title="Kitchen staff" description="Kitchen roles are permission groups. Adding someone to a role gives them that role's access straight away; it's recorded in the audit log." />
-      {isLoading ? <Skeleton className="h-64" /> : (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {(data?.roles ?? []).map((r: any) => (
-            <Card key={r.key} title={r.name} description={r.description} actions={data.can_manage && <button className="btn-secondary btn-sm" onClick={() => setAdding(r.key)}><UserRoundPlus aria-hidden className="h-4 w-4" />Add</button>}>
-              <div className="mb-3 flex flex-wrap gap-1.5">{r.permissions.map((p: string) => <Badge key={p}>{p}</Badge>)}</div>
-              {r.members.length ? (
-                <ul className="divide-y divide-line">
-                  {r.members.map((m: any) => (
-                    <li key={m.id} className="flex items-center gap-3 py-2.5 text-[13px]">
-                      <UserAvatar id={m.id} name={m.name} avatar={m.avatar} size={30} />
-                      <span className="min-w-0 flex-1"><span className="block truncate font-medium text-ink-strong">{m.name}</span><span className="text-[12px] text-ink-3">{[m.job_title, m.department].filter(Boolean).join(' · ') || m.email}</span></span>
-                      {m.status !== 'active' && <Badge tone="warning">{m.status}</Badge>}
-                      {data.can_manage && <button className="btn-ghost btn-sm" aria-label={`Remove ${m.name}`} title="Remove from role" disabled={busy} onClick={() => remove(r, m)}><X aria-hidden className="h-4 w-4" /></button>}
-                    </li>
-                  ))}
-                </ul>
-              ) : <p className="text-[13px] text-ink-3">Nobody in this role yet.</p>}
-            </Card>
-          ))}
-        </div>
-      )}
-      {adding && <AddStaff role={data.roles.find((r: any) => r.key === adding)} people={data.people} onClose={() => setAdding(null)} />}
-    </>
-  )
-}
-
-function AddStaff({ role, people, onClose }: { role: any; people: any[]; onClose: () => void }) {
-  const qc = useQueryClient()
-  const { busy, run } = useMutate()
-  const [q, setQ] = useState('')
-  const inRole = new Set(role.members.map((m: any) => m.id))
-  const list = people.filter((p) => !inRole.has(p.id) && (!q || `${p.name} ${p.email} ${p.department ?? ''}`.toLowerCase().includes(q.toLowerCase())))
-  const add = async (p: any) => { if (await run(() => api('/api/kitchen/staff', { body: { user_id: p.id, role: role.key } }), `${p.name} is now ${role.name}.`)) { qc.invalidateQueries(); onClose() } }
-  return (
-    <Modal open onClose={onClose} title={`Add to ${role.name}`}>
-      <input aria-label="Search people" autoFocus className="input mb-3" placeholder="Search name, email or department…" value={q} onChange={(e) => setQ(e.target.value)} />
-      <ul className="max-h-80 space-y-1 overflow-y-auto">
-        {list.map((p) => (
-          <li key={p.id}><button disabled={busy} onClick={() => add(p)} className="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-left text-[13px] hover:bg-muted">
-            <UserAvatar id={p.id} name={p.name} avatar={p.avatar} size={28} /><span className="flex-1"><b className="font-medium text-ink-strong">{p.name}</b><span className="block text-ink-3">{p.department ?? p.email}</span></span><Plus aria-hidden className="h-4 w-4 text-primary" />
-          </button></li>
-        ))}
-        {!list.length && <li className="px-3 py-6 text-center text-[13px] text-ink-3">No one matches.</li>}
-      </ul>
-    </Modal>
   )
 }
 

@@ -91,7 +91,6 @@ const ROUTES: R[] = [
   ['/kitchen/dishes', () => L(KL, 'KitchenDishes')],
   ['/kitchen/sheets', () => L(KL, 'LunchSheets')],
   ['/meals/order', () => L(KO, 'OrderFood')],
-  ['/kitchen/staff', () => L(K, 'KitchenStaff')],
   ['/kitchen/settings', () => L(K, 'KitchenSettings')],
   ['/it-assets', () => L(IT, 'AssetsOverview')],
   ['/it-assets/registry', () => L(IT, 'AssetRegistry')],

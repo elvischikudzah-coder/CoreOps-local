@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
-    routing::{delete, get, post, put},
+    routing::{get, post, put},
 };
 use chrono::{Datelike, Duration, NaiveDate, Utc};
 use serde::Deserialize;
@@ -21,7 +21,6 @@ use crate::{
     auth::AuthUser,
     db::{all, one},
     error::{AppError, AppResult, bad},
-    seed::KITCHEN_ROLES,
     state::AppState,
     util::*,
 };
@@ -133,7 +132,7 @@ async fn dashboard(State(st): State<AppState>, u: AuthUser, Query(q): Query<Dash
         },
         "per_day": per_day, "by_department": by_department, "by_weekday": by_weekday, "recent": recent,
         "meal_types": meal_types, "departments": departments,
-        "can": {"mark": u.perms.can("ops.kitchen", "create"), "settings": u.perms.can("kit.settings", "view"), "staff": u.perms.can("kit.staff", "view")},
+        "can": {"mark": u.perms.can("ops.kitchen", "create"), "settings": u.perms.can("kit.settings", "view")},
     })))
 }
 
@@ -247,69 +246,6 @@ async fn update_meal_type(State(st): State<AppState>, u: AuthUser, Path(id): Pat
     Ok(Json(json!({"ok": true})))
 }
 
-// ------------------------------------------------------------------ kitchen staff
-
-async fn staff(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
-    u.require("kit.staff", "view")?;
-    let t = &u.tenant_id;
-    let mut roles = Vec::new();
-    for (key, _, _, perms, _) in KITCHEN_ROLES {
-        let Some(g) = one(crate::db::query("SELECT g.id, g.name, g.description FROM kitchen_roles kr JOIN groups g ON g.id = kr.group_id WHERE kr.tenant_id = ? AND kr.role_key = ?")
-            .bind(t).bind(key), &st.db).await? else { continue };
-        let members = all(crate::db::query(
-            "SELECT u.id, u.name, u.email, u.avatar, u.status, u.job_title, d.name AS department FROM group_members gm JOIN users u ON u.id = gm.user_id
-             LEFT JOIN departments d ON d.id = u.department_id WHERE gm.group_id = ? ORDER BY u.name"
-        ).bind(g["id"].as_str().unwrap_or_default()), &st.db).await?;
-        let can: Vec<String> = perms.iter().map(|(f, a)| format!("{} ({})", crate::perms::feature(f).map(|x| x.label).unwrap_or(f), a.join(", "))).collect();
-        roles.push(json!({"key": key, "group_id": g["id"], "name": g["name"], "description": g["description"], "members": members, "permissions": can}));
-    }
-    let manage = u.perms.can("kit.staff", "manage");
-    let people = if manage {
-        all(crate::db::query("SELECT u.id, u.name, u.email, u.avatar, d.name AS department FROM users u LEFT JOIN departments d ON d.id = u.department_id
-                         WHERE u.tenant_id = ? AND u.status IN ('active','invited') AND u.role NOT IN ('garage') ORDER BY u.name").bind(t), &st.db).await?
-    } else { vec![] };
-    Ok(Json(json!({"roles": roles, "people": people, "can_manage": manage})))
-}
-
-async fn role_group(st: &AppState, tenant: &str, role: &str) -> AppResult<(String, String)> {
-    let r: Option<(String, String)> = crate::db::query_as("SELECT g.id, g.name FROM kitchen_roles kr JOIN groups g ON g.id = kr.group_id WHERE kr.tenant_id = ? AND kr.role_key = ?")
-        .bind(tenant).bind(role).fetch_optional(&st.db).await?;
-    r.ok_or_else(|| bad("Unknown kitchen role."))
-}
-
-#[derive(Deserialize)]
-struct StaffBody { user_id: Option<String>, role: Option<String> }
-
-async fn add_staff(State(st): State<AppState>, u: AuthUser, Json(b): Json<StaffBody>) -> AppResult<Json<Value>> {
-    u.require("kit.staff", "manage")?;
-    let who = req_str(&b.user_id, "Person")?;
-    let (gid, gname) = role_group(&st, &u.tenant_id, &req_str(&b.role, "Role")?).await?;
-    let person: Option<(String, String)> = crate::db::query_as("SELECT name, role FROM users WHERE id = ? AND tenant_id = ? AND status IN ('active','invited')")
-        .bind(&who).bind(&u.tenant_id).fetch_optional(&st.db).await?;
-    let (name, role) = person.ok_or_else(|| bad("Choose a person in your company."))?;
-    if role == "garage" { return Err(bad("Garage accounts can only use the Garage portal.")); }
-    let r = crate::db::query("INSERT INTO group_members (group_id, user_id, tenant_id) VALUES (?,?,?) ON CONFLICT DO NOTHING").bind(&gid).bind(&who).bind(&u.tenant_id).execute(&st.db).await?;
-    if r.rows_affected() == 0 { return Err(bad(format!("{name} is already {gname}."))); }
-    crate::routes::admin::bump_perm_version(&st, &u.tenant_id).await?;
-    u.audit(&st, "kitchen.staff_added", Some(&name), Some(&gname)).await;
-    Ok(Json(json!({"ok": true})))
-}
-
-async fn remove_staff(State(st): State<AppState>, u: AuthUser, Path((who, role)): Path<(String, String)>) -> AppResult<Json<Value>> {
-    u.require("kit.staff", "manage")?;
-    let (gid, gname) = role_group(&st, &u.tenant_id, &role).await?;
-    if role == "manager" && u.role != "company_admin" {
-        let managers: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM group_members WHERE group_id = ?").bind(&gid).fetch_one(&st.db).await?;
-        if managers <= 1 { return Err(bad("The kitchen needs at least one Kitchen Manager. Add another before removing this one.")); }
-    }
-    let r = crate::db::query("DELETE FROM group_members WHERE group_id = ? AND user_id = ? AND tenant_id = ?").bind(&gid).bind(&who).bind(&u.tenant_id).execute(&st.db).await?;
-    if r.rows_affected() == 0 { return Err(AppError::NotFound); }
-    crate::routes::admin::bump_perm_version(&st, &u.tenant_id).await?;
-    let name: Option<String> = crate::db::query_scalar("SELECT name FROM users WHERE id = ?").bind(&who).fetch_optional(&st.db).await?;
-    u.audit(&st, "kitchen.staff_removed", name.as_deref(), Some(&gname)).await;
-    Ok(Json(json!({"ok": true})))
-}
-
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/kitchen/dashboard", get(dashboard))
@@ -318,8 +254,6 @@ pub fn routes() -> Router<AppState> {
         .route("/api/kitchen/locations/{id}", put(update_location))
         .route("/api/kitchen/meal-types", post(create_meal_type))
         .route("/api/kitchen/meal-types/{id}", put(update_meal_type))
-        .route("/api/kitchen/staff", get(staff).post(add_staff))
-        .route("/api/kitchen/staff/{user}/{role}", delete(remove_staff))
 }
 
 #[cfg(test)]

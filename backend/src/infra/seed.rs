@@ -62,10 +62,10 @@ pub async fn default_groups(db: &PgPool, tenant: &str) -> sqlx::Result<()> {
 /// Kitchen roles: (role key, group name, description, permissions, portals).
 /// "Kitchen Staff" already exists (meal marking); it becomes the Staff role.
 pub static KITCHEN_ROLES: &[(&str, &str, &str, &[(&str, &[&str])], &[&str])] = &[
-    ("manager", "Kitchen Manager", "Runs the kitchen: dashboard, kitchen staff and roles, kitchen settings, meal marking.",
-        &[("kit.dashboard", &["view"]), ("kit.staff", &["view", "manage"]), ("kit.settings", &["view", "manage"]), ("ops.kitchen", &["view", "create", "manage"])], &["kitchen", "employee"]),
-    ("supervisor", "Kitchen Supervisor", "Supervises daily service: dashboard, kitchen staff list and settings (view), meal marking.",
-        &[("kit.dashboard", &["view"]), ("kit.staff", &["view"]), ("kit.settings", &["view"]), ("ops.kitchen", &["view", "create"])], &["kitchen", "employee"]),
+    ("manager", "Kitchen Manager", "Runs the kitchen: dashboard, kitchen settings, meal marking. The Company Admin adds and removes kitchen staff.",
+        &[("kit.dashboard", &["view"]), ("kit.settings", &["view", "manage"]), ("ops.kitchen", &["view", "create", "manage"])], &["kitchen", "employee"]),
+    ("supervisor", "Kitchen Supervisor", "Supervises daily service: dashboard, kitchen settings (view), meal marking.",
+        &[("kit.dashboard", &["view"]), ("kit.settings", &["view"]), ("ops.kitchen", &["view", "create"])], &["kitchen", "employee"]),
     ("staff", "Kitchen Staff", "Daily meal marking, monthly summary and Excel downloads.",
         &[("kit.dashboard", &["view"]), ("ops.kitchen", &["view", "create", "manage"])], &["kitchen", "employee"]),
     ("inventory", "Kitchen Inventory Officer", "Kitchen dashboard now; stock and receiving when Inventory is delivered.",

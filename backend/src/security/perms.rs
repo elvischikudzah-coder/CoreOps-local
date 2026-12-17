@@ -102,7 +102,6 @@ pub static FEATURES: &[Feature] = &[
     f!("gar.invoices", "Garage Invoicing", "garage", Some("fleet_garage"), ["view", "create", "submit"]),
     // Kitchen portal (Kitchen module, Phase 1)
     f!("kit.dashboard", "Kitchen dashboard", "kitchen", Some("kitchen"), ["view"]),
-    f!("kit.staff", "Kitchen staff and roles", "kitchen", Some("kitchen"), ["view", "manage"]),
     f!("kit.settings", "Kitchen settings (locations, meal types, policies)", "kitchen", Some("kitchen"), ["view", "manage"]),
     // Company Admin portal (role-bound, never granted by groups)
     f!("adm.users", "Users", "admin", None, ["view", "create", "edit", "manage"]),
@@ -455,7 +454,6 @@ static NAV: &[Def] = &[
     ("kitchen", "Overview", "korders", "Food orders", "utensils", "/kitchen/orders", Some("kit.dashboard"), &[]),
     ("kitchen", "Overview", "kdishes", "Daily dishes", "chef-hat", "/kitchen/dishes", Some("kit.dashboard"), &[]),
     ("kitchen", "Overview", "ksheets", "Lunch sheets", "calendar", "/kitchen/sheets", Some("kit.dashboard"), &[]),
-    ("kitchen", "Administration", "kstaff", "Kitchen staff", "users", "/kitchen/staff", Some("kit.staff"), &[]),
     ("kitchen", "Administration", "ksettings", "Kitchen settings", "settings", "/kitchen/settings", Some("kit.settings"), &[]),
     // ---- Company Admin
     ("admin", "Overview", "adash", "Dashboard", "layout-dashboard", "/admin/dashboard", Some("adm.users"), &[]),

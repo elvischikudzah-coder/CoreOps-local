@@ -507,15 +507,20 @@ async fn kitchen_portal_and_company_module_switch() {
     let (mut c, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
     assert_eq!(c.req("GET", "/api/kitchen/dashboard", None).await.0, StatusCode::FORBIDDEN);
 
-    // The manager adds Chipo as Kitchen Staff: dashboard yes, settings and staff management no.
-    let (_, staff) = k.req("GET", "/api/kitchen/staff", None).await;
-    let chipo = staff["people"].as_array().unwrap().iter().find(|p| p["email"] == "chipo@demo.co.zw").unwrap()["id"].as_str().unwrap().to_string();
-    assert_eq!(k.req("POST", "/api/kitchen/staff", Some(json!({"user_id": chipo, "role": "staff"}))).await.0, StatusCode::OK);
+    // Kitchen staff are managed by the Company Admin (Groups), not in the kitchen portal.
+    assert!(!nav_paths(&me).contains(&"/kitchen/staff".to_string()));
+    assert_eq!(k.req("GET", "/api/kitchen/staff", None).await.0, StatusCode::NOT_FOUND);
+    let (mut a, _) = Client::login(&app, "admin@demo.co.zw", PW).await;
+    let chipo: String = crate::db::query_scalar("SELECT id FROM users WHERE email = 'chipo@demo.co.zw'").fetch_one(&_st.db).await.unwrap();
+    let group: String = crate::db::query_scalar("SELECT group_id FROM kitchen_roles WHERE role_key = 'staff'").fetch_one(&_st.db).await.unwrap();
+    let (_, g) = a.req("GET", &format!("/api/admin/groups/{group}"), None).await;
+    let mut members: Vec<String> = g["members"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap().to_string()).collect();
+    members.push(chipo.clone());
+    let (s, e) = a.req("PUT", &format!("/api/admin/groups/{group}"), Some(json!({"name": g["name"], "description": g["description"], "member_ids": members}))).await;
+    assert_eq!(s, StatusCode::OK, "{e}");
+    // Chipo is now Kitchen Staff: dashboard yes, settings no.
     assert_eq!(c.req("GET", "/api/kitchen/dashboard", None).await.0, StatusCode::OK);
     assert_eq!(c.req("PUT", "/api/kitchen/settings", Some(json!({"kitchen_name": "X", "registration_cutoff": "10:00"}))).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(c.req("GET", "/api/kitchen/staff", None).await.0, StatusCode::FORBIDDEN);
-    // A role that isn't a kitchen role is refused.
-    assert_eq!(k.req("POST", "/api/kitchen/staff", Some(json!({"user_id": chipo, "role": "finance"}))).await.0, StatusCode::BAD_REQUEST);
 
     // Settings are validated and saved.
     let (s, _) = k.req("PUT", "/api/kitchen/settings", Some(json!({"kitchen_name": "Head office canteen", "registration_cutoff": "09:30", "max_meals_per_day": 1}))).await;
@@ -523,13 +528,7 @@ async fn kitchen_portal_and_company_module_switch() {
     assert_eq!(k.req("PUT", "/api/kitchen/settings", Some(json!({"kitchen_name": "Y", "registration_cutoff": "9:30"}))).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(k.req("POST", "/api/kitchen/meal-types", Some(json!({"name": "Supper", "starts_at": "19:00", "ends_at": "18:00"}))).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(k.req("POST", "/api/kitchen/meal-types", Some(json!({"name": "Supper", "starts_at": "18:00", "ends_at": "19:30", "expected_qty": 5}))).await.0, StatusCode::OK);
-    // The last Kitchen Manager can't remove themselves.
-    let (_, me) = k.req("GET", "/api/me", None).await;
-    let kid = me["user"]["id"].as_str().unwrap().to_string();
-    assert_eq!(k.req("DELETE", &format!("/api/kitchen/staff/{kid}/manager"), None).await.0, StatusCode::BAD_REQUEST);
-
     // Company Admin switches the module off: menus and API go, data stays.
-    let (mut a, _) = Client::login(&app, "admin@demo.co.zw", PW).await;
     assert_eq!(a.req("PUT", "/api/admin/modules/kitchen", Some(json!({"in_use": false}))).await.0, StatusCode::OK);
     let (_, me) = k.req("GET", "/api/me", None).await;
     assert!(!has(&me, "kit.dashboard") && !has(&me, "ops.kitchen"));
@@ -1363,7 +1362,7 @@ async fn every_page_loads_for_every_demo_account() {
         "/api/fleet/fuel", "/api/fleet/garages", "/api/fleet/issues", "/api/fleet/mileage", "/api/fleet/monitors", "/api/fleet/schedule", "/api/fleet/vehicles",
         "/api/garage/catalog", "/api/garage/jobs", "/api/garage/lookup?plate=AB", "/api/garage/vehicles", "/api/home", "/api/it-assets", "/api/kitchen/daily",
         "/api/kitchen/dashboard", "/api/kitchen/dishes", "/api/kitchen/export.xlsx", "/api/kitchen/m365", "/api/kitchen/orders", "/api/kitchen/people",
-        "/api/kitchen/requests", "/api/kitchen/settings", "/api/kitchen/sheets", "/api/kitchen/staff", "/api/kitchen/summary", "/api/kitchen/workbook.xlsx",
+        "/api/kitchen/requests", "/api/kitchen/settings", "/api/kitchen/sheets", "/api/kitchen/summary", "/api/kitchen/workbook.xlsx",
         "/api/me", "/api/me/department", "/api/me/profile", "/api/me/sessions", "/api/meals/dietary", "/api/meals/mine", "/api/meals/orders", "/api/my-assets",
         "/api/my-vehicle", "/api/my-vehicle/issues", "/api/notifications", "/api/notifications/activity", "/api/ocr/documents", "/api/ocr/export.xlsx",
         "/api/ocr/receipts", "/api/ocr/review/people", "/api/ocr/status", "/api/options", "/api/profile", "/api/receipts", "/api/requests",
