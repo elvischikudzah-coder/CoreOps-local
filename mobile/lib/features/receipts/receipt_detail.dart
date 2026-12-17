@@ -1,6 +1,6 @@
 // One receipt: the photo (clean copy or original), what Vantora read, and the details to check.
-// "Save" keeps the details; "Confirm and send" also sends the claim to Finance. Approved receipts
-// are final: shown, never edited.
+// While it can be changed: a form ("Save for later", or "Confirm and send" to Finance). Once sent
+// or approved: a read-only page with the amount, the details, who decided and the claim's history.
 import 'package:flutter/material.dart';
 
 import 'package:vantora/core/api/api.dart';
@@ -25,6 +25,9 @@ class _ReceiptDetailState extends State<ReceiptDetail> {
   List<String> currencies = const ['USD', 'ZWG', 'ZAR'];
   bool original = false, busy = false;
   final errors = <String, String>{};
+  /// The claim behind the receipt (GET /api/expenses/{id}): its details and history.
+  Map<String, dynamic>? claim;
+  List<Map<String, dynamic>> events = const [];
 
   /// Editable while it's not approved and its claim hasn't gone to Finance.
   bool get editable => !r.approved && !r.reading && (r.claimStatus == null || r.claimStatus == 'Draft');
@@ -46,6 +49,42 @@ class _ReceiptDetailState extends State<ReceiptDetail> {
         if (category != null && !categories.contains(category)) category = null;
       });
     }).catchError((_) {});
+    _loadClaim();
+  }
+
+  Future<void> _loadClaim() async {
+    final id = r.j['expense_id'];
+    if (id == null) return;
+    try {
+      final c = await Api.get('/api/expenses/$id');
+      if (!mounted || c is! Map) return;
+      setState(() {
+        claim = Map<String, dynamic>.from(c['expense'] as Map? ?? const {});
+        events = [for (final e in (c['events'] as List? ?? const [])) Map<String, dynamic>.from(e as Map)];
+      });
+    } catch (_) {}
+  }
+
+  bool get canWithdraw => r.forName == null && const ['Submitted', 'Pending approval'].contains(claim?['status'] ?? r.claimStatus);
+
+  Future<void> _withdraw() async {
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Withdraw this claim?'),
+      content: const Text('Finance won’t see it any more. The receipt stays here, and you can correct it and send it again.'),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep it')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Withdraw'))],
+    ));
+    if (ok != true) return;
+    setState(() => busy = true);
+    try {
+      final res = await Api.post('/api/expenses/${r.j['expense_id']}/withdraw', const {});
+      if (!mounted) return;
+      toast(context, res is Map && res['queued'] == true ? '${res['message']}' : 'Claim withdrawn.');
+      Navigator.pop(context, true);
+    } on ApiError catch (e) {
+      if (mounted) toast(context, e.message, error: true);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
 
   Future<void> _save(bool send) async {
@@ -136,11 +175,24 @@ class _ReceiptDetailState extends State<ReceiptDetail> {
         if (r.reading) Padding(padding: const EdgeInsets.only(top: 12), child: LinearProgressIndicator(value: r.percent / 100)),
         if (r.toCheck && r.reasons.isNotEmpty) _Box(color: Tone.warning(context), title: 'Please check', lines: r.reasons),
         if (r.changes.isNotEmpty) _Box(color: r.checkValues ? Tone.error(context) : Tone.info(context), title: r.checkValues ? 'These values don’t match the receipt' : 'Values were corrected', lines: r.changes),
-        if (r.approved) _Note('${r.approvedText}. It can’t be changed.'),
-        if (!editable && !r.approved && !r.reading && r.claimStatus != null) _Note('Sent to Finance (${r.claimStatus}), so it can’t be changed here.'),
+        if (r.claimStatus == 'Rejected') _Box(color: Tone.error(context), title: 'Rejected${claim?['decided_by'] != null ? ' by ${claim!['decided_by']}' : ''}', lines: [(claim?['decision_note'] as String?) ?? 'Finance didn’t give a reason.']),
         const SizedBox(height: 16),
-        // ---- the details
-        if (!r.reading) ...[
+        // ---- sent or approved: shown, not edited
+        if (!r.reading && !editable) ...[
+          _Summary(r: r, claim: claim),
+          if (events.isNotEmpty) ...[
+            const SizedBox(height: 20),
+            Text('History', style: t.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 8),
+            _History(events: events),
+          ],
+          if (canWithdraw) ...[
+            const SizedBox(height: 20),
+            OutlinedButton.icon(onPressed: busy ? null : _withdraw, icon: const Icon(Icons.undo_rounded), label: const Text('Withdraw claim')),
+          ],
+        ],
+        // ---- the details to check
+        if (!r.reading && editable) ...[
           TextField(controller: shop, enabled: editable, textCapitalization: TextCapitalization.words,
               decoration: InputDecoration(labelText: 'Shop', errorText: errors['shop'])),
           const SizedBox(height: 12),
@@ -182,14 +234,93 @@ class _ReceiptDetailState extends State<ReceiptDetail> {
   }
 }
 
-class _Note extends StatelessWidget {
-  final String text;
-  const _Note(this.text);
+String _when(String? iso) {
+  final d = DateTime.tryParse(iso ?? '')?.toLocal();
+  if (d == null) return '';
+  return '${niceDate(iso)}, ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+}
+
+/// The receipt at a glance: the amount, then the details in rows.
+class _Summary extends StatelessWidget {
+  final Receipt r;
+  final Map<String, dynamic>? claim;
+  const _Summary({required this.r, this.claim});
+
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(top: 10),
-        child: Text(text, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
-      );
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final c = claim;
+    final decidedBy = c?['decided_by'] as String?;
+    final rows = <(String, String)>[
+      ('Shop', r.shop),
+      ('Date on receipt', niceDate(r.date)),
+      if ((r.j['category'] ?? r.j['read_category']) != null) ('Category', '${r.j['category'] ?? r.j['read_category']}'),
+      if (r.j['expense'] != null) ('Claim', '${r.j['expense']}'),
+      if (r.forName != null) ('Whose petty cash', r.forName!),
+      if (r.addedBy != null) ('Added by', r.addedBy!),
+      ('Uploaded', _when('${r.j['created_at']}')),
+      if (c?['created_at'] != null && r.claimStatus != 'Draft') ('Sent to Finance', _when('${c!['created_at']}')),
+      if (r.approved) ('Approved', decidedBy == null ? 'Automatically (no Finance check yet)' : '$decidedBy${c?['decided_at'] != null ? ' · ${_when('${c!['decided_at']}')}' : ''}'),
+      if (r.approved && c?['decision_note'] != null) ('Finance note', '${c!['decision_note']}'),
+    ];
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Amount', style: t.textTheme.labelMedium?.copyWith(color: t.colorScheme.onSurfaceVariant)),
+          const SizedBox(height: 2),
+          Text(r.total == null ? '—' : '${r.currency == 'ZWG' ? 'ZiG' : r.currency} ${r.total!.toStringAsFixed(2)}',
+              style: t.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          const Divider(height: 16),
+          for (final (k, v) in rows)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 7),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                SizedBox(width: 130, child: Text(k, style: t.textTheme.bodyMedium?.copyWith(color: t.colorScheme.onSurfaceVariant))),
+                Expanded(child: Text(v.isEmpty ? '—' : v, style: t.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500))),
+              ]),
+            ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// What happened to the claim, oldest first, as a line of dots.
+class _History extends StatelessWidget {
+  final List<Map<String, dynamic>> events;
+  const _History({required this.events});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    return Column(children: [
+      for (var i = 0; i < events.length; i++)
+        IntrinsicHeight(
+          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            SizedBox(
+              width: 24,
+              child: Column(children: [
+                Container(width: 10, height: 10, margin: const EdgeInsets.only(top: 5), decoration: BoxDecoration(shape: BoxShape.circle, color: i == events.length - 1 ? t.colorScheme.primary : t.colorScheme.outline)),
+                if (i < events.length - 1) Expanded(child: Container(width: 2, color: t.colorScheme.outlineVariant)),
+              ]),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('${events[i]['event']}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                  Text('${events[i]['actor_name'] ?? ''} · ${_when('${events[i]['created_at']}')}', style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant)),
+                  if (events[i]['comment'] != null) Padding(padding: const EdgeInsets.only(top: 2), child: Text('${events[i]['comment']}')),
+                ]),
+              ),
+            ),
+          ]),
+        ),
+    ]);
+  }
 }
 
 class _Box extends StatelessWidget {
