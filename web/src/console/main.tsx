@@ -21,7 +21,7 @@ const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTim
 const v = { base: '/api/console/auth', product: 'Operator console', tagline: 'Operator console: your company, its modules and system health.', emailHint: 'Platform staff only. This console runs on this computer only.' }
 const inboxHint = <Notice>Open the <Link className="link" to="/mailbox">local inbox</Link> to find the link.</Notice>
 
-// ------------------------------------------------------------------ local inbox (no sign-in; this listener is bound to 127.0.0.1)
+// ------------------------------------------------------------------ local inbox (signed out: only the first Super Admin link; signed in: everything)
 
 function Mailbox() {
   // New emails arrive through live updates (no polling).
@@ -31,7 +31,7 @@ function Mailbox() {
   return (
     <div className="mx-auto max-w-5xl px-4 py-10">
       <div className="mb-6 flex items-center justify-between"><Logo /><Link to="/login" className="link text-[13px]">Super Admin sign-in</Link></div>
-      <PageHeader title="Local email inbox" description="This local build does not send real email. Every message Vantora would send — invitations and password links — appears here. Refreshes every 5 seconds." actions={<button className="btn-secondary" onClick={() => refetch()}>Refresh</button>} />
+      <PageHeader title="Local email inbox" description={data?.signed_in === false ? 'Signed out, this shows only the first sign-in link for platform staff. Sign in as Super Admin to see every email Vantora has sent.' : 'Every message Vantora sends (invitations and password links) also appears here.'} actions={<button className="btn-secondary" onClick={() => refetch()}>Refresh</button>} />
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className="card max-h-[70vh] overflow-y-auto">
           {isLoading ? <div className="p-4"><Skeleton className="h-40" /></div> : !data?.items.length ? <EmptyState title="No emails yet" /> : (

@@ -11,6 +11,7 @@ Run:  python worker.py            (OCR_WORKER_BIND=127.0.0.1:8300, OCR_WORKER_TO
 """
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import sys
@@ -261,7 +262,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def authorised(self) -> bool:
-        return not TOKEN or self.headers.get("authorization") == f"Bearer {TOKEN}"
+        return not TOKEN or hmac.compare_digest(self.headers.get("authorization", "").encode(), f"Bearer {TOKEN}".encode())
 
     def do_GET(self):
         if self.path == "/health":

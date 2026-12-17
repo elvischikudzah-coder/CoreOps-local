@@ -1750,3 +1750,28 @@ async fn withdrawn_or_rejected_claims_can_be_corrected_and_sent_again() {
     let status: String = crate::db::query_scalar("SELECT status FROM expenses WHERE id = 'ex4'").fetch_one(&st.db).await.unwrap();
     assert_ne!(status, "Draft", "sent again");
 }
+
+/// The console's local inbox doesn't show company invitations or password links to anyone who
+/// isn't signed in (that would let anyone on the PC take over an account) — only the first Super
+/// Admin link, while that account has no password yet.
+#[tokio::test]
+async fn local_inbox_needs_a_sign_in_for_company_emails() {
+    let (app, console, st) = setup().await;
+    let (mut admin, _) = Client::login(&app, "admin@demo.co.zw", PW).await;
+    let dept: String = crate::db::query_scalar("SELECT id FROM departments ORDER BY name LIMIT 1").fetch_one(&st.db).await.unwrap();
+    let (s, e) = admin.req("POST", "/api/admin/users", Some(json!({"name": "Inbox Test", "email": "inbox.test@demo.co.zw", "employee_number": "EMP-7001", "job_title": "Clerk", "department_id": dept, "group_ids": []}))).await;
+    assert_eq!(s, StatusCode::OK, "{e}");
+    let to = |v: &Value| v["items"].as_array().unwrap().iter().map(|i| i["to_addr"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+
+    let mut anon = Client::new(&console);
+    let (s, r) = anon.req("GET", "/api/dev/mailbox", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(!to(&r).is_empty() && to(&r).iter().all(|t| t == "superadmin@vantora.local"), "{r}");
+
+    let mut op = Client::new(&console);
+    let token = last_link(&st, "superadmin@vantora.local").await;
+    assert_eq!(op.req("POST", "/api/console/auth/set-password", Some(json!({"token": token, "password": "Console2026pw"}))).await.0, StatusCode::OK);
+    assert_eq!(op.req("POST", "/api/console/auth/login", Some(json!({"email": "superadmin@vantora.local", "password": "Console2026pw"}))).await.0, StatusCode::OK);
+    assert!(to(&anon.req("GET", "/api/dev/mailbox", None).await.1).is_empty(), "nothing once the Super Admin has a password");
+    assert!(to(&op.req("GET", "/api/dev/mailbox", None).await.1).contains(&"inbox.test@demo.co.zw".to_string()));
+}

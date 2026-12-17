@@ -33,32 +33,13 @@ dependencies:
 
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
-  cupertino_icons: ^1.0.8
-  camera: ^0.12.2
-  google_mlkit_text_recognition: ^1.0.3
   mobile_scanner: ^7.5.0
-  geolocator: ^14.0.1
-  url_launcher: ^6.3.3
   http: ^1.6.0
   path_provider: ^2.1.6
   shared_preferences: ^2.5.6
-  connectivity_plus: ^7.3.2
-  workmanager: ^0.10.10
-  flutter_svg: ^2.5.0
-  image: ^4.13.1
-  maplibre_gl: ^0.28.0
-  webview_flutter: ^4.14.1
   flutter_secure_storage: ^11.2.0
-  local_auth: ^3.0.2
-  flutter_bloc: ^9.1.2
-  equatable: ^3.0.0
   image_picker: ^1.2.4
   file_picker: ^13.4.1
-  opencv_dart: ^2.3.3
-  flutter_tts: ^4.2.5
-  network_info_plus: ^8.2.2
-  flutter_local_notifications: ^23.0.4
-
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -81,8 +62,6 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
-  assets:
-    - assets/zw-provinces.json # province borders, to fill in a location's province offline
 
   # To add assets to your application, add an assets section, like this:
   # assets:

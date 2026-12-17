@@ -42,13 +42,21 @@ async fn health() -> impl IntoResponse {
     Json(json!({"ok": true}))
 }
 
-async fn mailbox(State(st): State<AppState>) -> Result<impl IntoResponse, error::AppError> {
+/// The local email inbox. Platform staff who are signed in see every email. Signed out, it shows
+/// only the first-run emails of platform accounts that have no password yet (the Super Admin's
+/// first link) — never company invitations or password links, which would let anyone on this PC
+/// take over an account.
+async fn mailbox(State(st): State<AppState>, who: Result<auth::PlatformUser, error::AppError>) -> Result<impl IntoResponse, error::AppError> {
+    let signed_in = who.is_ok();
     let items = db::all(
-        crate::db::query("SELECT id, to_addr, subject, body_text, link, delivered_via, created_at FROM outbox_emails ORDER BY created_at DESC LIMIT 200"),
+        crate::db::query(&format!(
+            "SELECT id, to_addr, subject, body_text, link, delivered_via, created_at FROM outbox_emails {} ORDER BY created_at DESC LIMIT 200",
+            if signed_in { "" } else { "WHERE lower(to_addr) IN (SELECT lower(email) FROM platform_users WHERE password_hash IS NULL)" }
+        )),
         &st.db,
     )
     .await?;
-    Ok(Json(json!({"items": items})))
+    Ok(Json(json!({"items": items, "signed_in": signed_in})))
 }
 
 /// Strict CSP for the operator console.
@@ -59,8 +67,32 @@ const CONSOLE_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'sel
 /// tiles and fonts) and OSRM (road routes on the Booths & Branches map).
 const APP_CSP: &str = "default-src 'self'; script-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https://server.arcgisonline.com https://*.mapillary.com https://*.fbcdn.net; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https://tiles.openfreemap.org https://router.project-osrm.org https://routing.openstreetmap.de https://server.arcgisonline.com https://*.mapillary.com https://*.fbcdn.net data: blob:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
+/// Through an HTTPS proxy (the Cloudflare link, with TRUST_PROXY=true): browsers are told to use
+/// HTTPS only for this address, and the sign-in cookie is only ever sent over HTTPS. Plain http on
+/// this PC or the Wi-Fi is unchanged.
+async fn https_only(req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    static TRUST: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let https = *TRUST.get_or_init(|| std::env::var("TRUST_PROXY").map(|v| v == "true").unwrap_or(false))
+        && req.headers().get("x-forwarded-proto").and_then(|v| v.to_str().ok()) == Some("https");
+    let mut res = next.run(req).await;
+    if https {
+        let h = res.headers_mut();
+        h.insert(header::STRICT_TRANSPORT_SECURITY, HeaderValue::from_static("max-age=31536000"));
+        let cookies: Vec<HeaderValue> = h.get_all(header::SET_COOKIE).iter().cloned().collect();
+        if !cookies.is_empty() {
+            h.remove(header::SET_COOKIE);
+            for c in cookies {
+                let secure = c.to_str().ok().filter(|s| !s.to_ascii_lowercase().contains("; secure")).and_then(|s| HeaderValue::from_str(&format!("{s}; Secure")).ok());
+                h.append(header::SET_COOKIE, secure.unwrap_or(c));
+            }
+        }
+    }
+    res
+}
+
 fn security_headers(r: Router, csp: &'static str) -> Router {
-    r.layer(SetResponseHeaderLayer::overriding(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY")))
+    r.layer(axum::middleware::from_fn(https_only))
+        .layer(SetResponseHeaderLayer::overriding(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY")))
         .layer(SetResponseHeaderLayer::overriding(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")))
         .layer(SetResponseHeaderLayer::overriding(header::REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin")))
         .layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(csp)))

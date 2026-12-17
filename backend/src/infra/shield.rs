@@ -4,14 +4,20 @@
 //!   attempts and uploads each have their own budget. Over budget → `429 Too Many Requests`
 //!   with `Retry-After`.
 //! * **IP locking**: an address that keeps failing to sign in, or keeps hitting the limits, is
-//!   blocked for a while (`403`). The PC itself (127.0.0.1) is never blocked — on a local install
-//!   everyone comes from there — but its limits still apply. Blocks are stored in the database, so they survive a restart,
+//!   blocked for a while (`403`). Blocks are stored in the database, so they survive a restart,
 //!   and every block is written to the server log.
+//! * **Shared addresses**: the PC itself (127.0.0.1) and, in Docker, the container's gateway (every
+//!   browser and phone on the PC or the Wi-Fi arrives from it) stand for many people. They are never
+//!   blocked — one person's wrong passwords must not lock the whole company out — and get ten times
+//!   the budget. Password guessing is still stopped per account (locked after 5 wrong passwords).
 //! * **Global caps** (set in main.rs): a maximum number of requests in flight and a time limit
 //!   per request, so a flood can't exhaust the server.
 //!
-//! Behind a reverse proxy set `TRUST_PROXY=true` so the client's address is taken from
-//! `X-Forwarded-For`; otherwise the connection's own address is used (it can't be spoofed).
+//! Behind a reverse proxy (the Cloudflare link) set `TRUST_PROXY=true`: the client's address is then
+//! taken from `CF-Connecting-IP`, else the last `X-Forwarded-For` entry (the one the proxy added;
+//! earlier entries are whatever the client sent). Those headers are only believed when the
+//! connection comes from the proxy, never from the shared gateway, so nobody on the Wi-Fi can fake
+//! an address. Otherwise the connection's own address is used (it can't be spoofed).
 
 use std::{
     collections::HashMap,
@@ -57,12 +63,42 @@ fn trust_proxy() -> bool {
     *T.get_or_init(|| std::env::var("TRUST_PROXY").map(|v| v == "true").unwrap_or(false))
 }
 
+/// The default gateway in a Linux routing table (/proc/net/route): in Docker, the address every
+/// connection from outside the container network arrives from.
+fn parse_gateway(route: &str) -> Option<IpAddr> {
+    route.lines().skip(1).find_map(|l| {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        if f.get(1) != Some(&"00000000") { return None; }
+        let g = u32::from_str_radix(f.get(2)?, 16).ok().filter(|g| *g != 0)?;
+        Some(IpAddr::from(g.to_le_bytes()))
+    })
+}
+
+fn docker_gateway() -> Option<IpAddr> {
+    static G: OnceLock<Option<IpAddr>> = OnceLock::new();
+    *G.get_or_init(|| {
+        if !std::path::Path::new("/.dockerenv").exists() { return None; }
+        std::fs::read_to_string("/proc/net/route").ok().as_deref().and_then(parse_gateway)
+    })
+}
+
+/// An address that stands for many people (see the top of this file).
+fn shared(ip: IpAddr) -> bool {
+    ip.is_loopback() || Some(ip) == docker_gateway()
+}
+
+fn forwarded(h: &axum::http::HeaderMap) -> Option<IpAddr> {
+    let get = |n: &str| h.get(n).and_then(|v| v.to_str().ok());
+    get("cf-connecting-ip").and_then(|v| v.trim().parse().ok())
+        .or_else(|| get("x-forwarded-for").and_then(|v| v.rsplit(',').next()).and_then(|v| v.trim().parse().ok()))
+}
+
 fn client_ip(req: &Request) -> Option<IpAddr> {
-    if trust_proxy() {
-        if let Some(ip) = req.headers().get("x-forwarded-for").and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(',').next()).and_then(|v| v.trim().parse().ok()) { return Some(ip); }
+    let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip());
+    if trust_proxy() && peer.is_some_and(|p| Some(p) != docker_gateway()) {
+        if let Some(ip) = forwarded(req.headers()) { return Some(ip); }
     }
-    req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip())
+    peer
 }
 
 fn budget_for(path: &str, method: &axum::http::Method) -> (&'static str, Budget) {
@@ -78,6 +114,7 @@ fn budget_for(path: &str, method: &axum::http::Method) -> (&'static str, Budget)
 enum Verdict { Ok, Limited(u64), Blocked(u64) }
 
 fn check(ip: IpAddr, kind: &'static str, b: Budget) -> (Verdict, bool) {
+    let b = if shared(ip) { Budget { burst: b.burst * 10.0, per_sec: b.per_sec * 10.0 } } else { b };
     let now = Instant::now();
     let mut t = table().lock().unwrap_or_else(|e| e.into_inner());
     let e = t.entry(ip).or_default();
@@ -92,8 +129,8 @@ fn check(ip: IpAddr, kind: &'static str, b: Budget) -> (Verdict, bool) {
     if *tokens >= 1.0 { *tokens -= 1.0; return (Verdict::Ok, false); }
     e.strikes += 1;
     let wait = ((1.0 - *tokens) / b.per_sec).ceil() as u64;
-    // This PC itself (everyone on a local install) is rate-limited but never locked out.
-    if e.strikes >= MAX_STRIKES && !ip.is_loopback() {
+    // A shared address (everyone on a local install) is rate-limited but never locked out.
+    if e.strikes >= MAX_STRIKES && !shared(ip) {
         e.blocked_until = Some(now + BLOCK_FOR);
         return (Verdict::Blocked(BLOCK_FOR.as_secs()), true);
     }
@@ -107,16 +144,16 @@ fn failed_sign_in(ip: IpAddr) -> bool {
     let e = t.entry(ip).or_default();
     if e.since.map(|s| now - s > WINDOW).unwrap_or(true) { e.since = Some(now); e.failed = 0; e.strikes = 0; }
     e.failed += 1;
-    if e.failed >= MAX_FAILED && !ip.is_loopback() { e.blocked_until = Some(now + BLOCK_FOR); return true; }
+    if e.failed >= MAX_FAILED && !shared(ip) { e.blocked_until = Some(now + BLOCK_FOR); return true; }
     false
 }
 
 async fn remember_block(st: &AppState, ip: IpAddr, why: &str) {
     tracing::warn!("Shield: blocked {ip} for {} minutes ({why})", BLOCK_FOR.as_secs() / 60);
     let until = (chrono::Utc::now() + chrono::Duration::seconds(BLOCK_FOR.as_secs() as i64)).to_rfc3339();
-    let _ = crate::db::query("INSERT INTO ip_blocks (ip, reason, blocked_until, created_at) VALUES (?,?,?,iso(now()))
-                         ON CONFLICT(ip) DO UPDATE SET reason = excluded.reason, blocked_until = excluded.blocked_until, hits = hits + 1")
-        .bind(ip.to_string()).bind(why).bind(until).execute(&st.db).await;
+    if let Err(e) = crate::db::query("INSERT INTO ip_blocks (ip, reason, blocked_until, created_at) VALUES (?,?,?,iso(now()))
+                         ON CONFLICT(ip) DO UPDATE SET reason = excluded.reason, blocked_until = excluded.blocked_until, hits = ip_blocks.hits + 1")
+        .bind(ip.to_string()).bind(why).bind(until).execute(&st.db).await { tracing::error!("Shield: couldn't save the block: {e}"); }
 }
 
 /// Blocks still in force from before a restart.
@@ -201,6 +238,28 @@ mod tests {
         for _ in 0..MAX_FAILED + 5 { assert!(!failed_sign_in(ip)); }
         for _ in 0..(MAX_STRIKES + 20) { let _ = check(ip, "sign-in", SIGN_IN); }
         assert!(!matches!(check(ip, "api", API).0, Verdict::Blocked(_)));
+    }
+
+    #[test]
+    fn docker_gateway_is_read_from_the_routing_table() {
+        let route = "Iface\tDestination\tGateway \tFlags\neth0\t00000000\t010012AC\t0003\neth0\t000012AC\t00000000\t0001\n";
+        assert_eq!(parse_gateway(route), Some("172.18.0.1".parse().unwrap()));
+        assert_eq!(parse_gateway("Iface\tDestination\tGateway\neth0\t000012AC\t00000000\n"), None);
+    }
+
+    #[test]
+    fn the_proxy_address_header_cant_be_faked_by_the_client() {
+        let mut h = axum::http::HeaderMap::new();
+        h.insert("x-forwarded-for", "6.6.6.6, 203.0.113.50".parse().unwrap());
+        assert_eq!(forwarded(&h), Some("203.0.113.50".parse().unwrap()), "the entry the proxy added, not the client's");
+        h.insert("cf-connecting-ip", "198.51.100.1".parse().unwrap());
+        assert_eq!(forwarded(&h), Some("198.51.100.1".parse().unwrap()));
+    }
+
+    #[test]
+    fn a_shared_address_gets_a_bigger_budget() {
+        let ip: IpAddr = "127.0.0.1".parse().unwrap();
+        for _ in 0..50 { assert!(matches!(check(ip, "sign-in-shared", SIGN_IN).0, Verdict::Ok)); }
     }
 
     #[test]

@@ -533,11 +533,16 @@ async fn set_password_impl(st: &AppState, realm: Realm, body: SetPwBody) -> AppR
     let hash = hash_password(&body.password)?;
     let tbl = realm.users_table();
     let mut tx = st.db.begin().await?;
-    crate::db::query("UPDATE auth_tokens SET used_at = ? WHERE token_hash = ?")
+    // Claim the link in one step, so two uses at the same moment can't both succeed.
+    let claimed = crate::db::query("UPDATE auth_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL")
         .bind(now())
         .bind(sha256_hex(body.token.as_bytes()))
         .execute(&mut *tx)
-        .await?;
+        .await?
+        .rows_affected();
+    if claimed != 1 {
+        return Err(bad("This link has expired or was already used. Request a new one."));
+    }
     crate::db::query(&format!(
         "UPDATE {tbl} SET password_hash = ?, failed_logins = 0, locked_until = NULL,
          status = CASE WHEN status = 'invited' THEN 'active' ELSE status END
