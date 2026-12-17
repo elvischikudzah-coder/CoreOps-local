@@ -26,6 +26,11 @@ export function AppCodeView({ data, onNew, busy, forName }: { data: any; onNew: 
         title="Copy code" onClick={() => { navigator.clipboard?.writeText(data.code); snack({ tone: 'success', message: 'Code copied.' }) }}>
         {data.code}<Copy aria-hidden className="h-4 w-4 text-ink-3" />
       </button>
+      {/\/\/(localhost|127\.)/.test(data.server) && (
+        <p className="rounded-xl border border-warning/40 px-3 py-2 text-[12px] text-ink-body">
+          Phones can't use this code yet: the server address is this computer's own "localhost". Open Vantora at this computer's network address and make a new code, or run tools\set-phone-address.ps1.
+        </p>
+      )}
       <p className={`text-[12px] ${expired ? 'text-error' : 'text-ink-3'}`}>
         {expired ? 'This code has expired.' : long ? `Works once, until ${dateTime(data.expires_at)}.` : `Works once, for ${Math.floor((left ?? 0) / 60)}:${String((left ?? 0) % 60).padStart(2, '0')} more.`}
         {' '}Server: {data.server}

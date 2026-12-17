@@ -1,4 +1,5 @@
-// First sign-in on the phone: choose your department before using Vantora. The department's groups
+// First sign-in on the phone: give the details still missing (employee number, job title,
+// department) before using Vantora. All are required. The department's groups
 // are given straight away, so the modules that follow match your work. Only departments the
 // Company Admin allows are listed; afterwards only an admin can change it.
 import 'package:flutter/material.dart';
@@ -8,13 +9,18 @@ import 'package:vantora/core/ui/glass.dart';
 import 'package:vantora/core/ui/logo.dart';
 import 'package:vantora/core/ui/theme.dart';
 
-class ChooseDepartmentScreen extends StatefulWidget {
-  const ChooseDepartmentScreen({super.key});
+class CompleteDetailsScreen extends StatefulWidget {
+  const CompleteDetailsScreen({super.key});
   @override
-  State<ChooseDepartmentScreen> createState() => _ChooseDepartmentScreenState();
+  State<CompleteDetailsScreen> createState() => _CompleteDetailsScreenState();
 }
 
-class _ChooseDepartmentScreenState extends State<ChooseDepartmentScreen> {
+class _CompleteDetailsScreenState extends State<CompleteDetailsScreen> {
+  final number = TextEditingController(), title = TextEditingController();
+  late final List missing = List.of((Session.i.me?['needs_details'] as List?) ?? const ['department_id']);
+  bool asks(String k) => missing.contains(k);
+  bool get complete => (!asks('department_id') || pick != null) && (!asks('employee_number') || number.text.trim().isNotEmpty) && (!asks('job_title') || title.text.trim().isNotEmpty);
+
   List items = const [];
   String? pick, error;
   bool loading = true, busy = false;
@@ -23,6 +29,13 @@ class _ChooseDepartmentScreenState extends State<ChooseDepartmentScreen> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    number.dispose();
+    title.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -36,13 +49,13 @@ class _ChooseDepartmentScreenState extends State<ChooseDepartmentScreen> {
   }
 
   Future<void> _save() async {
-    if (pick == null) return;
+    if (!complete) return;
     setState(() => busy = true);
     try {
       // Straight to the server (never queued): the menu that follows depends on it.
-      final r = await Api.raw('POST', '${Session.i.server}/api/me/department', body: {'department_id': pick});
+      await Api.raw('POST', '${Session.i.server}/api/me/details', body: {'department_id': ?pick, 'employee_number': number.text.trim(), 'job_title': title.text.trim()});
       await Session.i.refreshMe();
-      if (mounted) toast(context, 'Welcome to ${r['department']}.', tone: ToastTone.success);
+      if (mounted) toast(context, 'Thank you. Your details are saved.', tone: ToastTone.success);
     } on ApiError catch (e) {
       if (mounted) toast(context, e.message, tone: ToastTone.error);
     } finally {
@@ -65,12 +78,18 @@ class _ChooseDepartmentScreenState extends State<ChooseDepartmentScreen> {
               child: Icon(Icons.apartment_rounded, color: c.primary, size: 30),
             )),
             const SizedBox(height: 18),
-            Text('Which department are you in?', textAlign: TextAlign.center, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w500, color: c.inkStrong, letterSpacing: -.4, height: 1.15)),
+            Text('Complete your details', textAlign: TextAlign.center, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w500, color: c.inkStrong, letterSpacing: -.4, height: 1.15)),
             const SizedBox(height: 8),
-            Text('Hi $first, choose your department. Vantora then shows what your department works with. Only your Company Admin can change it later.',
+            Text('Hi $first, Vantora needs these before you start. Only your Company Admin can change them later.',
                 textAlign: TextAlign.center, style: TextStyle(fontSize: 13.5, color: c.ink2, height: 1.35)),
             const SizedBox(height: 22),
-            if (loading)
+            if (asks('employee_number')) Padding(padding: const EdgeInsets.only(bottom: 12), child: TextField(controller: number, maxLength: 40, onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(labelText: 'Employee number', helperText: 'On your employee card', counterText: ''))),
+            if (asks('job_title')) Padding(padding: const EdgeInsets.only(bottom: 12), child: TextField(controller: title, maxLength: 80, onChanged: (_) => setState(() {}),
+                textCapitalization: TextCapitalization.words, decoration: const InputDecoration(labelText: 'Job title', counterText: ''))),
+            if (asks('department_id')) Padding(padding: const EdgeInsets.only(top: 6, bottom: 10), child: Text('Department', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.inkStrong))),
+            if (!asks('department_id')) const SizedBox.shrink()
+            else if (loading)
               const Padding(padding: EdgeInsets.symmetric(vertical: 40), child: Center(child: LogoLoader(size: 44)))
             else if (error != null)
               Glass(child: Column(children: [
@@ -103,7 +122,7 @@ class _ChooseDepartmentScreenState extends State<ChooseDepartmentScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, 16),
             child: SizedBox(width: double.infinity, height: 56, child: FilledButton(
-              onPressed: pick == null || busy ? null : _save,
+              onPressed: !complete || busy ? null : _save,
               child: Text(busy ? 'Saving…' : 'Continue'),
             )),
           ),

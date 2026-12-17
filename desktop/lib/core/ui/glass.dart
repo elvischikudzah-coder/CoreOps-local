@@ -33,7 +33,7 @@ class Glass extends StatelessWidget {
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
           child: Material(
-            color: (c == C.dark ? const Color(0xFF141414) : Colors.white).withValues(alpha: opacity),
+            color: (c == C.dark ? const Color(0xFF1C1C1C) : Colors.white).withValues(alpha: opacity),
             shape: RoundedRectangleBorder(borderRadius: r, side: BorderSide(color: c.line)),
             child: InkWell(onTap: onTap, borderRadius: r, child: Padding(padding: padding, child: child)),
           ),

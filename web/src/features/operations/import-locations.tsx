@@ -7,6 +7,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Download, FileSpreadsheet, Upload } from 'lucide-react'
 import { Modal, Notice, useSnack } from '@/shared/components/ui'
 import { api } from '@/shared/lib/api'
+import { loadProvinces, provinceAt } from '@/features/operations/provinces'
 
 type Item = { name: string; loc_type: string; province: string; lat?: number; lng?: number; partner_status?: string; partner_name?: string; address?: string }
 type Raw = Record<string, unknown>
@@ -19,7 +20,7 @@ const BATCH = 1000 // the server takes up to 2,000 at a time
 const COLUMNS: { key: string; required: string; put: string; example: string }[] = [
   { key: 'name', required: 'Yes', put: 'The location’s name', example: 'Avondale Booth' },
   { key: 'loc_type', required: 'Yes', put: TYPES.join(', '), example: 'Lite Branch' },
-  { key: 'province', required: 'Yes', put: PROVINCES.join(', '), example: 'Harare' },
+  { key: 'province', required: 'No', put: `Filled in from the position when left empty. ${PROVINCES.join(', ')}`, example: 'Harare' },
   { key: 'lat', required: 'Yes', put: 'Latitude in decimal degrees', example: '-17.8001' },
   { key: 'lng', required: 'Yes', put: 'Longitude in decimal degrees', example: '31.0402' },
   { key: 'partner_status', required: 'No', put: 'Stand-alone or Third-Party Partner', example: 'Third-Party Partner' },
@@ -67,13 +68,13 @@ function toItem(raw: Raw): Item {
 }
 
 /** The same rules as the server, so problems show before anything is sent. */
-function problemOf(i: Item): string | null {
+function problemOf(i: Item, outside: boolean): string | null {
   if (!i.name) return 'The name is missing'
   if (new TextEncoder().encode(i.name).length > 120) return 'The name is too long'
   if (!TYPES.includes(i.loc_type)) return `Type “${i.loc_type || 'empty'}” is not ${TYPES.join(', ')}`
-  if (!PROVINCES.includes(i.province)) return `Unknown province “${i.province || 'empty'}”`
   if (i.lat === undefined || i.lng === undefined) return 'The position (lat, lng) is missing or not a number'
-  if (i.lat < -22.6 || i.lat > -15.4 || i.lng < 25 || i.lng > 33.2) return 'The position is outside Zimbabwe'
+  if (outside) return 'The position is outside Zimbabwe'
+  if (!PROVINCES.includes(i.province)) return `Unknown province “${i.province || 'empty'}”`
   if (i.partner_status && !['Stand-alone', 'Third-Party Partner'].includes(i.partner_status)) return `Unknown partner status “${i.partner_status}”`
   if (i.partner_status === 'Third-Party Partner' && !i.partner_name) return 'The partner’s name is missing'
   return null
@@ -136,7 +137,13 @@ export function ImportLocations() {
     try {
       const raw = await readFile(f)
       if (!raw.length) throw new Error('No locations found in the file. The first row should name the columns.')
-      setRows(raw.map((x, i) => { const item = toItem(x); return { row: i + 1, item, problem: problemOf(item) } }))
+      const fc = await loadProvinces().catch(() => null)
+      setRows(raw.map((x, i) => {
+        const item = toItem(x)
+        const found = fc && item.lat !== undefined && item.lng !== undefined ? provinceAt(fc, item.lat, item.lng) : null
+        if (!item.province && found) item.province = found
+        return { row: i + 1, item, problem: problemOf(item, !!fc && !found) }
+      }))
       setFile(f.name)
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }

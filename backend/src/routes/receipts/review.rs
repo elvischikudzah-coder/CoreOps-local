@@ -117,7 +117,8 @@ fn sees_receipts(u: &AuthUser) -> AppResult<()> {
 
 const RECEIPT_SELECT: &str = "SELECT {RECEIPT_COLS}, r.created_at, d.original_name AS document, d.mime, d.pages, rb.name AS reviewed_by_name,
                 d.source_receipt_id, e.reference AS claim_ref, e.merchant AS claim_merchant, e.amount/100.0::float8 AS claim_amount,
-                e.currency AS claim_currency, e.expense_date AS claim_date, e.status AS claim_status
+                e.currency AS claim_currency, e.expense_date AS claim_date, e.status AS claim_status,
+                COALESCE(r.status = 'Approved' OR e.status IN ('Approved','Paid') OR (e.status = 'Auto-approved' AND e.decided_by IS NOT NULL), FALSE) AS locked
          FROM ocr_receipts r JOIN ocr_documents d ON d.id = r.document_id LEFT JOIN users rb ON rb.id = r.reviewed_by
          LEFT JOIN expenses e ON e.receipt_id = d.source_receipt_id AND d.source_receipt_id IS NOT NULL";
 
@@ -127,8 +128,9 @@ async fn person(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>)
         "SELECT u.id, u.name, u.email, u.job_title, d.name AS department, COALESCE(u.department_id, 'none') AS department_id, u.avatar, EXISTS (SELECT 1 FROM departments hd WHERE hd.head_user_id = u.id) AS is_head FROM users u LEFT JOIN departments d ON d.id = u.department_id
          WHERE u.id = ? AND u.tenant_id = ?",
     ).bind(&id).bind(&u.tenant_id), &st.db).await?.ok_or(AppError::NotFound)?;
-    let receipts = all(crate::db::query(&format!("{} WHERE r.tenant_id = ? AND r.user_id = ? ORDER BY d.created_at DESC, r.seq", RECEIPT_SELECT.replace("{RECEIPT_COLS}", RECEIPT_COLS)))
+    let mut receipts = all(crate::db::query(&format!("{} WHERE r.tenant_id = ? AND r.user_id = ? ORDER BY d.created_at DESC, r.seq", RECEIPT_SELECT.replace("{RECEIPT_COLS}", RECEIPT_COLS)))
         .bind(&u.tenant_id).bind(&id), &st.db).await?;
+    crate::routes::employee::hub::add_changes(&st, &u.tenant_id, &mut receipts, "id").await?;
     // Files with no receipt read from them (still being read, unreadable, or not a receipt):
     // Finance can open them and type the values in.
     let files = all(crate::db::query(
@@ -265,7 +267,10 @@ async fn decide(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>,
     let owner: Option<String> = crate::db::query_scalar("SELECT user_id FROM ocr_receipts WHERE id = ? AND tenant_id = ?")
         .bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
     let owner = owner.ok_or(AppError::NotFound)?;
-    let own = owner == u.id;
+    let added: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM ocr_receipts r JOIN ocr_documents d ON d.id = r.document_id JOIN receipts x ON x.id = d.source_receipt_id WHERE r.id = ? AND x.uploaded_by = ?")
+        .bind(&id).bind(&u.id).fetch_one(&st.db).await?;
+    // My own, or one I added for a colleague.
+    let own = owner == u.id || added > 0;
     if own && !may_review_own(&st, &u).await? { return Err(bad("You can't approve your own receipts. Another finance person has to review them.")); }
     // Only the person holding this review may decide.
     let t = task_json(&st, &u, &owner).await?;
@@ -275,7 +280,16 @@ async fn decide(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>,
     }
     let current: String = crate::db::query_scalar("SELECT status FROM ocr_receipts WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
     let saving = b.action == "save";
-    if saving && (current == "Approved" || current == "Rejected") { return Err(bad("Move the receipt back to waiting before changing it.")); }
+    // Approved is final. A claim Finance already decided fixes its receipt too: it can still be
+    // approved as it is, but not changed. (An automatic approval can be corrected until Finance
+    // has confirmed it.)
+    if current == "Approved" { return Err(AppError::Conflict("This receipt has been approved, so it can't be changed.".into())); }
+    let claim: Option<(String, String, String, Option<String>)> = crate::db::query_as(
+        "SELECT e.id, e.status, e.user_id, e.decided_by FROM ocr_receipts r JOIN ocr_documents d ON d.id = r.document_id JOIN expenses e ON e.receipt_id = d.source_receipt_id WHERE r.id = ?")
+        .bind(&id).fetch_optional(&st.db).await?;
+    let decided = claim.as_ref().is_some_and(|c| matches!(c.1.as_str(), "Approved" | "Paid") || (c.1 == "Auto-approved" && c.3.is_some()));
+    if decided && (b.edited || b.action == "reject") { return Err(AppError::Conflict("The claim for this receipt has been approved, so the receipt can't be changed.".into())); }
+    if saving && current == "Rejected" { return Err(bad("Move the receipt back to waiting before changing it.")); }
     if saving && !b.edited { return Ok(Json(json!({"receipt": receipt_json(&st, &id).await?}))); }
     let status = match b.action.as_str() { "approve" => "Approved", "reject" => "Rejected", "reopen" | "save" => "Extracted", _ => return Err(bad("Unknown action.")) };
     let note = clean(&b.note);
@@ -321,6 +335,13 @@ async fn decide(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>,
         crate::db::query("UPDATE ocr_receipts SET status = ?, reviewed_by = ?, reviewed_at = ?, review_note = ?, updated_at = ? WHERE id = ?")
             .bind(status).bind(reviewed.as_ref().map(|_| u.id.clone())).bind(&reviewed).bind(&note).bind(now()).bind(&id)
             .execute(&mut *tx).await?;
+        // The claim was approved automatically: this is the Finance person who checked it.
+        if let Some((claim, ..)) = claim.as_ref().filter(|c| status == "Approved" && c.1 == "Auto-approved" && c.3.is_none() && !own) {
+            crate::db::query("UPDATE expenses SET decided_by = ?, decided_at = ?, updated_at = ? WHERE id = ? AND decided_by IS NULL")
+                .bind(&u.id).bind(now()).bind(now()).bind(claim).execute(&mut *tx).await?;
+            crate::db::query("INSERT INTO entity_events (tenant_id, entity_type, entity_id, event, actor_name, comment, created_at) VALUES (?,?,?,?,?,NULL,?)")
+                .bind(&u.tenant_id).bind("expense").bind(claim).bind("Receipt approved by Finance").bind(&u.name).bind(now()).execute(&mut *tx).await?;
+        }
     }
     crate::db::query("UPDATE ocr_review_tasks SET last_active_at = ? WHERE tenant_id = ? AND subject_user_id = ? AND reviewer_id = ?")
         .bind(now()).bind(&u.tenant_id).bind(&owner).bind(&u.id).execute(&mut *tx).await?;
@@ -376,8 +397,9 @@ fn image_response(bytes: Vec<u8>, mime: &str) -> Response {
 async fn crop(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Response> {
     u.require_any(&[("emp.ocr", "view"), ("fin.ocr", "view"), ("fin.expenses", "view")])?;
     let finance = u.perms.can("fin.ocr", "view") || u.perms.can("fin.expenses", "view");
-    let key: Option<Option<String>> = crate::db::query_scalar("SELECT crop_key FROM ocr_receipts WHERE id = ? AND tenant_id = ? AND (user_id = ? OR ?)")
-        .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(finance).fetch_optional(&st.db).await?;
+    let key: Option<Option<String>> = crate::db::query_scalar("SELECT crop_key FROM ocr_receipts WHERE id = ? AND tenant_id = ? AND (user_id = ? OR ? OR EXISTS (
+           SELECT 1 FROM ocr_documents d JOIN receipts x ON x.id = d.source_receipt_id WHERE d.id = document_id AND x.uploaded_by = ?))")
+        .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(finance).bind(&u.id).fetch_optional(&st.db).await?;
     let key = key.flatten().ok_or(AppError::NotFound)?;
     let bytes = st.files.get(&key).await?;
     Ok(image_response(bytes, "image/png"))

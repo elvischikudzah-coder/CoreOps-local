@@ -2,6 +2,7 @@
 // and compare the uploaded file, the processed cut-out and the extracted values side by side.
 // Approve (or reject) and the viewer slides to the next receipt, like a photo gallery.
 // One finance person reviews a given person at a time: the review task shows who holds it.
+import { ChangedValues } from '@/features/common/shared'
 import { LogoSpin } from '@/shared/components/logo'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -570,7 +571,9 @@ export function ReviewViewer({ items: initial, start, person, canReview: canRevi
   const region: number[] | null = (() => { try { const x = JSON.parse(r.region ?? 'null'); return Array.isArray(x) && x.length === 4 ? x : null } catch { return null } })()
   const pageUrl = `/api/ocr/documents/${r.document_id}/pages/${r.page ?? 1}`
   const fileUrl = `/api/ocr/documents/${r.document_id}/file`
-  const waiting = self ? canReview : WAITING.has(r.status)
+  const waiting = self ? canReview && !['Approved', 'Auto-approved', 'Paid'].includes(r.claim_status) : WAITING.has(r.status)
+  // Its claim is already approved: the receipt can be approved as it is, but no longer changed.
+  const editable = waiting && !r.locked
   const items_: any[] = (() => { try { return JSON.parse(r.items ?? '[]') ?? [] } catch { return [] } })()
   const set = (k: string, x: any) => { setV({ ...v, [k]: x }); setEdited(true) }
   const remaining = items.filter(isWaiting).length
@@ -692,6 +695,7 @@ export function ReviewViewer({ items: initial, start, person, canReview: canRevi
                   </div>
                 )
               })()}
+              <ChangedValues r={{ ...r, approved: r.status === 'Approved', approved_by: r.reviewed_by_name }} />
               {!canReview && lockMsg && <p className="flex items-start gap-2 rounded-xl bg-bg px-3 py-2 text-xs text-ink-2"><Lock aria-hidden className="mt-0.5 h-3.5 w-3.5 shrink-0" />{lockMsg}</p>}
               <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
                 {FIELDS.map(([k, label, type]) => {
@@ -701,10 +705,10 @@ export function ReviewViewer({ items: initial, start, person, canReview: canRevi
                     <label key={k} className={k === 'shop_name' ? 'col-span-2' : ''}>
                       <span className="mb-1 flex items-center gap-1 text-[11px] text-ink-2">{Icon && <Icon aria-hidden className="h-3 w-3" />}{label}{missing && <span className="text-error">· missing</span>}</span>
                       {type === 'date'
-                        ? <DmyInput className={`input h-9 text-[13px] ${missing ? 'border-error/50' : ''}`} disabled={!canReview || !waiting} value={v[k]} onValue={(iso) => set(k, iso)} />
+                        ? <DmyInput className={`input h-9 text-[13px] ${missing ? 'border-error/50' : ''}`} disabled={!canReview || !editable} value={v[k]} onValue={(iso) => set(k, iso)} />
                         : <input className={`input h-9 text-[13px] ${k === 'total' ? 'font-semibold' : ''} ${missing ? 'border-error/50' : ''} ${type === 'money' ? 'tabular' : ''} ${k === 'currency' ? 'uppercase' : ''}`}
                         type={type === 'money' ? 'number' : type} step={type === 'money' ? '0.01' : undefined} min={type === 'money' ? '0' : undefined} maxLength={k === 'currency' ? 3 : undefined}
-                        disabled={!canReview || !waiting} value={v[k] ?? ''}
+                        disabled={!canReview || !editable} value={v[k] ?? ''}
                         onFocus={() => setFocusBox(fx[FIELD_KEY[k]]?.box ?? null)} onBlur={() => setFocusBox(null)}
                         onChange={(e) => set(k, type === 'money' ? (e.target.value === '' ? null : Number(e.target.value)) : e.target.value)} />}
                       {FIELD_KEY[k] && <FieldEvidence f={fx[FIELD_KEY[k]]} onFocus={() => setFocusBox(fx[FIELD_KEY[k]]?.box ?? null)} />}
@@ -713,7 +717,7 @@ export function ReviewViewer({ items: initial, start, person, canReview: canRevi
                 })}
                 <label className="col-span-2">
                   <span className="mb-1 flex items-center gap-1 text-[11px] text-ink-2">Category{!r.category && <span className="text-ink-3">· guessed from the shop when possible</span>}</span>
-                  <CategoryPicker className="input h-9 text-[13px]" disabled={!canReview || !waiting} value={v.category} onChange={(c) => set('category', c)} />
+                  <CategoryPicker className="input h-9 text-[13px]" disabled={!canReview || !editable} value={v.category} onChange={(c) => set('category', c)} />
                 </label>
               </div>
               {edited && <p className="flex items-center gap-1.5 text-xs text-primary-deep"><Pencil aria-hidden className="h-3 w-3" />{self ? 'Not saved yet — Save keeps it to check; Confirm saves and moves on.' : 'Not saved yet — Save keeps it waiting; Approve saves and approves.'}</p>}
@@ -736,7 +740,7 @@ export function ReviewViewer({ items: initial, start, person, canReview: canRevi
               {rejecting && waiting && (
                 <div className="co-rise">
                   <label className="mb-1 block text-[11px] text-ink-2" htmlFor="reject-note">Why is it rejected? The person sees this.</label>
-                  <textarea id="reject-note" autoFocus rows={2} className="input min-h-0 py-2 text-[13px]" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Not a business expense / receipt is unreadable / duplicate" />
+                  <textarea id="reject-note" autoFocus rows={2} className="input min-h-0 py-2 text-[13px]" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Not a business cost / receipt is unreadable / duplicate" />
                 </div>
               )}
             </div>
@@ -756,7 +760,8 @@ export function ReviewViewer({ items: initial, start, person, canReview: canRevi
                       {edited && <button className="btn-secondary" disabled={busy} onClick={() => decide('save')} title="Save the corrections and keep it waiting"><Save aria-hidden className="h-4 w-4" />Save</button>}
                       <button className="btn-primary min-w-[150px] flex-1" disabled={busy} onClick={() => decide('approve')} title="Approve (A)"><Check aria-hidden className="h-4 w-4" />Approve &amp; next</button></>}
                 </div>
-              ) : canReview ? (
+              ) : r.status === 'Approved' ? <p className="text-center text-xs text-ink-3">Approved receipts are final and can’t be edited.</p>
+              : canReview ? (
                 <button className="btn-secondary w-full" disabled={busy} onClick={() => decide('reopen')}><RotateCcw aria-hidden className="h-4 w-4" />Move back to waiting</button>
               ) : <p className="text-center text-xs text-ink-3">Viewing only — approving needs the review assigned to you.</p>}
               <p className="mt-2 hidden text-center text-[11px] text-ink-3 lg:block">{self ? 'Keys: C or Enter confirm · ← → move · Esc close' : 'Keys: A approve · R reject · ← → move · Esc close'}</p>

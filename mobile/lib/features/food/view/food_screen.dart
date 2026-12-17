@@ -125,7 +125,7 @@ class _FoodTabState extends State<FoodTab> {
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: on ? C.of(context).sheet : Colors.white.withValues(alpha: .14),
+                        color: Colors.white.withValues(alpha: on ? 1 : .14),
                         border: Border.all(color: Colors.white.withValues(alpha: on ? 1 : .35)),
                       ),
                       child: Text(_days[i], style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: on ? kHeroColors[1] : Colors.white.withValues(alpha: .85))),
@@ -349,7 +349,7 @@ class _Tick extends StatelessWidget {
         color: done ? c.inkStrong : Colors.transparent,
         border: Border.all(color: done ? c.inkStrong : (enabled ? c.ink3 : c.line), width: 1.4),
       ),
-      child: Icon(add ? Icons.add_rounded : Icons.check_rounded, size: 17, color: done ? Colors.white : (enabled ? c.ink2 : c.ink3)),
+      child: Icon(add ? Icons.add_rounded : Icons.check_rounded, size: 17, color: done ? c.onPrimary : (enabled ? c.ink2 : c.ink3)),
     );
   }
 }
@@ -464,7 +464,7 @@ class _OrderFlowState extends State<OrderFlow> {
               padding: const EdgeInsets.only(bottom: 18),
               child: Column(children: [
                 Material(
-                  color: C.of(context).sheet,
+                  color: Colors.white,
                   shape: const CircleBorder(),
                   elevation: 3,
                   child: InkWell(
@@ -557,7 +557,7 @@ class _OrderFlowState extends State<OrderFlow> {
               SizedBox(
                 width: double.infinity, height: 52,
                 child: FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: kHeroColors[1], foregroundColor: Colors.white, shape: const StadiumBorder()),
+                  style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: kHeroColors[1], shape: const StadiumBorder()),
                   onPressed: busy ? null : _order,
                   child: Text(busy ? 'Ordering…' : who == 'self' ? 'Order my lunch' : who == 'colleague'
                       ? (picked.length == 1 ? 'Order for ${_name(picked.first)}' : 'Order for ${picked.length} colleagues') : 'Order for ${guest.text.trim()}'),
@@ -599,7 +599,7 @@ class _DashedPill extends StatelessWidget {
           duration: const Duration(milliseconds: 180),
           padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 14),
           decoration: BoxDecoration(
-            color: filled ? C.of(context).sheet : Colors.white.withValues(alpha: .1),
+            color: Colors.white.withValues(alpha: filled ? 1 : .1),
             borderRadius: BorderRadius.circular(26),
           ),
           child: Row(mainAxisSize: MainAxisSize.min, children: [

@@ -32,6 +32,7 @@ async fn setup_with(demo: bool) -> (Router, Router, AppState) {
         db: pool,
         cfg: Config {
             app_url: "http://localhost:8080".into(),
+            phone_url: Some("http://192.168.1.20:8080".into()),
             console_url: "http://localhost:8090".into(),
             data_dir: dir.clone(),
             web_dir: dir.clone(),
@@ -239,8 +240,20 @@ async fn invite_email_link_sets_password_once() {
     // Must be a company email.
     let (s, _) = admin.req("POST", "/api/admin/users", Some(json!({"name": "Outsider", "email": "someone@gmail.com"}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
-    let (s, _) = admin.req("POST", "/api/admin/users", Some(json!({"name": "New Person", "email": "New.Person@demo.co.zw", "group_ids": []}))).await;
-    assert_eq!(s, StatusCode::OK);
+    // Every detail is required, and an employee number belongs to one person.
+    let dept: String = crate::db::query_scalar("SELECT id FROM departments ORDER BY name LIMIT 1").fetch_one(&st.db).await.unwrap();
+    let full = json!({"name": "New Person", "email": "New.Person@demo.co.zw", "employee_number": "EMP-9001", "job_title": "Clerk", "department_id": dept, "group_ids": []});
+    for k in ["name", "email", "employee_number", "job_title", "department_id"] {
+        let mut part = full.clone();
+        part[k] = json!(" ");
+        assert_eq!(admin.req("POST", "/api/admin/users", Some(part)).await.0, StatusCode::BAD_REQUEST, "{k}");
+    }
+    let (s, e) = admin.req("POST", "/api/admin/users", Some(full.clone())).await;
+    assert_eq!(s, StatusCode::OK, "{e}");
+    let mut same = full.clone();
+    same["email"] = json!("someone.else@demo.co.zw");
+    same["employee_number"] = json!("emp-9001");
+    assert_eq!(admin.req("POST", "/api/admin/users", Some(same)).await.0, StatusCode::BAD_REQUEST);
     // No password yet: cannot sign in.
     let (_, s) = Client::login(&app, "new.person@demo.co.zw", "Whatever123").await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
@@ -310,12 +323,15 @@ async fn lockout_after_repeated_failures() {
 
 #[tokio::test]
 async fn expense_policy_and_finance_flow() {
-    let (app, _, _) = setup().await;
+    let (app, _, st) = setup().await;
     let (mut t, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
     // Small claim: auto-approved (the employee has already paid; nothing goes to Payments).
     let (s, r) = t.req("POST", "/api/expenses", Some(json!({"merchant": "Test Cafe", "expense_date": "2026-11-20", "category": "Meals", "amount": 12.5, "currency": "USD"}))).await;
     assert_eq!(s, StatusCode::OK);
-    assert!(r["message"].as_str().unwrap().contains("auto-approved"));
+    // No receipt: Finance looks at it first. Once it has its receipt it is approved automatically.
+    assert!(r["message"].as_str().unwrap().contains("Missing receipt"), "{r}");
+    let cafe_id = r["id"].as_str().unwrap().to_string();
+    crate::db::query("UPDATE expenses SET status = 'Auto-approved', processing = 'Auto', exception_reason = NULL WHERE id = ?").bind(&cafe_id).execute(&st.db).await.unwrap();
     // Large claim without receipt: exception for Finance.
     let (_, r) = t.req("POST", "/api/expenses", Some(json!({"merchant": "Big Hotel", "expense_date": "2026-11-20", "category": "Accommodation", "amount": 600, "currency": "USD"}))).await;
     let id = r["id"].as_str().unwrap().to_string();
@@ -324,12 +340,28 @@ async fn expense_policy_and_finance_flow() {
     let (mut f, _) = Client::login(&app, "finance@demo.co.zw", PW).await;
     let (_, q) = f.req("GET", "/api/finance/exceptions", None).await;
     let item = q["items"].as_array().unwrap().iter().find(|e| e["id"] == id.as_str()).unwrap().clone();
-    assert_eq!(item["exception_reason"], "Over limit per claim");
+    assert_eq!(item["exception_reason"], "Missing receipt");
     // Exceptions need a note.
     assert_eq!(f.req("POST", &format!("/api/finance/expenses/{id}/decision"), Some(json!({"decision": "approve"}))).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(f.req("POST", &format!("/api/finance/expenses/{id}/decision"), Some(json!({"decision": "approve", "note": "Pre-approved trip"}))).await.0, StatusCode::OK);
     let (_, p) = f.req("GET", "/api/finance/payments", None).await;
     assert!(!p["items"].as_array().unwrap().iter().any(|x| x["source_type"] == "expense"), "claims are not paid from Payments: {p}");
+    // The automatic approval names nobody until a Finance person confirms it themselves, once.
+    let find = |v: &Value| v["items"].as_array().unwrap().iter().find(|e| e["merchant"] == "Test Cafe").unwrap().clone();
+    let (_, all) = f.req("GET", "/api/finance/expenses", None).await;
+    let cafe = find(&all);
+    assert_eq!((cafe["status"].as_str(), cafe["decided_by"].is_null()), (Some("Auto-approved"), true));
+    let confirm = format!("/api/finance/expenses/{}/confirm", cafe["id"].as_str().unwrap());
+    assert_eq!(t.req("POST", &confirm, None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(f.req("POST", &confirm, None).await.0, StatusCode::OK);
+    assert_eq!(f.req("POST", &confirm, None).await.0, StatusCode::CONFLICT);
+    let (_, after) = f.req("GET", "/api/finance/expenses", None).await;
+    let cafe = find(&after);
+    assert_eq!(cafe["status"], "Auto-approved");
+    assert!(cafe["decided_by"].is_string(), "{cafe}");
+    assert_eq!(after["unconfirmed"].as_i64().unwrap(), all["unconfirmed"].as_i64().unwrap() - 1);
+    // Only automatic approvals are confirmed this way.
+    assert_eq!(f.req("POST", &format!("/api/finance/expenses/{id}/confirm"), None).await.0, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -773,7 +805,7 @@ async fn bulk_import_locations_without_inspections() {
     let (mut c, _) = Client::login(&app, "compliance@demo.co.zw", PW).await;
     let rows = json!({"items": [
         {"name": "Mukuru Test Branch", "loc_type": "Branch", "province": "Harare", "lat": -17.8292, "lng": 31.0522, "address": "18 Sam Nujoma Street"},
-        {"name": "Spar Test", "loc_type": "Booth", "province": "Harare", "partner_name": "Spar", "lat": -17.78, "lng": 31.09},
+        {"name": "Spar Test", "loc_type": "Booth", "province": "", "partner_name": "Spar", "lat": -17.78, "lng": 31.09},
         {"name": "Outside", "loc_type": "Booth", "province": "Harare", "partner_name": "X", "lat": 51.5, "lng": -0.12},
         {"name": "Bad type", "loc_type": "Kiosk", "province": "Harare", "lat": -17.8, "lng": 31.0}
     ]});
@@ -782,7 +814,10 @@ async fn bulk_import_locations_without_inspections() {
     assert_eq!(r["added"], 2);
     assert_eq!(r["rejected"], 2);
     assert_eq!(r["problems"].as_array().unwrap().len(), 2);
-    // Running it again adds nothing new.
+    assert!(r["problems"].to_string().contains("outside Zimbabwe"), "{r}");
+    // Running it again adds nothing new. (The province left empty came from the position.)
+    let (_, found) = c.req("GET", "/api/compliance/locations?q=Spar%20Test", None).await;
+    assert!(found["items"].as_array().unwrap().iter().any(|l| l["name"] == "Spar Test" && l["province"] == "Harare"), "{found}");
     let (_, again) = c.req("POST", "/api/compliance/locations/import", Some(rows)).await;
     assert_eq!(again["added"], 0);
     assert_eq!(again["skipped"], 2);
@@ -1138,6 +1173,15 @@ async fn first_sign_in_asks_for_a_department_and_gives_its_groups() {
     assert_eq!(me["needs_department"], false);
     let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM group_members WHERE group_id = ? AND user_id = (SELECT id FROM users WHERE email = 'chipo@demo.co.zw')").bind(&group).fetch_one(&st.db).await.unwrap();
     assert_eq!(n, 1, "the department's group was given");
+    // The other details are asked for too, once.
+    crate::db::query("UPDATE users SET employee_number = NULL, job_title = '' WHERE email = 'chipo@demo.co.zw'").execute(&st.db).await.unwrap();
+    let (_, me) = c.req("GET", "/api/me", None).await;
+    assert_eq!(me["needs_details"], json!(["employee_number", "job_title"]));
+    assert_eq!(c.req("POST", "/api/me/details", Some(json!({"job_title": "Cashier"}))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(c.req("POST", "/api/me/details", Some(json!({"job_title": "Cashier", "employee_number": "C-77"}))).await.0, StatusCode::OK);
+    let (_, me) = c.req("GET", "/api/me", None).await;
+    assert_eq!(me["needs_details"], json!([]));
+    assert_eq!(c.req("POST", "/api/me/details", Some(json!({"job_title": "Boss", "employee_number": "C-78"}))).await.0, StatusCode::BAD_REQUEST);
     // Only once: afterwards only an admin can change it.
     let (s, _) = c.req("POST", "/api/me/department", Some(json!({"department_id": dept}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
@@ -1577,4 +1621,89 @@ async fn excel_files_of_locations_are_converted_into_rows() {
     assert_eq!(read(&app, &c, "notes.xlsx", b"not a spreadsheet").await.0, StatusCode::BAD_REQUEST);
     let (t, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
     assert_eq!(read(&app, &t, "booths.xlsx", &file).await.0, StatusCode::FORBIDDEN);
+}
+
+/// Once Finance approves a receipt it is final: the employee and Finance can no longer change it,
+/// and the automatic approval of its claim carries that Finance person's name.
+#[tokio::test]
+async fn approved_receipts_are_final() {
+    let (app, _, st) = setup().await;
+    let (mut t, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
+    let (mut f, _) = Client::login(&app, "finance@demo.co.zw", PW).await;
+    let (owner, tenant): (String, String) = crate::db::query_as("SELECT id, tenant_id FROM users WHERE email = 'tariro@demo.co.zw'").fetch_one(&st.db).await.unwrap();
+    let now = crate::util::now();
+    crate::db::query("INSERT INTO receipts (id, tenant_id, user_id, file_key, original_name, mime, size, sha256, status, created_at) VALUES ('rc1', ?, ?, 'k', 'slip.jpg', 'image/jpeg', 1, 'h1', 'Linked', ?)")
+        .bind(&tenant).bind(&owner).bind(&now).execute(&st.db).await.unwrap();
+    crate::db::query("INSERT INTO ocr_documents (id, tenant_id, user_id, file_key, original_name, mime, size, sha256, status, receipt_count, source_receipt_id, created_at) VALUES ('dc1', ?, ?, 'k', 'slip.jpg', 'image/jpeg', 1, 'h1', 'Done', 1, 'rc1', ?)")
+        .bind(&tenant).bind(&owner).bind(&now).execute(&st.db).await.unwrap();
+    crate::db::query("INSERT INTO ocr_receipts (id, document_id, tenant_id, user_id, seq, shop_name, receipt_date, currency, total, status, created_at, updated_at) VALUES ('or1', 'dc1', ?, ?, 1, 'Lock Shop', '2026-11-20', 'USD', 900, 'Extracted', ?, ?)")
+        .bind(&tenant).bind(&owner).bind(&now).bind(&now).execute(&st.db).await.unwrap();
+    crate::db::query("INSERT INTO expenses (id, tenant_id, user_id, reference, merchant, expense_date, category, amount, currency, status, processing, receipt_id, created_at, updated_at) VALUES ('ex1', ?, ?, 'EXP-LOCK', 'Lock Shop', '2026-11-20', 'Meals', 900, 'USD', 'Auto-approved', 'Auto', 'rc1', ?, ?)")
+        .bind(&tenant).bind(&owner).bind(&now).bind(&now).execute(&st.db).await.unwrap();
+
+    let mine = |v: &Value| v["items"].as_array().unwrap().iter().find(|r| r["id"] == "rc1").unwrap().clone();
+    let r = mine(&t.req("GET", "/api/receipts", None).await.1);
+    assert_eq!((r["approved"].as_bool(), r["approved_by"].is_null()), (Some(true), true), "automatic: nobody is named: {r}");
+
+    assert_eq!(f.req("POST", &format!("/api/ocr/review/people/{owner}/start"), Some(json!({}))).await.0, StatusCode::OK);
+    let (s, d) = f.req("POST", "/api/ocr/review/receipts/or1", Some(json!({"action": "approve"}))).await;
+    assert_eq!(s, StatusCode::OK, "{d}");
+    let who: String = crate::db::query_scalar("SELECT name FROM users WHERE email = 'finance@demo.co.zw'").fetch_one(&st.db).await.unwrap();
+    let r = mine(&t.req("GET", "/api/receipts", None).await.1);
+    assert_eq!(r["approved_by"], who.as_str(), "{r}");
+    let claim: Option<String> = crate::db::query_scalar("SELECT u.name FROM expenses e JOIN users u ON u.id = e.decided_by WHERE e.id = 'ex1'").fetch_optional(&st.db).await.unwrap();
+    assert_eq!(claim.as_deref(), Some(who.as_str()));
+
+    // Nobody can change, reopen, reject or delete it now.
+    for action in ["reopen", "save", "reject", "approve"] {
+        let (s, e) = f.req("POST", "/api/ocr/review/receipts/or1", Some(json!({"action": action, "edited": true, "total": 1.0, "note": "x"}))).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{action}: {e}");
+    }
+    let edit = json!({"merchant": "Other", "expense_date": "2026-11-20", "category": "Meals", "amount": 1.0, "currency": "USD"});
+    assert_ne!(t.req("POST", "/api/receipts/rc1/review", Some(edit)).await.0, StatusCode::OK);
+    assert_ne!(t.req("DELETE", "/api/receipts/rc1", None).await.0, StatusCode::OK);
+    let total: i64 = crate::db::query_scalar("SELECT total FROM ocr_receipts WHERE id = 'or1'").fetch_one(&st.db).await.unwrap();
+    assert_eq!(total, 900);
+}
+
+/// A person adds a receipt for a colleague: it is the colleague's, says who added it, both can see
+/// it, and whoever added it can't be the one to approve it. Values changed away from what the
+/// receipt says stay visible.
+#[tokio::test]
+async fn receipts_for_a_colleague_and_changed_values() {
+    let (app, _, st) = setup().await;
+    let (mut t, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
+    let (mut f, _) = Client::login(&app, "finance@demo.co.zw", PW).await;
+    let user = |e: &'static str| { let db = st.db.clone(); async move { crate::db::query_as::<_, (String, String)>("SELECT id, tenant_id FROM users WHERE email = ?").bind(e).fetch_one(&db).await.unwrap() } };
+    let ((owner, tenant), (adder, _)) = (user("tariro@demo.co.zw").await, user("finance@demo.co.zw").await);
+    let (_, people) = f.req("GET", "/api/receipts/colleagues", None).await;
+    assert!(people["items"].as_array().unwrap().iter().any(|p| p["id"] == owner.as_str()), "{people}");
+
+    let now = crate::util::now();
+    crate::db::query("INSERT INTO receipts (id, tenant_id, user_id, uploaded_by, file_key, original_name, mime, size, sha256, status, created_at) VALUES ('rc2', ?, ?, ?, 'k', 'slip.jpg', 'image/jpeg', 1, 'h2', 'Needs your review', ?)")
+        .bind(&tenant).bind(&owner).bind(&adder).bind(&now).execute(&st.db).await.unwrap();
+    crate::db::query("INSERT INTO ocr_documents (id, tenant_id, user_id, file_key, original_name, mime, size, sha256, status, receipt_count, source_receipt_id, created_at) VALUES ('dc2', ?, ?, 'k', 'slip.jpg', 'image/jpeg', 1, 'h2', 'Done', 1, 'rc2', ?)")
+        .bind(&tenant).bind(&owner).bind(&now).execute(&st.db).await.unwrap();
+    crate::db::query("INSERT INTO ocr_receipts (id, document_id, tenant_id, user_id, seq, shop_name, receipt_date, currency, total, raw_text, status, created_at, updated_at) VALUES ('or2', 'dc2', ?, ?, 1, 'Corner Shop', '2026-11-20', 'USD', 4321, 'CORNER SHOP TOTAL USD 43.21', 'Extracted', ?, ?)")
+        .bind(&tenant).bind(&owner).bind(&now).bind(&now).execute(&st.db).await.unwrap();
+
+    // The person who added it completes it, with another total than the receipt shows.
+    let body = json!({"merchant": "Corner Shop", "expense_date": "2026-11-20", "category": "Meals", "amount": 49.69, "currency": "USD", "submit": true});
+    let (s, r) = f.req("POST", "/api/receipts/rc2/review", Some(body)).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let claim = r["expense_id"].as_str().unwrap().to_string();
+    let belongs: String = crate::db::query_scalar("SELECT user_id FROM expenses WHERE id = ?").bind(&claim).fetch_one(&st.db).await.unwrap();
+    assert_eq!(belongs, owner, "the claim is the colleague's");
+    for c in [&mut t, &mut f] {
+        let (_, l) = c.req("GET", "/api/receipts", None).await;
+        let r = l["items"].as_array().unwrap().iter().find(|r| r["id"] == "rc2").unwrap().clone();
+        assert!(r["uploaded_by_name"].is_string(), "{r}");
+        assert_eq!(r["check_values"], true, "{r}");
+        assert_eq!((r["changes"][0]["read"].as_str(), r["changes"][0]["saved"].as_str(), r["changes"][0]["on_receipt"].as_bool()), (Some("43.21"), Some("49.69"), Some(false)), "{r}");
+    }
+    assert_eq!(f.req("POST", &format!("/api/finance/expenses/{claim}/confirm"), None).await.0, StatusCode::BAD_REQUEST);
+    // Nobody else sees it in their own receipts.
+    let (mut other, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
+    let (_, l) = other.req("GET", "/api/receipts", None).await;
+    assert!(!l.to_string().contains("rc2"));
 }

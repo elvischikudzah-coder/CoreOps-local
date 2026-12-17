@@ -303,7 +303,7 @@ class _NewRequestScreenState extends State<NewRequestScreen> {
             for (final (i, step) in ['You submit', '${approverName ?? 'Your approver'} approves', 'Finance gives final approval and issues the cash'].indexed)
               Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(children: [
                 Container(width: 24, height: 24, alignment: Alignment.center, decoration: BoxDecoration(shape: BoxShape.circle, color: c.primary),
-                    child: Text('${i + 1}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600))),
+                    child: Text('${i + 1}', style: TextStyle(color: c.onPrimary, fontSize: 12, fontWeight: FontWeight.w600))),
                 const SizedBox(width: 10),
                 Expanded(child: Text(step, style: TextStyle(color: c.inkBody))),
               ])),

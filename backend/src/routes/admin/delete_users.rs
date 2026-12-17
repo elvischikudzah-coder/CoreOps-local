@@ -23,7 +23,7 @@ use crate::{
 
 /// Tables that keep history pointing at a user (a user found here is kept as "deleted").
 const HISTORY: &[(&str, &str)] = &[
-    ("receipts", "user_id"), ("receipts", "reviewed_by"), ("expenses", "user_id"), ("expenses", "decided_by"),
+    ("receipts", "user_id"), ("receipts", "reviewed_by"), ("receipts", "uploaded_by"), ("expenses", "user_id"), ("expenses", "decided_by"),
     ("requests", "user_id"), ("requests", "approver_id"), ("ocr_documents", "user_id"), ("ocr_receipts", "user_id"),
     ("ocr_receipts", "reviewed_by"), ("ocr_review_tasks", "assigned_by"), ("ocr_review_tasks", "reviewer_id"),
     ("budget_allocations", "updated_by"), ("vehicle_mileage_logs", "user_id"), ("vehicle_mileage_logs", "reviewed_by"),

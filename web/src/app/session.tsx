@@ -14,6 +14,8 @@ export type Me = {
   prefs?: Record<string, any> | null
   /** First sign-in: choose a department before anything else. */
   needs_department?: boolean
+  /** Details still missing: employee_number, job_title, department_id. */
+  needs_details?: string[]
 }
 
 export const MeCtx = createContext<Me | null>(null)

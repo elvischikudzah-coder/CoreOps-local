@@ -169,6 +169,7 @@ async fn main() -> anyhow::Result<()> {
     });
     let cfg = Config {
         app_url: env("APP_URL", &format!("http://localhost:{}", app_bind.port())),
+        phone_url: Some(env("PHONE_URL", "").trim().trim_end_matches('/').to_string()).filter(|s| !s.is_empty()),
         console_url: env("CONSOLE_URL", &format!("http://localhost:{}", console_bind.port())),
         web_dir: PathBuf::from(env("WEB_DIR", "../web/dist")),
         data_dir: data_dir.clone(),

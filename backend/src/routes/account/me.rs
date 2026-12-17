@@ -26,6 +26,8 @@ async fn me(State(st): State<AppState>, u: AuthUser) -> Json<Value> {
         "nav": nav,
         // First sign-in: choose your department before anything else.
         "needs_department": super::department::needs_department(&st, &u).await,
+        // Employee number, job title or department still missing.
+        "needs_details": super::department::missing_details(&st, &u).await,
     }))
 }
 

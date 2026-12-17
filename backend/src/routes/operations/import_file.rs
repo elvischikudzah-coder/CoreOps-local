@@ -93,9 +93,9 @@ pub(super) async fn template(u: AuthUser) -> AppResult<Response> {
     let notes: Vec<(&str, String)> = vec![
         ("name", "Required. The location's name (up to 120 characters).".into()),
         ("loc_type", format!("Required. One of: {}.", super::LOC_TYPES.join(", "))),
-        ("province", format!("Required. One of: {}.", super::PROVINCES.join(", "))),
-        ("lat", "Required. Latitude in decimal degrees, between -22.6 and -15.4 (e.g. -17.8001).".into()),
-        ("lng", "Required. Longitude in decimal degrees, between 25.0 and 33.2 (e.g. 31.0402).".into()),
+        ("province", format!("Optional. Left empty, it is filled in from lat and lng. One of: {}.", super::PROVINCES.join(", "))),
+        ("lat", "Required. Latitude in decimal degrees, inside Zimbabwe (e.g. -17.8001).".into()),
+        ("lng", "Required. Longitude in decimal degrees, inside Zimbabwe (e.g. 31.0402).".into()),
         ("partner_status", "Optional. Stand-alone or Third-Party Partner (Third-Party Partner when partner_name is filled).".into()),
         ("partner_name", "Required for a Third-Party Partner: the partner's name.".into()),
         ("address", "Optional. Street address.".into()),

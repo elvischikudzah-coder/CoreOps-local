@@ -25,7 +25,7 @@ function apply(t: Theme) {
   root.dataset.theme = t
   let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
   if (!meta) { meta = document.createElement('meta'); meta.name = 'theme-color'; document.head.appendChild(meta) }
-  meta.content = t === 'dark' ? '#121826' : '#F2F4F7'
+  meta.content = t === 'dark' ? '#000000' : '#FAFAFA'
   applyAppearance()
 }
 

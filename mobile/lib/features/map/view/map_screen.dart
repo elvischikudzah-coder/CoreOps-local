@@ -7,6 +7,7 @@
 //   timeline of inspections; Directions and New inspection at the bottom.
 // Your position is used only on these screens, on the phone; routes come from the OSRM service
 // (start and end coordinates only).
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -19,6 +20,7 @@ import 'package:vantora/core/ui/logo.dart';
 import 'package:vantora/core/ui/theme.dart';
 import 'package:vantora/features/map/data/mapstyle.dart';
 import 'package:vantora/features/map/data/offline_maps.dart';
+import 'package:vantora/features/map/data/provinces.dart';
 import 'package:vantora/features/map/data/routing.dart';
 import 'package:vantora/features/map/view/navigate_page.dart';
 
@@ -626,11 +628,14 @@ class InspectionForm extends StatefulWidget {
 
 class _InspectionFormState extends State<InspectionForm> {
   Map? tpl;
-  final name = TextEditingController(), partner = TextEditingController();
+  final name = TextEditingController(), partner = TextEditingController(), typed = TextEditingController();
   String? type, province;
   String partnerStatus = 'Stand-alone';
   LatLng? pos;
   bool locating = false, busy = false;
+  /// The position isn't in Zimbabwe: shown on the form, and it can't be saved.
+  bool outside = false, byHand = false;
+  Timer? _typing;
   final answers = <String, String>{};
 
   bool get capture => widget.location == null;
@@ -649,20 +654,46 @@ class _InspectionFormState extends State<InspectionForm> {
 
   @override
   void dispose() {
+    _typing?.cancel();
     name.dispose();
     partner.dispose();
+    typed.dispose();
     super.dispose();
   }
 
   Future<void> _locate() async {
     setState(() => locating = true);
     final p = await _myPosition();
-    if (mounted) setState(() { pos = p ?? pos; locating = false; });
+    if (mounted) setState(() => locating = false);
+    if (p != null) { typed.clear(); await _place(p, hand: false); }
     if (p == null && mounted) toast(context, 'Couldn’t get your position. Turn on location and try again.', tone: ToastTone.warning);
+  }
+
+  /// Takes a position and fills in its province (it can still be changed below).
+  Future<void> _place(LatLng? p, {required bool hand}) async {
+    final found = p == null ? null : await Provinces.at(p.latitude, p.longitude);
+    if (!mounted) return;
+    setState(() { pos = p; byHand = hand; outside = p != null && found == null; province = found; });
+    if (outside) toast(context, 'This position is outside Zimbabwe.', tone: ToastTone.error);
+  }
+
+  /// "-17.8292, 31.0522", read once the person stops typing.
+  void _onTyped(String t) {
+    _typing?.cancel();
+    if (t.trim().isEmpty) return;
+    setState(() { pos = null; outside = false; }); // the old position no longer counts
+    _typing = Timer(const Duration(milliseconds: 800), () {
+      final m = RegExp(r'^\s*([-+]?\d+(?:\.\d+)?)\s*[,;\s]\s*([-+]?\d+(?:\.\d+)?)\s*$').firstMatch(t);
+      final lat = double.tryParse(m?[1] ?? ''), lng = double.tryParse(m?[2] ?? '');
+      if (!mounted) return;
+      if (lat == null || lng == null || lat.abs() > 90 || lng.abs() > 180) { _place(null, hand: true); return; }
+      _place(LatLng(lat, lng), hand: true);
+    });
   }
 
   Future<void> _save() async {
     final missing = items.where((i) => !answers.containsKey(i['key'])).length;
+    if (capture && outside) { toast(context, 'This position is outside Zimbabwe. Check it before saving.', tone: ToastTone.error); return; }
     if (capture && (name.text.trim().isEmpty || type == null || province == null || pos == null)) {
       toast(context, 'Add the name, type, province and the position.', tone: ToastTone.error);
       return;
@@ -674,7 +705,7 @@ class _InspectionFormState extends State<InspectionForm> {
       final r = capture
           ? await Api.post('/api/compliance/locations', {
               'name': name.text.trim(), 'loc_type': type, 'province': province, 'partner_status': partnerStatus,
-              'partner_name': partner.text.trim(), 'lat': pos!.latitude, 'lng': pos!.longitude, 'position_method': 'Device GPS', 'answers': a,
+              'partner_name': partner.text.trim(), 'lat': pos!.latitude, 'lng': pos!.longitude, 'position_method': byHand ? 'Typed coordinates' : 'Device GPS', 'answers': a,
             })
           : await Api.post('/api/compliance/locations/${widget.location!['id']}/inspections', {'answers': a});
       if (!mounted) return;
@@ -721,6 +752,22 @@ class _InspectionFormState extends State<InspectionForm> {
                       ),
                       const SizedBox(height: 6),
                       Text('Stand at the location: its position is taken from your phone’s GPS.', style: TextStyle(fontSize: 11.5, color: c.ink3)),
+                      const SizedBox(height: 14),
+                      const _Label('Or type the coordinates'),
+                      _Input(controller: typed, hint: '-17.8292, 31.0522', onChanged: _onTyped),
+                      if (outside) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(borderRadius: BorderRadius.circular(14), border: Border.all(color: c.error)),
+                          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Icon(Icons.wrong_location_outlined, size: 20, color: c.error),
+                            const SizedBox(width: 10),
+                            Expanded(child: Text('Outside Zimbabwe. This location can’t be saved here. Check the coordinates: latitude comes first, with a minus sign.',
+                                style: TextStyle(fontSize: 12.5, height: 1.35, color: c.inkStrong))),
+                          ]),
+                        ),
+                      ],
                     ])),
                     const SizedBox(height: 22),
                     const _Section('Location information'),
@@ -733,7 +780,7 @@ class _InspectionFormState extends State<InspectionForm> {
                       _Dropdown(value: type, hint: 'Branch, booth or lite branch', items: List<String>.from(tpl!['types'] as List), onChanged: (v) => setState(() => type = v)),
                       const SizedBox(height: 14),
                       const _Label('Province'),
-                      _Dropdown(value: province, hint: 'Choose a province', items: List<String>.from(tpl!['provinces'] as List), onChanged: (v) => setState(() => province = v)),
+                      _Dropdown(key: ValueKey('province-$province'), value: province, hint: 'Filled in from the position', items: List<String>.from(tpl!['provinces'] as List), onChanged: (v) => setState(() => province = v)),
                       const SizedBox(height: 14),
                       const _Label('Partner'),
                       _Dropdown(value: partnerStatus, hint: '', items: const ['Stand-alone', 'Third-Party Partner'], onChanged: (v) => setState(() => partnerStatus = v ?? partnerStatus)),
@@ -900,10 +947,12 @@ class _FieldBox extends StatelessWidget {
 class _Input extends StatelessWidget {
   final TextEditingController controller;
   final String hint;
-  const _Input({required this.controller, required this.hint});
+  final ValueChanged<String>? onChanged;
+  const _Input({required this.controller, required this.hint, this.onChanged});
   @override
   Widget build(BuildContext context) => TextField(
         controller: controller,
+        onChanged: onChanged,
         textCapitalization: TextCapitalization.words,
         decoration: InputDecoration(
           hintText: hint, filled: true, fillColor: C.of(context).bg,
@@ -920,7 +969,7 @@ class _Dropdown extends StatelessWidget {
   final String hint;
   final List<String> items;
   final ValueChanged<String?> onChanged;
-  const _Dropdown({required this.value, required this.hint, required this.items, required this.onChanged});
+  const _Dropdown({super.key, required this.value, required this.hint, required this.items, required this.onChanged});
   @override
   Widget build(BuildContext context) => DropdownButtonFormField<String>(dropdownColor: C.of(context).sheet, menuMaxHeight: 380, elevation: 6, 
         initialValue: value,
@@ -955,7 +1004,7 @@ class _Answer extends StatelessWidget {
         height: 40,
         alignment: Alignment.center,
         decoration: BoxDecoration(color: on ? col : C.of(context).bg, borderRadius: BorderRadius.circular(99)),
-        child: Text(label, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: on ? Colors.white : c.inkBody)),
+        child: Text(label, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: on ? c.onStatus : c.inkBody)),
       ),
     );
   }

@@ -167,7 +167,7 @@ function Drawer({ me, path, onClose }: { me: Me; path: string; onClose: () => vo
 type Hit = { key: string; group: string; label: string; sub: string; path: string; icon: ReactNode }
 const KIND: Record<string, { group: string; icon: any }> = {
   person: { group: 'People', icon: UserIcon }, department: { group: 'Departments', icon: Building2 },
-  expense: { group: 'Expenses', icon: ReceiptIcon }, receipt: { group: 'Receipts', icon: ScanText },
+  expense: { group: 'Receipts', icon: ReceiptIcon }, receipt: { group: 'Receipts', icon: ScanText },
 }
 
 /** Pages matched here; records come from /api/search (only what this person may open). */
@@ -193,7 +193,7 @@ function useSearch(me: Me, q: string) {
 }
 
 function SearchResults({ hits, hi, setHi, onPick, loading, q, id }: { hits: Hit[]; hi: number; setHi: (i: number) => void; onPick: (h: Hit) => void; loading: boolean; q: string; id: string }) {
-  if (!q.trim()) return <p className="px-3 py-4 text-center text-xs text-ink-3">Search pages, people, departments, expenses and receipts.</p>
+  if (!q.trim()) return <p className="px-3 py-4 text-center text-xs text-ink-3">Search pages, people, departments and receipts.</p>
   if (!hits.length) return <p className="px-3 py-4 text-center text-xs text-ink-3">{loading ? 'Searching…' : q.trim().length < 2 ? 'Keep typing…' : `Nothing found for “${q.trim()}”.`}</p>
   let last = ''
   return (
@@ -274,7 +274,7 @@ function SearchDialog({ me, onClose }: { me: Me; onClose: () => void }) {
           <input autoFocus role="combobox" aria-expanded={!!q} aria-controls="dlg-search" aria-label="Search" aria-autocomplete="list"
             aria-activedescendant={hits[keys.hi] ? `dlg-search-${keys.hi}` : undefined}
             className="h-12 w-full rounded-2xl bg-muted pl-11 pr-12 text-sm text-ink-strong placeholder:text-ink-3 focus:outline-none"
-            placeholder="Search pages, people, departments, expenses, receipts" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={keys.onKeyDown} />
+            placeholder="Search pages, people, departments, receipts" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={keys.onKeyDown} />
           <button onClick={onClose} className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-ink-2 hover:bg-surface" aria-label="Close search"><X aria-hidden className="h-4 w-4" /></button>
         </div>
         <div className="mt-1.5"><SearchResults id="dlg-search" hits={hits} hi={keys.hi} setHi={keys.setHi} onPick={go} loading={loading} q={q} /></div>

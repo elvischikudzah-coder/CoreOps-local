@@ -24,7 +24,7 @@ export function Logo({ light }: { light?: boolean }) {
 
 /** One illustration per onboarding slide (decorative: aria-hidden, sample figures). */
 const SLIDES: { title: string; accent: string; text: string; Art: () => JSX.Element }[] = [
-  { title: 'One hub for smarter', accent: 'day-to-day operations', text: 'Expenses, petty cash, fleet, compliance and more — with the right access for every person.', Art: OpsArt },
+  { title: 'One hub for smarter', accent: 'day-to-day operations', text: 'Receipts, petty cash, fleet, compliance and more — with the right access for every person.', Art: OpsArt },
   { title: 'Receipts read for you,', accent: 'right on this PC', text: 'Snap a till slip or drop a PDF of many receipts. Shop, date, time, total and change are filled in for you.', Art: ScanArt },
   { title: 'See your whole network', accent: 'across Zimbabwe', text: 'Population, your locations and coverage gaps on one demographic map.', Art: MapArt },
   { title: 'Give each person', accent: 'exactly the modules they need', text: 'Company Admins add people to single modules — maps, the scanner, inspections — without new groups.', Art: AccessArt },
@@ -44,7 +44,7 @@ function OpsArt() {
           <div><p className="font-display text-sm font-semibold text-ink">$2,005.45</p><p className="text-[8px] text-ink-3">Within policy</p>
             <p className="mt-1 flex items-center gap-1 text-[8px] text-ink-2"><span className="h-1.5 w-1.5 rounded-full bg-secondary" />Fuel <span className="ml-1 h-1.5 w-1.5 rounded-full bg-coral" />Meals</p></div>
         </div>
-        <div className={btn}>View expenses</div>
+        <div className={btn}>View receipts</div>
       </div>
       <div className={`${card} right-0 top-[88px] w-[170px]`}>
         <p className="text-[9px] font-medium text-ink">Petty cash</p>
@@ -88,7 +88,7 @@ function ScanArt() {
         {[['Shop', 'OK Zimbabwe'], ['Date · time', '4 Mar 2026 · 13:42'], ['Total', 'USD 18.75']].map(([k, v]) => (
           <p key={k} className="mt-1.5 flex justify-between border-t border-line pt-1.5 text-[8px]"><span className="text-ink-3">{k}</span><span className={k === 'Change given' ? 'text-success' : 'text-ink'}>{v}</span></p>
         ))}
-        <div className={btn}>Use for new expense</div>
+        <div className={btn}>Use for new receipt</div>
       </div>
       <div className={`${card} bottom-[6px] left-[18%] flex w-[220px] items-center gap-2.5`}>
         <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-secondary-tint font-mono text-[8px] font-bold text-secondary-ink">PDF</span>

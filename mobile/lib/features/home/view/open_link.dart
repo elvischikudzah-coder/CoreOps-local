@@ -6,6 +6,7 @@ import 'package:vantora/core/ui/glass.dart';
 import 'package:vantora/features/expenses/view/expenses_screen.dart';
 import 'package:vantora/features/food/view/food_screen.dart';
 import 'package:vantora/features/modules/view/desktop_only.dart';
+import 'package:vantora/features/receipts/view/receipts_screen.dart';
 import 'package:vantora/features/requests/view/requests_screen.dart';
 import 'package:vantora/features/vehicle/view/vehicle_screen.dart';
 
@@ -20,6 +21,7 @@ Widget? pageForLink(String? link, {String title = 'This page'}) {
   if (path.startsWith('/petty-cash/mine') || path.startsWith('/requests/mine')) {
     return open != null ? RequestDetail(id: open) : RequestsScreen(kind: path.startsWith('/petty') ? 'petty_cash' : 'general');
   }
+  if (path.startsWith('/ocr/receipts')) return const ReceiptsTab();
   if (path.startsWith('/meals')) return const FoodTab();
   return DesktopOnly(title: title);
 }

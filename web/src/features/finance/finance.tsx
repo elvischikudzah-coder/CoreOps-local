@@ -7,7 +7,7 @@ import { ChartCard, ChartGrid } from '@/shared/components/charts'
 import { Badge, Card, Column, DataTable, DetailList, Drawer, Field, Modal, Notice, PageHeader, StatCard, StatGrid, StatusBadge, Tabs, useApi, useMutate, useOpenParam } from '@/shared/components/ui'
 import { date, dateTime, money, num, relative, todayISO } from '@/shared/lib/format'
 import { useCan, useMe } from '@/app/session'
-import { ExpenseDrawer, ReceiptPanel, ReceiptPreview, RequestDrawer } from '@/features/common/shared'
+import { ExpenseDrawer, approvedBy, ReceiptPanel, ReceiptPreview, RequestDrawer } from '@/features/common/shared'
 import { ReviewPerson } from '@/features/receipts/review'
 import { UserAvatar } from '@/shared/components/avatar'
 import { DateInput, Select } from '@/shared/components/pickers'
@@ -32,7 +32,7 @@ const finExpenseCols: Column<any>[] = [
   { key: 'category', header: 'Category' },
   { key: 'amount', header: 'Amount', align: 'right', render: (r) => money(r.amount, r.currency) },
   { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status} /> },
-  { key: 'processing', header: 'Processing', render: (r) => <Badge tone={r.processing === 'Auto' ? 'blue' : 'neutral'}>{r.processing}</Badge> },
+  { key: 'decided_by', header: 'Approved by', render: (r) => (['Auto-approved', 'Approved', 'Paid'].includes(r.status) ? approvedBy(r) ?? '—' : '—') },
   { key: 'expense_date', header: 'Date', render: (r) => date(r.expense_date) },
 ]
 
@@ -47,7 +47,7 @@ export function Dashboard() {
   const avg = months.length ? months.reduce((a, b) => a + b, 0) / months.length : 0
   return (
     <>
-      <PageHeader hero title={`Welcome back, ${me.user.name.split(' ')[0]}`} description="Exceptions first: only what needs a person reaches you. Everything within policy is processed automatically." />
+      <PageHeader hero title={`Welcome back, ${me.user.name.split(' ')[0]}`} description="Exceptions first: only what needs a person reaches you. Everything else is approved automatically, for you to confirm." />
       <StatGrid>
         <StatCard label="Open exceptions" value={num(c.open_exceptions)} hint={`${num(c.pending)} awaiting approval in total`} icon={AlertTriangle} tone="warning" onClick={() => nav('/finance/exceptions/review')} />
         <StatCard label="Spend this month" to="/finance/expenses" value={usd(c.spend_month)} icon={Receipt} period="month" trend={months} rows={[['Monthly average', usd(avg)], ['Highest month', usd(months.length ? Math.max(...months) : 0)]]} />
@@ -62,7 +62,7 @@ export function Dashboard() {
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
       <section className="min-w-0">
       <h2 className="mb-3 font-sans text-lg font-medium text-ink-strong">Needs your action</h2>
-      <DataTable loading={isLoading} rows={data?.top_exceptions} onRowClick={(r) => setOpen(r.id)} emptyTitle="Nothing needs your action" emptyText="All submitted expenses are within policy." columns={[
+      <DataTable loading={isLoading} rows={data?.top_exceptions} onRowClick={(r) => setOpen(r.id)} emptyTitle="Nothing needs your action" emptyText="Nothing is missing a receipt or looks like a duplicate." columns={[
         { key: 'reference', header: 'Reference', className: 'font-medium' }, { key: 'employee', header: 'Employee' }, { key: 'merchant', header: 'Merchant' },
         { key: 'amount', header: 'Amount', align: 'right', render: (r) => money(r.amount, r.currency) },
         { key: 'exception_reason', header: 'Reason', render: (r) => r.exception_reason ? <Badge tone="warning" icon={AlertTriangle}>{r.exception_reason}</Badge> : 'Above auto-approve amount' },
@@ -91,11 +91,11 @@ export function ExceptionsOverview() {
   const [open, setOpen] = useState<string | null>(null)
   return (
     <>
-      <PageHeader title="Exceptions" description="Expenses that broke a policy rule or are above the auto-approve amount." />
+      <PageHeader title="Exceptions" description="Claims with no receipt, or that look like a duplicate." />
       <StatGrid source={items}>
         <StatCard label="Open" of={() => true} value={num(items.length)} icon={AlertTriangle} tone="warning" onClick={() => nav('/finance/exceptions/review')} />
         <StatCard label="Missing receipt" to="/finance/exceptions/review" of={(r) => r.exception_reason === 'Missing receipt'} value={num(n((r) => r.exception_reason === 'Missing receipt'))} icon={Receipt} />
-        <StatCard label="Policy limits" to="/finance/exceptions/review" of={(r) => r.exception_reason?.startsWith('Over')} value={num(n((r) => r.exception_reason?.startsWith('Over')))} icon={XCircle} tone="error" />
+        <StatCard label="Possible duplicate" to="/finance/exceptions/review" of={(r) => r.exception_reason === 'Possible duplicate'} value={num(n((r) => r.exception_reason === 'Possible duplicate'))} icon={XCircle} tone="error" />
         <StatCard label="Resolved this week" value={num(data?.resolved_week)} icon={CheckCircle2} tone="success" onClick={() => nav('/finance/exceptions/resolved')} />
       </StatGrid>
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
@@ -166,12 +166,12 @@ export function ExpensesOverview() {
   const c = (names: string[]) => (data?.cards ?? []).filter((x: any) => names.includes(x.name)).reduce((s: any, x: any) => ({ count: s.count + x.count, amount: s.amount + x.amount }), { count: 0, amount: 0 })
   return (
     <>
-      <PageHeader title="Expenses" description="Company-wide expense activity." />
+      <PageHeader title="Receipts" description="What petty cash was spent on, with receipts as evidence. Nothing here is paid out." />
       <StatGrid>
-        <StatCard label="Total (approved and paid)" to="/finance/expenses/all" value={usd(c(['Approved', 'Auto-approved', 'Paid']).amount)} icon={Receipt} />
+        <StatCard label="Total approved" to="/finance/expenses/all" value={usd(c(['Approved', 'Auto-approved', 'Paid']).amount)} icon={Receipt} />
         <StatCard label="Pending approval" value={num(c(['Pending approval']).count)} hint={usd(c(['Pending approval']).amount)} icon={Clock} tone="warning" onClick={() => nav('/finance/exceptions/review')} />
-        <StatCard label="Approved, not paid" to="/finance/payments/pending" value={num(c(['Approved', 'Auto-approved']).count)} icon={CheckCircle2} tone="success" />
-        <StatCard label="Paid" to="/finance/payments/paid" value={num(c(['Paid']).count)} hint={usd(c(['Paid']).amount)} icon={Banknote} />
+        <StatCard label="Approved" to="/finance/expenses/all" value={num(c(['Approved', 'Auto-approved', 'Paid']).count)} icon={CheckCircle2} tone="success" />
+        <StatCard label="Waiting for your confirmation" to="/finance/expenses/all" value={num(data?.unconfirmed)} hint="Approved automatically" icon={FileCheck} tone="warning" />
       </StatGrid>
       <DataTable loading={isLoading} rows={(data?.items ?? []).slice(0, 10)} columns={finExpenseCols} onRowClick={(r) => setOpen(r.id)} />
       <ExpenseDrawer id={open} onClose={() => setOpen(null)} financeMode />
@@ -185,7 +185,7 @@ export function AllExpenses() {
   const [open, setOpen] = useState<string | null>(null)
   return (
     <>
-      <PageHeader title="All expenses" description="Every submitted expense in the company." />
+      <PageHeader title="All receipts" description="Every submitted receipt claim in the company." />
       <Tabs label="Status" value={status} onChange={setStatus} tabs={[{ value: 'all', label: 'All' }, { value: 'pending', label: 'Pending' }, { value: 'approved', label: 'Approved' }, { value: 'rejected', label: 'Rejected' }]} />
       <DataTable loading={isLoading} error={error} onRetry={refetch} rows={data?.items} columns={finExpenseCols} onRowClick={(r) => setOpen(r.id)} searchKeys={['reference', 'employee', 'merchant', 'department', 'category']} exportName="all-expenses" />
       <ExpenseDrawer id={open} onClose={() => setOpen(null)} financeMode />
@@ -266,7 +266,7 @@ export function DepartmentPeople({ id }: { id: string }) {
   )
 }
 
-/** Expenses → By employee → one person: their receipts by month, opening the review viewer. */
+/** Receipts → By employee → one person: their receipts by month, opening the review viewer. */
 export function EmployeeReceipts({ id }: { id: string }) {
   return <ReviewPerson id={id} from="employees" />
 }
@@ -300,15 +300,15 @@ function ReceiptDrawer({ r, onClose, onExpense }: { r: any | null; onClose: () =
       aside={<ReceiptPanel receipt={r} />}
       footer={<>
         <a href={`/api/receipts/${r.id}/file`} target="_blank" rel="noreferrer" className="btn-secondary"><ExternalLink aria-hidden className="h-4 w-4" />Open original</a>
-        {r.expense_id ? <button className="btn-primary" onClick={() => onExpense(r.expense_id)}><Receipt aria-hidden className="h-4 w-4" />Open expense {r.expense}</button> : <button className="btn-primary" onClick={onClose}>Done</button>}
+        {r.expense_id ? <button className="btn-primary" onClick={() => onExpense(r.expense_id)}><Receipt aria-hidden className="h-4 w-4" />Open claim {r.expense}</button> : <button className="btn-primary" onClick={onClose}>Done</button>}
       </>}>
       <div className="space-y-6">
         <div className="rounded-lg bg-muted px-4 py-3">
           <p className="text-xs font-medium text-ink-2">Total</p>
           <p className="tabular text-2xl font-semibold">{r.amount !== null && r.amount !== undefined ? money(r.amount, r.currency) : '—'}</p>
-          {!r.expense && <p className="text-xs text-ink-2">Not linked to an expense yet.</p>}
+          {!r.expense && <p className="text-xs text-ink-2">Not linked to a claim yet.</p>}
         </div>
-        {r.status === 'Flagged' && <Notice tone="warning"><b>Flagged:</b> check this receipt against the expense before approving.</Notice>}
+        {r.status === 'Flagged' && <Notice tone="warning"><b>Flagged:</b> check this receipt against its claim before approving.</Notice>}
         <DetailList items={[
           ['Employee', r.employee], ['Employee number', r.employee_number ?? '—'], ['Department', r.department ?? '—'], ['Uploaded', dateTime(r.created_at)],
           ['Merchant', r.merchant ?? '—'], ['Category', r.category ?? '—'], ['Expense date', r.expense_date ? date(r.expense_date) : '—'], ['Expense status', r.expense_status ? <StatusBadge status={r.expense_status} /> : '—'],
@@ -356,7 +356,7 @@ export function Payments({ status }: { status: 'all' | 'pending' | 'paid' }) {
         </>
       )}
       <DataTable loading={isLoading} error={error} onRetry={refetch} rows={data?.items} onRowClick={(r) => setView(r)} searchKeys={['payee', 'source_ref', 'reference']} exportName={`payments-${status}`} columns={[
-        { key: 'source_ref', header: 'For', className: 'font-medium' }, { key: 'source_type', header: 'Type', render: (r) => ({ expense: 'Expense', petty_cash: 'Petty cash', garage_invoice: 'Garage service' } as any)[r.source_type] },
+        { key: 'source_ref', header: 'For', className: 'font-medium' }, { key: 'source_type', header: 'Type', render: (r) => ({ expense: 'Receipt claim', petty_cash: 'Petty cash', garage_invoice: 'Garage service' } as any)[r.source_type] },
         { key: 'payee', header: 'Payee' }, { key: 'amount', header: 'Amount', align: 'right', render: (r) => money(r.amount, r.currency) },
         { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status} /> },
         status === 'paid' ? { key: 'reference', header: 'Payment reference' } : { key: 'age_days', header: 'Age', align: 'right', render: (r) => `${r.age_days} d` },
@@ -548,7 +548,7 @@ export function Reports() {
     <>
       <PageHeader title="Reports" description="Download reports as Excel workbooks." />
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <Card title="Expense report" description="All submitted expenses in the period with status, department and processing type.">
+        <Card title="Receipt report" description="All submitted receipt claims in the period with status, department and processing type.">
           <div className="grid grid-cols-2 gap-4">
             <Field label="From" required>{(id) => <DateInput id={id} className="input" value={from} onChange={(e) => setFrom(e.target.value)} />}</Field>
             <Field label="To" required>{(id) => <DateInput id={id} className="input" value={to} onChange={(e) => setTo(e.target.value)} />}</Field>
@@ -557,7 +557,7 @@ export function Reports() {
         </Card>
         <Card title="Other reports">
           <ul className="space-y-2 text-ink-2">
-            <li>Department and employee spend: see Expenses → By department / By employee (each table exports).</li>
+            <li>Department and employee spend: see Receipts → By department / By employee (each table exports).</li>
             <li>Garage costs: see Garage invoices.</li>
             <li>Every download is recorded in the audit log.</li>
           </ul>

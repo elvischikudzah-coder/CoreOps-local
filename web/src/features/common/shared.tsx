@@ -18,7 +18,7 @@ export function ReceiptPreview({ id, mime }: { id: string; mime: string }) {
   )
 }
 
-/** The receipt beside an expense: the image fills the panel; PDFs open in a new tab.
+/** The receipt beside a claim: the image fills the panel; PDFs open in a new tab.
  *  With `attachTo` (the owner's expense, not yet approved), the person can attach or replace it:
  *  drop or choose a photo / PDF, or pick a receipt they uploaded earlier. */
 /** The scanned copy Vantora made of a receipt (cleaned-up photo, or the receipt cut out of the page), if any. */
@@ -66,7 +66,7 @@ export function ReceiptPanel({ receipt, loading, attachTo }: { receipt?: any; lo
         {loading ? <Skeleton className="h-full w-full" />
           : showAttach ? <AttachReceipt expenseId={attachTo!} onDone={() => setReplacing(false)} />
           : !receipt ? (
-            <div className="text-center"><FileText aria-hidden className="mx-auto mb-3 h-10 w-10 text-ink-4" /><p className="font-medium text-ink-strong">No receipt attached</p><p className="mt-1 text-[13px] text-ink-3">The employee didn’t upload evidence for this expense.</p></div>
+            <div className="text-center"><FileText aria-hidden className="mx-auto mb-3 h-10 w-10 text-ink-4" /><p className="font-medium text-ink-strong">No receipt attached</p><p className="mt-1 text-[13px] text-ink-3">The employee didn’t upload evidence for this claim.</p></div>
           ) : <ReceiptSideBySide receipt={receipt} />}
       </div>
       {receipt && !showAttach && <p className="border-t border-line px-6 py-3 text-[12px] text-ink-3">Original evidence, kept unchanged. Values were read on this PC and checked by the employee.</p>}
@@ -82,7 +82,7 @@ function AttachReceipt({ expenseId, onDone }: { expenseId: string; onDone: () =>
   const snack = useSnack()
   const [over, setOver] = useState(false)
   const [uploading, setUploading] = useState(false)
-  const unlinked = (data?.items ?? []).filter((r: any) => !r.expense).slice(0, 8)
+  const unlinked = (data?.items ?? []).filter((r: any) => !r.expense && r.mine !== false).slice(0, 8)
   const attach = async (receiptId: string) => {
     const ok = await run(() => api(`/api/expenses/${expenseId}/receipt`, { body: { receipt_id: receiptId } }), 'Receipt attached.')
     if (ok) { qc.invalidateQueries(); onDone() }
@@ -135,7 +135,7 @@ function AttachReceipt({ expenseId, onDone }: { expenseId: string; onDone: () =>
   )
 }
 
-/** Expense detail drawer. Finance users with approve rights get the decision panel. */
+/** Receipt detail drawer. Finance users with approve rights get the decision panel. */
 /**
  * Finance only: a possible duplicate beside the receipt or claim it matches, to compare; clears a
  * flag set by mistake. `url`: /api/finance/receipts/{id} or /api/finance/expenses/{id}.
@@ -181,6 +181,26 @@ export function DuplicateCompare({ url, onClose }: { url: string; onClose: () =>
   )
 }
 
+/** Values saved differently from what was read off the receipt: what changed, who did it, and who approved it. */
+export function ChangedValues({ r }: { r: any }) {
+  if (!r?.changes?.length) return null
+  return (
+    <Notice tone={r.check_values ? 'error' : 'blue'}>
+      <b>{r.check_values ? 'Check these values: they don’t match the receipt.' : 'Values were corrected.'}</b>
+      <ul className="mt-1 space-y-1">
+        {r.changes.map((c: any) => (
+          <li key={c.field}>{c.field}: the receipt reads <b>{c.read}</b>, saved as <b>{c.saved}</b>{c.by ? `, by ${c.by}` : ''}.{c.on_receipt === false ? ` ${c.saved} isn’t printed on the receipt.` : c.on_receipt ? ' This amount is printed on the receipt.' : ''}</li>
+        ))}
+      </ul>
+      {r.approved && <p className="mt-1">{r.approved_by ? `Approved by ${r.approved_by}` : 'Approved automatically'} with these values.</p>}
+    </Notice>
+  )
+}
+
+/** Who approved a claim. Automatic approvals name the Finance person once one has confirmed them. */
+export const approvedBy = (e: any): string | null =>
+  e.processing === 'Auto' ? (e.decided_by ? `${e.decided_by} (Finance)` : 'Automatic, not yet confirmed by Finance') : e.decided_by ?? null
+
 export function ExpenseDrawer({ id, onClose, financeMode }: { id: string | null; onClose: () => void; financeMode?: boolean }) {
   const { data, isLoading } = useApi<any>(id ? `/api/expenses/${id}` : null)
   const me = useMe()
@@ -192,11 +212,17 @@ export function ExpenseDrawer({ id, onClose, financeMode }: { id: string | null;
   const e = data?.expense
   const canDecide = financeMode && e?.status === 'Pending approval' && (can('fin.exceptions', 'approve') || can('fin.expenses', 'approve')) && e?.user_id !== me.user.id
   const decide = async (decision: 'approve' | 'reject') => {
-    const ok = await run(() => api(`/api/finance/expenses/${id}/decision`, { body: { decision, note } }), decision === 'approve' ? 'Expense approved.' : 'Expense rejected.')
+    const ok = await run(() => api(`/api/finance/expenses/${id}/decision`, { body: { decision, note } }), decision === 'approve' ? 'Receipt approved.' : 'Receipt rejected.')
     if (ok) { setNote(''); qc.invalidateQueries(); onClose() }
   }
+  // Approved automatically: a Finance person looks at it and puts their own name to it.
+  const canConfirm = financeMode && e?.status === 'Auto-approved' && !e?.decided_by && (can('fin.exceptions', 'approve') || can('fin.expenses', 'approve')) && e?.user_id !== me.user.id
+  const confirm = async () => {
+    const ok = await run(() => api(`/api/finance/expenses/${id}/confirm`, { method: 'POST' }), 'Confirmed in your name.')
+    if (ok) { qc.invalidateQueries(); onClose() }
+  }
   const withdraw = async () => {
-    const ok = await run(() => api(`/api/expenses/${id}/withdraw`, { method: 'POST' }), 'Expense withdrawn.')
+    const ok = await run(() => api(`/api/expenses/${id}/withdraw`, { method: 'POST' }), 'Receipt withdrawn.')
     if (ok) { qc.invalidateQueries(); onClose() }
   }
   const submit = async () => {
@@ -207,14 +233,15 @@ export function ExpenseDrawer({ id, onClose, financeMode }: { id: string | null;
     <Drawer
       open={!!id}
       onClose={onClose}
-      title={e ? `${e.reference} · ${e.merchant}` : 'Expense'}
+      title={e ? `${e.reference} · ${e.merchant}` : 'Receipt'}
       subtitle={e && <div className="flex flex-wrap items-center gap-2"><StatusBadge status={e.status} />{e.processing === 'Auto' && <Badge tone="blue">Auto-processed</Badge>}</div>}
       footer={e && (canDecide ? (
         <>
           <button className="btn-secondary" disabled={busy || !note.trim()} onClick={() => decide('reject')}>Reject</button>
           <button className="btn-primary" disabled={busy || (!!e.exception_reason && !note.trim())} onClick={() => decide('approve')}>{e.exception_reason ? 'Approve as exception' : 'Approve'}</button>
         </>
-      ) : !financeMode && e.user_id === me.user.id && ['Draft', 'Pending approval', 'Submitted'].includes(e.status) ? (
+      ) : canConfirm ? <button className="btn-primary" disabled={busy} onClick={confirm}>Confirm approval</button>
+      : !financeMode && e.user_id === me.user.id && ['Draft', 'Pending approval', 'Submitted'].includes(e.status) ? (
         <>
           <button className="btn-secondary" disabled={busy} onClick={withdraw}>Withdraw</button>
           {e.status === 'Draft' && <button className="btn-primary" disabled={busy} onClick={submit}>Submit</button>}
@@ -235,9 +262,11 @@ export function ExpenseDrawer({ id, onClose, financeMode }: { id: string | null;
             </Notice>
           )}
           {compare && <DuplicateCompare url={`/api/finance/expenses/${e.id}`} onClose={() => setCompare(false)} />}
+          {data.receipt && <ChangedValues r={{ ...data.receipt, approved: ['Approved', 'Auto-approved', 'Paid'].includes(e.status), approved_by: e.decided_by }} />}
+          {data.receipt?.uploaded_by_name && <p className="text-[13px] text-ink-2">Receipt added for {e.employee} by {data.receipt.uploaded_by_name}.</p>}
           <DetailList items={[
             ['Employee', e.employee], ['Department', e.department], ['Date', date(e.expense_date)], ['Category', e.category],
-            ['Description', e.description || '—'], ['Submitted', dateTime(e.created_at)], ['Decided by', e.decided_by], ['Decision note', e.decision_note],
+            ['Description', e.description || '—'], ['Submitted', dateTime(e.created_at)], [e.status === 'Rejected' ? 'Rejected by' : 'Approved by', e.status === 'Rejected' ? e.decided_by : approvedBy(e)], ['Decision note', e.decision_note],
           ]} />
           <section className="lg:hidden">
             <h3 className="mb-2 font-semibold">Receipt</h3>

@@ -81,10 +81,10 @@ IconData moduleIcon(String lucide) => switch (lucide) {
     };
 
 /// Desk work that stays on Vantora on the web (set-up, configuration, exports): not useful on a
-/// phone, so the app doesn't show it. "Receipt scanner" is covered by the app's own Receipts.
+/// phone, so the app doesn't show it (nor anything of the Company Admin portal, see modulesFrom). "Receipt scanner" is covered by the app's own Receipts.
 const webOnly = {
   'employee/ocr',
-  'admin/access', 'admin/modules', 'admin/policies', 'admin/audit', 'admin/settings',
+  'employee/fleet', 'employee/monitor', // fleet management; drivers keep My Vehicle
   'kitchen/ksheets', 'kitchen/ksettings',
   'finance/reports', 'finance/stats',
 };
@@ -96,6 +96,7 @@ List<Module> modulesFrom(Map<String, dynamic>? me) {
   final out = <Module>[];
   for (final p in nav) {
     final portal = p as Map;
+    if (portal['key'] == 'admin') continue;
     for (final it in (portal['items'] as List? ?? const [])) {
       final m = it as Map;
       final key = m['key'] as String;

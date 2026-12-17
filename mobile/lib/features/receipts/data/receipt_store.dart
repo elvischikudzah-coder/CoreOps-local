@@ -97,6 +97,16 @@ class Scan {
   final DateTime takenAt;
   String status; // Reading | Waiting for internet | Uploading | Synced | Failed
   String? shop, date, total, error, serverId, number, time, currency;
+  /// Approved is final: it can't be edited or deleted. [approvedBy] is the Finance person, or null
+  /// while only Vantora's automatic approval stands.
+  bool approved = false;
+  /// A colleague's receipt I'm adding: theirs once sent ([forId] goes with the upload).
+  String? forId, forName;
+  /// What was saved differently from the receipt ("Total: the receipt reads 43.21, saved as 49.69…").
+  List<String> changes = const [];
+  bool checkValues = false;
+  String? approvedBy;
+  String get approvedText => approvedBy == null ? 'Approved automatically' : 'Approved by $approvedBy';
   /// The OpenCV copy (null until made, or for PDFs).
   String? enhancedPath;
   List<String> ops;
@@ -114,17 +124,38 @@ class Scan {
   Map<String, dynamic> get reading => {'shop': shop, 'number': number, 'date': date, 'time': time, 'currency': currency, 'total': total, 'lines': text};
 
   Map<String, dynamic> toJson() => {'id': id, 'path': path, 'takenAt': takenAt.toIso8601String(), 'status': status, 'shop': shop, 'date': date, 'total': total, 'error': error,
-        'serverId': serverId, 'lines': lines, 'number': number, 'time': time, 'currency': currency, 'text': text, 'enhanced': enhancedPath, 'ops': ops, 'mime': mime};
+        'serverId': serverId, 'lines': lines, 'number': number, 'time': time, 'currency': currency, 'text': text, 'enhanced': enhancedPath, 'ops': ops, 'mime': mime,
+        'approved': approved, 'approvedBy': approvedBy, 'forId': forId, 'forName': forName, 'changes': changes, 'checkValues': checkValues};
   static Scan fromJson(Map<String, dynamic> j) => Scan(id: j['id'], path: j['path'], takenAt: DateTime.parse(j['takenAt']), status: j['status'], shop: j['shop'], date: j['date'],
       total: j['total'], error: j['error'], serverId: j['serverId'], lines: j['lines'] ?? 0, number: j['number'], time: j['time'], currency: j['currency'],
       text: ((j['text'] as List?) ?? const []).cast<String>(), enhancedPath: j['enhanced'] as String?, ops: ((j['ops'] as List?) ?? const []).cast<String>(),
-      mime: j['mime'] as String? ?? 'image/jpeg');
+      mime: j['mime'] as String? ?? 'image/jpeg')
+    ..approved = j['approved'] == true
+    ..approvedBy = j['approvedBy'] as String?
+    ..forId = j['forId'] as String?
+    ..forName = j['forName'] as String?
+    ..changes = ((j['changes'] as List?) ?? const []).cast<String>()
+    ..checkValues = j['checkValues'] == true;
+
+  /// The server's view of it: approval, whose it is, and values that don't match the receipt.
+  void follow(Map it) {
+    approved = it['approved'] == true;
+    approvedBy = it['approved_by'] as String?;
+    forName = it['mine'] == false ? it['owner_name'] as String? : null;
+    checkValues = it['check_values'] == true;
+    changes = [for (final c in (it['changes'] as List?) ?? const [])
+      '${c['field']}: the receipt reads ${c['read']}, saved as ${c['saved']}${c['by'] != null ? ', by ${c['by']}' : ''}.${c['on_receipt'] == false ? ' ${c['saved']} isn’t printed on the receipt.' : ''}'];
+  }
 }
 
 class Receipts extends ChangeNotifier {
   Receipts._();
   static final Receipts i = Receipts._();
   final List<Scan> scans = [];
+
+  /// The colleague whose receipts are being added now (null: mine). Set only while the person is
+  /// adding them, so the next receipt isn't given to a colleague by mistake.
+  (String, String)? addingFor;
   bool _syncing = false;
   Timer? _alive;
 
@@ -206,7 +237,7 @@ class Receipts extends ChangeNotifier {
     final id = DateTime.now().microsecondsSinceEpoch.toString();
     final f = File('${dir.path}/$id.jpg');
     await f.writeAsBytes(jpeg, flush: true);
-    final s = Scan(id: id, path: f.path, takenAt: DateTime.now());
+    final s = Scan(id: id, path: f.path, takenAt: DateTime.now())..forId = addingFor?.$1..forName = addingFor?.$2;
     scans.insert(0, s);
     await _save();
     _sendSoonEvenIfClosed();
@@ -220,6 +251,7 @@ class Receipts extends ChangeNotifier {
     final dir = Directory('${(await getApplicationDocumentsDirectory()).path}/receipts');
     await dir.create(recursive: true);
     final added = <Scan>[];
+    final colleague = addingFor;
     for (final f in files) {
       final lower = f.path.toLowerCase();
       final pdf = lower.endsWith('.pdf');
@@ -228,7 +260,7 @@ class Receipts extends ChangeNotifier {
       final ext = pdf ? 'pdf' : lower.endsWith('.png') ? 'png' : 'jpg';
       final copy = await f.copy('${dir.path}/$id.$ext');
       final s = Scan(id: id, path: copy.path, takenAt: DateTime.now(), mime: pdf ? 'application/pdf' : ext == 'png' ? 'image/png' : 'image/jpeg',
-          status: pdf ? 'Waiting for internet' : 'Reading');
+          status: pdf ? 'Waiting for internet' : 'Reading')..forId = colleague?.$1..forName = colleague?.$2;
       scans.insert(0, s);
       added.add(s);
     }
@@ -327,7 +359,7 @@ class Receipts extends ChangeNotifier {
           // The phone's reading goes with the photo; a photo the phone hasn't read yet (the app was
           // closed first) is read by the server instead.
           final read = !s.isPdf && s.text.isNotEmpty;
-          final r = await Api.upload('/api/receipts', [File(s.path)], fields: {if (read) 'reading': jsonEncode(s.reading)}, extra: enhanced, key: 'receipt-${s.id}');
+          final r = await Api.upload('/api/receipts', [File(s.path)], fields: {if (read) 'reading': jsonEncode(s.reading), 'for': ?s.forId}, extra: enhanced, key: 'receipt-${s.id}');
           s.serverId = ((r['items'] as List).first as Map)['id'] as String?;
           s.status = 'Synced';
           s.error = null;
@@ -369,14 +401,15 @@ class Receipts extends ChangeNotifier {
             ..shop = shop ?? mine.shop
             ..total = total?.toStringAsFixed(2) ?? mine.total
             ..currency = currency ?? mine.currency
-            ..date = date ?? mine.date;
+            ..date = date ?? mine.date
+            ..follow(it);
         } else {
           scans.add(Scan(
             id: 'server-$id', path: '', serverId: id, status: 'Synced',
             takenAt: DateTime.tryParse('${it['created_at']}')?.toLocal() ?? DateTime.now(),
             shop: shop, total: total?.toStringAsFixed(2), currency: currency, date: date,
             mime: str(it['mime']) ?? 'image/jpeg',
-          ));
+          )..follow(it));
         }
       }
       scans.removeWhere((s) => s.status == 'Synced' && s.serverId != null && !seen.contains(s.serverId));

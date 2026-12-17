@@ -46,28 +46,31 @@ class C {
   static const dark = C._(
     Color(0xFF000000), // page
     Colors.transparent,
-    Color(0xFF101010), // bg
-    Color(0xE6141414), // surface
-    Color(0xCC1E1E1E), // muted
+    Color(0xFF242424), // bg
+    Color(0xE61C1C1C), // surface
+    Color(0xFF2C2C2C), // muted
     Color(0xFFFFFFFF), // inkStrong
     Color(0xFFF0F0F0), // ink
-    Color(0xFFCDCDCD), // inkBody
-    Color(0xFFA0A0A0), // ink2
-    Color(0xFF787878), // ink3
-    Color(0xFF2A2A2A), // line
+    Color(0xFFD4D4D4), // inkBody
+    Color(0xFFB2B2B2), // ink2
+    Color(0xFF989898), // ink3
+    Color(0xFF3A3A3A), // line
     Color(0xFFF5F5F5), // primary: white
     Color(0xFFFFFFFF), // primaryDeep
-    Color(0xFF262626), // primaryTint
-    Color(0xFFAAAAAA), // secondary
+    Color(0xFF343434), // primaryTint
+    Color(0xFFB2B2B2), // secondary
     Color(0xFF4ADE80), // success
     Color(0xFFF6C177), // warning
     Color(0xFFF87171), // error
     Color(0xFF000000), // onPrimary: black on white
-    Color(0xFF141414), // glass
-    Color(0x1FFFFFFF), // edge
-    Color(0xFF111111), // sheet
+    Color(0xFF1C1C1C), // glass
+    Color(0x29FFFFFF), // edge
+    Color(0xFF1A1A1A), // sheet
     true,
   );
+
+  /// Text and icons on a status colour (green, amber, red): those are light in dark mode.
+  Color get onStatus => isDark ? const Color(0xFF111111) : Colors.white;
 
   static C of(BuildContext context) => Theme.of(context).brightness == Brightness.dark ? dark : light;
 }

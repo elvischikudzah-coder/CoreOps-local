@@ -170,7 +170,7 @@ class _LunchCalendarState extends State<LunchCalendar> {
                               ),
                               boxShadow: fill == null ? null : [BoxShadow(color: fill.withValues(alpha: .35), blurRadius: 8, offset: const Offset(0, 3))],
                             ),
-                            child: icon == null ? null : Icon(icon, size: 18, color: Colors.white),
+                            child: icon == null ? null : Icon(icon, size: 18, color: c.onStatus),
                           ),
                         ]),
                       );
@@ -203,7 +203,7 @@ class _Key extends StatelessWidget {
       Container(
         width: 16, height: 16,
         decoration: BoxDecoration(shape: BoxShape.circle, color: color ?? c.glass, border: Border.all(color: ring ?? (color == null ? c.ink3 : Colors.transparent), width: ring != null ? 2 : 1)),
-        child: icon == null ? null : Icon(icon, size: 11, color: Colors.white),
+        child: icon == null ? null : Icon(icon, size: 11, color: c.onStatus),
       ),
       const SizedBox(width: 6),
       Text(label, style: TextStyle(fontSize: 12, color: c.ink2)),

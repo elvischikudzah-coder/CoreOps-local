@@ -9,6 +9,7 @@ import 'package:workmanager/workmanager.dart';
 
 import 'package:vantora/core/api/api.dart';
 import 'package:vantora/core/notify/phone_alerts.dart';
+import 'package:vantora/core/notify/service_call.dart';
 import 'package:vantora/core/offline/offline_store.dart';
 import 'package:vantora/core/offline/storage.dart';
 import 'package:vantora/core/ui/glass.dart';
@@ -67,7 +68,8 @@ class VantoraApp extends StatelessWidget {
         darkTheme: buildTheme(Brightness.dark),
         themeMode: look.mode, // follows the phone unless set in Profile → Appearance
         // The soft grey-blue backdrop sits behind every screen.
-        builder: (context, child) => Backdrop(child: child ?? const SizedBox()),
+        builder: (context, child) => ServiceCallLayer(
+            onOpen: (link) => PhoneAlerts.tapped.value = link, child: Backdrop(child: child ?? const SizedBox())),
         home: const Root(),
       ));
 }

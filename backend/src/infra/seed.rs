@@ -54,10 +54,6 @@ pub async fn default_groups(db: &PgPool, tenant: &str) -> sqlx::Result<()> {
         for p in *portals {
             crate::db::query("INSERT INTO group_portals (group_id, tenant_id, portal) VALUES (?,?,?)").bind(&gid).bind(tenant).bind(p).execute(db).await?;
         }
-        if *name == "General Employees" {
-            crate::db::query("INSERT INTO group_policies (group_id, tenant_id, limit_per_claim, monthly_limit, auto_approve_up_to, receipt_required_above) VALUES (?,?,?,?,?,?)")
-                .bind(&gid).bind(tenant).bind(50000).bind(150000).bind(5000).bind(2000).execute(db).await?;
-        }
     }
     kitchen_roles(db, tenant).await?;
     Ok(())
@@ -307,7 +303,7 @@ pub async fn demo(st: &AppState) -> anyhow::Result<()> {
         } else if roll < 35 {
             ("Auto-approved", "Auto", None)
         } else if roll < 70 {
-            ("Pending approval", "Manual", Some(*rng.pick(&["Missing receipt", "Over limit per claim", "Possible duplicate", "Over monthly limit"])))
+            ("Pending approval", "Manual", Some(*rng.pick(&["Missing receipt", "Possible duplicate"])))
         } else {
             ("Pending approval", "Manual", None)
         };
@@ -323,7 +319,7 @@ pub async fn demo(st: &AppState) -> anyhow::Result<()> {
         let name: String = crate::db::query_scalar("SELECT name FROM users WHERE id = ?").bind(uid).fetch_one(db).await?;
         ev(db, &t, "expense", &id, "Submitted", &name, None, &created).await?;
         match status {
-            "Auto-approved" | "Paid" if processing == "Auto" => ev(db, &t, "expense", &id, "Auto-approved within policy", "Vantora", None, &created).await?,
+            "Auto-approved" | "Paid" if processing == "Auto" => ev(db, &t, "expense", &id, "Approved automatically", "Vantora", None, &created).await?,
             "Pending approval" => ev(db, &t, "expense", &id, if reason.is_some() { "Sent to Finance exceptions" } else { "Waiting for Finance approval" }, "Vantora", reason, &created).await?,
             "Rejected" => ev(db, &t, "expense", &id, "Rejected by Finance", "Farai Chikwanha", Some("Above the per-claim limit without prior approval."), &created).await?,
             _ => ev(db, &t, "expense", &id, "Approved by Finance", "Farai Chikwanha", None, &created).await?,
@@ -536,10 +532,6 @@ pub async fn restore_access(db: &PgPool) -> anyhow::Result<()> {
             }
             for p in *portals {
                 crate::db::query("INSERT INTO group_portals (group_id, tenant_id, portal) VALUES (?,?,?) ON CONFLICT DO NOTHING").bind(&gid).bind(&t).bind(p).execute(db).await?;
-            }
-            if *name == "General Employees" {
-                crate::db::query("INSERT INTO group_policies (group_id, tenant_id, limit_per_claim, monthly_limit, auto_approve_up_to, receipt_required_above) VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING")
-                    .bind(&gid).bind(&t).bind(50000).bind(150000).bind(5000).bind(2000).execute(db).await?;
             }
         }
         kitchen_roles(db, &t).await?;

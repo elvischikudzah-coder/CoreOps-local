@@ -41,7 +41,7 @@ final _slides = [
         for (final (i, s) in ['You submit', 'Your manager approves', 'Finance pays'].indexed)
           Padding(padding: const EdgeInsets.symmetric(vertical: 5), child: Row(children: [
             Container(width: 26, height: 26, alignment: Alignment.center, decoration: BoxDecoration(shape: BoxShape.circle, color: C.of(ctx).primary),
-                child: Text('${i + 1}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600))),
+                child: Text('${i + 1}', style: TextStyle(color: C.of(ctx).onPrimary, fontSize: 12, fontWeight: FontWeight.w600))),
             const SizedBox(width: 10),
             Expanded(child: Text(s, style: TextStyle(color: C.of(ctx).inkBody))),
             if (i < 2) Icon(Icons.check_circle, size: 18, color: C.of(ctx).success),
@@ -71,7 +71,7 @@ class _OnboardingState extends State<Onboarding> {
             padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
             child: Row(children: [
               Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(2), child: LinearProgressIndicator(
-                value: (page + 1) / _slides.length, minHeight: 2.5, backgroundColor: const Color(0x99FFFFFF), color: c.primary))),
+                value: (page + 1) / _slides.length, minHeight: 2.5, backgroundColor: c.line, color: c.primary))),
               const SizedBox(width: 14),
               Text('${page + 1}/${_slides.length}', style: TextStyle(color: c.inkBody, fontSize: 13)),
             ]),

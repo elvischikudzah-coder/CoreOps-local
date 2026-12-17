@@ -127,11 +127,18 @@ export function InviteUser() {
   const [busy, setBusy] = useState(false)
   const set = (k: string, v: string) => setF((x) => ({ ...x, [k]: v }))
   const domain = settings?.email_domain
+  const staff = !f.guest_expires_at && f.role !== 'garage'
   const submit = async () => {
     const e: Record<string, string> = {}
     if (!f.name.trim()) e.name = 'Enter the full name.'
     if (!f.email.trim()) e.email = 'Enter the company email.'
     else if (domain && !f.email.trim().toLowerCase().endsWith('@' + domain)) e.email = `Use a company email ending in @${domain}.`
+    // Guests and garage people have no employee card or department.
+    if (!f.guest_expires_at && f.role !== 'garage') {
+      if (!f.employee_number.trim()) e.employee_number = 'Enter the number on their employee card.'
+      if (!f.job_title.trim()) e.job_title = 'Enter the job title.'
+      if (!f.department_id) e.department_id = 'Choose the department.'
+    }
     if (f.delivery === 'password' && !pwRules.every((r) => r.test(f.temp_password))) e.temp_password = 'The temporary password does not meet the rules.'
     setErrors(e)
     if (Object.keys(e).length) return
@@ -155,9 +162,9 @@ export function InviteUser() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label="Full name" required error={errors.name}>{(id) => <input id={id} className="input" value={f.name} onChange={(e) => set('name', e.target.value)} />}</Field>
             <Field label="Company email" required error={errors.email} hint={domain ? `Must end in @${domain}` : undefined}>{(id) => <input id={id} type="email" className="input" value={f.email} onChange={(e) => set('email', e.target.value)} placeholder={domain ? `name@${domain}` : ''} />}</Field>
-            <Field label="Employee number">{(id) => <input id={id} className="input" value={f.employee_number} onChange={(e) => set('employee_number', e.target.value)} />}</Field>
-            <Field label="Job title">{(id) => <input id={id} className="input" value={f.job_title} onChange={(e) => set('job_title', e.target.value)} />}</Field>
-            <Field label="Department">{(id) => <Select id={id} className="input" value={f.department_id} onChange={(e) => set('department_id', e.target.value)}><option value="">None</option>{depts?.items.map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</Select>}</Field>
+            <Field label="Employee number" required={staff} error={errors.employee_number} hint="On the employee card.">{(id) => <input id={id} className="input" value={f.employee_number} onChange={(e) => set('employee_number', e.target.value)} />}</Field>
+            <Field label="Job title" required={staff} error={errors.job_title}>{(id) => <input id={id} className="input" value={f.job_title} onChange={(e) => set('job_title', e.target.value)} />}</Field>
+            <Field label="Department" required={staff} error={errors.department_id} hint={depts && !depts.items.length ? 'Add a department first, under Admin → Departments.' : undefined}>{(id) => <Select id={id} className="input" value={f.department_id} onChange={(e) => set('department_id', e.target.value)}><option value="">Choose…</option>{depts?.items.map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</Select>}</Field>
             <Field label="Role" required hint={ROLES.find((r) => r.value === f.role)?.hint}>{(id) => <Select id={id} className="input" value={f.role} onChange={(e) => set('role', e.target.value)}>{ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}</Select>}</Field>
             <Field label="Guest access ends" hint="Set for guests. Access stops automatically after this date.">{(id) => <DateInput id={id} className="input" value={f.guest_expires_at} onChange={(e) => set('guest_expires_at', e.target.value)} />}</Field>
           </div>
@@ -279,9 +286,9 @@ export function UserDetail({ id }: { id: string }) {
         {edit && (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label="Full name" required className="sm:col-span-2">{(fid) => <input id={fid} className="input" value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} />}</Field>
-            <Field label="Employee number">{(fid) => <input id={fid} className="input" value={edit.employee_number} onChange={(e) => setEdit({ ...edit, employee_number: e.target.value })} />}</Field>
-            <Field label="Job title">{(fid) => <input id={fid} className="input" value={edit.job_title} onChange={(e) => setEdit({ ...edit, job_title: e.target.value })} />}</Field>
-            <Field label="Department">{(fid) => <Select id={fid} className="input" value={edit.department_id} onChange={(e) => setEdit({ ...edit, department_id: e.target.value })}><option value="">None</option>{depts?.items.map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</Select>}</Field>
+            <Field label="Employee number" required={!edit.guest_expires_at && edit.role !== 'garage'} hint="On the employee card.">{(fid) => <input id={fid} className="input" value={edit.employee_number} onChange={(e) => setEdit({ ...edit, employee_number: e.target.value })} />}</Field>
+            <Field label="Job title" required={!edit.guest_expires_at && edit.role !== 'garage'}>{(fid) => <input id={fid} className="input" value={edit.job_title} onChange={(e) => setEdit({ ...edit, job_title: e.target.value })} />}</Field>
+            <Field label="Department" required={!edit.guest_expires_at && edit.role !== 'garage'}>{(fid) => <Select id={fid} className="input" value={edit.department_id} onChange={(e) => setEdit({ ...edit, department_id: e.target.value })}><option value="">Choose…</option>{depts?.items.map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</Select>}</Field>
             <Field label="Role" required>{(fid) => <Select id={fid} className="input" value={edit.role} disabled={self} onChange={(e) => setEdit({ ...edit, role: e.target.value })}>{ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}</Select>}</Field>
             <Field label="Guest access ends" className="sm:col-span-2" hint="Clear to make this a regular user.">{(fid) => <DateInput id={fid} className="input" value={edit.guest_expires_at} onChange={(e) => setEdit({ ...edit, guest_expires_at: e.target.value })} />}</Field>
           </div>
@@ -356,29 +363,6 @@ export function PortalMatrix() {
       <DataTable loading={isLoading} rows={data?.items} columns={[
         { key: 'name', header: 'Group', render: (r) => <Link className="link" to={`/admin/groups/${r.id}`}>{r.name}</Link>, value: (r) => r.name },
         ...['employee', 'finance', 'garage'].map((p) => ({ key: p, header: PORTAL_LABEL[p], sortable: false, render: (r: any) => r.portals.includes(p) ? <Badge tone="success" icon={CheckCircle2}>Linked</Badge> : <span className="text-ink-3">Not linked</span> })),
-      ]} />
-    </>
-  )
-}
-
-export function Policies() {
-  const { data, isLoading } = useApi<any>('/api/admin/groups')
-  const [details, setDetails] = useState<Record<string, any>>({})
-  useEffect(() => {
-    ;(data?.items ?? []).forEach((g: any) => api(`/api/admin/groups/${g.id}`).then((d) => setDetails((x) => ({ ...x, [g.id]: d }))))
-  }, [data])
-  const usd = (v: any) => (v === null || v === undefined ? <span className="text-ink-3">No limit</span> : `USD ${Number(v).toFixed(2)}`)
-  return (
-    <>
-      <PageHeader title="Group policies" description="Expense limits per group. When a person is in several groups, the most generous limit applies. Open a group to change its policy." />
-      <Notice>Claims within policy and at or below the auto-approve amount are approved automatically. Everything else goes to Finance.</Notice>
-      <div className="mt-6" />
-      <DataTable loading={isLoading} rows={data?.items} columns={[
-        { key: 'name', header: 'Group', render: (r) => <Link className="link" to={`/admin/groups/${r.id}`}>{r.name}</Link>, value: (r) => r.name },
-        { key: 'l', header: 'Limit per claim', render: (r) => usd(details[r.id]?.policy?.limit_per_claim) },
-        { key: 'm', header: 'Monthly limit', render: (r) => usd(details[r.id]?.policy?.monthly_limit) },
-        { key: 'a', header: 'Auto-approve up to', render: (r) => usd(details[r.id]?.policy?.auto_approve_up_to) },
-        { key: 'rc', header: 'Receipt required above', render: (r) => usd(details[r.id]?.policy?.receipt_required_above) },
       ]} />
     </>
   )

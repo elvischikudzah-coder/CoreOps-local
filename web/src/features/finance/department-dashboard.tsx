@@ -1,6 +1,6 @@
 // Finance → department dashboard. Layout and look follow the "Finity" reference: a dark rounded
 // frame with a pill top bar and an icon rail; Total balance, Transactions overview, Financial goals,
-// All expenses, Your cards, Daily transactions limit and Recent transaction keep their places,
+// All receipts, Your cards, Daily transactions limit and Recent transaction keep their places,
 // with each card's content swapped for the department's figures (see the backend's definitions).
 import { ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -100,8 +100,8 @@ export function DepartmentDashboard({ id }: { id: string }) {
 
             {help && (
               <div className="mb-4 rounded-2xl border p-4 text-[12px] leading-relaxed text-ink-body" style={{ borderColor: C.line, background: C.card }}>
-                <p><b className="text-ink-strong">Processed</b> = expense claims approved, auto-approved or paid, dated in the month, in {d?.currency ?? 'the company currency'}. Pending claims are shown separately; rejected and cancelled claims never count.</p>
-                <p className="mt-1"><b className="text-ink-strong">Allocation</b> = the amount Finance set for a person or the department. A person without one uses their expense policy’s monthly limit; a department without one adds up its people.</p>
+                <p><b className="text-ink-strong">Processed</b> = receipt claims approved or auto-approved, dated in the month, in {d?.currency ?? 'the company currency'}. Pending claims are shown separately; rejected and cancelled claims never count.</p>
+                <p className="mt-1"><b className="text-ink-strong">Allocation</b> = the amount Finance set for a person or the department. A department without one adds up its people.</p>
                 <p className="mt-1"><b className="text-ink-strong">Receipts</b> = what the receipt scanner read for this department’s people, by the time it was read.</p>
               </div>
             )}
@@ -278,7 +278,7 @@ function DepartmentFinancialGoals({ d, link, peopleLink }: { d: any; link: (id: 
             return (
               <li key={u.id}>
                 <button onClick={() => nav(link(u.id))} className="grid w-full cursor-pointer grid-cols-[46px_minmax(0,1fr)_auto_auto] items-center gap-3 border-b py-2.5 text-left transition last:border-0 hover:bg-muted" style={{ borderColor: C.line }}
-                  title={u.allocation_source === 'policy' ? 'Allocation from the expense policy’s monthly limit' : u.allocation_source === 'user' ? 'Allocation set by Finance' : 'No allocation set'}>
+                  title={u.allocation_source === 'user' ? 'Allocation set by Finance' : 'No allocation set'}>
                   <Ring value={used} color={color}><Avatar id={u.id} avatar={u.avatar} head={u.is_head} name={u.name} size={32} /></Ring>
                   <span className="min-w-0">
                     <span className="block truncate text-[13px] font-medium">{u.name}</span>
@@ -309,8 +309,8 @@ function DepartmentExpenseBreakdown({ d }: { d: any }) {
   const data = cats.map((c, k) => ({ name: c.category, value: c.amount, color: DONUT[k % DONUT.length] }))
   return (
     <Panel className="flex min-h-[320px] flex-col">
-      <CardTitle action={<span className="text-ink-2" aria-hidden>•••</span>}>All Expenses</CardTitle>
-      {!cats.length ? <Empty text={`No processed expenses in ${monthName(d.month)}.`} /> : (
+      <CardTitle action={<span className="text-ink-2" aria-hidden>•••</span>}>All receipts</CardTitle>
+      {!cats.length ? <Empty text={`No processed receipts in ${monthName(d.month)}.`} /> : (
         <>
           <div className="relative mx-auto h-[170px] w-full max-w-[220px]">
             <ResponsiveContainer width="100%" height="100%">
@@ -438,7 +438,7 @@ function buildSlides(d: any): Slide[] {
   const rising = cats.map((c) => ({ ...c, ch: change(c.amount, c.previous) })).filter((c) => c.previous > 0 && (c.ch ?? 0) >= 25).sort((a, b) => (b.ch ?? 0) - (a.ch ?? 0))
   const r = d.receipts
   return [
-    { key: 'summary', title: 'Monthly department summary', body: d.processed === 0 && d.allocation == null ? <NoData text="No processed expenses and no allocation for this month yet." /> : <>
+    { key: 'summary', title: 'Monthly department summary', body: d.processed === 0 && d.allocation == null ? <NoData text="No processed receipts and no allocation for this month yet." /> : <>
       <Big>{fmt(d.processed, cur)}</Big>
       <div className="mt-2 space-y-0.5">
         <Line l="Allocation" v={d.allocation == null ? 'Not set' : fmt(d.allocation, cur, 0)} />
@@ -446,7 +446,7 @@ function buildSlides(d: any): Slide[] {
         <Line l={`Processed · vs ${prevName}`} v={<>{pct(d.processed_pct)} · <Up v={change(d.processed, d.previous_processed)} /></>} />
       </div>
     </> },
-    { key: 'top', title: 'Highest spending person', body: !top || top.processed <= 0 ? <NoData text="Nobody in this department has processed expenses this month." /> : <>
+    { key: 'top', title: 'Highest spending person', body: !top || top.processed <= 0 ? <NoData text="Nobody in this department has processed receipts this month." /> : <>
       <div className="flex items-center gap-3"><Avatar id={top.id} avatar={top.avatar} head={top.is_head} name={top.name} size={40} /><div className="min-w-0"><p className="truncate text-[14px] font-semibold">{top.name}</p><p className="truncate text-[11px] text-ink-2">{top.job_title ?? 'Department member'}</p></div></div>
       <div className="mt-3 space-y-0.5"><Line l="Processed" v={fmt(top.processed, cur)} /><Line l="Share of department spending" v={pct(d.processed > 0 ? (top.processed / d.processed) * 100 : null)} /></div>
     </> },
@@ -464,7 +464,7 @@ function buildSlides(d: any): Slide[] {
         <Line l="Highest month" v={`${monthName(peak.month, { month: 'short', year: '2-digit' })} · ${fmt(peak.processed, cur, 0)}`} />
       </div>
     </> },
-    { key: 'cats', title: 'Expense category insights', body: !cats.length ? <NoData text="No processed expenses this month, so no categories yet." /> : <>
+    { key: 'cats', title: 'Receipt category insights', body: !cats.length ? <NoData text="No processed receipts this month, so no categories yet." /> : <>
       <p className="text-[14px] font-semibold">{cats[0].category} <span className="text-[12px] font-normal text-ink-2">is the biggest category</span></p>
       <div className="mt-1.5 space-y-0.5">{cats.slice(0, 3).map((c) => <Line key={c.category} l={c.category} v={`${fmt(c.amount, cur, 0)} · ${pct(c.pct)}`} />)}</div>
       {rising[0] && <p className="mt-1 text-[10px]" style={{ color: C.pink }}>{rising[0].category} up {Math.round(rising[0].ch)}% on {prevName}</p>}
@@ -578,7 +578,7 @@ function AllocationsDialog({ d, onClose, onSaved }: { d: any; onClose: () => voi
     <div className="fixed inset-0 z-50 flex items-center justify-center co-scrim p-3" role="dialog" aria-modal="true" aria-label="Allocations" onClick={onClose}>
       <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-[22px] border p-5 text-ink-strong" style={{ background: C.card, borderColor: C.line }} onClick={(e) => e.stopPropagation()}>
         <div className="mb-1 flex items-center justify-between"><h2 className="text-[16px] font-semibold">Monthly allocations · {d.department.name}</h2><button onClick={onClose} className={roundBtn} style={{ borderColor: C.line }} aria-label="Close"><X aria-hidden className="h-3.5 w-3.5" /></button></div>
-        <p className="mb-4 text-[12px] text-ink-2">Amounts per month in {d.currency}. People without their own allocation use their expense policy’s monthly limit.{!d.can_manage ? ' You can view these; changing them needs “Department budgets” access.' : ''}</p>
+        <p className="mb-4 text-[12px] text-ink-2">Amounts per month in {d.currency}.{!d.can_manage ? ' You can view these; changing them needs “Department budgets” access.' : ''}</p>
         <div className="mb-4 flex items-center gap-3 rounded-2xl p-3" style={{ background: C.inner }}>
           <div className="min-w-0 flex-1"><p className="text-[13px] font-medium">Department</p><p className="text-[11px] text-ink-2">{d.allocation_source === 'department' ? 'Set by Finance' : d.allocation_source === 'members' ? `Now: sum of people (${fmt(d.allocation, d.currency, 0)})` : 'Not set'}</p></div>
           <input aria-label="Department allocation" className={input} style={{ borderColor: C.line }} type="number" min="0" step="0.01" disabled={!d.can_manage} placeholder={d.allocation != null ? String(d.allocation) : '0.00'} value={vals.__dept ?? (d.allocation_source === 'department' ? String(d.allocation) : '')} onChange={(e) => setVals({ ...vals, __dept: e.target.value })} />
@@ -589,10 +589,10 @@ function AllocationsDialog({ d, onClose, onSaved }: { d: any; onClose: () => voi
           {d.users.map((u: any) => (
             <li key={u.id} className="flex items-center gap-3 rounded-xl px-2 py-1.5">
               <Avatar id={u.id} avatar={u.avatar} head={u.is_head} name={u.name} size={28} />
-              <div className="min-w-0 flex-1"><p className="truncate text-[13px]">{u.name}</p><p className="text-[10px] text-ink-2">{u.allocation_source === 'user' ? 'Set by Finance' : u.allocation_source === 'policy' ? `Policy limit ${fmt(u.allocation, d.currency, 0)}` : 'Not set'}</p></div>
+              <div className="min-w-0 flex-1"><p className="truncate text-[13px]">{u.name}</p><p className="text-[10px] text-ink-2">{u.allocation_source === 'user' ? 'Set by Finance' : 'Not set'}</p></div>
               <input aria-label={`Allocation for ${u.name}`} className={input} style={{ borderColor: C.line }} type="number" min="0" step="0.01" disabled={!d.can_manage} placeholder={u.allocation != null ? String(u.allocation) : '0.00'} value={vals[u.id] ?? (u.allocation_source === 'user' ? String(u.allocation) : '')} onChange={(e) => setVals({ ...vals, [u.id]: e.target.value })} />
               {d.can_manage && <button disabled={busy !== null || vals[u.id] === undefined} onClick={() => save('user', u.id, vals[u.id])} className="h-8 cursor-pointer rounded-full px-3 text-[11px] disabled:opacity-40" data-accent style={{ color: C.onAccent, background: C.purple }}>{busy === u.id ? '…' : 'Save'}</button>}
-              {d.can_manage && u.allocation_source === 'user' && <button disabled={busy !== null} onClick={() => save('user', u.id, undefined, true)} className="text-[10px] text-ink-2 underline" title="Go back to the policy limit">Reset</button>}
+              {d.can_manage && u.allocation_source === 'user' && <button disabled={busy !== null} onClick={() => save('user', u.id, undefined, true)} className="text-[10px] text-ink-2 underline" title="Remove this allocation">Reset</button>}
             </li>
           ))}
         </ul>

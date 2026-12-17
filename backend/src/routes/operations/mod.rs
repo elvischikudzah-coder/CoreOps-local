@@ -7,6 +7,7 @@ pub mod vehicles;
 mod fuel_read;
 mod import_file;
 mod odometer;
+pub mod province;
 pub mod maptiles;
 /// Vehicle monitoring: service schedule, fuel per month, value and problem predictions.
 pub mod insights;
@@ -142,15 +143,17 @@ async fn save_location(st: &AppState, u: &AuthUser, id: &str, b: &LocationBody, 
     let name = req_str(&b.name, "Name")?;
     let lt = req_str(&b.loc_type, "Type")?;
     if !LOC_TYPES.contains(&lt.as_str()) { return Err(bad("Choose Branch, Booth or Lite Branch.")); }
-    let province = req_str(&b.province, "Province")?;
+    let (lat, lng) = (b.lat.ok_or_else(|| bad("Set the position."))?, b.lng.ok_or_else(|| bad("Set the position."))?);
+    if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lng) { return Err(bad("Coordinates are out of range.")); }
+    // The position gives the province; a person can still choose another one near a border.
+    let found = province::of(lat, lng).ok_or_else(|| bad("This position is outside Zimbabwe. Check the coordinates."))?;
+    let province = b.province.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(found).to_string();
     if !PROVINCES.contains(&province.as_str()) { return Err(bad("Choose a province.")); }
     let partner = req_str(&b.partner_status, "Partner status")?;
     if partner != "Third-Party Partner" && partner != "Stand-alone" { return Err(bad("Choose a partner status.")); }
     if partner == "Third-Party Partner" && b.partner_name.as_deref().unwrap_or("").trim().is_empty() {
         return Err(bad("Enter the partner name."));
     }
-    let (lat, lng) = (b.lat.ok_or_else(|| bad("Set the position."))?, b.lng.ok_or_else(|| bad("Set the position."))?);
-    if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lng) { return Err(bad("Coordinates are out of range.")); }
     let method = b.position_method.clone().unwrap_or_else(|| "Map pin".into());
     if !["Map pin", "Typed coordinates", "Device GPS", "Address lookup"].contains(&method.as_str()) { return Err(bad("Unknown position method.")); }
     let gps = (method == "Device GPS") as i64;
@@ -233,18 +236,19 @@ async fn import_locations(State(st): State<AppState>, u: AuthUser, Json(b): Json
         let row = i + 1;
         let name = r.name.as_deref().unwrap_or("").trim().to_string();
         let lt = r.loc_type.as_deref().unwrap_or("").trim().to_string();
-        let province = r.province.as_deref().unwrap_or("").trim().to_string();
+        let found = r.lat.zip(r.lng).and_then(|(la, ln)| province::of(la, ln));
+        // Left empty: the position decides.
+        let province = r.province.as_deref().map(str::trim).filter(|s| !s.is_empty()).or(found).unwrap_or("").to_string();
         let partner_name = r.partner_name.as_deref().map(str::trim).filter(|s| !s.is_empty());
         let partner = r.partner_status.clone().unwrap_or_else(|| if partner_name.is_some() { "Third-Party Partner".into() } else { "Stand-alone".into() });
         let problem = if name.is_empty() || name.len() > 120 { Some("name is missing or too long") }
             else if !LOC_TYPES.contains(&lt.as_str()) { Some("type must be Branch, Booth or Lite Branch") }
-            else if !PROVINCES.contains(&province.as_str()) { Some("unknown province") }
             else if partner != "Stand-alone" && partner != "Third-Party Partner" { Some("unknown partner status") }
             else if partner == "Third-Party Partner" && partner_name.is_none() { Some("partner name missing") }
-            else { match (r.lat, r.lng) {
-                (Some(la), Some(ln)) if (-22.6..=-15.4).contains(&la) && (25.0..=33.2).contains(&ln) => None,
-                _ => Some("position missing or outside Zimbabwe"),
-            } };
+            else if r.lat.is_none() || r.lng.is_none() { Some("position missing") }
+            else if found.is_none() { Some("position is outside Zimbabwe") }
+            else if !PROVINCES.contains(&province.as_str()) { Some("unknown province") }
+            else { None };
         if let Some(p) = problem { if problems.len() < 50 { problems.push(format!("Row {row} ({name}): {p}")); } continue; }
         let (lat, lng) = (r.lat.unwrap(), r.lng.unwrap());
         let dup: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM locations WHERE tenant_id = ? AND removed_at IS NULL AND lower(name) = lower(?) AND abs(lat - ?) < 0.002 AND abs(lng - ?) < 0.002")

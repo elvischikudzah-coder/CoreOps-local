@@ -62,11 +62,11 @@ export const outboxItems = () => items
 export const newKey = () =>
   (globalThis.crypto && 'randomUUID' in crypto) ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 
-/** A short name for a waiting change ("Receipt", "Expense claim"…). */
+/** A short name for a waiting change ("Receipt", "Receipt claim"…). */
 export function labelFor(method: string, path: string): string {
   if (path.startsWith('/api/receipts')) return method === 'DELETE' ? 'Delete receipt' : 'Receipt'
   if (path.startsWith('/api/ocr/documents')) return 'Scanned document'
-  if (path.startsWith('/api/expenses')) return path.endsWith('/submit') ? 'Submit claim' : path.endsWith('/withdraw') ? 'Withdraw claim' : 'Expense claim'
+  if (path.startsWith('/api/expenses')) return path.endsWith('/submit') ? 'Submit claim' : path.endsWith('/withdraw') ? 'Withdraw claim' : 'Receipt claim'
   if (path.startsWith('/api/requests')) return path.includes('decision') ? 'Approval' : path.endsWith('/cancel') ? 'Cancel request' : 'Request'
   if (path.startsWith('/api/petty')) return 'Petty cash'
   if (path.startsWith('/api/meals')) return 'Food order'

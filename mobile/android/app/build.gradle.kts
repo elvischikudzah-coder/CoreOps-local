@@ -31,6 +31,11 @@ android {
         versionName = flutter.versionName
     }
 
+    // Test builds for phones on the office Wi-Fi: a small release build that may also use plain
+    // http to the PC. flutter build apk --release ... --android-project-arg lanTest=true
+    // Without the argument a release only talks https.
+    if (project.hasProperty("lanTest")) sourceSets.getByName("release").res.srcDir("src/profile/res")
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.

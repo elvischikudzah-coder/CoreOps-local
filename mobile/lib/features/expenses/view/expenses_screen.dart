@@ -28,7 +28,7 @@ class _ExpensesView extends StatelessWidget {
     final status = st.filter, items = st.items, loading = st.loading, error = st.error, total = st.total;
     Future<void> load() => cubit.load();
     return GlassPage(
-      title: 'Expenses',
+      title: 'Receipt claims',
       trailing: Session.i.can('emp.expenses', 'create')
           ? RoundButton(icon: Icons.add, tooltip: 'New expense', onTap: () async {
               await Navigator.push(context, MaterialPageRoute(builder: (_) => const NewExpenseScreen()));
@@ -122,7 +122,7 @@ class _ExpenseDetailState extends State<ExpenseDetail> {
     final events = (data?['events'] as List?) ?? const [];
     final status = e?['status'] as String?;
     return GlassPage(
-      title: e == null ? 'Expense' : '${e['reference']}',
+      title: e == null ? 'Receipt' : '${e['reference']}',
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 40),
       children: e == null
           ? [const Padding(padding: EdgeInsets.only(top: 80), child: Center(child: CircularProgressIndicator(strokeWidth: 2)))]
@@ -137,7 +137,8 @@ class _ExpenseDetailState extends State<ExpenseDetail> {
               Glass(child: Column(children: [
                 for (final row in [
                   ('Date', niceDate(e['expense_date'] as String?)), ('Category', e['category']), ('Description', e['description']),
-                  ('Submitted', niceDate(e['created_at'] as String?)), ('Decided by', e['decided_by']), ('Note', e['decision_note']),
+                  ('Submitted', niceDate(e['created_at'] as String?)), (status == 'Rejected' ? 'Rejected by' : 'Approved by',
+                      e['processing'] != 'Auto' ? e['decided_by'] : e['decided_by'] != null ? '${e['decided_by']} (Finance)' : 'Automatic, not yet confirmed by Finance'), ('Note', e['decision_note']),
                 ])
                   if (row.$2 != null && '${row.$2}'.isNotEmpty)
                     Padding(padding: const EdgeInsets.symmetric(vertical: 7), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -175,7 +176,7 @@ class _ExpenseDetailState extends State<ExpenseDetail> {
               if (status == 'Draft') FilledButton(onPressed: busy ? null : () => _act('/api/expenses/${widget.id}/submit', 'Submitted for approval.'), child: const Text('Submit for approval')),
               if (status == 'Draft' || status == 'Pending approval' || status == 'Submitted') ...[
                 const SizedBox(height: 10),
-                OutlinedButton(onPressed: busy ? null : () => _act('/api/expenses/${widget.id}/withdraw', 'Expense withdrawn.'), child: const Text('Withdraw')),
+                OutlinedButton(onPressed: busy ? null : () => _act('/api/expenses/${widget.id}/withdraw', 'Receipt withdrawn.'), child: const Text('Withdraw')),
               ],
             ],
     );
@@ -239,7 +240,7 @@ class _NewExpenseScreenState extends State<NewExpenseScreen> {
   Widget build(BuildContext context) {
     final c = C.of(context);
     return GlassPage(
-      title: 'New expense',
+      title: 'Enter a receipt by hand',
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 40),
       children: [
         // "You send" style amount card.

@@ -143,7 +143,7 @@ final Map<String, (String, List<PageSpec>)> nativeSpecs = {
     ], bars: [('By department', 'by_department', Kind.money), ('Exceptions by type', 'exception_types', Kind.number), ('By month', 'over_time', Kind.money)])),
   ]),
   'finance/exceptions': ('Exceptions', [
-    PageSpec.list('Claims', _expenses('/api/finance/exceptions', empty: 'No exceptions. Everything is within policy.')),
+    PageSpec.list('Claims', _expenses('/api/finance/exceptions', empty: 'No exceptions.')),
     PageSpec.list('Requests', ListSpec(
       path: '/api/finance/exceptions', itemsKey: 'requests', icon: Icons.description_outlined, statusKey: 'status', empty: 'No requests waiting.',
       title: (m) => _s(m, 'title'), subtitle: (m) => _join([_s(m, 'employee'), _s(m, 'reference'), _s(m, 'req_type')]), amount: (m) => _money(m, 'amount'),
@@ -154,7 +154,6 @@ final Map<String, (String, List<PageSpec>)> nativeSpecs = {
       ],
     )),
   ]),
-  'finance/fexpenses': ('Expenses', [PageSpec.list('All claims', _expenses('/api/finance/expenses'))]),
   'finance/freceipts': ('Receipts', [
     PageSpec.list('Receipts', ListSpec(
       path: '/api/finance/receipts', icon: Icons.document_scanner_outlined, statusKey: 'expense_status', empty: 'No receipts yet.',
@@ -164,6 +163,8 @@ final Map<String, (String, List<PageSpec>)> nativeSpecs = {
       fields: const [FieldSpec('Employee', 'employee'), FieldSpec('Shop', 'merchant'), FieldSpec('Date', 'expense_date', Kind.date), FieldSpec('Category', 'category'),
         FieldSpec('Claim', 'expense'), FieldSpec('Claim status', 'expense_status', Kind.status), FieldSpec('Uploaded', 'created_at', Kind.dateTime), FieldSpec('File', 'original_name')],
     )),
+    // Expenses live under Receipts now: the claims the receipts make, to approve or reject.
+    PageSpec.list('Claims', _expenses('/api/finance/expenses')),
   ]),
   'finance/payments': ('Payments', [
     PageSpec.list('Payments', ListSpec(
@@ -200,13 +201,6 @@ final Map<String, (String, List<PageSpec>)> nativeSpecs = {
         _decide('Approve', Icons.check_rounded, 'approve', (m) => '/api/finance/garage-invoices/${m['id']}/decision', (m) => m['invoice_status'] == 'Submitted', primary: true),
         _decide('Dispute', Icons.gavel_outlined, 'dispute', (m) => '/api/finance/garage-invoices/${m['id']}/decision', (m) => m['invoice_status'] == 'Submitted', danger: true, note: NoteRule.required, prompt: 'What’s wrong with it?'),
       ],
-    )),
-  ]),
-  'finance/focr': ('Receipt review', [
-    PageSpec.list('Receipts', ListSpec(
-      path: '/api/finance/receipts', icon: Icons.fact_check_outlined, statusKey: 'expense_status', empty: 'No receipts to review.',
-      title: (m) => _s(m, 'merchant').isEmpty ? _s(m, 'original_name') : _s(m, 'merchant'), subtitle: (m) => _join([_s(m, 'employee'), _s(m, 'expense')]),
-      fields: const [FieldSpec('Employee', 'employee'), FieldSpec('Claim', 'expense'), FieldSpec('Uploaded', 'created_at', Kind.dateTime)],
     )),
   ]),
 

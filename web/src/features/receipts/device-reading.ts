@@ -43,11 +43,11 @@ export async function readOnThisDevice(file: Blob): Promise<string | null> {
 
 const isReceipt = (i: OutboxItem) => i.method === 'POST' && i.path === '/api/receipts' && !!i.form
 
-/** Keeps the picked files on this device, then reads (Windows app) and sends them. */
-export async function addReceipts(files: File[]) {
+/** Keeps the picked files (mine, or a colleague's whose receipts I'm adding) on this device, then reads (Windows app) and sends them. */
+export async function addReceipts(files: File[], forColleague?: string) {
   const pc = readsOnThisDevice()
   for (const f of files) {
-    await enqueue({ key: newKey(), method: 'POST', path: '/api/receipts', form: [{ name: 'file', value: f, filename: f.name }], hold: pc && readable(f), quiet: true })
+    await enqueue({ key: newKey(), method: 'POST', path: '/api/receipts', form: [...(forColleague ? [{ name: 'for', value: forColleague }] : []), { name: 'file', value: f, filename: f.name }], hold: pc && readable(f), quiet: true })
   }
   await sendWaitingReceipts()
 }

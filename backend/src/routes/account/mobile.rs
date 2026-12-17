@@ -43,9 +43,17 @@ pub fn normalise(code: &str) -> String {
     code.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_uppercase()
 }
 
+fn is_local(host: &str) -> bool {
+    let name = host.rsplit_once(':').map_or(host, |(n, _)| n);
+    matches!(name, "localhost" | "127.0.0.1" | "[::1]")
+}
+
 fn server_url(st: &AppState, h: &HeaderMap) -> String {
-    // The address the browser used, so the phone can reach the same server.
-    h.get("host").and_then(|v| v.to_str().ok())
+    // The address the browser used, so the phone can reach the same server. "localhost" would be
+    // the phone itself: use the address set for phones instead.
+    let host = h.get("host").and_then(|v| v.to_str().ok());
+    if let Some(phone) = st.cfg.phone_url.as_ref().filter(|_| host.is_none_or(is_local)) { return phone.clone(); }
+    host
         .map(|host| format!("{}://{host}", if st.cfg.secure_cookies { "https" } else { "http" }))
         .unwrap_or_else(|| st.cfg.app_url.clone())
 }
@@ -159,5 +167,16 @@ mod tests {
         assert_eq!(&c[5..6], "-");
         assert!(!c.contains('0') && !c.contains('O') && !c.contains('I') && !c.contains('1'));
         assert_eq!(super::normalise(" k7qm2-xr9tp "), "K7QM2XR9TP");
+    }
+}
+
+#[cfg(test)]
+mod address_tests {
+    use super::is_local;
+
+    #[test]
+    fn only_this_computer_is_local() {
+        for h in ["localhost", "localhost:8080", "127.0.0.1:8080", "[::1]:8080"] { assert!(is_local(h), "{h}"); }
+        for h in ["192.168.0.106:8080", "app.vantora.app", "localhost.example.com:80"] { assert!(!is_local(h), "{h}"); }
     }
 }

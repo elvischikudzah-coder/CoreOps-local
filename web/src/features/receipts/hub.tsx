@@ -6,14 +6,14 @@
 // side by side (or by date) and can be opened and edited. Uploads continue while you browse.
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, CloudOff, ExternalLink, FileText, ImageIcon, LayoutGrid, List, Monitor, ScanText, Search, ShieldCheck, Smartphone, Sparkles, Upload, UserCheck } from 'lucide-react'
+import { AlertTriangle, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, CloudOff, ExternalLink, FileText, ImageIcon, LayoutGrid, List, Lock, Monitor, ScanText, Search, ShieldCheck, Smartphone, Sparkles, Upload, UserCheck } from 'lucide-react'
 import { api } from '@/shared/lib/api'
 import { useOutbox, useSending } from '@/shared/lib/outbox'
 import { Badge, Card, DataTable, Drawer, EmptyState, Field, Notice, PageHeader, Spinner, StatusBadge, useApi, useSnack } from '@/shared/components/ui'
 import { DateInput, Select } from '@/shared/components/pickers'
 import { CategoryPicker } from '@/shared/components/category'
 import { UserAvatar } from '@/shared/components/avatar'
-import { DuplicateCompare, ReceiptPanel, ReceiptPreview, ExpenseDrawer } from '@/features/common/shared'
+import { ChangedValues, DuplicateCompare, ReceiptPanel, ReceiptPreview, ExpenseDrawer } from '@/features/common/shared'
 import { dateTime, money, todayISO } from '@/shared/lib/format'
 import { useCan } from '@/app/session'
 import { addReceipts, readsOnThisDevice } from './device-reading'
@@ -25,7 +25,11 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
 const thumb = (r: any) => r.has_crop && r.ocr_id ? `/api/ocr/receipts/${r.ocr_id}/crop` : `/api/receipts/${r.id}/file${r.has_enhanced ? '?version=enhanced' : ''}`
 
+/** "Approved by Herbert", or that only the automatic approval stands so far. */
+const approvedText = (r: any) => (r.approved_by ? `Approved by ${r.approved_by}` : 'Approved automatically')
+
 function CheckedBadge({ r }: { r: any }) {
+  if (r.approved) return <Badge tone="success" icon={CheckCircle2}>{approvedText(r)}</Badge>
   if (r.stage === 'reading') return <Badge tone="blue"><span className="inline-flex items-center gap-1"><Spinner label="Reading" />Reading…</span></Badge>
   if (r.stage === 'review') return r.reasons?.length ? <Badge tone="warning" icon={AlertTriangle}>Needs review</Badge> : <Badge tone="blue" icon={Sparkles}>Filled in — confirm</Badge>
   if (r.expense_status && r.expense_status !== 'Draft') return <StatusBadge status={r.expense_status} />
@@ -59,9 +63,12 @@ function Thumb({ r, onOpen, who, selected }: { r: any; onOpen: () => void; who?:
   return (
     <button type="button" onClick={onOpen} aria-current={selected || undefined}
       className={`co-receipt-frame group flex w-full min-w-0 flex-col overflow-hidden rounded-2xl border bg-surface p-2 text-left transition ${selected ? 'border-primary ring-2 ring-primary/25' : 'border-line hover:border-primary/40 hover:shadow-pop'}`}>
-      <span className="relative block h-44 w-full shrink-0 overflow-hidden rounded-xl bg-[linear-gradient(160deg,rgb(var(--c-bg)),rgb(var(--c-muted)))]">
+      <span className="relative block h-60 w-full shrink-0 overflow-hidden rounded-xl bg-[linear-gradient(160deg,rgb(var(--c-bg)),rgb(var(--c-muted)))]">
         {pdf ? <span className="flex h-full items-center justify-center text-ink-3"><FileText aria-hidden className="h-8 w-8" /></span>
           : <img src={thumb(r)} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-contain p-1.5 drop-shadow-sm transition duration-300 group-hover:scale-[1.03]" />}
+        {r.check_values && (
+          <span title="The saved values don’t match the receipt" className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 rounded-full bg-error px-2 py-0.5 text-[11px] font-medium text-white shadow"><AlertTriangle aria-hidden className="h-3 w-3" />Check values</span>
+        )}
         {r.source === 'desktop' && (
           <span title="Uploaded and read in the Vantora Windows app" className="absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-full border border-white/70 bg-surface/90 px-1.5 py-0.5 text-[10.5px] font-medium text-primary shadow backdrop-blur">
             <Monitor aria-hidden className="h-3 w-3" />Windows
@@ -73,7 +80,9 @@ function Thumb({ r, onOpen, who, selected }: { r: any; onOpen: () => void; who?:
           </span>
         )}
         <span className="absolute right-1.5 top-1.5">
-          {r.stage === 'done' ? <span title="Reviewed" className="flex h-6 w-6 items-center justify-center rounded-full bg-success text-white shadow"><CheckCircle2 aria-hidden className="h-4 w-4" /></span>
+          {r.stage === 'done' ? r.approved
+            ? <span title={`${approvedText(r)}. It can't be changed.`} className="flex h-6 items-center gap-1 rounded-full bg-success px-2 text-[11px] font-medium text-white shadow"><Lock aria-hidden className="h-3 w-3" />Approved</span>
+            : <span title="Reviewed" className="flex h-6 w-6 items-center justify-center rounded-full bg-success text-white shadow"><CheckCircle2 aria-hidden className="h-4 w-4" /></span>
             : r.stage === 'reading' ? <span className="flex h-6 w-6 items-center justify-center rounded-full bg-surface shadow"><Spinner label="Reading" /></span>
               : r.reasons?.length ? <span title="Needs review" className="flex h-6 w-6 items-center justify-center rounded-full bg-warning text-white shadow"><AlertTriangle aria-hidden className="h-3.5 w-3.5" /></span>
                 : <span title="Filled in — confirm" className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-white shadow"><Sparkles aria-hidden className="h-3.5 w-3.5" /></span>}
@@ -82,7 +91,7 @@ function Thumb({ r, onOpen, who, selected }: { r: any; onOpen: () => void; who?:
       <span className="mt-2 block h-[38px] min-w-0 px-0.5">
         {r.stage === 'reading' ? <ReadProgress r={r} compact /> : <>
           <span className="block truncate text-[13px] font-medium leading-5 text-ink-strong">{r.merchant ?? r.read_shop ?? r.original_name}</span>
-          <span className="block truncate text-xs leading-[18px] text-ink-2">{amount != null ? money(amount, cur ?? 'USD') : '—'}{who && r.employee ? ` · ${r.employee}` : ''}</span></>}
+          <span className="block truncate text-xs leading-[18px] text-ink-2">{amount != null ? money(amount, cur ?? 'USD') : '—'}{who && r.employee ? ` · ${r.employee}` : !who && r.mine === false ? ` · for ${r.owner_name}` : ''}</span></>}
       </span>
     </button>
   )
@@ -103,7 +112,7 @@ function WaitingThumb({ file, name, refused, hold }: { file: Blob; name: string;
   return (
     <div className={`co-receipt-frame flex w-full min-w-0 flex-col overflow-hidden rounded-2xl border border-dashed bg-surface p-2 ${refused ? 'border-error/60' : hold || sending ? 'border-primary/50' : 'border-warning/60'}`}
       title={refused ? `Not accepted: ${refused}` : 'Kept on this device until it’s sent — closing Vantora doesn’t lose it'}>
-      <span className="relative block h-44 w-full shrink-0 overflow-hidden rounded-xl bg-[linear-gradient(160deg,rgb(var(--c-bg)),rgb(var(--c-muted)))]">
+      <span className="relative block h-60 w-full shrink-0 overflow-hidden rounded-xl bg-[linear-gradient(160deg,rgb(var(--c-bg)),rgb(var(--c-muted)))]">
         {pdf || !url ? <span className="flex h-full items-center justify-center text-ink-3"><FileText aria-hidden className="h-8 w-8" /></span>
           : <img src={url} alt="" className="absolute inset-0 h-full w-full object-contain p-1.5 opacity-80" />}
         <span className={`absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-full border border-white/70 bg-surface/90 px-1.5 py-0.5 text-[10.5px] font-medium shadow backdrop-blur ${refused ? 'text-error' : hold || sending ? 'text-primary' : 'text-warning'}`}>
@@ -149,7 +158,7 @@ function Gallery({ items, onOpen, who }: { items: any[]; onOpen: (r: any) => voi
                   return (
                     <div key={d} className="mt-3">
                       <p className="mb-2 text-xs font-medium text-ink-2">{DAYS[day.getDay()]} {day.getDate()} {MONTHS[day.getMonth()].slice(0, 3)} · {list.length}</p>
-                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
+                      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,220px),1fr))] gap-4">
                         {list.map((r) => <Thumb key={r.id} r={r} onOpen={() => onOpen(r)} who={who} />)}
                       </div>
                     </div>
@@ -170,7 +179,7 @@ function ReviewDrawer({ r, onClose, list = [], go }: { r: any | null; onClose: (
   const form = useReceiptForm(r, onClose)
   const step = useStep(go ? list : [], r, go ?? (() => {}))
   if (!r) return null
-  const locked = !!r.expense_status && r.expense_status !== 'Draft'
+  const locked = r.approved || (!!r.expense_status && r.expense_status !== 'Draft')
   return (
     <Drawer open onClose={onClose} title={r.merchant ?? r.read_shop ?? r.original_name} subtitle={<div className="flex flex-wrap items-center gap-2"><CheckedBadge r={r} />{r.expense && <Badge>{r.expense}</Badge>}<span className="ml-auto"><StepNav step={step} go={go ?? (() => {})} /></span></div>}
       aside={<div key={r.id} className="co-flyout flex h-full flex-col" {...step.swipe}><ReceiptImage r={r} /></div>}
@@ -179,7 +188,10 @@ function ReviewDrawer({ r, onClose, list = [], go }: { r: any | null; onClose: (
         <button className="btn-primary" disabled={form.busy || !can('emp.expenses', 'submit')} onClick={() => form.save(true)}>Save and submit claim</button>
       </>}>
       <div className="space-y-5">
-        {locked && <Notice>This claim was submitted ({r.expense_status}), so it can’t be edited here. Withdraw it from Expenses to change it.</Notice>}
+        {r.approved ? <Notice tone="success"><b>{approvedText(r)}.</b> This receipt is final and can’t be edited.</Notice>
+          : locked && <Notice>This claim was submitted ({r.expense_status}), so it can’t be edited here. Withdraw it from Receipts to change it.</Notice>}
+        <ChangedValues r={r} />
+        {r.uploaded_by_name && <p className="text-[13px] text-ink-2">{r.owner_name}’s receipt, added by {r.uploaded_by_name}.</p>}
         <DetailsFields form={form} locked={locked} />
         <p className="text-xs text-ink-3">{r.original_name} · uploaded {dateTime(r.created_at)}</p>
       </div>
@@ -271,7 +283,7 @@ function ReceiptImage({ r }: { r: any }) {
 }
 
 /** Review receipts (/ocr): add receipts, then check each one — receipt on the left, details on the
- *  right, like New expense. Receipts to check sit side by side above; confirming one moves to the next. */
+ *  right, like New receipt. Receipts to check sit side by side above; confirming one moves to the next. */
 export function ReceiptHub() {
   const qc = useQueryClient()
   const snack = useSnack()
@@ -288,12 +300,15 @@ export function ReceiptHub() {
     setSel(rest[0]?.id ?? null)
   }
   const form = useReceiptForm(current?.stage === 'review' ? current : null, next)
+  const { data: people } = useApi<any>(can('emp.receipts', 'create') ? '/api/receipts/colleagues' : null)
+  const [forWho, setForWho] = useState('')
+  const colleague = (people?.items ?? []).find((p: any) => p.id === forWho)
   const pick = (list: FileList | File[]) => {
     const files = Array.from(list)
     if (!files.length) return
     const n = files.length
-    snack({ tone: 'success', message: `${n} receipt${n > 1 ? 's' : ''} added — ${readsOnThisDevice() ? 'reading and sending' : 'sending'} ${n > 1 ? 'them' : 'it'} now. Closing Vantora won’t lose ${n > 1 ? 'them' : 'it'}.` })
-    void addReceipts(files).then(() => qc.invalidateQueries({ queryKey: ['/api/receipts'] }))
+    snack({ tone: 'success', message: `${n} receipt${n > 1 ? 's' : ''} added${colleague ? ` for ${colleague.name}` : ''} — ${readsOnThisDevice() ? 'reading and sending' : 'sending'} ${n > 1 ? 'them' : 'it'} now. Closing Vantora won’t lose ${n > 1 ? 'them' : 'it'}.` })
+    void addReceipts(files, forWho || undefined).then(() => qc.invalidateQueries({ queryKey: ['/api/receipts'] }))
   }
   const drop = {
     onDragOver: (e: React.DragEvent) => { e.preventDefault(); setDrag(true) },
@@ -306,6 +321,16 @@ export function ReceiptHub() {
     <>
       <PageHeader title="Review receipts" description="Add receipts — they’re read for you in the background. Check each one against the photo, then confirm it." />
 
+      {(people?.items ?? []).length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <label htmlFor="receipts-for" className="text-[13px] font-medium text-ink-strong">Whose receipts are you adding?</label>
+          <Select id="receipts-for" className="input h-9 w-64" value={forWho} onChange={(e) => setForWho(e.target.value)}>
+            <option value="">Mine</option>
+            {people.items.map((p: any) => <option key={p.id} value={p.id}>{p.name}{p.department ? ` · ${p.department}` : ''}</option>)}
+          </Select>
+          {colleague && <span className="text-[13px] text-ink-2">They count as {colleague.name}’s petty cash. {colleague.name.split(' ')[0]} is told you added them.</span>}
+        </div>
+      )}
       {/* Receipts to check, side by side; the first tile adds more. */}
       <div className="-mx-1 mb-6 flex gap-3 overflow-x-auto px-1 pb-2 pt-1">
         <label {...drop} className={`flex h-auto w-40 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-2xl border-2 border-dashed text-center text-xs transition-colors ${drag ? 'border-primary bg-primary-tint' : 'border-line hover:border-primary hover:bg-primary-tint'}`}>
@@ -336,7 +361,7 @@ export function ReceiptHub() {
             <ReceiptImage r={current} />
           </Card>
           <form onSubmit={(e: FormEvent) => { e.preventDefault(); form.save(false) }} noValidate>
-            <Card title="Expense details">
+            <Card title="Receipt details">
               {current.stage === 'reading' ? (
                 <div className="flex flex-col items-center gap-4 py-16 text-center text-ink-2"><ReadProgress r={current} /><p>Reading this receipt… the details appear here as soon as it’s done.</p></div>
               ) : (
@@ -381,7 +406,7 @@ export function ExtractedReceipts() {
       {isLoading ? <div className="card flex justify-center py-12"><Spinner /></div>
         : !items.length ? <div className="card"><EmptyState title={q ? 'Nothing matches' : 'No reviewed receipts yet'} text="Receipts appear here once you confirm them in Review receipts." /></div>
           : byDate ? <Gallery items={items} onOpen={setOpen} />
-            : <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">{items.map((r) => <Thumb key={r.id} r={r} onOpen={() => setOpen(r)} />)}</div>}
+            : <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,220px),1fr))] gap-4">{items.map((r) => <Thumb key={r.id} r={r} onOpen={() => setOpen(r)} />)}</div>}
       <ReviewDrawer r={current} onClose={() => setOpen(null)} list={items} go={setOpen} />
     </>
   )
@@ -506,11 +531,13 @@ export function FinanceReceiptGallery() {
                 <span className="mt-2 flex flex-wrap gap-2"><button className="btn-secondary btn-sm" onClick={() => setCompare(current.id)}>Compare side by side</button></span>
               </Notice>
             )}
+            {current.approved && <Notice tone="success"><b>{approvedText(current)}.</b> {current.approved_by ? 'This receipt is final and can’t be edited.' : 'No Finance person has confirmed it yet. Open the claim to confirm it in your name.'}</Notice>}
+            <ChangedValues r={current} />
             {current.stage === 'review' && current.reasons?.length > 0 && <Notice tone="warning"><b>Not checked yet.</b> {current.reasons.join(' · ')}</Notice>}
             {current.stage === 'review' && !current.reasons?.length && <Notice tone="blue">Read cleanly and filled in by Vantora; the employee hasn’t confirmed it yet.</Notice>}
             <dl className="grid grid-cols-2 gap-3 text-[13px]">
               {[['Shop', current.merchant ?? current.read_shop], ['Date', current.expense_date ?? current.read_date], ['Total', (current.amount ?? current.read_total) != null ? money(current.amount ?? current.read_total, current.currency ?? current.read_currency ?? 'USD') : null],
-                ['Category', current.category ?? current.read_category], ['Claim', current.expense ? `${current.expense} · ${current.expense_status}` : 'Not claimed yet'], ['Uploaded', dateTime(current.created_at)]].map(([k, v]) => (
+                ['Category', current.category ?? current.read_category], ['Claim', current.expense ? `${current.expense} · ${current.expense_status}` : 'Not claimed yet'], ['Uploaded', dateTime(current.created_at)], ['Added by', current.uploaded_by_name ?? current.employee]].map(([k, v]) => (
                 <div key={k as string}><dt className="text-xs text-ink-3">{k}</dt><dd className="font-medium text-ink-strong">{v ?? '—'}</dd></div>
               ))}
             </dl>

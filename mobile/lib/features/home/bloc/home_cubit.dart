@@ -29,7 +29,7 @@ class HomeState extends Equatable {
 class HomeCubit extends Cubit<HomeState> {
   HomeCubit() : super(const HomeState()) {
     // New notifications reach the phone's notification shade while the app is open.
-    _poll = Timer.periodic(const Duration(minutes: 1), (_) { if (Session.i.signedIn) loadNotifications(); });
+    _poll = Timer.periodic(const Duration(seconds: 20), (_) { if (Session.i.signedIn) loadNotifications(); });
   }
   Timer? _poll;
 

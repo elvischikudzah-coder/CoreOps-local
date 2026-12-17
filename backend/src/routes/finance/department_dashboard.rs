@@ -4,8 +4,7 @@
 //! * Processed = expense claims Approved, Auto-approved or Paid, dated in the month (by expense
 //!   date), in the company currency. Pending claims are shown separately; rejected, cancelled and
 //!   draft claims are never counted. Each claim is counted once.
-//! * A user's monthly allocation = their own allocation (Finance can set one), otherwise the
-//!   monthly limit of their expense policy (the highest across their groups), otherwise none.
+//! * A user's monthly allocation = their own allocation (Finance can set one), otherwise none.
 //! * A department's monthly allocation = its own allocation if Finance set one, otherwise the
 //!   sum of its members' allocations, otherwise none (cards then say "No allocation set").
 //! * Receipts = what the scanner read for the department's people (time = when it was read).
@@ -57,16 +56,15 @@ async fn department_name(st: &AppState, u: &AuthUser, id: &str) -> AppResult<Str
 
 /// Members with their allocation and processed / pending amounts (cents) for one month.
 async fn members(st: &AppState, tenant: &str, dept: &str, month: &str, cur: &str) -> AppResult<Vec<(String, String, Option<String>, Option<i64>, &'static str, i64, i64)>> {
-    let rows: Vec<(String, String, Option<String>, Option<i64>, Option<i64>, i64, i64)> = crate::db::query_as(&format!(
+    let rows: Vec<(String, String, Option<String>, Option<i64>, i64, i64)> = crate::db::query_as(&format!(
         "SELECT u.id, u.name, u.job_title,
             (SELECT amount FROM budget_allocations b WHERE b.tenant_id = u.tenant_id AND b.kind = 'user' AND b.subject_id = u.id),
-            (SELECT MAX(gp.monthly_limit) FROM group_members gm JOIN group_policies gp ON gp.group_id = gm.group_id WHERE gm.user_id = u.id),
             COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE e.user_id = u.id AND e.status IN {PROCESSED} AND substr(e.expense_date,1,7) = ? AND e.currency = ?), 0),
             COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE e.user_id = u.id AND e.status IN {PENDING} AND substr(e.expense_date,1,7) = ? AND e.currency = ?), 0)
          FROM users u WHERE u.tenant_id = ? AND COALESCE(u.department_id,'none') = ? AND u.status != 'invited'"
     )).bind(month).bind(cur).bind(month).bind(cur).bind(tenant).bind(dept).fetch_all(&st.db).await?;
-    Ok(rows.into_iter().map(|(id, name, title, own, policy, p, q)| {
-        let (alloc, src) = match (own, policy) { (Some(a), _) => (Some(a), "user"), (None, Some(a)) => (Some(a), "policy"), _ => (None, "none") };
+    Ok(rows.into_iter().map(|(id, name, title, alloc, p, q)| {
+        let src = if alloc.is_some() { "user" } else { "none" };
         (id, name, title, alloc, src, p, q)
     }).collect())
 }

@@ -18,7 +18,7 @@ import { date, roleLabel } from '@/shared/lib/format'
 
 const PORTAL_LABEL: Record<string, string> = { employee: 'Employee', finance: 'Finance', garage: 'Garage', kitchen: 'Kitchen' }
 const PORTAL_HELP: Record<string, string> = {
-  employee: 'The everyday app: expenses, receipts, requests, meals and the areas below.',
+  employee: 'The everyday app: receipts, requests, meals and the areas below.',
   finance: 'The finance site: approvals, payments and reports.',
   garage: 'The garage site: vehicles in for service and job cards.',
   kitchen: 'The kitchen site: lunch orders, dishes, sheets and settings.',
@@ -30,7 +30,7 @@ const ACTION: Record<string, { label: string; hint: string }> = {
 }
 const MODULE_LABEL: Record<string, string> = {
   compliance: 'Booths & Branches', kitchen: 'Kitchen', fleet: 'Fleet and vehicles', garage: 'Garage', devices: 'Phones and devices', ocr: 'Receipt scanning',
-  finance: 'Finance', expenses: 'Expenses', requests: 'Requests',
+  finance: 'Finance', expenses: 'Receipts', requests: 'Requests',
 }
 const areaOf = (f: any) => f.module ? (MODULE_LABEL[f.module] ?? f.module.charAt(0).toUpperCase() + f.module.slice(1)) : `${PORTAL_LABEL[f.portal] ?? f.portal} basics`
 
@@ -134,14 +134,14 @@ export function GroupEditor({ id }: { id: string }) { return <Groups openId={id}
 
 // ================================================================== the group panel
 
-type Draft = { name: string; description: string; is_guest: boolean; guest_days: number; perms: Set<string>; portals: string[]; member_ids: string[]; policy: Record<string, any> }
+type Draft = { name: string; description: string; is_guest: boolean; guest_days: number; perms: Set<string>; portals: string[]; member_ids: string[] }
 
 function useDraft(data: any): [Draft | null, (d: Draft) => void] {
   const [d, setD] = useState<Draft | null>(null)
   useEffect(() => {
     if (data) setD({
       name: data.name, description: data.description ?? '', is_guest: !!data.is_guest, guest_days: data.guest_days ?? 14,
-      perms: new Set(data.permissions.map((p: any) => `${p.feature}|${p.action}`)), portals: data.portals ?? [], member_ids: data.members.map((m: any) => m.id), policy: data.policy ?? {},
+      perms: new Set(data.permissions.map((p: any) => `${p.feature}|${p.action}`)), portals: data.portals ?? [], member_ids: data.members.map((m: any) => m.id),
     })
   }, [data])
   return [d, setD]
@@ -149,14 +149,12 @@ function useDraft(data: any): [Draft | null, (d: Draft) => void] {
 
 const body = (d: Draft, part: 'general' | 'members' | 'access' | 'settings' | 'all') => {
   const base = { name: d.name.trim(), description: d.description.trim(), is_guest: d.is_guest, guest_days: d.is_guest ? Number(d.guest_days || 14) : null }
-  const num = (v: any) => (v === '' || v === null || v === undefined ? null : Number(v))
   const perms = { permissions: [...d.perms].map((k) => { const [feature, action] = k.split('|'); return { feature, action } }), portals: d.portals }
-  const policy = { policy: { limit_per_claim: num(d.policy.limit_per_claim), monthly_limit: num(d.policy.monthly_limit), auto_approve_up_to: num(d.policy.auto_approve_up_to), receipt_required_above: num(d.policy.receipt_required_above) } }
   if (part === 'general') return base
   if (part === 'members') return { ...base, member_ids: d.member_ids }
   if (part === 'access') return { ...base, ...perms }
-  if (part === 'settings') return { ...base, portals: d.portals, ...policy }
-  return { ...base, ...perms, member_ids: d.member_ids, ...policy }
+  if (part === 'settings') return { ...base, portals: d.portals }
+  return { ...base, ...perms, member_ids: d.member_ids }
 }
 
 function GroupPanel({ id, onClose }: { id: string; onClose: () => void }) {
@@ -228,7 +226,7 @@ function GroupPanel({ id, onClose }: { id: string; onClose: () => void }) {
 function draftOf(data: any): Draft {
   return {
     name: data.name, description: data.description ?? '', is_guest: !!data.is_guest, guest_days: data.guest_days ?? 14,
-    perms: new Set(data.permissions.map((p: any) => `${p.feature}|${p.action}`)), portals: data.portals ?? [], member_ids: data.members.map((m: any) => m.id), policy: data.policy ?? {},
+    perms: new Set(data.permissions.map((p: any) => `${p.feature}|${p.action}`)), portals: data.portals ?? [], member_ids: data.members.map((m: any) => m.id),
   }
 }
 
@@ -431,13 +429,6 @@ function SettingsTab({ d, setD, catalog }: { d: Draft; setD: (d: Draft) => void;
       <Section title="Sites members can open" description="Each site also needs its features switched on under Access. The Company Admin site is never given through a group.">
         <PortalToggles portals={d.portals} onChange={(portals) => setD({ ...d, portals })} catalog={catalog} />
       </Section>
-      <Section title="Expense policy" description="Applies to members’ expense claims. Leave a box empty for no limit.">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          {[['limit_per_claim', 'Limit per claim'], ['monthly_limit', 'Monthly limit'], ['auto_approve_up_to', 'Approve automatically up to'], ['receipt_required_above', 'Receipt needed above']].map(([k, l]) => (
-            <Field key={k} label={`${l} (USD)`}>{(fid) => <input id={fid} inputMode="decimal" className="input tabular" value={d.policy[k] ?? ''} onChange={(e) => setD({ ...d, policy: { ...d.policy, [k]: e.target.value.replace(/[^\d.]/g, '') } })} />}</Field>
-          ))}
-        </div>
-      </Section>
     </>
   )
 }
@@ -452,7 +443,7 @@ function AddGroup({ groups, onClose, onCreated }: { groups: any[]; onClose: () =
   const { busy, run } = useMutate()
   const qc = useQueryClient()
   const [step, setStep] = useState(0)
-  const [d, setD] = useState<Draft>({ name: '', description: '', is_guest: false, guest_days: 14, perms: new Set(), portals: ['employee'], member_ids: [], policy: {} })
+  const [d, setD] = useState<Draft>({ name: '', description: '', is_guest: false, guest_days: 14, perms: new Set(), portals: ['employee'], member_ids: [] })
   const [copyFrom, setCopyFrom] = useState('')
   const [picking, setPicking] = useState(false)
   const people: any[] = users?.items ?? []
@@ -460,9 +451,9 @@ function AddGroup({ groups, onClose, onCreated }: { groups: any[]; onClose: () =
   const canNext = step === 1 ? !!d.name.trim() && !taken : true
   const copy = async (id: string) => {
     setCopyFrom(id)
-    if (!id) { setD({ ...d, perms: new Set(), portals: ['employee'], policy: {} }); return }
+    if (!id) { setD({ ...d, perms: new Set(), portals: ['employee'] }); return }
     const g = await api<any>(`/api/admin/groups/${id}`)
-    setD({ ...d, perms: new Set(g.permissions.map((p: any) => `${p.feature}|${p.action}`)), portals: g.portals ?? [], policy: g.policy ?? {} })
+    setD({ ...d, perms: new Set(g.permissions.map((p: any) => `${p.feature}|${p.action}`)), portals: g.portals ?? [] })
   }
   const finish = async () => {
     const r = await run(() => api<any>('/api/admin/groups', { body: body(d, 'all') }), `${d.name.trim()} created.`)

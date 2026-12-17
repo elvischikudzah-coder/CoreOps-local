@@ -156,6 +156,19 @@ struct NewUser {
     temp_password: Option<String>,
 }
 
+/// Everything we keep about an employee is required: employee number, department and job title.
+/// Guests and garage people don't have these. An employee number belongs to one person.
+async fn check_details(st: &AppState, tenant: &str, id: &str, guest: bool, role: &str, number: &Option<String>, dept: &Option<String>, title: &Option<String>) -> AppResult<()> {
+    let has = |v: &Option<String>| v.as_deref().is_some_and(|s| !s.trim().is_empty());
+    if !guest && role != "garage" {
+        if !has(number) { return Err(bad("Enter the employee number (on the employee card).")); }
+        if !has(title) { return Err(bad("Enter the job title.")); }
+        if !has(dept) { return Err(bad("Choose the department.")); }
+    }
+    if has(number) { crate::routes::account::department::number_is_free(st, tenant, number.as_deref().unwrap_or_default(), id).await?; }
+    Ok(())
+}
+
 async fn create_user(State(st): State<AppState>, u: AuthUser, Json(b): Json<NewUser>) -> AppResult<Json<Value>> {
     u.require("adm.users", "create")?;
     let name = req_str(&b.name, "Name")?;
@@ -182,17 +195,24 @@ async fn create_user(State(st): State<AppState>, u: AuthUser, Json(b): Json<NewU
     }
     let guest = b.guest_expires_at.clone().filter(|s| !s.is_empty()).map(|d| format!("{d}T23:59:59Z"));
     let id = new_id();
+    check_details(&st, &u.tenant_id, &id, guest.is_some(), &role, &b.employee_number, &b.department_id, &b.job_title).await?;
+    let department = b.department_id.clone().filter(|s| !s.is_empty());
     crate::db::query(
         "INSERT INTO users (id, tenant_id, email, name, employee_number, department_id, job_title, role, status, guest_expires_at, created_at)
          VALUES (?,?,?,?,?,?,?,?, 'invited', ?, ?)",
     )
     .bind(&id).bind(&u.tenant_id).bind(&email).bind(&name)
-    .bind(b.employee_number.filter(|s| !s.is_empty()))
+    .bind(b.employee_number.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()))
     .bind(b.department_id.filter(|s| !s.is_empty()))
     .bind(b.job_title.filter(|s| !s.is_empty()))
     .bind(&role).bind(guest).bind(now())
     .execute(&st.db).await?;
     set_groups(&st, &u.tenant_id, &id, &b.group_ids.unwrap_or_default()).await?;
+    // The groups the Company Admin linked to the department come with it.
+    if let Some(d) = &department {
+        crate::db::query("INSERT INTO group_members (group_id, user_id, tenant_id) SELECT group_id, ?, tenant_id FROM department_groups WHERE department_id = ? AND tenant_id = ? ON CONFLICT DO NOTHING")
+            .bind(&id).bind(d).bind(&u.tenant_id).execute(&st.db).await?;
+    }
     if b.delivery.as_deref() == Some("password") {
         auth::admin_set_user_password(&st, &id, b.temp_password.as_deref().unwrap_or_default()).await?;
     } else {
@@ -291,12 +311,13 @@ async fn update_user(State(st): State<AppState>, u: AuthUser, Path(id): Path<Str
         if n == 0 { return Err(bad("Unknown department.")); }
     }
     let guest = b.guest_expires_at.filter(|s| !s.is_empty()).map(|d| if d.len() == 10 { format!("{d}T23:59:59Z") } else { d });
+    check_details(&st, &u.tenant_id, &id, guest.is_some(), &role, &b.employee_number, &b.department_id, &b.job_title).await?;
     crate::db::query(
         "UPDATE users SET name = ?, employee_number = ?, department_id = ?, job_title = ?, role = ?, guest_expires_at = ?
          WHERE id = ? AND tenant_id = ?",
     )
     .bind(req_str(&b.name, "Name")?)
-    .bind(b.employee_number.filter(|s| !s.is_empty()))
+    .bind(b.employee_number.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()))
     .bind(b.department_id.filter(|s| !s.is_empty()))
     .bind(b.job_title.filter(|s| !s.is_empty()))
     .bind(&role).bind(guest).bind(&id).bind(&u.tenant_id)
@@ -463,23 +484,16 @@ async fn get_group(State(st): State<AppState>, u: AuthUser, Path(id): Path<Strin
     let members: Vec<(String, String, String)> = crate::db::query_as(
         "SELECT u.id, u.name, u.email FROM group_members gm JOIN users u ON u.id = gm.user_id WHERE gm.group_id = ? ORDER BY u.name",
     ).bind(&gid).fetch_all(&st.db).await?;
-    let policy: Option<(Option<i64>, Option<i64>, Option<i64>, Option<i64>)> = crate::db::query_as(
-        "SELECT limit_per_claim, monthly_limit, auto_approve_up_to, receipt_required_above FROM group_policies WHERE group_id = ?",
-    ).bind(&gid).fetch_optional(&st.db).await?;
-    let c = |v: Option<i64>| v.map(from_cents);
     Ok(Json(json!({
         "id": gid, "name": name, "description": desc, "is_guest": is_guest == 1, "guest_days": guest_days,
         "permissions": perms_.into_iter().map(|(f, a)| json!({"feature": f, "action": a})).collect::<Vec<_>>(),
         "portals": portals,
         "members": members.into_iter().map(|(i, n, e)| json!({"id": i, "name": n, "email": e})).collect::<Vec<_>>(),
-        "policy": policy.map(|(a, b, cc, d)| json!({"limit_per_claim": c(a), "monthly_limit": c(b), "auto_approve_up_to": c(cc), "receipt_required_above": c(d)})),
     })))
 }
 
 #[derive(Deserialize)]
 struct Perm { feature: String, action: String }
-#[derive(Deserialize)]
-struct Policy { limit_per_claim: Option<f64>, monthly_limit: Option<f64>, auto_approve_up_to: Option<f64>, receipt_required_above: Option<f64> }
 #[derive(Deserialize)]
 struct GroupBody {
     name: Option<String>,
@@ -489,7 +503,6 @@ struct GroupBody {
     permissions: Option<Vec<Perm>>,
     portals: Option<Vec<String>>,
     member_ids: Option<Vec<String>>,
-    policy: Option<Policy>,
 }
 
 async fn save_group(st: &AppState, u: &AuthUser, id: &str, b: GroupBody, create: bool) -> AppResult<()> {
@@ -542,12 +555,6 @@ async fn save_group(st: &AppState, u: &AuthUser, id: &str, b: GroupBody, create:
             }
         }
     }
-    if let Some(p) = &b.policy {
-        let c = |v: Option<f64>| v.map(to_cents);
-        crate::db::query("INSERT INTO group_policies (group_id, tenant_id, limit_per_claim, monthly_limit, auto_approve_up_to, receipt_required_above) VALUES (?,?,?,?,?,?) ON CONFLICT (group_id) DO UPDATE SET tenant_id = excluded.tenant_id, limit_per_claim = excluded.limit_per_claim, monthly_limit = excluded.monthly_limit, auto_approve_up_to = excluded.auto_approve_up_to, receipt_required_above = excluded.receipt_required_above")
-            .bind(id).bind(&u.tenant_id).bind(c(p.limit_per_claim)).bind(c(p.monthly_limit)).bind(c(p.auto_approve_up_to)).bind(c(p.receipt_required_above))
-            .execute(&mut *tx).await?;
-    }
     tx.commit().await?;
     bump_perm_version(st, &u.tenant_id).await?;
     u.audit(st, if create { "group.created" } else { "group.updated" }, Some(&name), None).await;
@@ -590,7 +597,7 @@ async fn modules(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Valu
         json!({"key": k, "name": n, "enabled": e.is_some(), "enabled_at": e.map(|x| x.1.clone()),
                "in_use": e.map(|x| x.2.unwrap_or(1) == 1).unwrap_or(false), "switched_at": e.and_then(|x| x.3.clone())})
     }).collect();
-    Ok(Json(json!({ "items": items, "core": ["Expenses", "Petty cash", "Receipts", "Requests", "Users, groups and roles"] })))
+    Ok(Json(json!({ "items": items, "core": ["Receipts", "Petty cash", "Requests", "Users, groups and roles"] })))
 }
 
 #[derive(Deserialize)]

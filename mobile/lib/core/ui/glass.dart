@@ -295,8 +295,8 @@ class Initials extends StatelessWidget {
     final t = parts.isEmpty ? '?' : parts.take(2).map((p) => p[0].toUpperCase()).join();
     return Container(
       width: size, height: size, alignment: Alignment.center,
-      decoration: BoxDecoration(shape: BoxShape.circle, color: c.primary, border: Border.all(color: Colors.white, width: 2)),
-      child: Text(t, style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: size * .36)),
+      decoration: BoxDecoration(shape: BoxShape.circle, color: c.primary, border: Border.all(color: c.onPrimary, width: 2)),
+      child: Text(t, style: TextStyle(color: c.onPrimary, fontWeight: FontWeight.w600, fontSize: size * .36)),
     );
   }
 }
@@ -468,7 +468,7 @@ class ToastCard extends StatelessWidget {
                     gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [col, col.withValues(alpha: .72)]),
                     boxShadow: [BoxShadow(color: col.withValues(alpha: .45), blurRadius: 12, offset: const Offset(0, 5), spreadRadius: -5)],
                   ),
-                  child: Icon(icon, color: Colors.white, size: 19),
+                  child: Icon(icon, color: C.of(context).onStatus, size: 19),
                 ),
                 const SizedBox(width: 12),
                 Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
@@ -522,7 +522,7 @@ class StateBanner extends StatelessWidget {
           Container(
             width: 30, height: 30,
             decoration: BoxDecoration(color: col, shape: BoxShape.circle),
-            child: Icon(state == FieldState.error ? Icons.close_rounded : Icons.check_rounded, color: Colors.white, size: 18),
+            child: Icon(state == FieldState.error ? Icons.close_rounded : Icons.check_rounded, color: C.of(context).onStatus, size: 18),
           ),
           const SizedBox(width: 12),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

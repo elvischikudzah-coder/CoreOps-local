@@ -4,7 +4,7 @@
 //   Checklists      — inspections in the panel, their locations on the map
 // Navigation never leaves Vantora: the road route, ETA and turn-by-turn steps come from OSRM
 // (OpenStreetMap road data) and are drawn on the Vantora map (MapLibre + OpenFreeMap).
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { Gauge, Footprints, Car, Camera, Bike, Download as ArrowUpRight, Check, Crosshair, LocateFixed, MapPin, Minus, Navigation, Pencil, Plus, Search, Star, Trash2, Undo2, X } from 'lucide-react'
@@ -18,6 +18,7 @@ import { LocationCardBody, LocationsMap, MODES, MapSplit, PanelHeader, PanelSect
 import { TripCard } from '@/features/operations/trip-card'
 import { VoiceControls, useVoiceGuidance, useVoiceSettings } from '@/features/operations/voice'
 import type { Progress } from '@/features/operations/navigation'
+import { loadProvinces, provinceAt } from '@/features/operations/provinces'
 import { StreetView, useStreetViewToken, type SvAt } from '@/features/operations/streetview'
 
 // ================================================================== detail
@@ -230,6 +231,30 @@ export function LocationCapture({ id }: { id?: string }) {
     if (existing.inspections[0]) setAnswers(JSON.parse(existing.inspections[0].answers))
   }, [existing])
 
+  // The province comes from the position (GPS, map or typed); it can still be changed by hand.
+  // Opening a saved location keeps the province it was saved with until the position changes.
+  const [outside, setOutside] = useState(false)
+  const placed = useRef('')
+  useEffect(() => {
+    const { lat, lng } = pos
+    if (lat === null || lng === null || Number.isNaN(lat) || Number.isNaN(lng)) { placed.current = ''; setOutside(false); return }
+    const at = `${lat},${lng}`
+    if (placed.current === at) return
+    const saved = !placed.current && existing && existing.location.lat === lat && existing.location.lng === lng
+    let on = true
+    // A short wait, so half-typed coordinates don't set off the warning.
+    const t = setTimeout(async () => {
+      const fc = await loadProvinces().catch(() => null)
+      if (!on || !fc) return // no borders to check against: the server checks when saving
+      placed.current = at
+      const p = provinceAt(fc, lat, lng)
+      setOutside(!p)
+      if (!p) snack({ tone: 'error', message: 'This position is outside Zimbabwe.' })
+      if (!saved) setF((x) => ({ ...x, province: p ?? '' }))
+    }, pos.method === 'Typed coordinates' ? 700 : 0)
+    return () => { on = false; clearTimeout(t) }
+  }, [pos, existing])
+
   const allItems = useMemo(() => (tpl?.categories ?? []).flatMap((c: any) => c.items), [tpl])
   const answered = allItems.filter((i: any) => answers[i.key]?.answer).length
   const yes = allItems.filter((i: any) => answers[i.key]?.answer === 'Yes').length
@@ -245,6 +270,7 @@ export function LocationCapture({ id }: { id?: string }) {
   if (f.partner_status === 'Third-Party Partner' && !f.partner_name.trim()) errors.partner_name = 'Enter the partner name.'
   if (pos.lat === null || pos.lng === null || Number.isNaN(pos.lat) || Number.isNaN(pos.lng)) errors.position = 'Set the position: click the map, type coordinates or use your current location.'
   else if (pos.lat < -90 || pos.lat > 90 || pos.lng < -180 || pos.lng > 180) errors.position = 'Latitude must be −90 to 90 and longitude −180 to 180.'
+  else if (outside) errors.position = 'This position is outside Zimbabwe. Check the coordinates.'
   if (namedTellers.length && !namedTellers.some((t) => t.is_head)) errors.tellers = 'Choose a head teller.'
   if (answered < allItems.length) errors.checklist = `Answer every item (use N/A where it doesn't apply). ${allItems.length - answered} left.`
 
@@ -297,7 +323,7 @@ export function LocationCapture({ id }: { id?: string }) {
             <Field label="Name" required error={err('name')}>{(fid) => <input id={fid} className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. HUKUNCHIPS 1ST" aria-invalid={!!err('name')} />}</Field>
             <div className="grid grid-cols-2 gap-3">
               <Field label="Type" required hint="Decides the checklist.">{(fid) => <Select id={fid} value={f.loc_type} onValue={(v) => setF({ ...f, loc_type: v })} options={tpl.types} />}</Field>
-              <Field label="Province" required error={err('province')}>{(fid) => <Select id={fid} value={f.province} onValue={(v) => setF({ ...f, province: v })} options={tpl.provinces} placeholder="Choose…" invalid={!!err('province')} />}</Field>
+              <Field label="Province" required hint="Filled in from the position." error={err('province')}>{(fid) => <Select id={fid} value={f.province} onValue={(v) => setF({ ...f, province: v })} options={tpl.provinces} placeholder="Choose…" invalid={!!err('province')} />}</Field>
             </div>
             <Field label="Partner status" required>{(fid) => <Select id={fid} value={f.partner_status} onValue={(v) => setF({ ...f, partner_status: v })} options={['Stand-alone', 'Third-Party Partner']} />}</Field>
             {f.partner_status === 'Third-Party Partner' && <Field label="Partner name" required error={err('partner_name')}>{(fid) => <input id={fid} className="input" value={f.partner_name} onChange={(e) => setF({ ...f, partner_name: e.target.value })} />}</Field>}
@@ -316,7 +342,8 @@ export function LocationCapture({ id }: { id?: string }) {
             <Field label="Longitude" required>{(fid) => <input id={fid} inputMode="decimal" className="input tabular" value={pos.lng ?? ''} onChange={(e) => setPos({ ...pos, lng: e.target.value === '' ? null : parseFloat(e.target.value), method: 'Typed coordinates' })} />}</Field>
           </div>
           <p className="mt-2 text-[11px] text-ink-3">Tip: paste “lat, long” into Latitude to fill both.</p>
-          {err('position') && <p className="mt-2 text-xs font-medium text-error">{err('position')}</p>}
+          {outside ? <div className="mt-3"><Notice tone="error"><b>Outside Zimbabwe.</b> This position isn't in any of the 10 provinces, so the location can't be saved. Check that latitude comes first and has a minus sign, for example −17.8292, 31.0522.</Notice></div>
+            : err('position') && <p className="mt-2 text-xs font-medium text-error">{err('position')}</p>}
           <div className="mt-2">{pos.method === 'Device GPS' && pos.lat !== null ? <Badge tone="success" icon={Check}>GPS-verified{pos.accuracy ? ` · ±${pos.accuracy} m` : ''}</Badge> : <Badge>Not verified · {pos.method}</Badge>}</div>
         </PanelSection>
 

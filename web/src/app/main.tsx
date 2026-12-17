@@ -17,7 +17,7 @@ import { TooltipLayer } from '@/shared/components/tooltip'
 import { allowedPaths, Me, MeCtx } from '@/app/session'
 import { resolvePage } from '@/app/routes'
 import Shell from '@/app/layout/Shell'
-import { ChooseDepartment } from '@/shared/components/choose-department'
+import { CompleteDetails } from '@/shared/components/choose-department'
 import { listenForWifi } from '@/shared/lib/wifi'
 
 // Data is refreshed by live updates (WebSocket) when it changes, not on a timer. Only if live updates
@@ -27,7 +27,7 @@ const qc = new QueryClient({ defaultOptions: { queries: { retry: (n, e) => (e as
 const variant = {
   base: '/api/auth',
   product: 'Company workspace',
-  tagline: 'Expenses, petty cash, fleet, compliance and more — in one place.',
+  tagline: 'Receipts, petty cash, fleet, compliance and more — in one place.',
   emailHint: 'Use your company email address and password.',
 }
 
@@ -96,7 +96,7 @@ function Authed() {
   if (isLoading) return <LogoLoader />
   if (error || !me) return <Navigate to="/login" replace />
   if (me.user.must_change_password) return <ForcedPasswordChange me={me} />
-  if (me.needs_department) return <ChooseDepartment name={me.user.name} v={variant} />
+  if (me.needs_details?.length) return <CompleteDetails name={me.user.name} missing={me.needs_details} v={variant} />
   return <MeCtx.Provider value={me}><Shell me={me} /></MeCtx.Provider>
 }
 

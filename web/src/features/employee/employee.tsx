@@ -9,7 +9,7 @@ import { UserAvatar } from '@/shared/components/avatar'
 import { ChangePasswordForm } from '@/shared/components/auth-pages'
 import { date, dateTime, money, num, relative, roleLabel, todayISO } from '@/shared/lib/format'
 import { useCan, useMe } from '@/app/session'
-import { ExpenseDrawer, ReceiptPreview, RequestDrawer } from '@/features/common/shared'
+import { ExpenseDrawer, approvedBy, ReceiptPreview, RequestDrawer } from '@/features/common/shared'
 import { DateInput, Select } from '@/shared/components/pickers'
 import { CategoryPicker } from '@/shared/components/category'
 import { ForYouCard } from '@/shared/components/for-you'
@@ -49,7 +49,7 @@ export function Home() {
         <StatGrid>
           <StatCard label="Pending claims" value={num(c.pending)} icon={Clock} onClick={() => nav('/expenses/pending')} rows={[['Open requests', num(c.open_requests)]]} />
           <StatCard label="Approved this month" to="/expenses/approved" value={usd(c.approved_month)} icon={CheckCircle2} period="month" trend={months} rows={[['Last month', usd(months[months.length - 2] ?? 0)], ['Monthly average', usd(avg)]]} />
-          <StatCard label="Awaiting reimbursement" to="/expenses/approved" value={usd(c.awaiting)} icon={Wallet} />
+          <StatCard label="Receipts approved" to="/expenses/approved" value={usd(c.awaiting)} icon={Wallet} />
           {can('emp.requests') && <StatCard label="Open requests" value={num(c.open_requests)} icon={Plus} onClick={() => nav('/requests/mine')} />}
         </StatGrid>
       )}
@@ -64,7 +64,7 @@ export function Home() {
         rowKey="reference"
         onRowClick={(r: any) => setOpenActivity({ type: r.type, id: r.id })}
         emptyTitle="No activity yet"
-        emptyText="Your expenses and requests will appear here."
+        emptyText="Your receipts and requests will appear here."
         columns={[
           { key: 'type', header: 'Type' },
           { key: 'reference', header: 'Reference' },
@@ -75,13 +75,13 @@ export function Home() {
         ]}
       />
       {/* A row opens the claim (with its receipt) or the request / petty cash, in a side panel. */}
-      <ExpenseDrawer id={openActivity?.type === 'Expense' ? openActivity.id : null} onClose={() => setOpenActivity(null)} />
-      <RequestDrawer id={openActivity && openActivity.type !== 'Expense' ? openActivity.id : null} onClose={() => setOpenActivity(null)} />
+      <ExpenseDrawer id={openActivity?.type === 'Receipt' ? openActivity.id : null} onClose={() => setOpenActivity(null)} />
+      <RequestDrawer id={openActivity && openActivity.type !== 'Receipt' ? openActivity.id : null} onClose={() => setOpenActivity(null)} />
     </>
   )
 }
 
-// ------------------------------------------------------------------ Expenses
+// ------------------------------------------------------------------ Receipts
 
 const expenseCols: Column<any>[] = [
   { key: 'reference', header: 'Reference', className: 'font-medium' },
@@ -104,25 +104,25 @@ export function ExpensesOverview() {
   const thisMonth = (list?.items ?? []).filter((e: any) => e.expense_date.startsWith(month) && !['Draft', 'Cancelled', 'Rejected'].includes(e.status)).reduce((s: number, e: any) => s + e.amount, 0)
   return (
     <>
-      <PageHeader title="Expenses" description="Claims you have submitted and their approval status." actions={can('emp.expenses', 'create') && <Link to="/expenses/new" className="btn-primary"><Plus aria-hidden className="h-4 w-4" />New expense</Link>} />
+      <PageHeader title="Receipts" description="What you spent your petty cash on, with the receipts as evidence." actions={can('emp.expenses', 'create') && <Link to="/expenses/new" className="btn-primary"><Plus aria-hidden className="h-4 w-4" />New receipt</Link>} />
       <StatGrid source={list?.items} dateOf={(r) => r.expense_date}>
         <StatCard label="Total this month" to="/expenses/all" of={(r) => !['Draft', 'Cancelled', 'Rejected'].includes(r.status)} measure={(r) => r.amount} money value={usd(thisMonth)} icon={Receipt} />
         <StatCard label="Pending" of={(r) => r.status === 'Pending approval' || r.status === 'Submitted'} value={num(card('Pending').count)} hint={usd(card('Pending').amount)} icon={Clock} onClick={() => nav('/expenses/pending')} />
         <StatCard label="Approved" of={(r) => ['Approved', 'Auto-approved', 'Paid'].includes(r.status)} value={num(card('Approved').count)} hint={usd(card('Approved').amount)} icon={CheckCircle2} tone="success" onClick={() => nav('/expenses/approved')} />
         <StatCard label="Rejected" of={(r) => r.status === 'Rejected'} value={num(card('Rejected').count)} hint={usd(card('Rejected').amount)} icon={XCircle} tone="error" onClick={() => nav('/expenses/rejected')} />
       </StatGrid>
-      <div className="mb-3 flex items-center justify-between"><h2 className="text-lg font-semibold">Latest expenses</h2><Link to="/expenses/all" className="link text-[13px]">View all expenses</Link></div>
-      <DataTable loading={l2} rows={(list?.items ?? []).slice(0, 10)} columns={expenseCols} onRowClick={(r) => setOpen(r.id)} emptyTitle="No expenses yet" />
+      <div className="mb-3 flex items-center justify-between"><h2 className="text-lg font-semibold">Latest receipts</h2><Link to="/expenses/all" className="link text-[13px]">View all receipts</Link></div>
+      <DataTable loading={l2} rows={(list?.items ?? []).slice(0, 10)} columns={expenseCols} onRowClick={(r) => setOpen(r.id)} emptyTitle="No receipts yet" />
       <ExpenseDrawer id={open} onClose={() => setOpen(null)} />
     </>
   )
 }
 
 const LIST_META: Record<string, { title: string; description: string }> = {
-  all: { title: 'All expenses', description: 'Every expense you have created.' },
-  pending: { title: 'Pending expenses', description: 'Submitted and waiting for Finance approval.' },
-  approved: { title: 'Approved expenses', description: 'Approved and paid claims.' },
-  rejected: { title: 'Rejected expenses', description: 'Claims Finance did not approve, with their reasons.' },
+  all: { title: 'All receipts', description: 'Every receipt claim you have made.' },
+  pending: { title: 'Waiting for Finance', description: 'Submitted and waiting for Finance approval.' },
+  approved: { title: 'Approved receipts', description: 'Petty cash spending that has been approved.' },
+  rejected: { title: 'Rejected receipts', description: 'Claims Finance did not approve, with their reasons.' },
 }
 
 export function ExpenseList({ status }: { status: string }) {
@@ -131,11 +131,11 @@ export function ExpenseList({ status }: { status: string }) {
   const extra: Column<any>[] = status === 'rejected'
     ? [{ key: 'decided_by', header: 'Rejected by' }, { key: 'decision_note', header: 'Reason' }]
     : status === 'pending' ? [{ key: 'exception_reason', header: 'Waiting on', render: (r) => r.exception_reason ? `Finance review — ${r.exception_reason}` : 'Finance approval' }]
-    : status === 'approved' ? [{ key: 'processing', header: 'Approved by', render: (r) => r.processing === 'Auto' ? 'Auto (within policy)' : r.decided_by ?? 'Finance' }] : []
+    : status === 'approved' ? [{ key: 'processing', header: 'Approved by', render: (r) => approvedBy(r) ?? 'Finance' }] : []
   return (
     <>
       <PageHeader title={LIST_META[status].title} description={LIST_META[status].description} />
-      <DataTable loading={isLoading} error={error} onRetry={refetch} rows={data?.items} columns={[...expenseCols.slice(0, 6), ...extra, expenseCols[6]]} onRowClick={(r) => setOpen(r.id)} searchKeys={['reference', 'merchant', 'category']} exportName={`expenses-${status}`} emptyTitle="No expenses in this list" />
+      <DataTable loading={isLoading} error={error} onRetry={refetch} rows={data?.items} columns={[...expenseCols.slice(0, 6), ...extra, expenseCols[6]]} onRowClick={(r) => setOpen(r.id)} searchKeys={['reference', 'merchant', 'category']} exportName={`expenses-${status}`} emptyTitle="No receipts in this list" />
       <ExpenseDrawer id={open} onClose={() => setOpen(null)} />
     </>
   )
@@ -248,7 +248,7 @@ export function NewExpense() {
 
   return (
     <>
-      <PageHeader title="New expense" description="Attach the receipt and enter the details as printed on it." back={can('emp.receipts') ? { to: '/ocr/receipts', label: 'Extracted receipts' } : { to: '/expenses/all', label: 'All expenses' }} />
+      <PageHeader title="Enter a receipt by hand" description="Attach the receipt and enter the details as printed on it." back={can('emp.receipts') ? { to: '/ocr/receipts', label: 'Extracted receipts' } : { to: '/expenses/all', label: 'All receipts' }} />
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <Card title="Receipt evidence" description="JPEG, PNG or PDF, up to 10 MB. The original file is kept unchanged.">
           {receipt ? (
@@ -268,7 +268,7 @@ export function NewExpense() {
           )}
         </Card>
         <form onSubmit={(e: FormEvent) => { e.preventDefault(); save(true) }} noValidate>
-          <Card title="Expense details">
+          <Card title="Receipt details">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field label="Merchant" required error={errors.merchant} className="sm:col-span-2">{(id) => <input id={id} className="input" value={f.merchant} onChange={(e) => set('merchant', e.target.value)} aria-invalid={!!errors.merchant} />}</Field>
               <Field label="Date on receipt" required error={errors.expense_date}>{(id) => <DateInput id={id} max={todayISO()} className="input" value={f.expense_date} onChange={(e) => set('expense_date', e.target.value)} />}</Field>
@@ -282,13 +282,13 @@ export function NewExpense() {
             </div>
             {policy && (
               <div className="mt-5" aria-live="polite">
-                <Notice tone={policy.auto ? 'success' : policy.reason ? 'warning' : 'blue'}><span className="inline-flex items-center gap-1 font-medium"><ShieldCheck aria-hidden className="h-4 w-4" />Policy check:</span> {policy.message}</Notice>
+                <Notice tone={policy.auto ? 'success' : policy.reason ? 'warning' : 'blue'}><span className="inline-flex items-center gap-1 font-medium"><ShieldCheck aria-hidden className="h-4 w-4" />When you submit:</span> {policy.message}</Notice>
               </div>
             )}
             <div className="mt-6 flex flex-wrap justify-end gap-2 border-t border-line pt-4">
               <button type="button" className="btn-ghost" onClick={() => nav(-1)}>Cancel</button>
               <button type="button" className="btn-secondary" disabled={busy} onClick={() => save(false)}>Save draft</button>
-              <button type="submit" className="btn-primary" disabled={busy || !can('emp.expenses', 'submit')}>Submit expense</button>
+              <button type="submit" className="btn-primary" disabled={busy || !can('emp.expenses', 'submit')}>Submit receipt</button>
             </div>
           </Card>
         </form>
@@ -297,7 +297,7 @@ export function NewExpense() {
   )
 }
 
-/** Picks an expense category from the shop name when it's obvious (fuel, restaurants, hotels). */
+/** Picks a receipt category from the shop name when it's obvious (fuel, restaurants, hotels). */
 function guessCategory(shop?: string | null, categories?: string[]): string | null {
   if (!shop || !categories?.length) return null
   const s = shop.toLowerCase()
@@ -345,7 +345,7 @@ function ReceiptReading({ reading, ocr, applied, onUse, onRetry }: { reading: bo
       {r.notes && <p className="text-xs text-warning-ink">{r.notes}</p>}
       {ocr.receipts.length > 1 && (
         <div>
-          <p className="mb-2 text-xs text-ink-2">This file has {ocr.receipts.length} receipts. One expense is one receipt — choose which to use:</p>
+          <p className="mb-2 text-xs text-ink-2">This file has {ocr.receipts.length} receipts. Choose which to use:</p>
           <div className="flex flex-wrap gap-2">
             {ocr.receipts.map((x, i) => (
               <button key={i} type="button" onClick={() => onUse(x, i)} aria-pressed={applied === i}
@@ -396,7 +396,7 @@ export function RequestsOverview({ kind }: { kind: 'general' | 'petty_cash' }) {
   }, [items])
   return (
     <>
-      <PageHeader title={k.title} description={kind === 'general' ? 'Purchase, travel and other requests, with approval tracking.' : 'Cash floats for small business expenses.'}
+      <PageHeader title={k.title} description={kind === 'general' ? 'Purchase, travel and other requests, with approval tracking.' : 'Cash floats for small business spending.'}
         actions={can(k.feature, 'create') && <Link to={`${k.base}/new`} className="btn-primary"><Plus aria-hidden className="h-4 w-4" />New {k.single}</Link>} />
       <StatGrid source={items}>
         <StatCard label="Total requests" to={kind === 'petty_cash' ? '/petty-cash/mine' : '/requests/mine'} of={() => true} value={num(items.length)} icon={FilePlus2} />
@@ -488,7 +488,7 @@ export function NewRequest({ kind }: { kind: 'general' | 'petty_cash' }) {
                 <li className="rounded-full border border-line px-3 py-1.5">2. {approverName ?? 'Your approver'} approves</li><ChevronRight aria-hidden className="h-4 w-4 text-ink-3" />
                 <li className="rounded-full border border-line px-3 py-1.5">3. Finance gives final approval and issues the cash</li>
               </ol>
-            : <Notice>Approver: <b>Finance</b> (set by company policy).</Notice>}</div>
+            : <Notice>Approver: <b>Finance</b> .</Notice>}</div>
           <div className="mt-6 flex flex-wrap justify-end gap-2 border-t border-line pt-4">
             <button type="button" className="btn-ghost" onClick={() => nav(-1)}>Cancel</button>
             <button type="button" className="btn-secondary" disabled={busy} onClick={() => save(false)}>Save draft</button>

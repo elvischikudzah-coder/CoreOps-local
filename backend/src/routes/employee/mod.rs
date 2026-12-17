@@ -87,7 +87,7 @@ async fn home(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>>
     }
     let recent = all(crate::db::query(
         "SELECT * FROM (
-           SELECT 'Expense' AS type, id, reference, merchant AS description, amount/100.0::float8 AS amount, currency, status, updated_at AS date FROM expenses WHERE tenant_id = ?1 AND user_id = ?2 AND ?3
+           SELECT 'Receipt' AS type, id, reference, merchant AS description, amount/100.0::float8 AS amount, currency, status, updated_at AS date FROM expenses WHERE tenant_id = ?1 AND user_id = ?2 AND ?3
            UNION ALL
            SELECT CASE kind WHEN 'petty_cash' THEN 'Petty cash' ELSE 'Request' END, id, reference, title, amount/100.0::float8, currency, status, updated_at FROM requests WHERE tenant_id = ?1 AND user_id = ?2 AND ?4
          ) ORDER BY date DESC LIMIT 10").bind(t).bind(&u.id).bind(can_exp).bind(can_req), &st.db).await?;
@@ -128,17 +128,19 @@ async fn get_expense(State(st): State<AppState>, u: AuthUser, Path(id): Path<Str
     if !u.perms.can("emp.expenses", "view") && !finance {
         return Err(AppError::Forbidden);
     }
-    let e = one(crate::db::query(&format!("SELECT {EXPENSE_COLS}, e.user_id {EXPENSE_FROM} WHERE e.id = ? AND e.tenant_id = ? AND (e.user_id = ? OR ?)"))
-        .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(finance), &st.db).await?.ok_or(AppError::NotFound)?;
+    let e = one(crate::db::query(&format!("SELECT {EXPENSE_COLS}, e.user_id {EXPENSE_FROM} WHERE e.id = ? AND e.tenant_id = ? AND (e.user_id = ? OR ? OR EXISTS (SELECT 1 FROM receipts rx WHERE rx.id = e.receipt_id AND rx.uploaded_by = ?))"))
+        .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(finance).bind(&u.id), &st.db).await?.ok_or(AppError::NotFound)?;
     let events = all(crate::db::query("SELECT event, actor_name, comment, created_at FROM entity_events WHERE tenant_id = ? AND entity_type = 'expense' AND entity_id = ? ORDER BY id")
         .bind(&u.tenant_id).bind(&id), &st.db).await?;
-    let receipt = match e["receipt_id"].as_str() {
+    let mut receipt = match e["receipt_id"].as_str() {
         Some(r) => one(crate::db::query("SELECT r.id, r.original_name, r.mime, r.size, r.status, r.created_at, (r.enhanced_key IS NOT NULL) AS has_enhanced,
-                 o.id AS ocr_id, o.crop_key IS NOT NULL AS has_crop
+                 o.id AS ocr_id, o.crop_key IS NOT NULL AS has_crop,
+                 (SELECT name FROM users WHERE id = r.uploaded_by) AS uploaded_by_name
              FROM receipts r LEFT JOIN ocr_documents d ON d.source_receipt_id = r.id LEFT JOIN ocr_receipts o ON o.document_id = d.id AND o.seq = 1
              WHERE r.id = ? AND r.tenant_id = ? LIMIT 1").bind(r).bind(&u.tenant_id), &st.db).await?,
         None => None,
     };
+    if let Some(r) = receipt.as_mut() { hub::add_changes(&st, &u.tenant_id, std::slice::from_mut(r), "ocr_id").await?; }
     Ok(Json(json!({"expense": e, "events": events, "receipt": receipt})))
 }
 
@@ -157,43 +159,25 @@ pub struct ExpenseBody {
 
 pub struct PolicyResult { pub auto: bool, pub reason: Option<String>, pub message: String }
 
-/// Applies the user's group policies (most permissive limits across their groups).
-pub async fn check_policy(st: &AppState, u: &AuthUser, amount: i64, merchant: &str, date: &str, has_receipt: bool, exclude: Option<&str>) -> AppResult<PolicyResult> {
-    let p: (Option<i64>, Option<i64>, Option<i64>, Option<i64>) = crate::db::query_as(
-        "SELECT MAX(gp.limit_per_claim), MAX(gp.monthly_limit), MAX(gp.auto_approve_up_to), MIN(gp.receipt_required_above)
-         FROM group_policies gp JOIN group_members gm ON gm.group_id = gp.group_id WHERE gm.user_id = ? AND gp.tenant_id = ?",
-    ).bind(&u.id).bind(&u.tenant_id).fetch_one(&st.db).await?;
-    let (limit, monthly, auto_up_to, receipt_above) = p;
+/// What happens to a claim when it is submitted. The money was already given to the person, so
+/// there are no limits: a claim with its receipt is approved automatically (Finance then confirms
+/// it). A missing receipt or a possible duplicate goes to Finance first. `owner` is the person
+/// whose claim it is; `u` may act for them.
+pub async fn check_policy(st: &AppState, u: &AuthUser, owner: &str, amount: i64, merchant: &str, date: &str, has_receipt: bool, exclude: Option<&str>) -> AppResult<PolicyResult> {
     let dup: i64 = crate::db::query_scalar(
         "SELECT COUNT(*) FROM expenses WHERE tenant_id = ? AND user_id = ? AND lower(merchant) = lower(?) AND expense_date = ? AND amount = ? AND status NOT IN ('Draft','Cancelled','Rejected') AND id != ?",
-    ).bind(&u.tenant_id).bind(&u.id).bind(merchant).bind(date).bind(amount).bind(exclude.unwrap_or("")).fetch_one(&st.db).await?;
-    let month_total: i64 = crate::db::query_scalar(
-        "SELECT COALESCE(SUM(amount),0) FROM expenses WHERE tenant_id = ? AND user_id = ? AND substr(expense_date,1,7) = substr(?,1,7) AND status NOT IN ('Draft','Cancelled','Rejected') AND id != ?",
-    ).bind(&u.tenant_id).bind(&u.id).bind(date).bind(exclude.unwrap_or("")).fetch_one(&st.db).await?;
-    let reason = if dup > 0 {
-        Some("Possible duplicate")
-    } else if limit.is_some_and(|l| amount > l) {
-        Some("Over limit per claim")
-    } else if monthly.is_some_and(|m| month_total + amount > m) {
-        Some("Over monthly limit")
-    } else if receipt_above.is_some_and(|r| amount > r) && !has_receipt {
-        Some("Missing receipt")
-    } else {
-        None
-    };
-    if let Some(r) = reason {
-        return Ok(PolicyResult { auto: false, reason: Some(r.into()), message: format!("Needs Finance review: {r}.") });
-    }
-    if auto_up_to.is_some_and(|a| amount <= a) {
-        return Ok(PolicyResult { auto: true, reason: None, message: "Within policy. This will be auto-approved.".into() });
-    }
-    Ok(PolicyResult { auto: false, reason: None, message: "Within policy, above the auto-approve amount. Finance will approve it.".into() })
+    ).bind(&u.tenant_id).bind(owner).bind(merchant).bind(date).bind(amount).bind(exclude.unwrap_or("")).fetch_one(&st.db).await?;
+    let reason = if dup > 0 { Some("Possible duplicate") } else if !has_receipt { Some("Missing receipt") } else { None };
+    Ok(match reason {
+        Some(r) => PolicyResult { auto: false, reason: Some(r.into()), message: format!("Needs Finance review: {r}.") },
+        None => PolicyResult { auto: true, reason: None, message: "Approved automatically. Finance will confirm it.".into() },
+    })
 }
 
 async fn policy_check(State(st): State<AppState>, u: AuthUser, Json(b): Json<ExpenseBody>) -> AppResult<Json<Value>> {
     u.require("emp.expenses", "create")?;
     let amt = to_cents(b.amount.unwrap_or(0.0));
-    let r = check_policy(&st, &u, amt, b.merchant.as_deref().unwrap_or(""), b.expense_date.as_deref().unwrap_or(""), b.receipt_id.is_some(), None).await?;
+    let r = check_policy(&st, &u, &u.id, amt, b.merchant.as_deref().unwrap_or(""), b.expense_date.as_deref().unwrap_or(""), b.receipt_id.is_some(), None).await?;
     Ok(Json(json!({"auto": r.auto, "reason": r.reason, "message": r.message})))
 }
 
@@ -217,11 +201,11 @@ async fn attach_receipt(State(st): State<AppState>, u: AuthUser, Path(id): Path<
     u.require("emp.expenses", "create")?;
     let receipt = validate_receipt(&st, &u, &b.receipt_id).await?.ok_or_else(|| bad("Choose a receipt to attach."))?;
     let used: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM expenses WHERE receipt_id = ? AND id <> ?").bind(&receipt).bind(&id).fetch_one(&st.db).await?;
-    if used > 0 { return Err(bad("That receipt is already attached to another expense.")); }
+    if used > 0 { return Err(bad("That receipt is already attached to another claim.")); }
     let row: Option<(String, Option<String>, Option<String>)> = crate::db::query_as(
         "SELECT reference, receipt_id, exception_reason FROM expenses WHERE id = ? AND tenant_id = ? AND user_id = ? AND status IN ('Draft','Pending approval','Submitted','Rejected')")
         .bind(&id).bind(&u.tenant_id).bind(&u.id).fetch_optional(&st.db).await?;
-    let Some((reference, old, reason)) = row else { return Err(bad("You can attach a receipt only to your own expenses that aren't approved or paid yet.")) };
+    let Some((reference, old, reason)) = row else { return Err(bad("You can attach a receipt only to your own claims that aren't approved or paid yet.")) };
     let clear = reason.as_deref() == Some("Missing receipt");
     crate::db::query(&format!("UPDATE expenses SET receipt_id = ?, updated_at = ?{} WHERE id = ?", if clear { ", exception_reason = NULL" } else { "" }))
         .bind(&receipt).bind(now()).bind(&id).execute(&st.db).await?;
@@ -234,14 +218,14 @@ async fn attach_receipt(State(st): State<AppState>, u: AuthUser, Path(id): Path<
     Ok(Json(json!({"ok": true, "receipt_id": receipt})))
 }
 
-async fn finalize_submission(st: &AppState, u: &AuthUser, id: &str, amount: i64, merchant: &str, date: &str, has_receipt: bool) -> AppResult<String> {
-    let p = check_policy(st, u, amount, merchant, date, has_receipt, Some(id)).await?;
+async fn finalize_submission(st: &AppState, u: &AuthUser, owner: &str, id: &str, amount: i64, merchant: &str, date: &str, has_receipt: bool) -> AppResult<String> {
+    let p = check_policy(st, u, owner, amount, merchant, date, has_receipt, Some(id)).await?;
     let (status, processing) = if p.auto { ("Auto-approved", "Auto") } else { ("Pending approval", "Manual") };
     crate::db::query("UPDATE expenses SET status = ?, processing = ?, exception_reason = ?, updated_at = ? WHERE id = ? AND tenant_id = ?")
         .bind(status).bind(processing).bind(&p.reason).bind(now()).bind(id).bind(&u.tenant_id).execute(&st.db).await?;
     add_event(st, &u.tenant_id, "expense", id, "Submitted", &u.name, None).await?;
     if p.auto {
-        add_event(st, &u.tenant_id, "expense", id, "Auto-approved within policy", "Vantora", None).await?;
+        add_event(st, &u.tenant_id, "expense", id, "Approved automatically", "Vantora", None).await?;
     } else if let Some(r) = &p.reason {
         add_event(st, &u.tenant_id, "expense", id, "Sent to Finance exceptions", "Vantora", Some(r)).await?;
     } else {
@@ -299,7 +283,7 @@ async fn create_expense(State(st): State<AppState>, u: AuthUser, Json(b): Json<E
         crate::db::query("UPDATE receipts SET status = 'Linked' WHERE id = ?").bind(r).execute(&st.db).await?;
     }
     let message = if submit {
-        finalize_submission(&st, &u, &id, amount, &merchant, &date, receipt.is_some()).await?
+        finalize_submission(&st, &u, &u.id, &id, amount, &merchant, &date, receipt.is_some()).await?
     } else {
         add_event(&st, &u.tenant_id, "expense", &id, "Draft saved", &u.name, None).await?;
         "Draft saved.".into()
@@ -314,7 +298,7 @@ async fn submit_draft(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
         "SELECT amount, merchant, expense_date, receipt_id, reference FROM expenses WHERE id = ? AND tenant_id = ? AND user_id = ? AND status = 'Draft'",
     ).bind(&id).bind(&u.tenant_id).bind(&u.id).fetch_optional(&st.db).await?;
     let Some((amount, merchant, date, receipt, reference)) = row else { return Err(AppError::NotFound) };
-    let message = finalize_submission(&st, &u, &id, amount, &merchant, &date, receipt.is_some()).await?;
+    let message = finalize_submission(&st, &u, &u.id, &id, amount, &merchant, &date, receipt.is_some()).await?;
     u.audit(&st, "expense.submitted", Some(&reference), None).await;
     Ok(Json(json!({"message": message})))
 }
@@ -323,7 +307,7 @@ async fn withdraw_expense(State(st): State<AppState>, u: AuthUser, Path(id): Pat
     u.require("emp.expenses", "view")?;
     let r = crate::db::query("UPDATE expenses SET status = 'Cancelled', updated_at = ? WHERE id = ? AND tenant_id = ? AND user_id = ? AND status IN ('Draft','Submitted','Pending approval')")
         .bind(now()).bind(&id).bind(&u.tenant_id).bind(&u.id).execute(&st.db).await?;
-    if r.rows_affected() == 0 { return Err(bad("Only drafts and pending expenses can be withdrawn.")); }
+    if r.rows_affected() == 0 { return Err(bad("Only drafts and pending claims can be withdrawn.")); }
     add_event(&st, &u.tenant_id, "expense", &id, "Withdrawn", &u.name, None).await?;
     Ok(Json(json!({"ok": true})))
 }
@@ -339,9 +323,15 @@ async fn upload_receipt(State(st): State<AppState>, u: AuthUser, headers: axum::
     // The Vantora app also sends its OpenCV-enhanced copy of a single photo ("enhanced"). It is
     // kept next to the original, which is never changed.
     let mut enhanced: Option<axum::body::Bytes> = None;
+    // "for": the colleague whose receipts these are, when they aren't mine.
+    let mut colleague: Option<String> = None;
     while let Some(field) = mp.next_field().await.map_err(|_| bad("Upload failed."))? {
         if field.name() == Some("reading") {
             reading = field.text().await.ok().and_then(|t| crate::routes::receipts::phone::PhoneReading::parse(&t).map(|_| t));
+            continue;
+        }
+        if field.name() == Some("for") {
+            colleague = field.text().await.ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty() && *t != u.id);
             continue;
         }
         if field.name() == Some("enhanced") {
@@ -352,11 +342,16 @@ async fn upload_receipt(State(st): State<AppState>, u: AuthUser, headers: axum::
         let data = field.bytes().await.map_err(|_| bad("Upload failed or file too large (max 10 MB)."))?;
         files.push((name, data));
     }
+    if let Some(c) = &colleague {
+        let ok: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM users WHERE id = ? AND tenant_id = ? AND status = 'active' AND guest_expires_at IS NULL").bind(c).bind(&u.tenant_id).fetch_one(&st.db).await?;
+        if ok == 0 { return Err(bad("Choose an active colleague from your company.")); }
+    }
+    let owner = colleague.clone().unwrap_or_else(|| u.id.clone());
     let single = files.len() == 1;
     // A reading comes from a Vantora app: the phone, or the Windows app (which says so).
     let source = match client_of(&headers) { "web" if reading.is_some() => "mobile", c => c };
     for (name, data) in files {
-        let (id, status, dup) = store_receipt(&st, &u, &name, &data, reading.clone(), source).await?;
+        let (id, status, dup) = store_receipt(&st, &u, &owner, &name, &data, reading.clone(), source).await?;
         if let (true, Some(e)) = (single, &enhanced) {
             let ekey = format!("receipts/{}/{}-enhanced.{}", u.tenant_id, id, sniff(e).map(|x| x.1).unwrap_or("jpg"));
             if st.files.put(&ekey, e.clone()).await.is_ok() {
@@ -366,6 +361,13 @@ async fn upload_receipt(State(st): State<AppState>, u: AuthUser, headers: axum::
         out.push(json!({"id": id, "name": name, "status": status, "possible_duplicate": dup}));
     }
     if out.is_empty() { return Err(bad("Choose at least one file.")); }
+    if let Some(c) = colleague {
+        let n = out.len();
+        notify::send(&st, &u.tenant_id, &[c], &Note {
+            kind: "receipt.added", title: format!("{} added {} for you", u.name, if n == 1 { "a receipt".into() } else { format!("{n} receipts") }),
+            body: "It counts as your petty cash spending. Tell Finance if it isn't yours.".into(), link: Some("/ocr/receipts".into()), dedupe: None,
+        }).await;
+    }
     Ok(Json(json!({"items": out})))
 }
 
@@ -377,11 +379,11 @@ pub(crate) fn client_of(h: &axum::http::HeaderMap) -> &'static str {
     else if get("user-agent").contains("VantoraDesktop/") { "desktop" } else { "web" }
 }
 
-/// Keeps one receipt file for the signed-in person and reads it in the background (it then shows
+/// Keeps one receipt file for `owner` (the signed-in person, or a colleague they add it for) and reads it in the background (it then shows
 /// in their Receipts and, once claimed, to Finance). The original is never changed.
 /// Returns (receipt id, status, looks like a duplicate). Used by receipt uploads and fuel fill-ups.
 /// `source`: where it was uploaded from ("web", "mobile" or "desktop").
-pub(crate) async fn store_receipt(st: &AppState, u: &AuthUser, name: &str, data: &[u8], reading: Option<String>, source: &str) -> AppResult<(String, &'static str, bool)> {
+pub(crate) async fn store_receipt(st: &AppState, u: &AuthUser, owner: &str, name: &str, data: &[u8], reading: Option<String>, source: &str) -> AppResult<(String, &'static str, bool)> {
     let (mime, ext) = sniff(data).ok_or_else(|| bad(format!("{name}: only JPEG, PNG or PDF files are accepted.")))?;
     if data.len() > 10 * 1024 * 1024 { return Err(bad(format!("{name} is larger than 10 MB."))); }
     let hash = sha256_hex(data);
@@ -393,8 +395,8 @@ pub(crate) async fn store_receipt(st: &AppState, u: &AuthUser, name: &str, data:
     let key = format!("receipts/{}/{}.{}", u.tenant_id, id, ext);
     st.files.put(&key, data.to_vec()).await?;
     let status = if dup > 0 { "Flagged" } else { "Needs your review" };
-    crate::db::query("INSERT INTO receipts (id, tenant_id, user_id, file_key, original_name, mime, size, sha256, status, created_at, device_reading, source, duplicate_of, duplicate_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(&key).bind(name).bind(mime).bind(data.len() as i64).bind(&hash).bind(status).bind(now()).bind(&reading).bind(source)
+    crate::db::query("INSERT INTO receipts (id, tenant_id, user_id, file_key, original_name, mime, size, sha256, status, created_at, device_reading, source, uploaded_by, duplicate_of, duplicate_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(&id).bind(&u.tenant_id).bind(owner).bind(&key).bind(name).bind(mime).bind(data.len() as i64).bind(&hash).bind(status).bind(now()).bind(&reading).bind(source).bind((owner != u.id).then_some(&u.id))
         .bind(&first).bind(first.as_ref().map(|_| "Same file uploaded before"))
         .execute(&st.db).await?;
     u.audit(st, "receipt.uploaded", Some(&id), Some(name)).await;
@@ -413,8 +415,8 @@ fn sniff(d: &[u8]) -> Option<(&'static str, &'static str)> {
 /// The employee checks and corrects the values before saving; nothing is stored here.
 async fn read_receipt(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
     u.require("emp.receipts", "create")?;
-    let row: Option<(String, String)> = crate::db::query_as("SELECT file_key, mime FROM receipts WHERE id = ? AND tenant_id = ? AND user_id = ?")
-        .bind(&id).bind(&u.tenant_id).bind(&u.id).fetch_optional(&st.db).await?;
+    let row: Option<(String, String)> = crate::db::query_as("SELECT file_key, mime FROM receipts WHERE id = ? AND tenant_id = ? AND (user_id = ? OR uploaded_by = ?)")
+        .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(&u.id).fetch_optional(&st.db).await?;
     let Some((key, mime)) = row else { return Err(AppError::NotFound) };
     // Already read in the background since upload: wait for it (briefly) and use it, instead of
     // reading the file a second time.
@@ -454,8 +456,8 @@ struct FileQ { version: Option<String> }
 /// The uploaded file, or (?version=enhanced) the app's enhanced copy when there is one.
 async fn receipt_file(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Query(q): Query<FileQ>) -> AppResult<Response> {
     let finance = u.perms.can("fin.receipts", "view") || u.perms.can("fin.exceptions", "view") || u.perms.can("fin.expenses", "view");
-    let row: Option<(String, String, Option<String>)> = crate::db::query_as("SELECT file_key, mime, enhanced_key FROM receipts WHERE id = ? AND tenant_id = ? AND (user_id = ? OR ?)")
-        .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(finance).fetch_optional(&st.db).await?;
+    let row: Option<(String, String, Option<String>)> = crate::db::query_as("SELECT file_key, mime, enhanced_key FROM receipts WHERE id = ? AND tenant_id = ? AND (user_id = ? OR uploaded_by = ? OR ?)")
+        .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(&u.id).bind(finance).fetch_optional(&st.db).await?;
     let Some((key, mime, enhanced)) = row else { return Err(AppError::NotFound) };
     let (key, mime) = match (q.version.as_deref(), enhanced) {
         (Some("enhanced"), Some(e)) => { let m = if e.ends_with(".png") { "image/png" } else { "image/jpeg" }; (e, m.to_string()) }
@@ -744,6 +746,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/expenses/{id}/withdraw", post(withdraw_expense))
         .route("/api/expenses/{id}/receipt", post(attach_receipt))
         .route("/api/receipts", get(hub::my_receipts).post(upload_receipt))
+        .route("/api/receipts/colleagues", get(hub::colleagues))
         .route("/api/receipts/{id}", axum::routing::delete(hub::delete))
         .route("/api/receipts/{id}/review", post(hub::review))
         .route("/api/receipts/{id}/file", get(receipt_file))

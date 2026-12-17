@@ -55,6 +55,7 @@ Future<bool> confirmDeleteReceipt(BuildContext context, Scan s) async {
 
 /// Long-press menu on a receipt: edit or delete.
 Future<void> receiptActions(BuildContext context, Scan s) async {
+  if (s.approved) { toast(context, '${s.approvedText}. It can’t be edited or deleted.'); return; }
   final choice = await showModalBottomSheet<String>(
     context: context,
     backgroundColor: Colors.transparent,

@@ -6,6 +6,8 @@ use sqlx::PgPool;
 pub struct Config {
     /// Public URL of the company app, used in emailed links.
     pub app_url: String,
+    /// Where phones reach this server when the web app is opened as "localhost" (PHONE_URL).
+    pub phone_url: Option<String>,
     /// URL of the operator console (Super Admin + local inbox).
     pub console_url: String,
     pub data_dir: PathBuf,

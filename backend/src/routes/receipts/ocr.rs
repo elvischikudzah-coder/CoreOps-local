@@ -205,10 +205,11 @@ async fn own_document(st: &AppState, u: &AuthUser, id: &str) -> AppResult<()> {
 
 /// Reading a file again or deleting it would throw away Finance's decisions on its receipts.
 async fn not_reviewed(st: &AppState, id: &str, what: &str) -> AppResult<()> {
-    let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM ocr_receipts WHERE document_id = ? AND status IN ('Approved', 'Rejected')")
+    let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM ocr_receipts WHERE document_id = ? AND (status IN ('Approved', 'Rejected') OR EXISTS (
+           SELECT 1 FROM ocr_documents d JOIN expenses e ON e.receipt_id = d.source_receipt_id WHERE d.id = document_id AND e.status IN ('Approved','Auto-approved','Paid')))")
         .bind(id).fetch_one(&st.db).await?;
     if n > 0 {
-        return Err(AppError::Conflict(format!("Finance has already reviewed {n} receipt{} from this file, so it can't be {what}. Ask Finance to move them back to waiting first.", if n == 1 { "" } else { "s" })));
+        return Err(AppError::Conflict(format!("Finance has already reviewed {n} receipt{} from this file, so it can't be {what}.", if n == 1 { "" } else { "s" })));
     }
     Ok(())
 }
@@ -273,6 +274,9 @@ async fn edit_receipt(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
         .bind(&id).bind(&u.tenant_id).bind(&u.id).fetch_optional(&st.db).await?;
     let cur = cur.ok_or(AppError::NotFound)?;
     if cur == "Approved" || cur == "Rejected" { return Err(AppError::Conflict(format!("Finance has {} this receipt, so it can't be changed.", cur.to_lowercase()))); }
+    let claim: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM ocr_receipts r JOIN ocr_documents d ON d.id = r.document_id JOIN expenses e ON e.receipt_id = d.source_receipt_id
+        WHERE r.id = ? AND e.status IN ('Approved','Auto-approved','Paid')").bind(&id).fetch_one(&st.db).await?;
+    if claim > 0 { return Err(AppError::Conflict("This receipt has been approved, so it can't be changed.".into())); }
     let date = clean(&b.receipt_date);
     if let Some(d) = &date { if chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_err() { return Err(bad("Use the date format YYYY-MM-DD.")); } }
     let time = clean(&b.receipt_time);

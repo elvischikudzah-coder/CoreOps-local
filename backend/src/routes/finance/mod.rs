@@ -80,6 +80,7 @@ async fn decide_expense(State(st): State<AppState>, u: AuthUser, Path(id): Path<
         .bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
     let Some((owner, reference, reason)) = row else { return Err(AppError::NotFound) };
     if owner == u.id { return Err(bad("You cannot approve or reject your own expense.")); }
+    if added_by(&st, &id, &u.id).await? { return Err(bad("You added this receipt for a colleague, so another Finance person has to decide.")); }
     let note = b.note.clone().filter(|s| !s.trim().is_empty());
     let (status, label) = match b.decision.as_str() {
         "approve" => {
@@ -111,6 +112,35 @@ async fn decide_expense(State(st): State<AppState>, u: AuthUser, Path(id): Path<
     }
     tx.commit().await?;
     u.audit(&st, &format!("expense.{}", b.decision), Some(&reference), note.as_deref()).await;
+    Ok(Json(json!({"ok": true})))
+}
+
+/// Did this person add the claim's receipt for a colleague? Then someone else has to approve it.
+async fn added_by(st: &AppState, expense: &str, user: &str) -> AppResult<bool> {
+    let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM expenses e JOIN receipts r ON r.id = e.receipt_id WHERE e.id = ? AND r.uploaded_by = ?")
+        .bind(expense).bind(user).fetch_one(&st.db).await?;
+    Ok(n > 0)
+}
+
+/// An automatically approved claim that a Finance person has looked at: their name is recorded as
+/// the one who confirmed it. The claim stays Auto-approved; nothing is signed in anyone's name
+/// unless they did it themselves.
+async fn confirm_expense(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
+    u.require_any(&[("fin.exceptions", "approve"), ("fin.expenses", "approve")])?;
+    let row: Option<(String, String)> = crate::db::query_as("SELECT user_id, reference FROM expenses WHERE id = ? AND tenant_id = ? AND status = 'Auto-approved'")
+        .bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
+    let Some((owner, reference)) = row else { return Err(AppError::NotFound) };
+    if owner == u.id { return Err(bad("You cannot confirm your own expense.")); }
+    if added_by(&st, &id, &u.id).await? { return Err(bad("You added this receipt for a colleague, so another Finance person has to confirm it.")); }
+    let mut tx = st.db.begin().await?;
+    let changed = crate::db::query("UPDATE expenses SET decided_by = ?, decided_at = ?, updated_at = ? WHERE id = ? AND tenant_id = ? AND status = 'Auto-approved' AND decided_by IS NULL")
+        .bind(&u.id).bind(now()).bind(now()).bind(&id).bind(&u.tenant_id).execute(&mut *tx).await?.rows_affected();
+    if changed == 0 { return Err(AppError::Conflict("Finance has already confirmed this claim.".into())); }
+    crate::db::query("INSERT INTO entity_events (tenant_id, entity_type, entity_id, event, actor_name, comment, created_at) VALUES (?,?,?,?,?,NULL,?)")
+        .bind(&u.tenant_id).bind("expense").bind(&id).bind("Confirmed by Finance").bind(&u.name).bind(now()).execute(&mut *tx).await?;
+    crate::infra::outbox::enqueue_tx(&mut tx, "live.company", json!({"tenant": u.tenant_id, "area": "expenses"})).await?;
+    tx.commit().await?;
+    u.audit(&st, "expense.confirmed", Some(&reference), None).await;
     Ok(Json(json!({"ok": true})))
 }
 
@@ -153,7 +183,9 @@ async fn all_expenses(State(st): State<AppState>, u: AuthUser, Query(q): Query<E
     let mut by_month = all(crate::db::query("SELECT substr(expense_date,1,7) AS name, SUM(amount)/100.0::float8 AS value FROM expenses WHERE tenant_id = ? AND status NOT IN ('Draft','Cancelled','Rejected') GROUP BY 1 ORDER BY 1 DESC LIMIT 6").bind(t), &st.db).await?;
     by_month.reverse();
     let by_cat = all(crate::db::query("SELECT category AS name, SUM(amount)/100.0::float8 AS value FROM expenses WHERE tenant_id = ? AND status NOT IN ('Draft','Cancelled','Rejected') GROUP BY 1 ORDER BY 2 DESC").bind(t), &st.db).await?;
-    Ok(Json(json!({"items": items, "cards": cards, "by_month": by_month, "by_category": by_cat})))
+    // Approved automatically, and no Finance person has put their name to it yet.
+    let unconfirmed: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM expenses WHERE tenant_id = ? AND status = 'Auto-approved' AND decided_by IS NULL").bind(t).fetch_one(&st.db).await?;
+    Ok(Json(json!({"items": items, "cards": cards, "by_month": by_month, "by_category": by_cat, "unconfirmed": unconfirmed})))
 }
 
 async fn by_department(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
@@ -206,7 +238,8 @@ async fn receipts(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Val
     let sql = format!("SELECT h.*, u.name AS employee, u.employee_number, u.avatar, dp.name AS department, x.duplicate_of, x.duplicate_reason
                        FROM ({HUB_SELECT} WHERE r.tenant_id = ?) h JOIN receipts x ON x.id = h.id
                        JOIN users u ON u.id = h.user_id LEFT JOIN departments dp ON dp.id = u.department_id ORDER BY h.created_at DESC LIMIT 2000");
-    let items = decorate(all(crate::db::query(&sql).bind(&u.tenant_id), &st.db).await?, st.cfg.ocr.is_some());
+    let mut items = decorate(all(crate::db::query(&sql).bind(&u.tenant_id), &st.db).await?, st.cfg.ocr.is_some());
+    crate::routes::employee::hub::add_changes(&st, &u.tenant_id, &mut items, "ocr_id").await?;
     let by_status = all(crate::db::query("SELECT status AS name, COUNT(*) AS value FROM receipts WHERE tenant_id = ? GROUP BY 1").bind(&u.tenant_id), &st.db).await?;
     Ok(Json(json!({"items": items, "by_status": by_status})))
 }
@@ -548,6 +581,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/finance/exceptions", get(exceptions))
         .route("/api/finance/expenses", get(all_expenses))
         .route("/api/finance/expenses/{id}/decision", post(decide_expense))
+        .route("/api/finance/expenses/{id}/confirm", post(confirm_expense))
         .route("/api/finance/requests/{id}/decision", post(decide_request))
         .route("/api/finance/by-department", get(by_department))
         .route("/api/finance/by-employee", get(by_employee))

@@ -1,6 +1,7 @@
 // Phone notifications: new Vantora notifications (e.g. "Your vehicle is ready for collection")
-// appear in the phone's notification shade. The app checks every minute while it is open and
+// appear in the phone's notification shade. The app checks every 20 seconds while it is open and
 // every 15 minutes in the background (with the receipt sync). Each notification is shown once.
+// A finished vehicle service also rings like a phone call (service_call.dart).
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -9,6 +10,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:vantora/core/api/api.dart';
+import 'package:vantora/core/notify/service_call.dart';
 
 class PhoneAlerts {
   static final _plugin = FlutterLocalNotificationsPlugin();
@@ -21,12 +23,13 @@ class PhoneAlerts {
     if (!_ready) {
       await _plugin.initialize(
         settings: const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')),
-        onDidReceiveNotificationResponse: (r) => tapped.value = r.payload,
+        onDidReceiveNotificationResponse: (r) { if (!ServiceCall.open(r)) tapped.value = r.payload; },
+        onDidReceiveBackgroundNotificationResponse: onBackgroundNotificationAction,
       );
       _ready = true;
       // The app was started by tapping one of its notifications.
       final launch = await _plugin.getNotificationAppLaunchDetails();
-      if (launch?.didNotificationLaunchApp ?? false) tapped.value = launch?.notificationResponse?.payload;
+      if ((launch?.didNotificationLaunchApp ?? false) && !ServiceCall.open(launch?.notificationResponse)) tapped.value = launch?.notificationResponse?.payload;
     }
     if (askPermission) {
       await _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.requestNotificationsPermission();
@@ -45,6 +48,7 @@ class PhoneAlerts {
       if (seen != null) {
         for (final n in unread.where((n) => !seen.contains(n['id']))) {
           final ready = n['kind'] == 'vehicle.ready';
+          final call = ServiceCall.shouldRing(n);
           await _plugin.show(
             id: (n['id'] as String).hashCode & 0x7fffffff,
             title: n['title'] as String?,
@@ -54,10 +58,12 @@ class PhoneAlerts {
               channelDescription: ready ? 'When the garage has finished with your vehicle' : 'Approvals, reminders and updates',
               importance: ready ? Importance.high : Importance.defaultImportance,
               priority: ready ? Priority.high : Priority.defaultPriority,
+              silent: call, // the call makes the sound
               styleInformation: BigTextStyleInformation(n['body'] as String? ?? ''),
             )),
             payload: n['link'] as String?,
           );
+          if (call) await ServiceCall.ring(_plugin, n);
         }
       }
       final keep = {...?seen, ...items.whereType<Map>().map((n) => n['id']).whereType<String>()};

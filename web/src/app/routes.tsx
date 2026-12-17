@@ -128,7 +128,6 @@ const ROUTES: R[] = [
   ['/admin/groups', () => L(A, 'Groups')],
   ['/admin/groups/portals', () => L(A, 'PortalMatrix')],
   ['/admin/groups/:id', () => L(A, 'GroupEditor')],
-  ['/admin/policies', () => L(A, 'Policies')],
   ['/admin/modules', () => L(A, 'Modules')],
   ['/admin/locations', () => L(A, 'Locations')],
   ['/admin/audit', () => L(A, 'Audit')],

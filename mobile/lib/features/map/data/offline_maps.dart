@@ -17,6 +17,11 @@ class OfflineMaps {
   static bool _busy = false;
   static const _country = 'zimbabwe';
 
+  // The app must stay small on the phone: at most this many saved tiles (typically 10-25 KB each),
+  // and this much for map areas that were only looked at (the oldest are dropped first).
+  static const _maxSavedTiles = 2000;
+  static const _maxViewedBytes = 20 * 1024 * 1024;
+
   /// The style the downloads are made with (OpenFreeMap tiles, as used whenever the Vantora
   /// server can't be reached), saved as a file because downloads need a style address.
   static Future<String> _styleUrl() async {
@@ -32,6 +37,7 @@ class OfflineMaps {
     if (_busy) return;
     _busy = true;
     try {
+      await setMaximumAmbientCacheSize(_maxViewedBytes);
       final net = await Connectivity().checkConnectivity();
       if (!net.contains(ConnectivityResult.wifi) && !net.contains(ConnectivityResult.ethernet)) return; // spare mobile data
       final have = {for (final r in await getListOfRegions()) '${r.metadata['name']}'};
@@ -46,7 +52,7 @@ class OfflineMaps {
             ('loc:${l['id']}', _around((l['lat'] as num).toDouble(), (l['lng'] as num).toDouble(), 3), 10, 14),
       ];
       if (todo.isEmpty) return;
-      await setOfflineTileCountLimit(60000);
+      await setOfflineTileCountLimit(_maxSavedTiles);
       final style = await _styleUrl();
       for (final (name, bounds, minZ, maxZ) in todo) {
         try {

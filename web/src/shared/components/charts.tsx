@@ -137,7 +137,7 @@ function BigNumber({ text }: { text: string }) {
   return <>{m[1]}<span className="text-ink-3">{m[2]}</span>{m[3]}</>
 }
 
-/** The reference's "All Expenses" donut: rounded, spaced segments, total in the middle, legend below.
+/** The reference's "All Receipts" donut: rounded, spaced segments, total in the middle, legend below.
  *  More than six items: the smallest are grouped as "Other". */
 function Donut({ rows, xKey, valueKey, fmt }: { rows: Datum[]; xKey: string; valueKey: string; fmt: (v: number) => string }) {
   const sorted = [...rows].map((r) => ({ name: String(fmtX(r[xKey]) ?? ''), value: Number(r[valueKey]) || 0 })).filter((r) => r.value > 0).sort((a, b) => b.value - a.value)

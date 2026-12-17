@@ -62,6 +62,9 @@ services:
       CONSOLE_BIND: 0.0.0.0:8090
       ALLOW_LAN: "true" # inside the container; the ports below stay on this computer only
       APP_URL: ${APP_URL:-http://localhost:8080}
+      # What sign-in codes tell phones to connect to when the web app is open as "localhost".
+      # tools/set-phone-address.ps1 fills it in with this PC's Wi-Fi address.
+      PHONE_URL: ${PHONE_URL:-}
       CONSOLE_URL: ${CONSOLE_URL:-http://localhost:8090}
       TRUST_PROXY: ${TRUST_PROXY:-false}
       SUPERADMIN_EMAIL: ${SUPERADMIN_EMAIL:-superadmin@vantora.local}

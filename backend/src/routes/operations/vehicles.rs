@@ -448,7 +448,7 @@ async fn add_fuel(State(st): State<AppState>, u: AuthUser, Path(id): Path<String
             saga.done("odometer photo record", move || async move { let _ = crate::db::query("DELETE FROM vehicle_documents WHERE id = ?").bind(&doc).execute(&db).await; });
         }
         let (rname, rdata) = receipt.clone().unwrap();
-        let (rid, _, dup) = crate::routes::employee::store_receipt(&st, &u, &rname, &rdata, None, crate::routes::employee::client_of(&headers)).await?;
+        let (rid, _, dup) = crate::routes::employee::store_receipt(&st, &u, &u.id, &rname, &rdata, None, crate::routes::employee::client_of(&headers)).await?;
         {
             let (db, files, rid) = (st.db.clone(), st.files.clone(), rid.clone());
             saga.done("fuel receipt", move || async move {

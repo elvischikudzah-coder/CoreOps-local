@@ -54,7 +54,7 @@ macro_rules! f {
 
 pub static FEATURES: &[Feature] = &[
     // Employee portal
-    f!("emp.expenses", "Expenses", "employee", None, ["view", "create", "submit"]),
+    f!("emp.expenses", "Receipt claims", "employee", None, ["view", "create", "submit"]),
     f!("emp.receipts", "Receipts", "employee", None, ["view", "create"]),
     f!("emp.requests", "Requests", "employee", None, ["view", "create", "submit"]),
     f!("emp.petty_cash", "Petty Cash", "employee", None, ["view", "create", "submit"]),
@@ -87,7 +87,7 @@ pub static FEATURES: &[Feature] = &[
     // Finance portal
     f!("fin.dashboard", "Finance Dashboard", "finance", None, ["view"]),
     f!("fin.exceptions", "Exceptions", "finance", None, ["view", "approve"]),
-    f!("fin.expenses", "All Expenses", "finance", None, ["view", "approve"]),
+    f!("fin.expenses", "All receipt claims", "finance", None, ["view", "approve"]),
     f!("fin.receipts", "All Receipts from All Users", "finance", None, ["view", "verify"]),
     f!("fin.payments", "Payments", "finance", None, ["view", "manage"]),
     f!("fin.petty_cash", "Petty Cash (Finance)", "finance", None, ["view", "approve"]),
@@ -108,7 +108,6 @@ pub static FEATURES: &[Feature] = &[
     f!("adm.users", "Users", "admin", None, ["view", "create", "edit", "manage"]),
     f!("adm.departments", "Departments", "admin", None, ["view", "manage"]),
     f!("adm.groups", "Roles and Groups", "admin", None, ["view", "manage"]),
-    f!("adm.policies", "Policies", "admin", None, ["view", "manage"]),
     f!("adm.modules", "Modules and Features", "admin", None, ["view", "manage"]),
     f!("adm.settings", "Company Settings", "admin", None, ["view", "manage"]),
     f!("adm.audit", "Audit Log", "admin", None, ["view"]),
@@ -395,14 +394,13 @@ const C: &str = "create";
 static NAV: &[Def] = &[
     // ---- Employee
     ("employee", "Overview", "home", "Home", "house", "/home", None, &[]),
-    ("employee", "Money", "expenses", "Expenses", "receipt", "/expenses", Some("emp.expenses"), &[
-        ("Overview", "/expenses", V), ("New expense", "/expenses/new", C),
-        ("All expenses", "/expenses/all", V), ("Pending", "/expenses/pending", V),
-        ("Approved", "/expenses/approved", V), ("Rejected", "/expenses/rejected", V)]),
-    // One receipts page (upload, read in the background, review, gallery). Id "receipts" is the
-    // Vantora app's native receipt tab.
+    // One receipts page for everything: adding and checking receipts, and the claims they make
+    // (waiting, approved, rejected). Id "receipts" is the Vantora app's native receipt tab.
     ("employee", "Money", "receipts", "Receipts", "scan-line", "/ocr", Some("emp.receipts"), &[
-        ("Review receipts", "/ocr", V), ("Extracted receipts", "/ocr/receipts", V)]),
+        ("Add and check receipts", "/ocr", V), ("My receipts", "/ocr/receipts", V),
+        ("Summary", "/expenses", "emp.expenses:view"), ("Waiting for Finance", "/expenses/pending", "emp.expenses:view"),
+        ("Approved", "/expenses/approved", "emp.expenses:view"), ("Rejected", "/expenses/rejected", "emp.expenses:view"),
+        ("All claims", "/expenses/all", "emp.expenses:view"), ("Enter a receipt by hand", "/expenses/new", "emp.expenses:create")]),
     ("employee", "Money", "petty", "Petty Cash", "wallet", "/petty-cash", Some("emp.petty_cash"), &[
         ("Overview", "/petty-cash", V), ("Request petty cash", "/petty-cash/new", C),
         ("My petty cash", "/petty-cash/mine", V), ("Approvals", "/petty-cash/approvals", V)]),
@@ -439,12 +437,13 @@ static NAV: &[Def] = &[
     ("finance", "Overview", "exceptions", "Exceptions", "triangle-alert", "/finance/exceptions", Some("fin.exceptions"), &[
         ("Overview", "/finance/exceptions", V), ("Needs review", "/finance/exceptions/review", V),
         ("Resolved", "/finance/exceptions/resolved", V)]),
-    ("finance", "Spending", "fexpenses", "Expenses", "receipt", "/finance/expenses", Some("fin.expenses"), &[
-        ("Overview", "/finance/expenses", V), ("All expenses", "/finance/expenses/all", V),
-        ("By department", "/finance/expenses/by-department", V), ("By employee", "/finance/expenses/by-employee", V)]),
-    ("finance", "Spending", "freceipts", "Receipts", "scan-line", "/finance/receipts", Some("fin.receipts"), &[]),
-    ("finance", "Spending", "focr", "Receipt review", "scan-text", "/finance/ocr", Some("fin.ocr"), &[
-        ("Review by person", "/finance/ocr/review", "approve"), ("All OCR results", "/finance/ocr", V)]),
+    // Finance's receipts in one place: the gallery, the claims, spend by department and person,
+    // and the scanner's review queue.
+    ("finance", "Spending", "freceipts", "Receipts", "scan-line", "/finance/receipts", Some("fin.receipts"), &[
+        ("All receipts", "/finance/receipts", V), ("Summary", "/finance/expenses", "fin.expenses:view"),
+        ("All claims", "/finance/expenses/all", "fin.expenses:view"),
+        ("By department", "/finance/expenses/by-department", "fin.expenses:view"), ("By employee", "/finance/expenses/by-employee", "fin.expenses:view"),
+        ("Review by person", "/finance/ocr/review", "fin.ocr:approve"), ("All scanner results", "/finance/ocr", "fin.ocr:view")]),
     ("finance", "Spending", "fpetty", "Petty Cash", "wallet", "/finance/petty-cash", Some("fin.petty_cash"), &[]),
     ("finance", "Payments", "payments", "Payments", "banknote", "/finance/payments", Some("fin.payments"), &[
         ("Overview", "/finance/payments", V), ("Pending", "/finance/payments/pending", V), ("Paid", "/finance/payments/paid", V)]),
@@ -467,7 +466,6 @@ static NAV: &[Def] = &[
         ("Groups", "/admin/groups", V), ("Cross-portal access", "/admin/groups/portals", V)]),
     ("admin", "People and access", "access", "Module access", "blocks", "/admin/access", Some("adm.groups"), &[]),
     ("admin", "Configuration", "modules", "Modules and Features", "puzzle", "/admin/modules", Some("adm.modules"), &[]),
-    ("admin", "Configuration", "policies", "Policies", "scale", "/admin/policies", Some("adm.policies"), &[]),
     ("admin", "Configuration", "settings", "Company Settings", "settings", "/admin/settings", Some("adm.settings"), &[]),
     ("admin", "Oversight", "alocations", "Locations", "map-pin", "/admin/locations", Some("adm.locations"), &[]),
     ("admin", "Oversight", "audit", "Audit log", "history", "/admin/audit", Some("adm.audit"), &[]),

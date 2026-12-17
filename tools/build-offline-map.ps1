@@ -57,7 +57,7 @@ $cfg.settings.filemetadata.tiles = @('/map/tiles/{z}/{x}/{y}.pbf')
 $cfg.settings.filemetadata | Add-Member -Force NoteProperty built (Get-Date -Format 'yyyy-MM-dd')
 $cfg.settings.filemetadata | Add-Member -Force NoteProperty attribution '© OpenStreetMap contributors'
 $cfgFile = Join-Path $res 'config-vantora.json'
-$cfg | ConvertTo-Json -Depth 20 | Set-Content -Encoding utf8 $cfgFile
+[IO.File]::WriteAllText($cfgFile, ($cfg | ConvertTo-Json -Depth 20)) # UTF-8 without a BOM, which tilemaker refuses
 
 # 4. Build the tiles (a few minutes), then swap the new file in.
 $tmp = Join-Path $Work 'zimbabwe.mbtiles'

@@ -20,12 +20,14 @@ use crate::{
 
 /// Receipts with their linked expense and the background reading (first receipt in the file).
 pub const HUB_SELECT: &str =
-    "SELECT r.id, r.user_id, r.original_name, r.mime, r.size, r.status, r.created_at, r.reviewed_at, r.reviewed_by, r.source,
+    "SELECT r.id, r.user_id, r.original_name, r.mime, r.size, r.status, r.created_at, r.reviewed_at, r.reviewed_by, r.source, r.uploaded_by,
+            (SELECT name FROM users WHERE id = r.user_id) AS owner_name, (SELECT name FROM users WHERE id = r.uploaded_by) AS uploaded_by_name,
             (r.enhanced_key IS NOT NULL) AS has_enhanced,
             e.id AS expense_id, e.reference AS expense, e.status AS expense_status, e.merchant, e.expense_date, e.category,
             e.amount/100.0::float8 AS amount, e.currency, e.tax/100.0::float8 AS tax, e.description,
             d.id AS doc_id, d.status AS ocr_status, d.error AS ocr_error, d.receipt_count,
             o.id AS ocr_id, o.shop_name AS read_shop, o.receipt_date AS read_date, o.total/100.0::float8 AS read_total, o.currency AS read_currency,
+            o.status AS review_status, (SELECT name FROM users WHERE id = o.reviewed_by) AS reviewer, (SELECT name FROM users WHERE id = e.decided_by) AS claim_decided_by,
             o.category AS read_category, o.confidence AS read_confidence, o.fields AS read_fields, o.crop_key IS NOT NULL AS has_crop
      FROM receipts r
      LEFT JOIN expenses e ON e.receipt_id = r.id
@@ -82,18 +84,88 @@ pub fn decorate(mut rows: Vec<Value>, ocr_on: bool) -> Vec<Value> {
         r["reasons"] = json!(why);
         // Filled in by Vantora (read cleanly) but not yet confirmed by a person: no green tick.
         r["auto_checked"] = json!(r["reviewed_by"] == "auto" && r["reviewed_at"].is_null());
-        if let Some(o) = r.as_object_mut() { o.remove("read_fields"); }
+        // Approved = final: nobody can change it any more. Names the Finance person who approved it
+        // (empty while only Vantora's automatic approval stands).
+        let by_finance = r["review_status"] == "Approved";
+        let approved = by_finance || matches!(r["expense_status"].as_str(), Some("Approved" | "Auto-approved" | "Paid"));
+        r["approved"] = json!(approved);
+        r["approved_by"] = if !approved { Value::Null } else if by_finance && !r["reviewer"].is_null() { r["reviewer"].clone() } else { r["claim_decided_by"].clone() };
+        if let Some(o) = r.as_object_mut() { for k in ["read_fields", "reviewer", "claim_decided_by"] { o.remove(k); } }
     }
     rows
 }
 
 pub async fn my_receipts(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     u.require("emp.receipts", "view")?;
-    let rows = all(crate::db::query(&format!("{HUB_SELECT} WHERE r.tenant_id = ? AND r.user_id = ? ORDER BY r.created_at DESC"))
-        .bind(&u.tenant_id).bind(&u.id), &st.db).await?;
-    let items = decorate(rows, st.cfg.ocr.is_some());
+    let rows = all(crate::db::query(&format!("{HUB_SELECT} WHERE r.tenant_id = ? AND (r.user_id = ? OR r.uploaded_by = ?) ORDER BY r.created_at DESC"))
+        .bind(&u.tenant_id).bind(&u.id).bind(&u.id), &st.db).await?;
+    let mut items = decorate(rows, st.cfg.ocr.is_some());
+    add_changes(&st, &u.tenant_id, &mut items, "ocr_id").await?;
+    // false: a colleague's receipt that I added.
+    for r in items.iter_mut() { r["mine"] = json!(r["user_id"] == u.id.as_str()); }
     let count = |s: &str| items.iter().filter(|r| r["stage"] == s).count();
     Ok(Json(json!({"counts": {"reading": count("reading"), "review": count("review"), "done": count("done")}, "items": items})))
+}
+
+const FIRST_READ: &str = "(SELECT h.old_value FROM ocr_field_history h WHERE h.receipt_id = o.id AND h.field = '{f}' AND h.action = 'corrected' ORDER BY h.created_at, h.id LIMIT 1)";
+const LAST_BY: &str = "(SELECT x.name FROM ocr_field_history h JOIN users x ON x.id = h.user_id WHERE h.receipt_id = o.id AND h.field = '{f}' AND h.action = 'corrected' ORDER BY h.created_at DESC, h.id DESC LIMIT 1)";
+
+/// Is this amount printed on the receipt ("1,845.00", "1 845.00" and "1845,00" all count)?
+fn printed(text: &str, cents: i64) -> bool {
+    let want = format!("{}{:02}", cents / 100, cents % 100);
+    text.split(|c: char| !(c.is_ascii_digit() || ",. ".contains(c)))
+        .flat_map(|run| std::iter::once(run.to_string()).chain(run.split(' ').map(str::to_string)))
+        .any(|run| run.trim_end_matches(|c| ",. ".contains(c)).chars().filter(char::is_ascii_digit).collect::<String>() == want)
+}
+
+/// Adds `changes` to each receipt: values saved differently from what was read off it (the total,
+/// currency or date), who changed them, and for a total whether the new amount is printed on the
+/// receipt at all. `check_values` marks the ones that look wrong. It stays after approval, so a
+/// mistake that was approved can still be seen. `key`: where the row keeps the reading's id.
+pub async fn add_changes(st: &AppState, tenant: &str, rows: &mut [Value], key: &str) -> AppResult<()> {
+    type Row = (String, Option<String>, Option<i64>, Option<i64>, Option<String>, Option<String>, Option<String>, Option<String>,
+        Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
+    let one = |f: &str| format!("{}, {}", FIRST_READ.replace("{f}", f), LAST_BY.replace("{f}", f));
+    let list: Vec<Row> = crate::db::query_as(&format!(
+        "SELECT o.id, o.raw_text, o.total, e.amount, o.currency, e.currency, o.receipt_date, e.expense_date, {}, {}, {}, COALESCE(up.name, own.name)
+         FROM ocr_receipts o JOIN ocr_documents d ON d.id = o.document_id JOIN users own ON own.id = o.user_id
+         LEFT JOIN receipts r ON r.id = d.source_receipt_id LEFT JOIN users up ON up.id = r.uploaded_by
+         LEFT JOIN expenses e ON e.receipt_id = d.source_receipt_id AND d.source_receipt_id IS NOT NULL
+         WHERE o.tenant_id = ? AND (EXISTS (SELECT 1 FROM ocr_field_history h WHERE h.receipt_id = o.id AND h.action = 'corrected' AND h.field IN ('total','currency','date'))
+            OR (e.id IS NOT NULL AND (e.amount <> o.total OR e.currency <> o.currency OR e.expense_date <> o.receipt_date)))",
+        one("total"), one("currency"), one("date"))).bind(tenant).fetch_all(&st.db).await?;
+    let mut found = std::collections::HashMap::new();
+    for (id, text, total, claimed, cur, claim_cur, date, claim_date, total0, total_by, cur0, cur_by, date0, date_by, owner) in list {
+        let mut out: Vec<Value> = vec![];
+        let mut add = |field: &str, read: Option<String>, saved: Option<String>, by: Option<String>, on_receipt: Option<bool>| {
+            // Filling in something that couldn't be read is not a change.
+            if let (Some(read), Some(saved)) = (read.filter(|s| !s.trim().is_empty()), saved) {
+                if read != saved { out.push(json!({"field": field, "read": read, "saved": saved, "by": by.or_else(|| owner.clone()), "on_receipt": on_receipt})); }
+            }
+        };
+        let money = |c: i64| format!("{:.2}", c as f64 / 100.0);
+        let saved = claimed.or(total);
+        let text = text.filter(|t| !t.trim().is_empty());
+        add("Total", total0.or(total.map(money)), saved.map(money), total_by, text.as_deref().zip(saved).map(|(t, s)| printed(t, s)));
+        add("Currency", cur0.or(cur.clone()), claim_cur.or(cur), cur_by, None);
+        add("Date", date0.or(date.clone()), claim_date.or(date), date_by, None);
+        if !out.is_empty() { found.insert(id, out); }
+    }
+    for r in rows.iter_mut() {
+        let Some(c) = r[key].as_str().and_then(|id| found.get(id)) else { continue };
+        r["check_values"] = json!(c.iter().any(|x| x["on_receipt"] != true));
+        r["changes"] = json!(c);
+    }
+    Ok(())
+}
+
+/// GET /api/receipts/colleagues: the people whose receipts I can add.
+pub async fn colleagues(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
+    u.require("emp.receipts", "create")?;
+    let items = all(crate::db::query(
+        "SELECT u.id, u.name, d.name AS department FROM users u LEFT JOIN departments d ON d.id = u.department_id
+         WHERE u.tenant_id = ? AND u.status = 'active' AND u.guest_expires_at IS NULL AND u.id <> ? ORDER BY u.name").bind(&u.tenant_id).bind(&u.id), &st.db).await?;
+    Ok(Json(json!({"items": items})))
 }
 
 /// Once a receipt is read: another receipt in the company with the same shop, date and total
@@ -177,8 +249,11 @@ pub struct ReviewBody {
 pub async fn review(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>, Json(b): Json<ReviewBody>) -> AppResult<Json<Value>> {
     u.require("emp.receipts", "create")?;
     u.require("emp.expenses", "create")?;
-    let rows = all(crate::db::query(&format!("{HUB_SELECT} WHERE r.id = ? AND r.tenant_id = ? AND r.user_id = ?")).bind(&id).bind(&u.tenant_id).bind(&u.id), &st.db).await?;
+    let rows = all(crate::db::query(&format!("{HUB_SELECT} WHERE r.id = ? AND r.tenant_id = ? AND (r.user_id = ? OR r.uploaded_by = ?)")).bind(&id).bind(&u.tenant_id).bind(&u.id).bind(&u.id), &st.db).await?;
     let r = rows.into_iter().next().ok_or(AppError::NotFound)?;
+    // Whose petty cash it is: me, or the colleague I added it for.
+    let owner = r["user_id"].as_str().unwrap_or_default().to_string();
+    if r["review_status"] == "Approved" && !r["expense_id"].is_null() { return Err(AppError::Conflict("Finance has approved this receipt, so it can't be changed.".into())); }
     let merchant = req_str(&b.merchant, "Shop")?;
     let date = req_str(&b.expense_date, "Date")?;
     if chrono::NaiveDate::parse_from_str(&date, "%Y-%m-%d").is_err() { return Err(bad("Enter a valid date.")); }
@@ -197,7 +272,7 @@ pub async fn review(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
                 return Err(bad(format!("The claim {} was already submitted ({}). Withdraw it first to change it.", r["expense"].as_str().unwrap_or(""), r["expense_status"].as_str().unwrap_or(""))));
             }
             crate::db::query("UPDATE expenses SET merchant = ?, expense_date = ?, category = ?, amount = ?, currency = ?, tax = ?, description = ?, updated_at = ? WHERE id = ? AND user_id = ?")
-                .bind(&merchant).bind(&date).bind(&category).bind(amount).bind(&currency).bind(tax).bind(&description).bind(now()).bind(eid).bind(&u.id)
+                .bind(&merchant).bind(&date).bind(&category).bind(amount).bind(&currency).bind(tax).bind(&description).bind(now()).bind(eid).bind(&owner)
                 .execute(&st.db).await?;
             add_event(&st, &u.tenant_id, "expense", eid, "Details checked", &u.name, None).await?;
             eid.to_string()
@@ -208,7 +283,7 @@ pub async fn review(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
             crate::db::query(
                 "INSERT INTO expenses (id, tenant_id, user_id, reference, merchant, expense_date, category, amount, currency, tax, description, status, receipt_id, created_at, updated_at)
                  VALUES (?,?,?,?,?,?,?,?,?,?,?, 'Draft', ?, ?, ?)")
-                .bind(&eid).bind(&u.tenant_id).bind(&u.id).bind(&reference).bind(&merchant).bind(&date).bind(&category)
+                .bind(&eid).bind(&u.tenant_id).bind(&owner).bind(&reference).bind(&merchant).bind(&date).bind(&category)
                 .bind(amount).bind(&currency).bind(tax).bind(&description).bind(&id).bind(now()).bind(now()).execute(&st.db).await?;
             add_event(&st, &u.tenant_id, "expense", &eid, "Draft saved from the receipt", &u.name, None).await?;
             eid
@@ -224,7 +299,7 @@ pub async fn review(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
     }
     let message = if b.submit.unwrap_or(false) {
         u.require("emp.expenses", "submit")?;
-        finalize_submission(&st, &u, &expense_id, amount, &merchant, &date, true).await?
+        finalize_submission(&st, &u, &owner, &expense_id, amount, &merchant, &date, true).await?
     } else {
         "Saved. The draft claim is ready to submit.".into()
     };
@@ -241,12 +316,15 @@ pub async fn delete(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
         "SELECT r.file_key, r.enhanced_key,
                 (SELECT e.reference FROM expenses e WHERE e.receipt_id = r.id AND e.status != 'Draft' LIMIT 1),
                 (SELECT e.status FROM expenses e WHERE e.receipt_id = r.id AND e.status != 'Draft' LIMIT 1)
-         FROM receipts r WHERE r.id = ? AND r.tenant_id = ? AND r.user_id = ?")
-        .bind(&id).bind(&u.tenant_id).bind(&u.id).fetch_optional(&st.db).await?;
+         FROM receipts r WHERE r.id = ? AND r.tenant_id = ? AND (r.user_id = ? OR r.uploaded_by = ?)")
+        .bind(&id).bind(&u.tenant_id).bind(&u.id).bind(&u.id).fetch_optional(&st.db).await?;
     let (key, enhanced, claim, status) = row.ok_or(AppError::NotFound)?;
     if let (Some(claim), Some(status)) = (claim, status) {
         return Err(AppError::Conflict(format!("This receipt is on claim {claim}, which was already submitted ({status}). Withdraw the claim first.")));
     }
+    let approved: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM ocr_receipts o JOIN ocr_documents d ON d.id = o.document_id WHERE d.source_receipt_id = ? AND o.status = 'Approved'")
+        .bind(&id).fetch_one(&st.db).await?;
+    if approved > 0 { return Err(AppError::Conflict("Finance has approved this receipt, so it can't be deleted.".into())); }
     let docs: Vec<(String, String)> = crate::db::query_as("SELECT id, file_key FROM ocr_documents WHERE source_receipt_id = ?").bind(&id).fetch_all(&st.db).await?;
     let mut tx = st.db.begin().await?;
     crate::db::query("DELETE FROM entity_events WHERE entity_type = 'expense' AND entity_id IN (SELECT id FROM expenses WHERE receipt_id = ? AND status = 'Draft')").bind(&id).execute(&mut *tx).await?;
@@ -263,4 +341,16 @@ pub async fn delete(State(st): State<AppState>, u: AuthUser, Path(id): Path<Stri
     }
     u.audit(&st, "receipt.deleted", Some(&id), None).await;
     Ok(Json(json!({"ok": true})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::printed;
+
+    #[test]
+    fn amounts_are_found_however_they_are_printed() {
+        for text in ["TOTAL: ZiG 1,845.00", "TOTAL 1845.00", "Total 1 845.00", "TOTAL 1845,00 CASH", "1,845.00."] { assert!(printed(text, 184500), "{text}"); }
+        assert!(printed("Milk 2.50 Bread 1.10 TOTAL 3.60", 360));
+        for text in ["TOTAL 43.21", "TOTAL 149.69", "TOTAL 4969.00", ""] { assert!(!printed(text, 4969), "{text}"); }
+    }
 }

@@ -26,6 +26,32 @@ export async function provinceBounds(name: string): Promise<LngLatBoundsLike | n
   return [[w, s], [e, n]]
 }
 
+/** The outlines are simplified: a place this close to the border still counts as inside (km). */
+const BORDER_KM = 2
+
+/** The province a position is in, or null outside Zimbabwe. Same rules as the server (province.rs). */
+export function provinceAt(fc: FC, lat: number, lng: number): string | null {
+  let near: string | null = null, best = BORDER_KM
+  const kx = 111.32 * Math.cos((lat * Math.PI) / 180), ky = 110.57
+  for (const f of fc.features) {
+    const polys: [number, number][][][] = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates
+    for (const [ring] of polys) {
+      let on = false
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const [xi, yi] = ring[i], [xj, yj] = ring[j]
+        if (yi > lat !== yj > lat && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) on = !on
+        const ax = (xj - lng) * kx, ay = (yj - lat) * ky, dx = (xi - xj) * kx, dy = (yi - yj) * ky
+        const len = dx * dx + dy * dy
+        const t = len ? Math.min(1, Math.max(0, -(ax * dx + ay * dy) / len)) : 0
+        const d = Math.hypot(ax + t * dx, ay + t * dy)
+        if (d <= best) { best = d; near = f.properties.name }
+      }
+      if (on) return f.properties.name
+    }
+  }
+  return near
+}
+
 /** One label point per province: the average of its largest ring's corners. */
 function labelPoints(fc: FC) {
   return { type: 'FeatureCollection', features: fc.features.map((f) => {

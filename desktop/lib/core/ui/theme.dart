@@ -31,9 +31,9 @@ class C {
   );
   /// Dark: black with white accents.
   static const dark = C._(
-    Color(0xFF000000), Colors.transparent, Color(0xFF101010), Color(0xE6141414), Color(0xCC1E1E1E),
-    Color(0xFFFFFFFF), Color(0xFFF0F0F0), Color(0xFFCDCDCD), Color(0xFFA0A0A0), Color(0xFF787878), Color(0xFF2A2A2A),
-    Color(0xFFF5F5F5), Color(0xFFFFFFFF), Color(0xFF262626), Color(0xFFAAAAAA),
+    Color(0xFF000000), Colors.transparent, Color(0xFF242424), Color(0xE61C1C1C), Color(0xFF2C2C2C),
+    Color(0xFFFFFFFF), Color(0xFFF0F0F0), Color(0xFFD4D4D4), Color(0xFFB2B2B2), Color(0xFF989898), Color(0xFF3A3A3A),
+    Color(0xFFF5F5F5), Color(0xFFFFFFFF), Color(0xFF343434), Color(0xFFB2B2B2),
     Color(0xFF4ADE80), Color(0xFFF6C177), Color(0xFFF87171), Color(0xFF000000),
   );
 

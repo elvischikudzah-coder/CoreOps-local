@@ -41,19 +41,19 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
   --backdrop: linear-gradient(180deg, #000000 0%, #050505 55%, #0B0B0B 100%);
-  --glass: 20 20 20;            --glass-a: .88;   --glass-edge: rgba(255, 255, 255, .12); --glass-hi: rgba(255, 255, 255, .05);
-  --c-page: 0 0 0;              --c-frame: 10 10 10;        --c-bg: 16 16 16;          --c-surface: 20 20 20;      --c-muted: 30 30 30;
-  --c-ink-strong: 255 255 255;  --c-ink: 240 240 240;       --c-ink-body: 205 205 205; --c-ink-2: 160 160 160;     --c-ink-3: 120 120 120;  --c-ink-4: 85 85 85;
-  --c-line: 42 42 42;
-  /* White is the accent in dark mode; text on it is black. */
-  --c-primary: 245 245 245;     --c-primary-deep: 255 255 255; --c-primary-navy: 0 0 0; --c-primary-medium: 200 200 200; --c-primary-light: 150 150 150;
-  --c-primary-pale: 60 60 60;   --c-primary-tint: 38 38 38;  --c-on-primary: 0 0 0;   --c-feature: 245 245 245;
-  --c-chart-1: 245 245 245;     --c-chart-2: 190 190 190;   --c-chart-3: 140 140 140;  --c-chart-4: 95 95 95;     --c-chart-5: 60 60 60;
-  --c-secondary: 170 170 170;   --c-secondary-tint: 38 38 38; --c-secondary-ink: 240 240 240;
-  --c-coral: 170 170 170;       --c-coral-tint: 38 38 38;
-  --c-violet: 170 170 170;      --c-violet-tint: 38 38 38;
-  --c-cyan: 170 170 170;        --c-cyan-tint: 38 38 38;
-  --c-night: 0 0 0;             --c-night-2: 20 20 20;      --c-night-line: 42 42 42;  --c-night-ink: 245 245 245; --c-night-dim: 160 160 160;
+  --glass: 28 28 28;            --glass-a: .88;   --glass-edge: rgba(255, 255, 255, .15); --glass-hi: rgba(255, 255, 255, .05);
+  --c-page: 0 0 0;              --c-frame: 12 12 12;        --c-bg: 36 36 36;          --c-surface: 28 28 28;      --c-muted: 44 44 44;
+  --c-ink-strong: 255 255 255;  --c-ink: 240 240 240;       --c-ink-body: 212 212 212; --c-ink-2: 178 178 178;     --c-ink-3: 152 152 152;  --c-ink-4: 130 130 130;
+  --c-line: 58 58 58;
+  /* White is the accent in dark mode; text on it is black. The highlighted card is charcoal (its text is white). */
+  --c-primary: 245 245 245;     --c-primary-deep: 255 255 255; --c-primary-navy: 48 48 48; --c-primary-medium: 200 200 200; --c-primary-light: 150 150 150;
+  --c-primary-pale: 74 74 74;   --c-primary-tint: 52 52 52;  --c-on-primary: 0 0 0;   --c-feature: 58 58 58;
+  --c-chart-1: 245 245 245;     --c-chart-2: 196 196 196;   --c-chart-3: 152 152 152;  --c-chart-4: 118 118 118;   --c-chart-5: 88 88 88;
+  --c-secondary: 178 178 178;   --c-secondary-tint: 52 52 52; --c-secondary-ink: 240 240 240;
+  --c-coral: 178 178 178;       --c-coral-tint: 52 52 52;
+  --c-violet: 178 178 178;      --c-violet-tint: 52 52 52;
+  --c-cyan: 178 178 178;        --c-cyan-tint: 52 52 52;
+  --c-night: 0 0 0;             --c-night-2: 24 24 24;      --c-night-line: 58 58 58;  --c-night-ink: 245 245 245; --c-night-dim: 170 170 170;
   --c-success: 74 222 128;      --c-success-bg: 18 40 28;   --c-success-ink: 74 222 128;
   --c-warning: 246 193 119;     --c-warning-bg: 48 38 20;   --c-warning-ink: 246 193 119;
   --c-error: 248 113 113;       --c-error-bg: 52 24 26;     --c-error-ink: 248 113 113;
@@ -228,6 +228,8 @@ select.input option { background-color: rgb(var(--c-surface)); color: rgb(var(--
 :is(.bg-primary, .bg-primary-deep, .bg-primary-medium) :is(.text-white, [class*="text-white/"]) { color: rgb(var(--c-on-primary)); }
 :is(.bg-primary, .bg-primary-deep, .bg-primary-medium) [class*="text-white/"] { color: rgb(var(--c-on-primary) / .65); }
 :is(.bg-primary, .bg-primary-deep, .bg-primary-medium) :is([class*="border-white/"], [class*="bg-white/"]) { border-color: rgb(var(--c-on-primary) / .2); }
+/* Status colours are light in dark mode: text and icons on them are black. */
+:root[data-theme='dark'] :is(.bg-success, .bg-warning, .bg-error):is(.text-white), :root[data-theme='dark'] :is(.btn-danger, .co-alert-icon) { color: #111111; }
 /* Inline-styled surfaces painted with the accent colour (data-accent). */
 [data-accent] { color: rgb(var(--c-on-primary)); }
 [data-accent] :is(.text-white, [class*="text-white/"]) { color: rgb(var(--c-on-primary) / .7); }
@@ -431,6 +433,17 @@ h1 { font-weight: 400 !important; letter-spacing: -0.02em; }
 :root[data-theme='dark'] .co-alert { background: linear-gradient(120deg, rgb(var(--n) / .18), rgb(var(--glass) / .9) 50%); box-shadow: inset 0 1px 0 var(--glass-hi), 0 12px 30px -18px rgb(var(--n) / .8); }
 @keyframes co-alert-in { from { opacity: 0; transform: translateY(-4px) scale(.985); } to { opacity: 1; transform: none; } }
 .co-reduce-motion .co-alert { animation: none; }
+
+/* Dark mode: see-through glass over black disappears, so panels, fields and buttons inside cards are
+   solid steps of grey, each lighter than what it sits on. */
+:root[data-theme='dark'] .bg-bg { background-color: rgb(var(--c-bg)) !important; }
+:root[data-theme='dark'] .bg-muted { background-color: rgb(var(--c-muted)) !important; }
+:root[data-theme='dark'] .input { background-color: rgb(var(--c-bg)) !important; border-color: rgb(255 255 255 / .2) !important; }
+:root[data-theme='dark'] .input:focus { border-color: rgb(var(--c-primary)) !important; }
+:root[data-theme='dark'] .btn-secondary { background-color: rgb(var(--c-primary-tint)) !important; }
+:root[data-theme='dark'] .btn-secondary:not(:disabled):hover { background-color: rgb(var(--c-primary-pale)) !important; }
+:root[data-theme='dark'] .co-icon-btn { background-color: rgb(var(--c-muted)); }
+:root[data-theme='dark'] thead { background-color: rgb(var(--c-bg)); }
 
 /* ------------------------------------------------------------------ styles (Settings → Appearance)
    Glass is the default above. The others "morph" the same surfaces: switching animates
