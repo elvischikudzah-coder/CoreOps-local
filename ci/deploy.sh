@@ -20,9 +20,11 @@ wait_healthy() {
   return 1
 }
 
-# Remember what runs now, by image, before "latest" moves on.
+# Remember what runs now, by image, before "latest" moves on. A container can outlive its image
+# (an unused image was cleaned up); then the last built one is the best there is to go back to.
 for s in app ocr-worker; do
-  docker tag "$(docker inspect -f '{{.Image}}' "vantora-$s-1")" "vantora-$s:previous"
+  docker tag "$(docker inspect -f '{{.Image}}' "vantora-$s-1")" "vantora-$s:previous" 2>/dev/null \
+    || docker tag "vantora-$s:latest" "vantora-$s:previous"
 done
 
 echo "== Building"
