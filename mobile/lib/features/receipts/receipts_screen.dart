@@ -275,7 +275,7 @@ class _ReceiptsScreenState extends State<ReceiptsScreen> with WidgetsBindingObse
       builder: (ctx) => StatefulBuilder(builder: (ctx, set) => AlertDialog(
         title: const Text('Vantora address'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Text('Use the address shown on the Vantora sign-in code screen, for example http://192.168.1.80:8080.'),
+          const Text('Use the address shown on the Vantora sign-in code screen, for example https://192.168.1.80:8080.'),
           const SizedBox(height: 12),
           TextField(controller: field, keyboardType: TextInputType.url, autocorrect: false, decoration: InputDecoration(labelText: 'Address', errorText: problem, errorMaxLines: 3)),
         ]),

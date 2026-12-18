@@ -61,11 +61,17 @@ services:
       APP_BIND: 0.0.0.0:8080
       CONSOLE_BIND: 0.0.0.0:8090
       ALLOW_LAN: "true" # inside the container; the ports below stay on this computer only
-      APP_URL: ${APP_URL:-http://localhost:8080}
+      APP_URL: ${APP_URL:-https://localhost:8080}
       # What sign-in codes tell phones to connect to when the web app is open as "localhost".
       # tools/set-phone-address.ps1 fills it in with this PC's Wi-Fi address.
       PHONE_URL: ${PHONE_URL:-}
       CONSOLE_URL: ${CONSOLE_URL:-http://localhost:8090}
+      # Encryption. HTTPS=on: the app port speaks HTTPS with Vantora's own certificate (made once,
+      # kept in the app-data volume at /data/tls; the phone and Windows apps trust it).
+      HTTPS: ${HTTPS:-on}
+      # The key that seals stored receipts, photos and saved secrets (AES-256-GCM). Keep a copy
+      # somewhere safe: without it the stored files can't be opened.
+      VANTORA_DATA_KEY: ${VANTORA_DATA_KEY:-}
       TRUST_PROXY: ${TRUST_PROXY:-true} # visitor addresses from the Cloudflare link (only believed from our own containers)
       SUPERADMIN_EMAIL: ${SUPERADMIN_EMAIL:-superadmin@vantora.local}
       SEED_DEMO: ${SEED_DEMO:-false}

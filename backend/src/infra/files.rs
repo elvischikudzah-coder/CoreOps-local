@@ -3,6 +3,9 @@
 //! (DATA_DIR/files). Keys look like `receipts/<tenant>/<id>.jpg`; both kinds of storage use the
 //! same keys, so a company can move from the folder to R2 by copying the files across.
 //!
+//! Every file is encrypted (AES-256-GCM, see crypt.rs) before it is stored, when VANTORA_DATA_KEY
+//! is set; the folder and R2 only ever hold sealed bytes.
+//!
 //! R2 settings: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET (default
 //! "vantora"). R2_ENDPOINT overrides the endpoint (any S3-compatible storage).
 
@@ -77,12 +80,34 @@ impl Files {
     }
 
     pub async fn put(&self, key: &str, data: impl Into<Bytes>) -> Result<(), FileError> {
-        self.store.put(&Key::from(key), PutPayload::from_bytes(data.into())).await?;
+        let data: Bytes = data.into();
+        let data = match crate::infra::crypt::cipher() { Some(c) => Bytes::from(c.seal(&data)), None => data };
+        self.store.put(&Key::from(key), PutPayload::from_bytes(data)).await?;
         Ok(())
     }
 
     pub async fn get(&self, key: &str) -> Result<Vec<u8>, FileError> {
-        Ok(self.store.get(&Key::from(key)).await?.bytes().await?.to_vec())
+        let raw = self.store.get(&Key::from(key)).await?.bytes().await?.to_vec();
+        match crate::infra::crypt::cipher() {
+            Some(c) => c.open(raw).map_err(|e| FileError::Other(format!("{key}: {e}"))),
+            None if crate::infra::crypt::is_sealed(&raw) => Err(FileError::Other(format!("{key} is encrypted and VANTORA_DATA_KEY is not set"))),
+            None => Ok(raw),
+        }
+    }
+
+    /// Encrypts the files stored before encryption was turned on (run once at start-up, in the
+    /// background). Returns how many were sealed.
+    pub async fn encrypt_existing(&self) -> Result<usize, FileError> {
+        let Some(c) = crate::infra::crypt::cipher() else { return Ok(0) };
+        let keys: Vec<Key> = self.store.list(None).map_ok(|m| m.location).try_collect().await?;
+        let mut n = 0;
+        for k in keys {
+            let raw = self.store.get(&k).await?.bytes().await?.to_vec();
+            if crate::infra::crypt::is_sealed(&raw) { continue; }
+            self.store.put(&k, PutPayload::from_bytes(Bytes::from(c.seal(&raw)))).await?;
+            n += 1;
+        }
+        Ok(n)
     }
 
     pub async fn exists(&self, key: &str) -> bool {

@@ -21,21 +21,18 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('Session.cleanServer (api.dart)', () {
-    test('adds http for local network addresses', () {
-      expect(Session.cleanServer('192.168.1.80:8080'), 'http://192.168.1.80:8080');
-      expect(Session.cleanServer('10.0.0.5'), 'http://10.0.0.5');
-      expect(Session.cleanServer('localhost:8080'), 'http://localhost:8080');
+    test('always https, also for the office Wi-Fi (Vantora encrypts every connection)', () {
+      expect(Session.cleanServer('192.168.1.80:8080'), 'https://192.168.1.80:8080');
+      expect(Session.cleanServer('10.0.0.5'), 'https://10.0.0.5');
+      expect(Session.cleanServer('localhost:8080'), 'https://localhost:8080');
+      expect(Session.cleanServer('172.16.0.10:8080'), 'https://172.16.0.10:8080');
+      expect(Session.cleanServer('http://192.168.1.80:8080'), 'https://192.168.1.80:8080');
     });
     test('adds https for anything else', () => expect(Session.cleanServer('co.vantora.app'), 'https://co.vantora.app'));
-    test('trims spaces and trailing slashes', () => expect(Session.cleanServer('  http://x.y:1/// '), 'http://x.y:1'));
+    test('trims spaces and trailing slashes', () => expect(Session.cleanServer('  http://x.y:1/// '), 'https://x.y:1'));
     test('keeps an empty input empty', () => expect(Session.cleanServer('   '), ''));
-    test('FIXED: 172.16–31.x private addresses get http; 172.32 does not', () {
-      expect(Session.cleanServer('172.16.0.10:8080'), 'http://172.16.0.10:8080');
-      expect(Session.cleanServer('172.31.255.1'), 'http://172.31.255.1');
-      expect(Session.cleanServer('172.32.0.1'), 'https://172.32.0.1');
-    });
     test('FIXED: "HTTP://" in capitals is understood', () {
-      expect(Session.cleanServer('HTTP://192.168.1.80:8080'), 'http://192.168.1.80:8080');
+      expect(Session.cleanServer('HTTP://192.168.1.80:8080'), 'https://192.168.1.80:8080');
       expect(Session.cleanServer('Https://co.vantora.app/'), 'https://co.vantora.app');
     });
   });

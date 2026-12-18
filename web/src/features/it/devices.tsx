@@ -5,7 +5,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { MAP_BOX_STYLE, OfflineNote, maplibregl, useVantoraMap, type MLMap } from '@/shared/lib/maplibre'
 import {
-  ArrowLeft, BatteryMedium, BellRing, CircleCheck, Crosshair, Lock, MapPin, MessageSquare, QrCode, Radar, ShieldAlert, Smartphone, Trash2, TriangleAlert, WifiOff, X,
+  ArrowLeft, BatteryMedium, Plus, Hourglass, BellRing, CircleCheck, Crosshair, Lock, MapPin, MessageSquare, QrCode, Radar, ShieldAlert, Smartphone, Trash2, TriangleAlert, WifiOff, X,
 } from 'lucide-react'
 import { api } from '@/shared/lib/api'
 import {
@@ -17,6 +17,8 @@ import { useCan } from '@/app/session'
 import { DateInput, Select } from '@/shared/components/pickers'
 
 const ago = (t?: string | null) => (t ? relative(t) : 'never')
+/** What Android allowed on the phone (reported at each check-in). */
+const allowed = (v: any) => v == null ? <span className="text-ink-3">Not reported yet</span> : v ? <Badge tone="success">Allowed</Badge> : <Badge tone="warning">Not allowed</Badge>
 
 // ------------------------------------------------------------------ map (lost phones only)
 
@@ -82,12 +84,19 @@ export function ManagedPhones() {
   const { data, isLoading } = useApi<any>('/api/devices')
   const nav = useNavigate()
   const can = useCan()
+  const [adding, setAdding] = useState(false)
   const c = data?.cards ?? {}
   const stale = data?.stale_before ?? ''
+  const manage = can('ops.devices', 'manage')
   return (
     <>
       <PageHeader title="Managed phones" description="Company phones running the Vantora app as device manager (our own MDM). Phones send status only — location is collected only for a phone reported lost, after IT starts tracking it."
-        actions={can('ops.devices', 'manage') && <Link className="btn-primary" to="/it-assets/enroll"><QrCode aria-hidden className="h-4 w-4" />Enroll a phone</Link>} />
+        actions={manage && <>
+          <Link className="btn-secondary" to="/it-assets/enroll"><QrCode aria-hidden className="h-4 w-4" />Set up a new phone</Link>
+          <button className="btn-primary" onClick={() => setAdding(true)}><Plus aria-hidden className="h-4 w-4" />Add phone</button>
+        </>} />
+      {manage && <WaitingPhones />}
+      <AddPhone open={adding} onClose={() => setAdding(false)} />
       <StatGrid>
         <StatCard label="Managed" value={num(c.managed)} icon={Smartphone} rows={[['Phones and tablets registered', num(c.phones)]]} />
         <StatCard label="Not checking in" value={num(c.offline)} icon={WifiOff} tone={c.offline ? 'warning' : undefined} />
@@ -95,7 +104,7 @@ export function ManagedPhones() {
         <StatCard label="Reported lost" value={num(c.lost)} icon={ShieldAlert} tone={c.lost ? 'error' : undefined} to={can('ops.devices_track', 'view') ? '/it-assets/lost' : undefined} />
       </StatGrid>
       <DataTable loading={isLoading} rows={data?.items} onRowClick={(r) => nav(`/it-assets/phones/${r.id}`)} searchKeys={['asset_tag', 'serial', 'imei', 'model', 'assigned_name']} exportName="managed-phones"
-        emptyTitle="No phones enrolled yet" emptyText="Use Enroll a phone to show the QR code on a new or wiped phone." columns={[
+        emptyTitle="No phones managed yet" emptyText="Use Add phone for a phone that already has the Vantora app, or Set up a new phone for a new or wiped one." columns={[
           { key: 'asset_tag', header: 'Asset', render: (r) => r.asset_tag ? <span className="font-medium text-ink-strong">{r.asset_tag}</span> : <Badge tone="warning">Not linked</Badge> },
           { key: 'model', header: 'Phone', value: (r) => `${r.manufacturer ?? ''} ${r.model ?? ''}`.trim(), render: (r) => <span>{`${r.manufacturer ?? ''} ${r.model ?? ''}`.trim() || '—'}<span className="block text-[12px] text-ink-3">{r.serial ?? 'no serial'}</span></span> },
           { key: 'assigned_name', header: 'Assigned to', render: (r) => r.assigned_name ? <span className="flex items-center gap-2"><UserAvatar id={r.assigned_to} name={r.assigned_name} avatar={r.assigned_avatar} size={26} />{r.assigned_name}</span> : <span className="text-ink-3">—</span> },
@@ -108,7 +117,53 @@ export function ManagedPhones() {
   )
 }
 
-function CommandButtons({ id, can, name, onDone }: { id: string; can: any; name: string; onDone: () => void }) {
+// ------------------------------------------------------------------ add a phone (no screen on the phone)
+
+/** Phones IT added that haven't linked yet: they link when the person next opens Vantora. */
+function WaitingPhones() {
+  const { data } = useApi<any>('/api/devices/invites')
+  const qc = useQueryClient()
+  const { busy, run } = useMutate()
+  const waiting = (data?.items ?? []).filter((i: any) => !i.used_at && !i.cancelled_at)
+  if (!waiting.length) return null
+  const cancel = async (id: string) => { if (await run(() => api(`/api/devices/invites/${id}`, { method: 'DELETE' }), 'Cancelled.')) qc.invalidateQueries() }
+  return (
+    <div className="mb-4"><Card title="Waiting for the phone" description="These phones link by themselves the next time the person opens the Vantora app (signed in). Nothing to do on the phone.">
+      <DataTable rows={waiting} columns={[
+        { key: 'user_name', header: 'Employee', render: (r) => <span className="flex items-center gap-2"><UserAvatar id={r.user_id} name={r.user_name} size={26} /><span>{r.user_name}<span className="block text-[12px] text-ink-3">{r.user_email}</span></span></span> },
+        { key: 'asset_tag', header: 'Phone', render: (r) => r.asset_tag ?? <span className="text-ink-3">Registered when it links</span> },
+        { key: 'created_at', header: 'Added', render: (r) => `${relative(r.created_at)} · ${r.created_by_name ?? ''}` },
+        { key: 'state', header: 'Status', sortable: false, render: () => <Badge tone="warning" icon={Hourglass}>Waiting</Badge> },
+        { key: 'x', header: '', sortable: false, render: (r) => <button className="btn-ghost btn-sm" disabled={busy} onClick={() => cancel(r.id)}><X aria-hidden className="h-4 w-4" />Cancel</button> },
+      ]} />
+    </Card></div>
+  )
+}
+
+function AddPhone({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { data } = useApi<any>(open ? '/api/devices/invites' : null)
+  const qc = useQueryClient()
+  const { busy, run } = useMutate()
+  const [user, setUser] = useState('')
+  const [asset, setAsset] = useState('')
+  useEffect(() => { if (open) { setUser(''); setAsset('') } }, [open])
+  const save = async () => {
+    if (await run(() => api('/api/devices/invites', { body: { user_id: user, asset_id: asset || null } }), 'Phone added. It links the next time the person opens Vantora.')) { qc.invalidateQueries(); onClose() }
+  }
+  const phones = (data?.phones ?? []).filter((a: any) => !a.assigned_to || a.assigned_to === user)
+  return (
+    <Modal open={open} onClose={onClose} title="Add phone" footer={<><button className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy || !user} onClick={save}><Plus aria-hidden className="h-4 w-4" />Add phone</button></>}>
+      <div className="space-y-4 text-[13px]">
+        <p className="text-ink-body">For a phone that already has the Vantora app. The next time the person opens Vantora (signed in), the phone links itself in the background and appears here. There is no screen to use on the phone.</p>
+        <Field label="Employee" required>{(fid) => <Select id={fid} className="input" value={user} onChange={(e) => setUser(e.target.value)}><option value="">Choose…</option>{(data?.people ?? []).map((p: any) => <option key={p.id} value={p.id}>{p.name} · {p.email}</option>)}</Select>}</Field>
+        <Field label="Registered phone" hint="Optional. Leave empty and Vantora registers the phone in IT assets when it links.">{(fid) => <Select id={fid} className="input" value={asset} onChange={(e) => setAsset(e.target.value)}><option value="">Register it when it links</option>{phones.map((a: any) => <option key={a.id} value={a.id}>{a.asset_tag} · {a.make} {a.model} · {a.serial}</option>)}</Select>}</Field>
+        <Notice tone="blue">Android asks the person once to allow location (only used if the phone is reported lost) and screen lock. A phone added this way is never wiped — it may hold the person's own data. Fully managed company phones are set up with <Link className="link" to="/it-assets/enroll">Set up a new phone</Link>.</Notice>
+      </div>
+    </Modal>
+  )
+}
+
+function CommandButtons({ id, can, name, owner, onDone }: { id: string; can: any; name: string; owner: boolean; onDone: () => void }) {
   const { busy, run } = useMutate()
   const [msg, setMsg] = useState<string | null>(null)
   const [wipe, setWipe] = useState<string | null>(null)
@@ -120,8 +175,8 @@ function CommandButtons({ id, can, name, onDone }: { id: string; can: any; name:
       <div className="flex flex-wrap gap-2">
         {(can.manage || can.track) && <button className="btn-secondary" disabled={busy} onClick={() => send('lock')}><Lock aria-hidden className="h-4 w-4" />Lock now</button>}
         {can.track && <button className="btn-secondary" disabled={busy} onClick={() => send('ring')}><BellRing aria-hidden className="h-4 w-4" />Ring</button>}
-        {can.track && <button className="btn-secondary" disabled={busy} onClick={() => setMsg('')}><MessageSquare aria-hidden className="h-4 w-4" />Lock-screen message</button>}
-        {can.wipe && <button className="btn-ghost text-error" disabled={busy} onClick={() => setWipe('')}><Trash2 aria-hidden className="h-4 w-4" />Wipe phone</button>}
+        {can.track && owner && <button className="btn-secondary" disabled={busy} onClick={() => setMsg('')}><MessageSquare aria-hidden className="h-4 w-4" />Lock-screen message</button>}
+        {can.wipe && owner && <button className="btn-ghost text-error" disabled={busy} onClick={() => setWipe('')}><Trash2 aria-hidden className="h-4 w-4" />Wipe phone</button>}
       </div>
       <Modal open={msg !== null} onClose={() => setMsg(null)} title="Lock-screen message" footer={<><button className="btn-secondary" onClick={() => setMsg(null)}>Cancel</button><button className="btn-primary" disabled={busy || !msg?.trim()} onClick={() => send('message', { message: msg })}>Send</button></>}>
         <Field label="Message shown on the lock screen" hint="e.g. a phone number to call if found. Up to 200 characters." required>{(fid) => <textarea id={fid} rows={3} maxLength={200} className="input" value={msg ?? ''} onChange={(e) => setMsg(e.target.value)} />}</Field>
@@ -165,7 +220,7 @@ export function PhoneDetail({ id }: { id: string }) {
           {!data.candidates.length && <p className="mt-2 text-[13px] text-ink-3">No unlinked phones in IT assets. <Link className="link" to="/it-assets/new">Add the phone</Link> first.</p>}
         </Card></div>
       )}
-      {!d.device_owner && d.state === 'Enrolled' && <div className="mb-4"><Notice tone="warning">The Vantora app is not Device Owner on this phone, so lock, wipe and lost mode may not work. Re-enroll it from the QR code on a wiped phone.</Notice></div>}
+      {!d.device_owner && d.state === 'Enrolled' && <div className="mb-4"><Notice tone="blue">Added from the app, not fully managed: check-ins, Ring, Lock now (once the person allowed screen lock) and lost-phone location work. It is never wiped and can't show a lock-screen message — it may hold the person's own data.</Notice></div>}
       <div className="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Card title="Status">
           <DetailList items={[
@@ -176,10 +231,11 @@ export function PhoneDetail({ id }: { id: string }) {
           ]} />
         </Card>
         <Card title="Phone">
-          <DetailList items={[['Android', d.android_version ?? '—'], ['Vantora app', d.app_version ?? '—'], ['Device Owner', d.device_owner ? 'Yes' : 'No'], ['Assigned to', d.assigned_name ?? '—'], ['Department', d.department ?? '—']]} />
+          <DetailList items={[['Android', d.android_version ?? '—'], ['Vantora app', d.app_version ?? '—'], ['Management', d.device_owner ? 'Fully managed' : 'Added from the app'],
+            ['Screen lock by IT', allowed(d.device_owner || d.can_lock)], ['Location if lost', allowed(d.can_locate)], ['Assigned to', d.assigned_name ?? '—'], ['Department', d.department ?? '—']]} />
         </Card>
         <Card title="Actions" description="The phone carries these out at its next check-in.">
-          <CommandButtons id={id} can={data.can} name={name} onDone={refresh} />
+          <CommandButtons id={id} can={data.can} name={name} owner={!!d.device_owner} onDone={refresh} />
           {data.can.manage && !d.lost && <button className="btn-ghost btn-sm mt-4 text-ink-3" disabled={busy} onClick={retire}>Retire phone</button>}
           <p className="mt-4 text-[12px] text-ink-3"><MapPin aria-hidden className="mr-1 inline h-3.5 w-3.5" />No location is collected for this phone unless it is reported lost and IT starts tracking.</p>
         </Card>
@@ -224,7 +280,7 @@ export function EnrollPhone() {
   return (
     <>
       <PageHeader title="Enroll a phone" description="Company-owned phones only. The phone must be new or wiped (on the first welcome screen)." />
-      {!data.app_available && <div className="mb-4"><Notice tone="error">The Vantora app hasn't been built on this server yet. Build it (mobile → build.bat) before enrolling phones.</Notice></div>}
+      {!data.app_available && <div className="mb-4"><Notice tone="warning">The Vantora app file isn't on this server, so set-up QR codes can't be made. For a phone that already has the Vantora app, use <Link className="link" to="/it-assets/phones">Add phone</Link> instead. To set up new or wiped phones as fully managed, build the app (mobile → build.bat).</Notice></div>}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <Card title="1. Create a QR code" description="Each code can enroll many phones until it expires.">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -242,6 +298,7 @@ export function EnrollPhone() {
             <li>Android downloads the Vantora app and shows that the phone belongs to your organisation. Accept.</li>
             <li>The phone enrolls by itself and appears in <Link className="link" to="/it-assets/phones">Managed phones</Link>. Phones whose serial matches a registered IT asset are linked automatically.</li>
           </ol>
+          <p className="mt-3 text-[13px] text-ink-body"><b>A phone already in use with the Vantora app:</b> use <Link className="link" to="/it-assets/phones">Add phone</Link> on Managed phones. It links itself in the background the next time the person opens Vantora.</p>
           <p className="mt-3 text-[12px] text-ink-3">For testing on a phone without accounts: <code className="rounded bg-muted px-1">adb shell dpm set-device-owner co.vantora.app/.mdm.AdminReceiver</code>, then open the app and enter the server address and code.</p>
         </Card>
       </div>
@@ -380,7 +437,7 @@ export function LostPhone({ id }: { id: string }) {
               ['Network', r.network ?? '—'], ['Positions recorded', num(data.trail.length)],
             ]} />
           </Card>
-          {r.device_id && open && <Card title="Actions"><CommandButtons id={r.device_id} can={{ track: data.can.track, wipe: data.can.wipe, manage: false }} name={r.asset_tag} onDone={refresh} /></Card>}
+          {r.device_id && open && <Card title="Actions"><CommandButtons id={r.device_id} can={{ track: data.can.track, wipe: data.can.wipe, manage: false }} name={r.asset_tag} owner={!!r.device_owner} onDone={refresh} /></Card>}
           <Card title="Report">
             <DetailList items={[['Lost on', date(r.lost_on)], ['Last known place', r.last_place ?? '—'], ['What happened', r.circumstances ?? '—'],
               ['Tracking started', r.tracking_started_at ? `${dateTime(r.tracking_started_at)} by ${r.tracking_started_by_name}` : '—'], ['Reason', r.tracking_reason ?? '—'],

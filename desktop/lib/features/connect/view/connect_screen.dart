@@ -21,7 +21,7 @@ class _ConnectView extends StatefulWidget {
 }
 
 class _ConnectViewState extends State<_ConnectView> {
-  final ctl = TextEditingController(text: 'http://localhost:8080');
+  final ctl = TextEditingController(text: 'https://localhost:8080');
 
   @override
   void dispose() {
@@ -68,7 +68,7 @@ class _ConnectViewState extends State<_ConnectView> {
                 const SizedBox(height: 20),
                 FilledButton(onPressed: busy ? null : _connect, child: Text(busy ? 'Checking…' : 'Connect')),
                 const SizedBox(height: 12),
-                Text('On the computer that runs Vantora, use http://localhost:8080.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: c.ink3)),
+                Text('On the computer that runs Vantora, use https://localhost:8080.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: c.ink3)),
               ]),
             ),
           ),

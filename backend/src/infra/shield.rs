@@ -116,6 +116,12 @@ fn shared(ip: IpAddr) -> bool {
     ip.is_loopback() || Some(ip) == docker_gateway()
 }
 
+/// A connection that never left this machine: Docker's health check inside the container, or our
+/// own proxy container (the Cloudflare link). Plain http is allowed only for these.
+pub fn inside_this_machine(peer: IpAddr) -> bool {
+    peer.is_loopback() || (route_table().is_some() && from_our_proxy(peer, route_table(), docker_gateway()))
+}
+
 fn forwarded(h: &axum::http::HeaderMap) -> Option<IpAddr> {
     let get = |n: &str| h.get(n).and_then(|v| v.to_str().ok());
     get("cf-connecting-ip").and_then(|v| v.trim().parse().ok())

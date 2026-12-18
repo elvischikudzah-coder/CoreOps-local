@@ -121,18 +121,37 @@ async fn enroll(State(st): State<AppState>, Json(b): Json<EnrollBody>) -> AppRes
         "SELECT id, tenant_id FROM device_enrollment_codes WHERE code_hash = ? AND revoked_at IS NULL AND expires_at > ?")
         .bind(sha256_hex(code.as_bytes())).bind(now()).fetch_optional(&st.db).await?;
     let (code_id, t) = r.ok_or_else(|| bad("This enrollment code is not valid or has expired. Ask IT for a new QR code."))?;
+    crate::db::query("UPDATE device_enrollment_codes SET uses = uses + 1 WHERE id = ?").bind(&code_id).execute(&st.db).await?;
+    let method = if b.method.as_deref() == Some("QR") { "QR" } else { "Manual" };
+    link_phone(&st, &t, &b, method, None).await
+}
+
+/// An open "Add phone" from the portal: who the phone is for, and the registered phone if IT picked one.
+struct Invite { id: String, user: String, asset: Option<String> }
+
+/// The phone's app, signed in as an employee, asks in the background whether IT added a phone for
+/// them; if so it links itself (same as enrolling, but no code and no screen on the phone).
+async fn link_from_app(State(st): State<AppState>, u: AuthUser, Json(b): Json<EnrollBody>) -> AppResult<Json<Value>> {
+    let inv: Option<(String, Option<String>)> = crate::db::query_as(
+        "SELECT id, asset_id FROM device_invites WHERE tenant_id = ? AND user_id = ? AND used_at IS NULL AND cancelled_at IS NULL ORDER BY created_at DESC LIMIT 1")
+        .bind(&u.tenant_id).bind(&u.id).fetch_optional(&st.db).await?;
+    let Some((id, asset)) = inv else { return Ok(Json(json!({"invited": false}))) };
+    link_phone(&st, &u.tenant_id, &b, "Invite", Some(Invite { id, user: u.id.clone(), asset })).await
+}
+
+async fn link_phone(st: &AppState, t: &str, b: &EnrollBody, method: &str, invite: Option<Invite>) -> AppResult<Json<Value>> {
+    let t = t.to_string();
     let serial = clean_id(&b.serial);
     let imei = clean_id(&b.imei);
     let token = random_token();
     let hash = sha256_hex(token.as_bytes());
     let at = now();
-    let method = if b.method.as_deref() == Some("QR") { "QR" } else { "Manual" };
 
     // 1. A phone we already know (same serial or IMEI) → re-enrollment, e.g. after a factory reset.
     let known: Option<(String, Option<String>, String)> = crate::db::query_as(
         "SELECT id, asset_id, state FROM devices WHERE tenant_id = ? AND state != 'Retired' AND ((? IS NOT NULL AND serial = ?) OR (? IS NOT NULL AND imei = ?)) LIMIT 1")
         .bind(&t).bind(&serial).bind(&serial).bind(&imei).bind(&imei).fetch_optional(&st.db).await?;
-    let (device, matched_by, reset, state) = if let Some((id, asset, old_state)) = known {
+    let (device, matched_by, reset, mut state) = if let Some((id, asset, old_state)) = known {
         let open: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM device_enrollments WHERE device_id = ? AND ended_at IS NULL").bind(&id).fetch_one(&st.db).await?;
         let reset = open > 0 || old_state == "Wiped";
         crate::db::query("UPDATE device_enrollments SET ended_at = ? WHERE device_id = ? AND ended_at IS NULL").bind(&at).bind(&id).execute(&st.db).await?;
@@ -153,15 +172,42 @@ async fn enroll(State(st): State<AppState>, Json(b): Json<EnrollBody>) -> AppRes
             .bind(&id).bind(&t).bind(&asset).bind(&serial).bind(&imei).bind(state).bind(&hash).bind(&at).bind(&at).execute(&st.db).await?;
         (id, if asset.is_some() { "serial" } else { "none" }, false, state)
     };
+    // Added by IT for an employee: the phone is theirs. Linked to the registered phone IT picked, or
+    // to a new IT asset made from what the phone reports.
+    if let Some(inv) = &invite {
+        let current: Option<String> = crate::db::query_scalar("SELECT asset_id FROM devices WHERE id = ?").bind(&device).fetch_one(&st.db).await?;
+        let free = |a: &String| { let (a, d) = (a.clone(), device.clone()); async move {
+            crate::db::query_scalar::<_, i64>("SELECT COUNT(*) FROM devices WHERE asset_id = ? AND id <> ? AND state != 'Retired'").bind(&a).bind(&d).fetch_one(&st.db).await.map(|n| n == 0)
+        } };
+        let asset = match (current, &inv.asset) {
+            (Some(a), _) => a,
+            (None, Some(a)) if free(a).await? => a.clone(),
+            _ => {
+                let n: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM it_assets WHERE tenant_id = ?").bind(&t).fetch_one(&st.db).await?;
+                let id = new_id();
+                let make = b.manufacturer.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "Phone".into());
+                let model = b.model.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "Unknown".into());
+                let ser = serial.clone().unwrap_or_else(|| format!("Not readable {}", &device[..8.min(device.len())]));
+                crate::db::query("INSERT INTO it_assets (id, tenant_id, asset_tag, device_type, make, model, serial, created_at) VALUES (?,?,?, 'Phone', ?,?,?,?)")
+                    .bind(&id).bind(&t).bind(format!("AST-{:05}", n + 1)).bind(&make).bind(&model).bind(&ser).bind(&at).execute(&st.db).await
+                    .map_err(|e| match AppError::from(e) { AppError::Conflict(_) => bad("This phone's serial number is already registered to another asset."), o => o })?;
+                id
+            }
+        };
+        crate::db::query("UPDATE devices SET asset_id = ?, state = 'Enrolled' WHERE id = ?").bind(&asset).bind(&device).execute(&st.db).await?;
+        crate::db::query("UPDATE it_assets SET assigned_to = ?, status = 'Assigned' WHERE id = ?").bind(&inv.user).bind(&asset).execute(&st.db).await?;
+        crate::db::query("UPDATE device_invites SET used_at = ?, device_id = ?, asset_id = ? WHERE id = ?").bind(&at).bind(&device).bind(&asset).bind(&inv.id).execute(&st.db).await?;
+        state = "Enrolled";
+    }
     crate::db::query("UPDATE devices SET serial = COALESCE(?, serial), imei = COALESCE(?, imei), manufacturer = ?, model = ?, android_version = ?, sdk_int = ?, app_version = ?,
                  device_owner = ?, last_seen_at = ? WHERE id = ?")
         .bind(&serial).bind(&imei).bind(&b.manufacturer).bind(&b.model).bind(&b.android_version).bind(b.sdk_int).bind(&b.app_version)
         .bind(b.device_owner.unwrap_or(false) as i64).bind(&at).bind(&device).execute(&st.db).await?;
     crate::db::query("INSERT INTO device_enrollments (id, tenant_id, device_id, method, serial, imei, matched_by, reset_detected, enrolled_at) VALUES (?,?,?,?,?,?,?,?,?)")
         .bind(new_id()).bind(&t).bind(&device).bind(method).bind(&serial).bind(&imei).bind(matched_by).bind(reset as i64).bind(&at).execute(&st.db).await?;
-    crate::db::query("UPDATE device_enrollment_codes SET uses = uses + 1 WHERE id = ?").bind(&code_id).execute(&st.db).await?;
     let label = format!("{} {}", b.manufacturer.as_deref().unwrap_or(""), b.model.as_deref().unwrap_or("phone")).trim().to_string();
-    let detail = format!("{label} · serial {} · {method}{}", serial.as_deref().unwrap_or("unknown"), if b.device_owner == Some(true) { "" } else { " · NOT Device Owner" });
+    let detail = format!("{label} · serial {} · {}{}", serial.as_deref().unwrap_or("unknown"), if method == "Invite" { "added by IT, linked from the app" } else { method },
+        if b.device_owner == Some(true) { "" } else { " · not fully managed (no wipe)" });
     event(&st.db, &t, &device, if reset { "Re-enrolled — reset detected" } else { "Enrolled" }, None, Some(&detail)).await;
     crate::audit::log(&st.db, Some(&t), "device", Some(&device), None, if reset { "device.reenrolled" } else { "device.enrolled" }, Some(&device), Some(&detail)).await;
     if reset || state == "Needs verification" {
@@ -185,14 +231,17 @@ fn config(s: &Settings) -> Value {
 }
 
 #[derive(Deserialize)]
-struct CheckinBody { battery: Option<i64>, charging: Option<bool>, network: Option<String>, app_version: Option<String>, android_version: Option<String>, device_owner: Option<bool> }
+struct CheckinBody { battery: Option<i64>, charging: Option<bool>, network: Option<String>, app_version: Option<String>, android_version: Option<String>, device_owner: Option<bool>,
+    can_lock: Option<bool>, can_locate: Option<bool> }
 
 async fn checkin(State(st): State<AppState>, h: HeaderMap, Json(b): Json<CheckinBody>) -> AppResult<Json<Value>> {
     let p = phone(&st, &h).await?;
     crate::db::query("UPDATE devices SET last_seen_at = ?, battery = COALESCE(?, battery), charging = COALESCE(?, charging), network = COALESCE(?, network),
-                 app_version = COALESCE(?, app_version), android_version = COALESCE(?, android_version), device_owner = COALESCE(?, device_owner) WHERE id = ?")
+                 app_version = COALESCE(?, app_version), android_version = COALESCE(?, android_version), device_owner = COALESCE(?, device_owner),
+                 can_lock = COALESCE(?, can_lock), can_locate = COALESCE(?, can_locate) WHERE id = ?")
         .bind(now()).bind(b.battery.filter(|b| (0..=100).contains(b))).bind(b.charging.map(|c| c as i64)).bind(b.network.as_deref().map(|n| n.chars().take(20).collect::<String>()))
-        .bind(&b.app_version).bind(&b.android_version).bind(b.device_owner.map(|d| d as i64)).bind(&p.id).execute(&st.db).await?;
+        .bind(&b.app_version).bind(&b.android_version).bind(b.device_owner.map(|d| d as i64))
+        .bind(b.can_lock.map(|d| d as i64)).bind(b.can_locate.map(|d| d as i64)).bind(&p.id).execute(&st.db).await?;
     let cmds = all(crate::db::query("SELECT id, kind, payload FROM device_commands WHERE device_id = ? AND status = 'Pending' ORDER BY created_at").bind(&p.id), &st.db).await?;
     if !cmds.is_empty() {
         crate::db::query("UPDATE device_commands SET status = 'Delivered', delivered_at = ? WHERE device_id = ? AND status = 'Pending'").bind(now()).bind(&p.id).execute(&st.db).await?;
@@ -258,7 +307,7 @@ async fn command_result(State(st): State<AppState>, h: HeaderMap, Path(id): Path
 
 // ================================================================== IT: register and device page
 
-const LIST_SQL: &str = "SELECT d.id, d.asset_id, d.serial, d.imei, d.manufacturer, d.model, d.android_version, d.app_version, d.device_owner, d.state, d.lost, d.tracking,
+const LIST_SQL: &str = "SELECT d.id, d.asset_id, d.serial, d.imei, d.manufacturer, d.model, d.android_version, d.app_version, d.device_owner, d.can_lock, d.can_locate, d.state, d.lost, d.tracking,
        d.battery, d.charging, d.network, d.last_seen_at, d.enrolled_at, a.asset_tag, a.assigned_to, u.name AS assigned_name, u.avatar AS assigned_avatar,
        dep.name AS department
   FROM devices d LEFT JOIN it_assets a ON a.id = d.asset_id LEFT JOIN users u ON u.id = a.assigned_to LEFT JOIN departments dep ON dep.id = u.department_id";
@@ -328,10 +377,14 @@ async fn send_command(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
         "ring" | "message" => u.require("ops.devices_track", "manage")?,
         _ => u.require_any(&[("ops.devices", "manage"), ("ops.devices_track", "manage")])?,
     }
-    let row: Option<(String, Option<String>, Option<String>)> = crate::db::query_as(
-        "SELECT d.state, a.asset_tag, d.serial FROM devices d LEFT JOIN it_assets a ON a.id = d.asset_id WHERE d.id = ? AND d.tenant_id = ?")
+    let row: Option<(String, Option<String>, Option<String>, i64)> = crate::db::query_as(
+        "SELECT d.state, a.asset_tag, d.serial, d.device_owner FROM devices d LEFT JOIN it_assets a ON a.id = d.asset_id WHERE d.id = ? AND d.tenant_id = ?")
         .bind(&id).bind(&u.tenant_id).fetch_optional(&st.db).await?;
-    let (state, tag, serial) = row.ok_or(AppError::NotFound)?;
+    let (state, tag, serial, owner) = row.ok_or(AppError::NotFound)?;
+    // A phone that isn't fully managed (linked from the app, not set up from a wiped phone) may
+    // hold the person's own data: it is never wiped, and Android allows no lock-screen message.
+    if owner == 0 && kind == "wipe" { return Err(bad("This phone isn't fully managed, so Vantora can't wipe it. Use Retire to unlink it from the company.")); }
+    if owner == 0 && kind == "message" { return Err(bad("This phone isn't fully managed, so Android doesn't allow a lock-screen message. Use Lock now or Ring.")); }
     if !["Enrolled", "Needs verification"].contains(&state.as_str()) { return Err(bad("This phone is not enrolled, so it can't receive commands.")); }
     let name = tag.clone().or(serial).unwrap_or_else(|| "this phone".into());
     let payload = match kind.as_str() {
@@ -417,11 +470,7 @@ async fn create_code(State(st): State<AppState>, u: AuthUser, Json(b): Json<Code
     if !(1..=90).contains(&days) { return Err(bad("A code can be valid for 1 to 90 days.")); }
     let server = req_str(&b.server_url, "Server address")?.trim_end_matches('/').to_string();
     if !valid_server_url(&server) { return Err(bad("Enter the address phones use to reach Vantora, e.g. https://vantora.yourcompany.co.zw")); }
-    let apk = tokio::fs::read(apk_path()).await.map_err(|_| bad("The Vantora app hasn't been built on this server yet (mobile/dist/vantora.apk)."))?;
-    let apk_sum = b64url(&Sha256::digest(&apk));
-    // Signing certificate digest written by the build script (hex), if present.
-    let sig = tokio::fs::read_to_string(apk_path().with_extension("sig")).await.ok()
-        .and_then(|h| hex::decode(h.trim().replace(':', "")).ok()).map(|b| b64url(&b));
+    let apk = tokio::fs::read(apk_path()).await.map_err(|_| bad("The Vantora app hasn't been built on this server yet (mobile/dist/vantora.apk). To manage a phone that already has the app, use Add phone."))?;
     let code = random_token();
     let id = new_id();
     crate::db::query("INSERT INTO device_enrollment_codes (id, tenant_id, code_hash, label, created_by, created_at, expires_at) VALUES (?,?,?,?,?,?,?)")
@@ -430,12 +479,64 @@ async fn create_code(State(st): State<AppState>, u: AuthUser, Json(b): Json<Code
     crate::db::query("INSERT INTO device_settings (tenant_id, server_url, updated_by, updated_at) VALUES (?,?,?,?)
                  ON CONFLICT (tenant_id) DO UPDATE SET server_url = excluded.server_url")
         .bind(&u.tenant_id).bind(&server).bind(&u.id).bind(now()).execute(&st.db).await?;
-    let payload = provisioning_payload(&server, &code, &apk_sum, sig.as_deref());
+    // Signing certificate digest written by the build script (hex), if present.
+    let sig = tokio::fs::read_to_string(apk_path().with_extension("sig")).await.ok()
+        .and_then(|h| hex::decode(h.trim().replace(':', "")).ok()).map(|b| b64url(&b));
+    let payload = provisioning_payload(&server, &code, &b64url(&Sha256::digest(&apk)), sig.as_deref());
     let qr = qrcode::QrCode::with_error_correction_level(payload.to_string().as_bytes(), qrcode::EcLevel::L)
         .map_err(|e| AppError::Internal(anyhow::anyhow!("qr: {e}")))?
         .render::<qrcode::render::svg::Color>().min_dimensions(320, 320).quiet_zone(true).build();
     u.audit(&st, "device.enrollment_code_created", opt_msg(&b.label).as_deref(), Some(&format!("{days} days"))).await;
     Ok(Json(json!({"id": id, "code": code, "server_url": server, "qr_svg": qr, "payload": payload, "expires_at": in_future(Duration::days(days))})))
+}
+
+// ------------------------------------------------------------------ add a phone (portal)
+
+async fn invites(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
+    u.require("ops.devices", "manage")?;
+    let items = all(crate::db::query(
+        "SELECT i.id, i.user_id, us.name AS user_name, us.email AS user_email, i.asset_id, a.asset_tag, i.device_id, i.created_at, i.used_at, i.cancelled_at, c.name AS created_by_name
+         FROM device_invites i JOIN users us ON us.id = i.user_id LEFT JOIN it_assets a ON a.id = i.asset_id LEFT JOIN users c ON c.id = i.created_by
+         WHERE i.tenant_id = ? AND (i.used_at IS NULL AND i.cancelled_at IS NULL OR i.created_at > ?) ORDER BY i.created_at DESC LIMIT 100")
+        .bind(&u.tenant_id).bind(in_future(Duration::days(-30))), &st.db).await?;
+    let people = all(crate::db::query("SELECT id, name, email FROM users WHERE tenant_id = ? AND status = 'active' AND role <> 'garage' ORDER BY name").bind(&u.tenant_id), &st.db).await?;
+    let phones = all(crate::db::query("SELECT a.id, a.asset_tag, a.make, a.model, a.serial, a.assigned_to FROM it_assets a WHERE a.tenant_id = ? AND a.device_type IN ('Phone','Tablet')
+                                   AND NOT EXISTS (SELECT 1 FROM devices d WHERE d.asset_id = a.id AND d.state != 'Retired') ORDER BY a.asset_tag").bind(&u.tenant_id), &st.db).await?;
+    Ok(Json(json!({"items": items, "people": people, "phones": phones})))
+}
+
+#[derive(Deserialize)]
+struct InviteBody { user_id: Option<String>, asset_id: Option<String> }
+
+async fn add_invite(State(st): State<AppState>, u: AuthUser, Json(b): Json<InviteBody>) -> AppResult<Json<Value>> {
+    u.require("ops.devices", "manage")?;
+    let user = req_str(&b.user_id, "Employee")?;
+    let name: Option<String> = crate::db::query_scalar("SELECT name FROM users WHERE id = ? AND tenant_id = ? AND status = 'active'").bind(&user).bind(&u.tenant_id).fetch_optional(&st.db).await?;
+    let name = name.ok_or_else(|| bad("Choose an active employee."))?;
+    let asset = b.asset_id.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    if let Some(a) = &asset {
+        let ok: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM it_assets a WHERE a.id = ? AND a.tenant_id = ? AND a.device_type IN ('Phone','Tablet')
+                                   AND NOT EXISTS (SELECT 1 FROM devices d WHERE d.asset_id = a.id AND d.state != 'Retired')").bind(a).bind(&u.tenant_id).fetch_one(&st.db).await?;
+        if ok == 0 { return Err(bad("That phone is not free: choose another, or leave it empty to register the phone when it links.")); }
+    }
+    // One waiting phone per person: a new one replaces the old.
+    crate::db::query("UPDATE device_invites SET cancelled_at = ? WHERE tenant_id = ? AND user_id = ? AND used_at IS NULL AND cancelled_at IS NULL")
+        .bind(now()).bind(&u.tenant_id).bind(&user).execute(&st.db).await?;
+    let id = new_id();
+    crate::db::query("INSERT INTO device_invites (id, tenant_id, user_id, asset_id, created_by, created_at) VALUES (?,?,?,?,?,?)")
+        .bind(&id).bind(&u.tenant_id).bind(&user).bind(&asset).bind(&u.id).bind(now()).execute(&st.db).await?;
+    u.audit(&st, "device.invited", Some(&name), asset.as_deref()).await;
+    realtime::publish_company(&u.tenant_id, "devices");
+    Ok(Json(json!({"id": id})))
+}
+
+async fn cancel_invite(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
+    u.require("ops.devices", "manage")?;
+    let n = crate::db::query("UPDATE device_invites SET cancelled_at = ? WHERE id = ? AND tenant_id = ? AND used_at IS NULL AND cancelled_at IS NULL")
+        .bind(now()).bind(&id).bind(&u.tenant_id).execute(&st.db).await?.rows_affected();
+    if n == 0 { return Err(AppError::NotFound); }
+    u.audit(&st, "device.invite_cancelled", Some(&id), None).await;
+    Ok(Json(json!({"ok": true})))
 }
 
 async fn revoke_code(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
@@ -539,7 +640,7 @@ async fn lost_report(State(st): State<AppState>, u: AuthUser, Path(id): Path<Str
     let r = one(crate::db::query(
         "SELECT r.*, a.asset_tag, a.make || ' ' || a.model AS phone, a.serial AS asset_serial, o.name AS assigned_name, o.email AS assigned_email,
                 rb.name AS reported_by_name, ts.name AS tracking_started_by_name, cb.name AS closed_by_name,
-                d.last_seen_at, d.last_lat, d.last_lng, d.last_accuracy, d.last_location_at, d.battery, d.charging, d.network, d.state AS device_state, d.tracking
+                d.last_seen_at, d.last_lat, d.last_lng, d.last_accuracy, d.last_location_at, d.battery, d.charging, d.network, d.state AS device_state, d.tracking, d.device_owner
          FROM device_lost_reports r JOIN it_assets a ON a.id = r.asset_id LEFT JOIN users o ON o.id = a.assigned_to LEFT JOIN users rb ON rb.id = r.reported_by
          LEFT JOIN users ts ON ts.id = r.tracking_started_by LEFT JOIN users cb ON cb.id = r.closed_by LEFT JOIN devices d ON d.id = r.device_id
          WHERE r.id = ? AND r.tenant_id = ?"
@@ -647,6 +748,9 @@ pub fn routes() -> Router<AppState> {
         // The phone
         .route("/api/device/app.apk", get(app_apk))
         .route("/api/device/enroll", post(enroll))
+        .route("/api/device/link", post(link_from_app))
+        .route("/api/devices/invites", get(invites).post(add_invite))
+        .route("/api/devices/invites/{id}", delete(cancel_invite))
         .route("/api/device/checkin", post(checkin))
         .route("/api/device/locations", post(locations))
         .route("/api/device/commands/{id}", post(command_result))

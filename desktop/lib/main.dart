@@ -12,6 +12,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'package:vantora_desktop/core/data/settings.dart';
+import 'package:vantora_desktop/core/data/trust.dart';
 import 'package:vantora_desktop/core/ui/glass.dart';
 import 'package:vantora_desktop/core/ui/theme.dart';
 import 'package:vantora_desktop/features/connect/view/connect_screen.dart';
@@ -29,6 +30,7 @@ Future<void> main() async {
       await windowManager.focus();
     },
   );
+  await VantoraTrust.setUp();
   await Settings.load();
   await DesktopNotifications.init();
   runApp(const VantoraDesktop());

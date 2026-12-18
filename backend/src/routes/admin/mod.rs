@@ -661,7 +661,7 @@ async fn put_settings(State(st): State<AppState>, u: AuthUser, Json(b): Json<Set
             return Err(bad("Paste the Mapillary client token. It starts with MLY|."));
         }
         crate::db::query("UPDATE tenants SET street_view_token = ? WHERE id = ?")
-            .bind(if t.is_empty() { None } else { Some(t) }).bind(&u.tenant_id).execute(&st.db).await?;
+            .bind(if t.is_empty() { None } else { Some(crate::infra::crypt::seal_text(t)) }).bind(&u.tenant_id).execute(&st.db).await?;
         u.audit(&st, "settings.street_view", None, Some(if t.is_empty() { "off" } else { "on" })).await;
     }
     u.audit(&st, "settings.updated", None, Some(&cur)).await;

@@ -8,6 +8,8 @@ class Settings {
   static Future<void> load() async {
     _p = await SharedPreferences.getInstance();
     server = _p.getString('server');
+    // Vantora is https only now (also on this computer): older plain-http addresses are upgraded.
+    if (server != null && server!.startsWith('http://')) await setServer(normalizeServer(server!));
   }
 
   static Future<void> setServer(String? s) async {
@@ -27,16 +29,15 @@ class Settings {
   static Future<void> setZoom(double z) => _p.setDouble('zoom', z);
 }
 
-/// "vantora.company.co.zw" → "https://vantora.company.co.zw"; "localhost:8080" → "http://localhost:8080".
+/// Always https: "vantora.company.co.zw" → "https://vantora.company.co.zw"; "localhost:8080" and
+/// "http://localhost:8080" → "https://localhost:8080".
 String normalizeServer(String input) {
   var s = input.trim();
   while (s.endsWith('/')) {
     s = s.substring(0, s.length - 1);
   }
   if (s.isEmpty) return s;
-  if (!s.startsWith('http://') && !s.startsWith('https://')) {
-    final local = s.startsWith('localhost') || s.startsWith('127.') || s.startsWith('192.168.') || s.startsWith('10.');
-    s = '${local ? 'http' : 'https'}://$s';
-  }
-  return s;
+  final scheme = RegExp(r'^https?://', caseSensitive: false).firstMatch(s);
+  if (scheme != null) s = s.substring(scheme.end);
+  return s.isEmpty ? s : 'https://$s';
 }

@@ -1,10 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Only what Vantora uses: lock the screen, and wipe (fully managed company phones only; the app
+     refuses to wipe any other phone, and so does the server). -->
 <device-admin>
     <uses-policies>
         <force-lock />
         <wipe-data />
-        <reset-password />
-        <limit-password />
-        <watch-login />
     </uses-policies>
 </device-admin>

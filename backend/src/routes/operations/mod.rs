@@ -398,7 +398,7 @@ async fn create_vehicle(State(st): State<AppState>, u: AuthUser, Json(b): Json<V
 async fn maps_config(State(st): State<AppState>, u: AuthUser) -> AppResult<Json<Value>> {
     let tok: Option<String> = crate::db::query_scalar("SELECT street_view_token FROM tenants WHERE id = ?")
         .bind(&u.tenant_id).fetch_one(&st.db).await?;
-    let tok = tok.filter(|t| !t.is_empty()).or_else(|| std::env::var("MAPILLARY_TOKEN").ok().filter(|t| !t.trim().is_empty()));
+    let tok = tok.map(|t| crate::infra::crypt::open_text(&t)).filter(|t| !t.is_empty()).or_else(|| std::env::var("MAPILLARY_TOKEN").ok().filter(|t| !t.trim().is_empty()));
     Ok(Json(json!({"provider": "openfreemap", "street_view": tok.is_some(), "street_view_token": tok})))
 }
 

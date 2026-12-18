@@ -649,6 +649,65 @@ async fn mdm_enroll_then_track_only_when_lost() {
 
 
 #[tokio::test]
+async fn it_adds_a_phone_on_the_portal_and_the_app_links_it_in_the_background() {
+    let (app, _, st) = setup().await;
+    let (mut it, _) = Client::login(&app, "it@demo.co.zw", PW).await;
+    let chipo_id: String = crate::db::query_scalar("SELECT id FROM users WHERE email = 'chipo@demo.co.zw'").fetch_one(&st.db).await.unwrap();
+
+    // Chipo's app, signed in, asks in the background: nothing added for her yet.
+    let (mut chipo, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
+    let (_, code) = chipo.req("POST", "/api/me/app-code", Some(json!({}))).await;
+    let (_, r) = phone_req(&app, "POST", "/api/mobile/signin", None, json!({"code": code["code"], "device_name": "Pixel"})).await;
+    let session = r["token"].as_str().unwrap().to_string();
+    let who = json!({"serial": "AID-1234abcd", "manufacturer": "samsung", "model": "SM-S918B", "android_version": "16", "device_owner": false, "method": "Invite"});
+    let (s, none) = phone_req(&app, "POST", "/api/device/link", Some(&session), who.clone()).await;
+    assert_eq!(s, StatusCode::OK, "{none}");
+    assert_eq!(none["invited"], false);
+
+    // Employees can't add phones; IT can, for Chipo.
+    assert_eq!(chipo.req("POST", "/api/devices/invites", Some(json!({"user_id": chipo_id}))).await.0, StatusCode::FORBIDDEN);
+    let (s, inv) = it.req("POST", "/api/devices/invites", Some(json!({"user_id": chipo_id}))).await;
+    assert_eq!(s, StatusCode::OK, "{inv}");
+    let (_, list) = it.req("GET", "/api/devices/invites", None).await;
+    assert!(list["items"].as_array().unwrap().iter().any(|i| i["user_id"] == chipo_id.as_str() && i["used_at"].is_null()));
+
+    // Someone else's app gets nothing; Chipo's app links: a new IT asset assigned to her, enrolled.
+    let (s, l) = phone_req(&app, "POST", "/api/device/link", Some(&session), who.clone()).await;
+    assert_eq!(s, StatusCode::OK, "{l}");
+    assert_eq!(l["state"], "Enrolled");
+    let token = l["token"].as_str().unwrap().to_string();
+    let device = l["device_id"].as_str().unwrap().to_string();
+    let (assigned, serial): (Option<String>, String) = crate::db::query_as("SELECT a.assigned_to, a.serial FROM devices d JOIN it_assets a ON a.id = d.asset_id WHERE d.id = ?")
+        .bind(&device).fetch_one(&st.db).await.unwrap();
+    assert_eq!(assigned.as_deref(), Some(chipo_id.as_str()));
+    assert_eq!(serial, "AID-1234abcd");
+    // The invite is used up: opening the app again doesn't link a second time.
+    let (_, again) = phone_req(&app, "POST", "/api/device/link", Some(&session), who).await;
+    assert_eq!(again["invited"], false);
+
+    // Check-ins report what Android allowed; IT sees it.
+    phone_req(&app, "POST", "/api/device/checkin", Some(&token), json!({"battery": 64, "can_lock": true, "can_locate": false})).await;
+    let (_, d) = it.req("GET", &format!("/api/devices/{device}"), None).await;
+    assert_eq!(d["device"]["can_lock"], 1);
+    assert_eq!(d["device"]["can_locate"], 0);
+
+    // Not fully managed: ring and lock are sent; wipe and lock-screen messages are refused.
+    assert_eq!(it.req("POST", &format!("/api/devices/{device}/commands"), Some(json!({"kind": "ring"}))).await.0, StatusCode::OK);
+    assert_eq!(it.req("POST", &format!("/api/devices/{device}/commands"), Some(json!({"kind": "lock"}))).await.0, StatusCode::OK);
+    let tag = d["device"]["asset_tag"].as_str().unwrap().to_string();
+    assert_eq!(it.req("POST", &format!("/api/devices/{device}/commands"), Some(json!({"kind": "wipe", "confirm": tag}))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(it.req("POST", &format!("/api/devices/{device}/commands"), Some(json!({"kind": "message", "message": "hi"}))).await.0, StatusCode::BAD_REQUEST);
+    let (_, ci) = phone_req(&app, "POST", "/api/device/checkin", Some(&token), json!({})).await;
+    assert_eq!(ci["commands"].as_array().unwrap().len(), 2);
+
+    // A waiting phone can be cancelled; then the app links nothing.
+    let (_, inv2) = it.req("POST", "/api/devices/invites", Some(json!({"user_id": chipo_id}))).await;
+    assert_eq!(it.req("DELETE", &format!("/api/devices/invites/{}", inv2["id"].as_str().unwrap()), None).await.0, StatusCode::OK);
+    let open: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM device_invites WHERE used_at IS NULL AND cancelled_at IS NULL").fetch_one(&st.db).await.unwrap();
+    assert_eq!(open, 0);
+}
+
+#[tokio::test]
 async fn mobile_app_signs_in_once_with_a_code() {
     let (app, _, _st) = setup().await;
     let (mut c, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
@@ -1355,7 +1414,7 @@ async fn every_page_loads_for_every_demo_account() {
     let pages: Vec<String> = [
         "/api/admin/audit", "/api/admin/catalog", "/api/admin/departments", "/api/admin/groups", "/api/admin/module-access", "/api/admin/modules",
         "/api/admin/settings", "/api/admin/summary", "/api/admin/users", "/api/admin/wifi", "/api/compliance/inspections", "/api/compliance/locations",
-        "/api/compliance/managers", "/api/compliance/template", "/api/config/maps", "/api/devices", "/api/devices/enrollment", "/api/devices/lost",
+        "/api/compliance/managers", "/api/compliance/template", "/api/config/maps", "/api/devices", "/api/devices/enrollment", "/api/devices/invites", "/api/devices/lost",
         "/api/devices/settings", "/api/expenses", "/api/expenses/summary", "/api/finance/by-department", "/api/finance/by-employee", "/api/finance/dashboard",
         "/api/finance/exceptions", "/api/finance/expenses", "/api/finance/garage-invoices", "/api/finance/payments", "/api/finance/petty-cash",
         "/api/finance/petty-cash/departments", "/api/finance/receipts", "/api/finance/reports/expenses.xlsx", "/api/finance/stats", "/api/fleet/drivers",

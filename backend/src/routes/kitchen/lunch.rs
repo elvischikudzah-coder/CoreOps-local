@@ -441,7 +441,8 @@ async fn put_m365(State(st): State<AppState>, u: AuthUser, Json(b): Json<M365Bod
     if !file.to_lowercase().ends_with(".xlsx") { file.push_str(".xlsx"); }
     if file.chars().any(|c| "\\/:*?\"<>|#%".contains(c)) || folder.chars().any(|c| "\\:*?\"<>|#%".contains(c)) { return Err(bad("Remove special characters from the folder or file name.")); }
     let enabled = b.enabled.unwrap_or(false);
-    let secret = b.client_secret.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    // Kept sealed (AES-256-GCM) in the database; opened only to sign in to Microsoft.
+    let secret = b.client_secret.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).map(|s| crate::infra::crypt::seal_text(&s));
     let has_secret: bool = crate::db::query_scalar::<_, Option<String>>("SELECT client_secret FROM kitchen_m365 WHERE tenant_id = ?").bind(&u.tenant_id).fetch_optional(&st.db).await?
         .flatten().is_some_and(|s| !s.is_empty());
     if enabled && (dir.is_empty() || cid.is_empty() || target.is_empty() || (secret.is_none() && !has_secret)) {
@@ -474,6 +475,7 @@ async fn sync_tenant(db: &PgPool, tenant: &str) -> Result<String, String> {
         "SELECT COALESCE(directory_id,''), COALESCE(client_id,''), COALESCE(client_secret,''), target_kind, COALESCE(target,''), folder, file_name FROM kitchen_m365 WHERE tenant_id = ?"
     ).bind(tenant).fetch_optional(db).await.map_err(|e| e.to_string())?;
     let (dir, cid, secret, kind, target, folder, file) = r.ok_or("Microsoft 365 isn't set up.")?;
+    let secret = crate::infra::crypt::open_text(&secret);
     if dir.is_empty() || cid.is_empty() || secret.is_empty() || target.is_empty() { return Err("Microsoft 365 isn't fully set up.".into()); }
     let bytes = workbook(db, tenant).await.map_err(|_| "The workbook couldn't be built.".to_string())?;
     let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(60)).build().map_err(|e| e.to_string())?;

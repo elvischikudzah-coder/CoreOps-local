@@ -23,9 +23,16 @@ final class Sync {
 
     // ---------------------------------------------------------------- identity
 
+    /** The serial number (fully managed phones only); otherwise this app's own stable phone ID, so
+     *  the same phone is recognised when it links again. */
     @SuppressLint({"HardwareIds", "MissingPermission"})
-    static String serial() {
-        try { return Build.getSerial(); } catch (Exception e) { return null; }
+    static String serial(Context c) {
+        try {
+            String s = Build.getSerial();
+            if (s != null && !s.isEmpty() && !Build.UNKNOWN.equalsIgnoreCase(s)) return s;
+        } catch (Exception ignored) { }
+        String id = android.provider.Settings.Secure.getString(c.getContentResolver(), android.provider.Settings.Secure.ANDROID_ID);
+        return id == null ? null : "AID-" + id;
     }
 
     @SuppressLint({"HardwareIds", "MissingPermission"})
@@ -63,15 +70,39 @@ final class Sync {
         if (s.server() == null || s.code() == null) throw new IllegalStateException("Enter the server address and enrollment code.");
         Policy.apply(c, null); // grants READ_PHONE_STATE first, so serial/IMEI can be read
         JSONObject b = new JSONObject()
-            .put("code", s.code()).put("serial", serial()).put("imei", imei(c))
+            .put("code", s.code()).put("serial", serial(c)).put("imei", imei(c))
             .put("manufacturer", Build.MANUFACTURER).put("model", Build.MODEL).put("android_version", Build.VERSION.RELEASE)
             .put("sdk_int", Build.VERSION.SDK_INT).put("app_version", BuildConfigInfo.VERSION).put("device_owner", Policy.isOwner(c)).put("method", method);
         JSONObject r = Api.post(s.server(), "/api/device/enroll", null, b);
+        finishEnroll(c, s, r);
+        checkin(c);
+    }
+
+    /** Links this phone when IT added it on the portal for the signed-in employee (no code, no screen). */
+    static void link(Context c, String server, String session) throws Exception {
+        synchronized (LOCK) {
+            Store s = new Store(c);
+            if (s.token() != null || server == null || session == null || server.isEmpty() || session.isEmpty() || "null".equals(session)) return;
+            JSONObject b = identity(c).put("method", "Invite");
+            JSONObject r = Api.post(server, "/api/device/link", session, b);
+            if (!r.has("token")) return; // IT hasn't added a phone for this person
+            s.setEnrollment(server, null);
+            finishEnroll(c, s, r);
+        }
+        checkin(c);
+    }
+
+    private static JSONObject identity(Context c) throws Exception {
+        return new JSONObject().put("serial", serial(c)).put("imei", imei(c))
+            .put("manufacturer", Build.MANUFACTURER).put("model", Build.MODEL).put("android_version", Build.VERSION.RELEASE)
+            .put("sdk_int", Build.VERSION.SDK_INT).put("app_version", BuildConfigInfo.VERSION).put("device_owner", Policy.isOwner(c));
+    }
+
+    private static void finishEnroll(Context c, Store s, JSONObject r) throws Exception {
         JSONObject config = r.optJSONObject("config");
         s.setEnrolled(r.getString("device_id"), r.getString("token"), r.optString("company"), r.optString("state"), config == null ? new JSONObject() : config);
         Policy.apply(c, config);
         CheckinJob.schedule(c);
-        checkin(c);
     }
 
     // ---------------------------------------------------------------- check-in
@@ -84,7 +115,8 @@ final class Sync {
             if (s.server() == null || token == null) return;
             try {
                 JSONObject b = new JSONObject().put("battery", battery(c)).put("charging", charging(c)).put("network", network(c))
-                    .put("app_version", BuildConfigInfo.VERSION).put("android_version", Build.VERSION.RELEASE).put("device_owner", Policy.isOwner(c));
+                    .put("app_version", BuildConfigInfo.VERSION).put("android_version", Build.VERSION.RELEASE).put("device_owner", Policy.isOwner(c))
+                    .put("can_lock", Policy.canLock(c)).put("can_locate", Policy.canLocate(c));
                 JSONObject r = Api.post(s.server(), "/api/device/checkin", token, b);
                 JSONObject config = r.optJSONObject("config");
                 boolean wasTracking = s.tracking();
@@ -95,6 +127,9 @@ final class Sync {
                     Policy.lostMode(c, tracking, s.lostMessage());
                     if (tracking) LostModeService.start(c); else LostModeService.stop(c);
                 }
+                // Android may not let lost mode start from the background on a phone that isn't
+                // fully managed: each check-in then sends the latest position itself.
+                if (tracking) LostModeService.sendOnce(c, s);
                 JSONArray cmds = r.optJSONArray("commands");
                 if (cmds != null) for (int i = 0; i < cmds.length(); i++) run(c, s, cmds.getJSONObject(i));
                 if (config != null) CheckinJob.schedule(c);

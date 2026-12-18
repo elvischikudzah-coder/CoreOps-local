@@ -32,6 +32,17 @@ final class Policy {
         return dpm(c).isDeviceOwnerApp(c.getPackageName());
     }
 
+    /** IT can lock the screen: Device Owner, or the person allowed Vantora as device admin. */
+    static boolean canLock(Context c) {
+        return isOwner(c) || dpm(c).isAdminActive(admin(c));
+    }
+
+    /** Lost mode can report location in the background. */
+    static boolean canLocate(Context c) {
+        return c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            && c.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
     /** Company policy, applied at enrollment and after each check-in. */
     static void apply(Context c, JSONObject config) {
         if (!isOwner(c)) return;
@@ -66,6 +77,7 @@ final class Policy {
     }
 
     static void lock(Context c, String message) {
+        if (!canLock(c)) throw new IllegalStateException("Screen lock isn't allowed on this phone yet (the person hasn't allowed it).");
         if (message != null && !message.isEmpty() && isOwner(c)) {
             try { dpm(c).setDeviceOwnerLockScreenInfo(admin(c), message); } catch (Exception ignored) { }
         }
@@ -73,10 +85,14 @@ final class Policy {
     }
 
     static void setMessage(Context c, String message) {
+        if (!isOwner(c)) throw new IllegalStateException("This phone isn't fully managed: Android allows no lock-screen message.");
         dpm(c).setDeviceOwnerLockScreenInfo(admin(c), message);
     }
 
+    /** Only a fully managed (company-owned) phone is ever wiped. A phone linked from the app may
+     *  hold the person's own data: it is never erased (the server refuses this too). */
     static void wipe(Context c) {
+        if (!isOwner(c)) throw new IllegalStateException("This phone isn't fully managed, so it was not wiped.");
         if (Build.VERSION.SDK_INT >= 34) dpm(c).wipeDevice(0);
         else dpm(c).wipeData(0);
     }

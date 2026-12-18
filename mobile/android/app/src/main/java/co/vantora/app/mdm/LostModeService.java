@@ -55,11 +55,37 @@ public class LostModeService extends Service implements LocationListener {
 
     @Override public IBinder onBind(Intent i) { return null; }
 
+    /** One position now (latest known), sent with the check-in. */
+    @SuppressLint("MissingPermission")
+    static void sendOnce(Context c, Store s) {
+        if (!Policy.canLocate(c) || s.token() == null) return;
+        LocationManager lm = c.getSystemService(LocationManager.class);
+        Location best = null;
+        for (String p : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.FUSED_PROVIDER}) {
+            try {
+                Location l = lm.getLastKnownLocation(p);
+                if (l != null && (best == null || l.getTime() > best.getTime())) best = l;
+            } catch (Exception ignored) { }
+        }
+        if (best == null) return;
+        try {
+            SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+            f.setTimeZone(TimeZone.getTimeZone("UTC"));
+            JSONObject o = new JSONObject().put("lat", best.getLatitude()).put("lng", best.getLongitude())
+                .put("recorded_at", f.format(new Date(best.getTime()))).put("battery", Sync.battery(c));
+            if (best.hasAccuracy()) o.put("accuracy", (double) best.getAccuracy());
+            Api.post(s.server(), "/api/device/locations", s.token(), new JSONObject().put("points", new JSONArray().put(o)));
+        } catch (Exception e) {
+            Log.w(TAG, "position not sent", e);
+        }
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
         NotificationManager nm = getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Lost mode", NotificationManager.IMPORTANCE_HIGH));
+        // Quiet: Android requires this notice while location runs; it never pops up or makes a sound.
+        nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Lost mode", NotificationManager.IMPORTANCE_LOW));
         Store s = new Store(this);
         String company = s.company() == null ? "your company" : s.company();
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, co.vantora.app.MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
@@ -69,7 +95,14 @@ public class LostModeService extends Service implements LocationListener {
             .setContentText(company + " IT is locating this phone because it was reported lost.")
             .setStyle(new Notification.BigTextStyle().bigText(company + " IT is locating this phone because it was reported lost. " + s.lostMessage()))
             .setOngoing(true).setContentIntent(open).build();
-        startForeground(NOTE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+        try {
+            startForeground(NOTE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+        } catch (Exception e) {
+            // No location permission, or Android refused a start from the background: check-ins send positions instead.
+            Log.w(TAG, "lost mode can't run in the foreground", e);
+            stopSelf();
+            return;
+        }
         thread = new HandlerThread("lost-mode");
         thread.start();
         handler = new Handler(thread.getLooper());

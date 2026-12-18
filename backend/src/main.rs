@@ -199,6 +199,8 @@ async fn main() -> anyhow::Result<()> {
         api_key,
         from: env("EMAIL_FROM", "Vantora <no-reply@vantora.local>"),
     });
+    // HTTPS with Vantora's own certificate (HTTPS=on): see infra/tls.rs.
+    let https = env("HTTPS", "off") == "on";
     let cfg = Config {
         app_url: env("APP_URL", &format!("http://localhost:{}", app_bind.port())),
         phone_url: Some(env("PHONE_URL", "").trim().trim_end_matches('/').to_string()).filter(|s| !s.is_empty()),
@@ -206,7 +208,7 @@ async fn main() -> anyhow::Result<()> {
         web_dir: PathBuf::from(env("WEB_DIR", "../web/dist")),
         data_dir: data_dir.clone(),
         email,
-        secure_cookies: false, // local http only
+        secure_cookies: https, // with HTTPS on, the sign-in cookie never travels over plain http
         google_maps_key: std::env::var("GOOGLE_MAPS_API_KEY").ok().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()),
         ocr: routes::receipts::ocr::detect_tools(),
     };
@@ -265,6 +267,10 @@ async fn main() -> anyhow::Result<()> {
     }
     let files = infra::files::Files::from_env(&data_dir)?;
     tracing::info!("Files are kept in {}", files.place);
+    match infra::crypt::cipher() {
+        Some(_) => tracing::info!("Encryption at rest: on (receipts, photos and saved secrets are sealed with AES-256-GCM)."),
+        None => tracing::warn!("Encryption at rest: OFF. Set VANTORA_DATA_KEY to seal stored files and secrets."),
+    }
     let st = AppState { db: pool, cfg, files };
 
     if env("SEED_DEMO", "false") == "true" {
@@ -307,7 +313,43 @@ async fn main() -> anyhow::Result<()> {
     routes::it::devices::spawn_housekeeping(st.db.clone());
     routes::kitchen::lunch::spawn_sync(st.db.clone());
 
-    let app = app_router(st.clone());
+    // Files and secrets stored before encryption was turned on are sealed in the background.
+    if infra::crypt::cipher().is_some() {
+        let (f, db) = (st.files.clone(), st.db.clone());
+        tokio::spawn(async move {
+            match f.encrypt_existing().await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!("Encrypted {n} file(s) stored before encryption was on."),
+                Err(e) => tracing::error!("Encrypting stored files: {e}"),
+            }
+            match seal_saved_secrets(&db).await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!("Encrypted {n} saved secret(s)."),
+                Err(e) => tracing::error!("Encrypting saved secrets: {e}"),
+            }
+        });
+    }
+
+    let tls = if https {
+        let dir = std::env::var("TLS_DIR").map(PathBuf::from).unwrap_or_else(|_| data_dir.join("tls"));
+        let mut names = vec![st.cfg.app_url.clone(), st.cfg.console_url.clone()];
+        names.extend(st.cfg.phone_url.clone());
+        names.extend(env("TLS_HOSTS", "").split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
+        let t = infra::tls::load_or_create(&dir, infra::tls::hosts_from(&names))?;
+        tracing::info!("HTTPS: on (Vantora's own certificate; the CA is at /vantora-ca.crt).");
+        Some(t)
+    } else {
+        tracing::warn!("HTTPS: off. Set HTTPS=on to encrypt traffic on the office network.");
+        None
+    };
+    let mut app = app_router(st.clone());
+    if let Some(t) = &tls {
+        // The public CA certificate, for setting up other computers' browsers (never the key).
+        let pem = t.ca_pem.clone();
+        app = app.route("/vantora-ca.crt", get(move || async move {
+            ([(header::CONTENT_TYPE, "application/x-x509-ca-cert"), (header::CONTENT_DISPOSITION, "attachment; filename=\"vantora-ca.crt\"")], pem)
+        }));
+    }
     let console = console_router(st.clone());
     let l1 = tokio::net::TcpListener::bind(app_bind).await?;
     let l2 = tokio::net::TcpListener::bind(console_bind).await?;
@@ -317,10 +359,26 @@ async fn main() -> anyhow::Result<()> {
     infra::shield::load_blocks(&st).await;
     infra::shield::start_sweeper();
     tokio::try_join!(
-        axum::serve(l1, app.into_make_service_with_connect_info::<SocketAddr>()),
+        infra::tls::serve(l1, app, tls.map(|t| t.config)),
         axum::serve(l2, console.into_make_service_with_connect_info::<SocketAddr>())
     )?;
     Ok(())
+}
+
+/// Secrets saved before encryption was on (Microsoft 365 app secret, street-view token) are sealed.
+async fn seal_saved_secrets(db: &sqlx::PgPool) -> anyhow::Result<usize> {
+    let mut n = 0;
+    let rows: Vec<(String, String)> = crate::db::query_as("SELECT tenant_id, client_secret FROM kitchen_m365 WHERE client_secret IS NOT NULL AND client_secret <> ''").fetch_all(db).await?;
+    for (id, v) in rows.into_iter().filter(|(_, v)| !infra::crypt::is_sealed_text(v)) {
+        crate::db::query("UPDATE kitchen_m365 SET client_secret = ? WHERE tenant_id = ?").bind(infra::crypt::seal_text(&v)).bind(&id).execute(db).await?;
+        n += 1;
+    }
+    let rows: Vec<(String, String)> = crate::db::query_as("SELECT id, street_view_token FROM tenants WHERE street_view_token IS NOT NULL AND street_view_token <> ''").fetch_all(db).await?;
+    for (id, v) in rows.into_iter().filter(|(_, v)| !infra::crypt::is_sealed_text(v)) {
+        crate::db::query("UPDATE tenants SET street_view_token = ? WHERE id = ?").bind(infra::crypt::seal_text(&v)).bind(&id).execute(db).await?;
+        n += 1;
+    }
+    Ok(n)
 }
 
 #[cfg(test)]

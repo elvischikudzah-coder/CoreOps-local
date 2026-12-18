@@ -37,6 +37,8 @@ class Session extends ChangeNotifier {
   Future<void> load() async {
     final p = await SharedPreferences.getInstance();
     server = p.getString('server');
+    // Older versions used plain http on the Wi-Fi: Vantora is https only now.
+    if (server != null && server!.startsWith('http://')) { server = cleanServer(server!); await p.setString('server', server!); }
     company = p.getString('company');
     lastEmail = p.getString('last_email');
     try { token = await _secure.read(key: 'token'); } catch (_) {}
@@ -56,11 +58,10 @@ class Session extends ChangeNotifier {
 
   static String cleanServer(String input) {
     var s = input.trim().replaceAll(RegExp(r'/+$'), '');
-    final scheme = RegExp(r'^(https?)://', caseSensitive: false).firstMatch(s);
-    if (scheme != null) return '${scheme[1]!.toLowerCase()}://${s.substring(scheme.end)}';
-    final local = RegExp(r'^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)', caseSensitive: false).hasMatch(s);
-    if (s.isNotEmpty) s = '${local ? 'http' : 'https'}://$s';
-    return s;
+    // Always https: Vantora encrypts every connection, also on the office Wi-Fi.
+    final scheme = RegExp(r'^https?://', caseSensitive: false).firstMatch(s);
+    if (scheme != null) s = s.substring(scheme.end);
+    return s.isEmpty ? s : 'https://$s';
   }
 
   /// Sign in with company email and password (same rules as the web).
@@ -251,7 +252,7 @@ class Api {
   static String _unreachable(String url) {
     final host = Uri.tryParse(url)?.host ?? '';
     if (host == 'localhost' || host.startsWith('127.')) {
-      return "Vantora can't be reached at $host. On a phone, \"$host\" is the phone itself: enter your computer's address instead, such as http://192.168.1.20:8080.";
+      return "Vantora can't be reached at $host. On a phone, \"$host\" is the phone itself: enter your computer's address instead, such as https://192.168.1.20:8080.";
     }
     return "You're offline or Vantora can't be reached.";
   }
