@@ -1,6 +1,7 @@
 #!/bin/sh
 # Puts the checked-out version live on this computer (run by the "Go live" job).
-# Builds first, so the running server stops only for the swap. Never touches the database
+# Builds first and rehearses on a copy of the database, so the running server stops only for the
+# swap. Never touches the database
 # container or the public link. If the new version isn't healthy, the previous one comes back.
 set -eu
 
@@ -8,6 +9,9 @@ ENV_FILE=${ENV_FILE:-/project/.env}
 BACKUPS=${BACKUPS:-/backups}
 KEEP=10
 [ -f "$ENV_FILE" ] || { echo "No settings file at $ENV_FILE; nothing was changed."; exit 1; }
+# A full disk would stop the live database too. /project is on the computer's own drive.
+free=$(df -Pk "$(dirname "$ENV_FILE")" | awk 'NR==2 {print int($4 / 1048576)}')
+[ "$free" -ge 4 ] || { echo "Only $free GB is free on the computer's drive; a release needs at least 4. Nothing was changed."; exit 1; }
 dc() { docker compose -p vantora --env-file "$ENV_FILE" -f docker-compose.yml "$@"; }
 
 wait_healthy() {
@@ -38,6 +42,13 @@ mv "$file.part" "$file"
 chmod 600 "$file"
 ls -1t "$BACKUPS"/*.dump | tail -n +$((KEEP + 1)) | while read -r old; do rm -f "$old"; done
 echo "Saved $(basename "$file") ($(du -h "$file" | cut -f1))"
+
+echo "== Rehearsing on a copy of the live database"
+if ! sh ci/rehearse.sh vantora-app:latest "$file"; then
+  for s in app ocr-worker; do docker tag "vantora-$s:previous" "vantora-$s:latest"; done
+  echo "Stopped before going live. Vantora was not touched."
+  exit 1
+fi
 
 echo "== Going live"
 if dc up -d --no-deps app ocr-worker && wait_healthy; then

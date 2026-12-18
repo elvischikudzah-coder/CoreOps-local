@@ -2,3 +2,5 @@
 ci/**/*.sh text eol=lf
 ci/*.sh text eol=lf
 .forgejo/**/*.yml text eol=lf
+# The live database remembers the exact bytes of every migration: never convert their line endings.
+backend/migrations/*.sql -text

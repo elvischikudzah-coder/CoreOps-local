@@ -28,8 +28,9 @@ Windows apps are still built by hand.
 
 ## Going live
 
-`ci/deploy.sh` builds the new version while the old one keeps running, backs up the database, swaps
-the containers, and waits for the health check. If the new version isn't healthy, the previous one is
+`ci/deploy.sh` builds the new version while the old one keeps running, backs up the database, and
+starts the new version on a private copy of it (`ci/rehearse.sh`). Only if that works does it swap the
+containers and wait for the health check. It needs 4 GB free on the computer's drive. If the new version isn't healthy, the previous one is
 put back and the run is marked failed.
 
 If the new version already changed the database, the previous one can't start. Then either push a fix,
@@ -44,6 +45,9 @@ docker tag vantora-app:previous vantora-app:latest && docker compose up -d --no-
 
 The last 10 backups are kept in the `vantora-ci_db-backups` volume. They are on this computer too, so
 they don't replace a backup kept somewhere else. They hold the database only, not receipt files.
+
+Never edit a migration that has already gone live, not even its line endings: the server refuses to
+start when one has changed. Add a new migration instead.
 
 ## Setting it up
 
