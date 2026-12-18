@@ -53,3 +53,6 @@ ocr-worker/models/
 
 # Cloudflare tunnel program (downloaded, not committed)
 tools/cloudflared/
+
+# Private notes with passwords in them
+*.private.*
