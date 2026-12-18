@@ -65,12 +65,21 @@ class Session extends ChangeNotifier {
   }
 
   /// Sign in with company email and password (same rules as the web).
-  Future<void> signInWithPassword(String serverUrl, String email, String password) async {
+  /// False: the password is right, and the code from the person's authenticator app ([otp]) is
+  /// needed too (Company Admins and Finance).
+  Future<bool> signInWithPassword(String serverUrl, String email, String password, {String? otp}) async {
     final s = cleanServer(serverUrl);
-    final r = await Api.raw('POST', '$s/api/mobile/login', body: {'email': email.trim(), 'password': password, 'device_name': '${Platform.operatingSystem} phone'});
+    // Marks this phone as one the person has signed in on, so a stranger guessing their password
+    // elsewhere can't lock them out here.
+    String? known;
+    try { known = await _secure.read(key: 'known_device'); } catch (_) {}
+    final r = await Api.raw('POST', '$s/api/mobile/login', body: {'email': email.trim(), 'password': password, 'device_name': '${Platform.operatingSystem} phone', 'otp': ?otp, 'device': ?known});
+    if (r is Map && r['two_step'] != null) return false;
+    if (r is Map && r['device'] is String) { try { await _secure.write(key: 'known_device', value: r['device'] as String); } catch (_) {} }
     lastEmail = email.trim();
     (await SharedPreferences.getInstance()).setString('last_email', lastEmail!);
     await _start(s, r as Map);
+    return true;
   }
 
   /// Exchange a one-time code (QR or typed) for a session.

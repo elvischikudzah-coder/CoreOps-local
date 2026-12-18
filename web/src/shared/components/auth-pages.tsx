@@ -297,6 +297,10 @@ export function LoginPage({ v, onSuccess, garage }: { v: AuthVariant; onSuccess:
   const [error, setError] = useState('')
   const [ok, setOk] = useState(false)
   const [busy, setBusy] = useState(false)
+  // Two-step sign-in (Company Admins, Finance, operators): a code from an authenticator app.
+  const [step, setStep] = useState<{ two_step: 'code' | 'setup'; secret?: string; qr_svg?: string } | null>(null)
+  const [otp, setOtp] = useState('')
+  const [recovery, setRecovery] = useState<string[] | null>(null)
   // Wrong details: the fields turn red and a warning shows at the top; right ones: green, then in.
   const state = error ? 'error' : ok ? 'success' : undefined
   const submit = async (e: FormEvent) => {
@@ -304,8 +308,10 @@ export function LoginPage({ v, onSuccess, garage }: { v: AuthVariant; onSuccess:
     setError('')
     setBusy(true)
     try {
-      await api(`${v.base}/login`, { body: garage ? { email, password, garage: true } : { email, password } })
+      const r = await api<any>(`${v.base}/login`, { body: { email, password, ...(garage ? { garage: true } : {}), ...(step ? { otp } : {}) } })
+      if (r.two_step) { setStep(r); setOtp(''); return }
       if (v.base === '/api/auth') { if (garage) localStorage.setItem(GARAGE_KEY, '1'); else localStorage.removeItem(GARAGE_KEY) }
+      if (r.recovery_codes) { setRecovery(r.recovery_codes); return }
       setOk(true)
       setTimeout(onSuccess, 650)
     } catch (err) {
@@ -315,6 +321,47 @@ export function LoginPage({ v, onSuccess, garage }: { v: AuthVariant; onSuccess:
     }
   }
   const edit = (f: (x: string) => void) => (x: string) => { f(x); if (error) setError('') }
+  if (recovery) return (
+    <AuthLayout v={v}>
+      <AuthHeading title="Save your recovery codes" sub="If you lose your phone, each code signs you in once. They are shown only now." />
+      <ul className="grid grid-cols-2 gap-2 rounded-2xl border border-line bg-muted p-4 text-center font-mono text-[13px] text-ink">{recovery.map((c) => <li key={c}>{c}</li>)}</ul>
+      <div className="mt-4 space-y-3">
+        <button type="button" className="btn-secondary w-full justify-center" onClick={() => {
+          const a = document.createElement('a')
+          a.href = URL.createObjectURL(new Blob([`Vantora recovery codes for ${email}\nEach code works once. Keep them somewhere safe.\n\n${recovery.join('\n')}\n`], { type: 'text/plain' }))
+          a.download = 'vantora-recovery-codes.txt'
+          a.click()
+        }}>Download the codes</button>
+        <button type="button" className={AUTH_BTN} onClick={onSuccess}>I’ve saved them, open Vantora</button>
+      </div>
+    </AuthLayout>
+  )
+  if (step) return (
+    <AuthLayout v={v}>
+      <AuthHeading title={step.two_step === 'setup' ? 'Set up two-step sign-in' : 'Enter your code'} sub={step.two_step === 'setup'
+        ? 'Your account can see sensitive company data, so it needs a code from your phone as well as your password.' : 'Open the authenticator app on your phone and type the 6-digit code for Vantora.'} />
+      {error && <div role="alert" className="mb-4"><Notice tone="error">{error}</Notice></div>}
+      {ok && <div role="status" className="mb-4"><Notice tone="success" title="Signed in">Opening Vantora…</Notice></div>}
+      {step.two_step === 'setup' && (
+        <div className="mb-5 space-y-3 text-[13px] text-ink-2">
+          <p>1. Install an authenticator app on your phone, such as Google Authenticator or Microsoft Authenticator.</p>
+          <p>2. In that app, scan this QR code:</p>
+          <div className="mx-auto w-fit rounded-2xl bg-white p-2" role="img" aria-label="QR code for your authenticator app" dangerouslySetInnerHTML={{ __html: step.qr_svg ?? '' }} />
+          <details><summary className="cursor-pointer text-ink-3">Can’t scan it?</summary><p className="mt-2">Type this key in the app instead:</p><code className="mt-1 block break-all rounded bg-muted p-2 text-ink">{step.secret}</code></details>
+          <p>3. Type the 6-digit code the app shows:</p>
+        </div>
+      )}
+      <form onSubmit={submit} className="space-y-4" noValidate>
+        <div>
+          <AuthLabel htmlFor="login-otp">{step.two_step === 'setup' ? '6-digit code' : 'Code'}</AuthLabel>
+          <IconInput icon={Lock} id="login-otp" value={otp} onChange={(e) => edit(setOtp)(e.target.value)} aria-invalid={!!error} autoComplete="one-time-code" maxLength={14} placeholder="123456" required autoFocus />
+          {step.two_step === 'code' && <p className="mt-2 text-xs text-ink-3">Lost your phone? Type one of your recovery codes, or ask another Company Admin to reset two-step sign-in.</p>}
+        </div>
+        <button className={AUTH_BTN} disabled={busy || ok || otp.trim().length < 6}>{busy && <Spinner />}Continue</button>
+        <button type="button" className="flex w-full items-center justify-center gap-1 text-[13px] text-primary hover:underline" onClick={() => { setStep(null); setOtp(''); setPassword(''); setError('') }}><ArrowLeft aria-hidden className="h-3.5 w-3.5" />Back to sign in</button>
+      </form>
+    </AuthLayout>
+  )
   return (
     <AuthLayout v={v} tab="signin" signInTo={garage ? GARAGE_SIGNIN : '/login'}>
       <AuthHeading title={garage ? 'Garage sign-in' : 'Welcome to Vantora'} sub={garage ? 'For workshops that service company vehicles. Use the email the Fleet Manager added for you.' : v.emailHint} />

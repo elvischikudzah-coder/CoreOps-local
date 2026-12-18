@@ -1,7 +1,16 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// The release signing key lives outside the project (%USERPROFILE%/.vantora-signing), never in Git.
+// Back it up: without it, phones can't be given updates of the app.
+val signing = Properties().apply {
+    val f = File(System.getProperty("user.home"), ".vantora-signing/key.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
 }
 
 android {
@@ -36,11 +45,20 @@ android {
     // Without the argument a release only talks https.
     if (project.hasProperty("lanTest")) sourceSets.getByName("release").res.srcDir("src/profile/res")
 
+    signingConfigs {
+        if (signing.containsKey("storeFile")) create("release") {
+            storeFile = file(signing.getProperty("storeFile"))
+            storePassword = signing.getProperty("storePassword")
+            keyAlias = signing.getProperty("keyAlias")
+            keyPassword = signing.getProperty("keyPassword")
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // No key on this computer: the release is left unsigned (phones refuse it), never
+            // signed with the well-known debug key.
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }

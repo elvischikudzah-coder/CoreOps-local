@@ -21,7 +21,8 @@ class _SignInScreenState extends State<SignInScreen> {
   final email = TextEditingController(text: Session.i.lastEmail ?? '');
   final password = TextEditingController();
   final code = TextEditingController();
-  bool busy = false, hide = true, withCode = false, pasted = false;
+  final otp = TextEditingController();
+  bool busy = false, hide = true, withCode = false, pasted = false, askOtp = false;
   String? error;
 
   @override
@@ -57,7 +58,11 @@ class _SignInScreenState extends State<SignInScreen> {
 
   Future<void> _password() async {
     if (email.text.trim().isEmpty || password.text.isEmpty) { setState(() => error = 'Enter your work email and password.'); return; }
-    await _run(() => Session.i.signInWithPassword(server.text, email.text, password.text));
+    if (askOtp && otp.text.trim().length < 6) { setState(() => error = 'Type the 6-digit code from your authenticator app.'); return; }
+    await _run(() async {
+      final done = await Session.i.signInWithPassword(server.text, email.text, password.text, otp: askOtp ? otp.text.trim() : null);
+      if (!done && mounted) setState(() { askOtp = true; otp.clear(); });
+    });
   }
 
   Future<void> _code() async {
@@ -126,6 +131,17 @@ class _SignInScreenState extends State<SignInScreen> {
                         suffixIcon: IconButton(tooltip: hide ? 'Show password' : 'Hide password', icon: Icon(hide ? Icons.visibility_outlined : Icons.visibility_off_outlined), onPressed: () => setState(() => hide = !hide)),
                       ),
                     ),
+                    if (askOtp) ...[
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: otp,
+                        autofocus: true,
+                        autocorrect: false,
+                        autofillHints: const [AutofillHints.oneTimeCode],
+                        onSubmitted: (_) => _password(),
+                        decoration: const InputDecoration(labelText: 'Code from your authenticator app', helperText: 'Or one of your recovery codes', prefixIcon: Icon(Icons.pin_outlined)),
+                      ),
+                    ],
                   ] else ...[
                     OutlinedButton.icon(onPressed: busy ? null : _scan, icon: const Icon(Icons.qr_code_scanner), label: const Text('Scan QR code')),
                     const SizedBox(height: 12),

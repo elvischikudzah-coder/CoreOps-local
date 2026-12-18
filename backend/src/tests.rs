@@ -38,6 +38,7 @@ async fn setup_with(demo: bool) -> (Router, Router, AppState) {
             web_dir: dir.clone(),
             email: None,
             secure_cookies: false,
+            two_step: false, // on in its own test
             google_maps_key: None,
             ocr: None,
         },
@@ -85,12 +86,14 @@ impl Client {
             None => b.body(Body::empty()).unwrap(),
         };
         let res = self.app.clone().oneshot(req).await.unwrap();
-        if let Some(sc) = res.headers().get(header::SET_COOKIE) {
-            let s = sc.to_str().unwrap();
-            let kv = s.split(';').next().unwrap().to_string();
-            if !kv.ends_with('=') {
-                self.cookie = Some(kv);
-            }
+        // Kept like a browser does: the session and the "known device" cookie.
+        for sc in res.headers().get_all(header::SET_COOKIE) {
+            let kv = sc.to_str().unwrap().split(';').next().unwrap().to_string();
+            if kv.ends_with('=') { continue; }
+            let name = kv.split('=').next().unwrap().to_string();
+            let mut all: Vec<String> = self.cookie.iter().flat_map(|c| c.split("; ")).filter(|c| c.split('=').next() != Some(name.as_str())).map(String::from).collect();
+            all.push(kv);
+            self.cookie = Some(all.join("; "));
         }
         let status = res.status();
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
@@ -705,6 +708,118 @@ async fn it_adds_a_phone_on_the_portal_and_the_app_links_it_in_the_background() 
     assert_eq!(it.req("DELETE", &format!("/api/devices/invites/{}", inv2["id"].as_str().unwrap()), None).await.0, StatusCode::OK);
     let open: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM device_invites WHERE used_at IS NULL AND cancelled_at IS NULL").fetch_one(&st.db).await.unwrap();
     assert_eq!(open, 0);
+}
+
+/// The phone says which phone it is: an employee must not be able to take over a colleague's.
+#[tokio::test]
+async fn a_phone_cannot_claim_to_be_a_colleagues_phone() {
+    let (app, _, st) = setup().await;
+    let (mut it, _) = Client::login(&app, "it@demo.co.zw", PW).await;
+    let id = |e: &'static str| { let db = st.db.clone(); async move { crate::db::query_scalar::<_, String>("SELECT id FROM users WHERE email = ?").bind(e).fetch_one(&db).await.unwrap() } };
+    let (chipo, tariro) = (id("chipo@demo.co.zw").await, id("tariro@demo.co.zw").await);
+    let session = |email: &'static str| { let app = app.clone(); async move {
+        phone_req(&app, "POST", "/api/mobile/login", None, json!({"email": email, "password": PW})).await.1["token"].as_str().unwrap().to_string()
+    } };
+    let (chipo_s, tariro_s) = (session("chipo@demo.co.zw").await, session("tariro@demo.co.zw").await);
+
+    it.req("POST", "/api/devices/invites", Some(json!({"user_id": chipo}))).await;
+    let (_, l) = phone_req(&app, "POST", "/api/device/link", Some(&chipo_s), json!({"serial": "AID-chipo", "imei": "350000000000001", "model": "A"})).await;
+    let (device, token) = (l["device_id"].as_str().unwrap().to_string(), l["token"].as_str().unwrap().to_string());
+
+    // Tariro was added too, but her app claims Chipo's serial (any case), IMEI, or a registered phone's serial.
+    for fake in [json!({"serial": "aid-CHIPO"}), json!({"serial": "AID-x", "imei": "350000000000001"}), json!({"serial": "R58W30ABCD1"})] {
+        it.req("POST", "/api/devices/invites", Some(json!({"user_id": tariro}))).await;
+        let (s, r) = phone_req(&app, "POST", "/api/device/link", Some(&tariro_s), fake.clone()).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(r["token"].is_null(), "{fake} {r}");
+    }
+    // Chipo's phone still works and is still hers; IT was told.
+    assert_eq!(phone_req(&app, "POST", "/api/device/checkin", Some(&token), json!({})).await.0, StatusCode::OK);
+    let owner: String = crate::db::query_scalar("SELECT a.assigned_to FROM devices d JOIN it_assets a ON a.id = d.asset_id WHERE d.id = ?").bind(&device).fetch_one(&st.db).await.unwrap();
+    assert_eq!(owner, chipo);
+    let (_, notes) = it.req("GET", "/api/notifications", None).await;
+    assert!(notes["items"].as_array().unwrap().iter().any(|x| x["kind"] == "device.link_refused"));
+
+    // Her own phone links, and Chipo can link the same phone again after a reinstall.
+    it.req("POST", "/api/devices/invites", Some(json!({"user_id": tariro}))).await;
+    assert!(phone_req(&app, "POST", "/api/device/link", Some(&tariro_s), json!({"serial": "AID-tariro"})).await.1["token"].is_string());
+    it.req("POST", "/api/devices/invites", Some(json!({"user_id": chipo}))).await;
+    assert_eq!(phone_req(&app, "POST", "/api/device/link", Some(&chipo_s), json!({"serial": "AID-chipo"})).await.1["device_id"], device.as_str());
+}
+
+#[tokio::test]
+async fn two_step_sign_in_for_admins_finance_and_operators() {
+    use crate::security::two_step;
+    let (_, _, mut st) = setup().await;
+    st.cfg.two_step = true;
+    let (app, console) = (app_router(st.clone()), console_router(st.clone()));
+    const A: &str = "admin@demo.co.zw";
+    let body = |otp: &str| json!({"email": A, "password": PW, "otp": otp});
+
+    // Employees sign in as before. A wrong password says nothing about two-step.
+    let (mut chipo, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
+    assert_eq!(chipo.req("GET", "/api/me", None).await.0, StatusCode::OK);
+    let (s, r) = Client::new(&app).req("POST", "/api/auth/login", Some(json!({"email": A, "password": "wrong-password-1"}))).await;
+    assert_eq!((s, r["two_step"].is_null()), (StatusCode::UNAUTHORIZED, true));
+
+    // The phone app can't skip it. On the web: a QR code, and no session until the code is right.
+    assert_eq!(phone_req(&app, "POST", "/api/mobile/login", None, json!({"email": A, "password": PW})).await.0, StatusCode::BAD_REQUEST);
+    let mut c = Client::new(&app);
+    let (_, r) = c.req("POST", "/api/auth/login", Some(body(""))).await;
+    assert_eq!(r["two_step"], "setup");
+    assert!(r["qr_svg"].as_str().unwrap().contains("<svg"));
+    assert_eq!(c.req("GET", "/api/me", None).await.0, StatusCode::UNAUTHORIZED);
+    let secret = r["secret"].as_str().unwrap().to_string();
+    assert_eq!(c.req("POST", "/api/auth/login", Some(body(""))).await.1["secret"], secret.as_str(), "a reload shows the same QR code");
+    assert_eq!(c.req("POST", "/api/auth/login", Some(body("000000"))).await.0, StatusCode::UNAUTHORIZED);
+    let code = two_step::code_now(&secret);
+    let (_, r) = c.req("POST", "/api/auth/login", Some(body(&code))).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let recovery: Vec<String> = r["recovery_codes"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+    assert_eq!(recovery.len(), 8);
+    assert_eq!(c.req("GET", "/api/me", None).await.0, StatusCode::OK);
+
+    // From now on: the password alone isn't enough, a used code is refused, a recovery code works once.
+    let mut d = Client::new(&app);
+    let (_, r) = d.req("POST", "/api/auth/login", Some(body(""))).await;
+    assert_eq!((r["two_step"].as_str(), r["secret"].is_null()), (Some("code"), true));
+    assert_eq!(phone_req(&app, "POST", "/api/mobile/login", None, json!({"email": A, "password": PW})).await.1["two_step"], "code");
+    assert_eq!(d.req("POST", "/api/auth/login", Some(body(&code))).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(d.req("POST", "/api/auth/login", Some(body(&recovery[0].to_lowercase()))).await.1["ok"], true);
+    assert_eq!(Client::new(&app).req("POST", "/api/auth/login", Some(body(&recovery[0]))).await.0, StatusCode::UNAUTHORIZED);
+
+    // Wrong codes lock like wrong passwords, also with the right password in between.
+    let mut e = Client::new(&app);
+    for _ in 0..5 { e.req("POST", "/api/auth/login", Some(body("000000"))).await; e.req("POST", "/api/auth/login", Some(body(""))).await; }
+    assert_eq!(e.req("POST", "/api/auth/login", Some(body(&recovery[1]))).await.0, StatusCode::UNAUTHORIZED);
+
+    // Nobody but another Company Admin (or maintenance) resets it; not even for yourself.
+    let admin_id: String = crate::db::query_scalar("SELECT id FROM users WHERE email = ?").bind(A).fetch_one(&st.db).await.unwrap();
+    let path = format!("/api/admin/users/{admin_id}/reset-two-step");
+    assert_eq!(chipo.req("POST", &path, None).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(c.req("POST", &path, None).await.0, StatusCode::BAD_REQUEST);
+
+    // The operator console asks too.
+    crate::db::query("UPDATE platform_users SET password_hash = ?, status = 'active'").bind(crate::util::hash_password(PW).unwrap()).execute(&st.db).await.unwrap();
+    let (_, r) = Client::new(&console).req("POST", "/api/console/auth/login", Some(json!({"email": "superadmin@vantora.local", "password": PW}))).await;
+    assert_eq!(r["two_step"], "setup");
+}
+
+/// Guessing at someone's account must not lock them out on the browser they always use.
+#[tokio::test]
+async fn a_stranger_cannot_lock_the_owner_out() {
+    let (app, _, _) = setup().await;
+    let body = |pw: &str| Some(json!({"email": "chipo@demo.co.zw", "password": pw}));
+    let (mut own, _) = Client::login(&app, "chipo@demo.co.zw", PW).await;
+    let mut stranger = Client::new(&app);
+    for _ in 0..5 { stranger.req("POST", "/api/auth/login", body("guess-number-1")).await; }
+    assert_eq!(stranger.req("POST", "/api/auth/login", body(PW)).await.0, StatusCode::UNAUTHORIZED, "locked for strangers");
+    assert_eq!(own.req("POST", "/api/auth/login", body(PW)).await.0, StatusCode::OK, "but not on the owner's browser");
+    // The mark is only worth its own five tries, and only for that person.
+    for _ in 0..5 { own.req("POST", "/api/auth/login", body("guess-number-1")).await; }
+    assert_eq!(own.req("POST", "/api/auth/login", body(PW)).await.0, StatusCode::UNAUTHORIZED);
+    let (mut other, _) = Client::login(&app, "tariro@demo.co.zw", PW).await;
+    assert_eq!(other.req("POST", "/api/auth/login", body(PW)).await.0, StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]

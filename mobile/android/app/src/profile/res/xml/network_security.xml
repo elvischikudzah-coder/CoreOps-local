@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- HTTPS only. Trusted: the phone's usual certificate authorities, plus Vantora's own (made by the
-     Vantora server for the office Wi-Fi; it can only vouch for private network addresses). -->
+     Vantora server for the office Wi-Fi; the only host name it may vouch for is localhost). -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>

@@ -1,5 +1,5 @@
-// Vantora's own certificate authority (HTTPS on the office network; made by the Vantora server,
-// and it can only vouch for private network addresses and localhost).
+// Vantora's own certificate authority (HTTPS on the office network; made by the Vantora server;
+// the only host name it may vouch for is localhost).
 //
 // The app's own requests trust it directly. The page itself is shown by WebView2, which trusts
 // what Windows trusts: the CA is added once to this Windows user's trusted certificates

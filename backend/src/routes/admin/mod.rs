@@ -273,6 +273,7 @@ async fn get_user(State(st): State<AppState>, u: AuthUser, Path(id): Path<String
     }
     let sessions: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM sessions WHERE user_id = ? AND expires_at > ?")
         .bind(&id).bind(now()).fetch_one(&st.db).await?;
+    let two_step: i64 = crate::db::query_scalar("SELECT COUNT(*) FROM users WHERE id = ? AND totp_secret IS NOT NULL").bind(&id).fetch_one(&st.db).await?;
     let activity: Vec<(String, String, Option<String>)> = crate::db::query_as(
         "SELECT created_at, action, target FROM audit_log WHERE tenant_id = ? AND actor_type <> 'platform' AND (actor_id = ? OR target = ?) ORDER BY id DESC LIMIT 20",
     ).bind(&u.tenant_id).bind(&id).bind(&user.email).fetch_all(&st.db).await?;
@@ -283,6 +284,7 @@ async fn get_user(State(st): State<AppState>, u: AuthUser, Path(id): Path<String
         "effective": effective,
         "portals": eff.portals,
         "active_sessions": sessions,
+        "two_step": two_step != 0,
         "activity": activity.into_iter().map(|(t, a, g)| json!({"time": t, "action": a, "target": g})).collect::<Vec<_>>(),
     })))
 }
@@ -344,6 +346,19 @@ async fn set_password(State(st): State<AppState>, u: AuthUser, Path(id): Path<St
     if id == u.id { return Err(bad("Use Profile → Security to change your own password.")); }
     auth::admin_set_user_password(&st, &id, &b.password).await?;
     u.audit(&st, "user.temporary_password_set", Some(&id), None).await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// The person lost their authenticator and recovery codes: they set up a new one at the next sign-in.
+/// Company Admins only, and never for yourself (someone at your unlocked computer could do that).
+async fn reset_two_step(State(st): State<AppState>, u: AuthUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
+    u.require("adm.users", "manage")?;
+    if u.role != "company_admin" { return Err(bad("Only a Company Admin can reset two-step sign-in.")); }
+    ensure_user_in_tenant(&st, &u.tenant_id, &id).await?;
+    if id == u.id { return Err(bad("Another Company Admin must reset your two-step sign-in.")); }
+    let email: String = crate::db::query_scalar("SELECT email FROM users WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
+    auth::reset_two_step(&st.db, auth::Realm::User, &email).await?;
+    u.audit(&st, "user.two_step_reset", Some(&email), None).await;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -802,6 +817,7 @@ pub fn routes(st: AppState) -> Router<AppState> {
         .route("/api/admin/users/delete", post(delete_confirm))
         .route("/api/admin/users/{id}/send-link", post(send_link))
         .route("/api/admin/users/{id}/set-password", post(set_password))
+        .route("/api/admin/users/{id}/reset-two-step", post(reset_two_step))
         .route("/api/admin/users/{id}/status", post(set_status))
         .route("/api/admin/users/{id}/groups", put(put_user_groups))
         .route("/api/admin/users/{id}/overrides", put(put_overrides))

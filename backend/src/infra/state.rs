@@ -15,6 +15,8 @@ pub struct Config {
     /// Resend (email delivery). None = emails stay in the local inbox only.
     pub email: Option<EmailConfig>,
     pub secure_cookies: bool,
+    /// Company Admins, Finance and platform operators also need a code from an authenticator app.
+    pub two_step: bool,
     /// Google Maps JavaScript API browser key. None = styled OpenStreetMap fallback.
     pub google_maps_key: Option<String>,
     /// Local Tesseract (and Poppler for PDFs). None = OCR uploads are refused with a clear message.

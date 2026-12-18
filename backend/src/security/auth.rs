@@ -326,6 +326,9 @@ pub struct LoginBody {
     /// main page.
     #[serde(default)]
     garage: bool,
+    /// Two-step sign-in: the code from the authenticator app, or a recovery code.
+    #[serde(default)]
+    otp: Option<String>,
 }
 
 pub const GARAGE_PAGE_ONLY: &str = "This is a garage account. Sign in on the garage sign-in page.";
@@ -364,46 +367,115 @@ struct LoginRow {
     email: String,
     password_hash: Option<String>,
     status: String,
-    failed_logins: i64,
     locked_until: Option<String>,
     guest_expires_at: Option<String>,
     tenant_status: Option<String>,
     email_domain: Option<String>,
     /// An account at an outside garage: signs in with the garage's own email address.
     outside: i64,
+    role: String,
+    totp_secret: Option<String>,
+    totp_pending: Option<String>,
+}
+
+pub struct LoginOk {
+    pub id: String,
+    pub tenant: Option<String>,
+    pub email: String,
+    /// Marks this browser or phone as one the person has signed in on (see known_devices).
+    pub device: String,
+    /// Only right after two-step sign-in is set up: shown once.
+    pub recovery: Option<Vec<String>>,
+}
+
+pub enum Login {
+    Ok(LoginOk),
+    /// The password is right; the code from the authenticator app is needed too.
+    NeedCode,
+    /// The password is right; this account must set up an authenticator app first.
+    Setup { secret: String, email: String },
+}
+
+const DEVICE_DAYS: i64 = 180;
+
+impl Realm {
+    fn device_cookie(self) -> &'static str {
+        match self { Realm::User => "vantora_device", Realm::Platform => "vantora_console_device" }
+    }
+}
+
+/// Removes someone's authenticator and recovery codes, and signs them out. True if the account exists.
+pub async fn reset_two_step(db: &sqlx::PgPool, realm: Realm, email: &str) -> AppResult<bool> {
+    let tbl = realm.users_table();
+    let id: Option<String> = crate::db::query_scalar(&format!("UPDATE {tbl} SET totp_secret = NULL, totp_pending = NULL WHERE email = ? RETURNING id")).bind(email).fetch_optional(db).await?;
+    let Some(id) = id else { return Ok(false) };
+    crate::db::query("DELETE FROM recovery_codes WHERE realm = ? AND user_id = ?").bind(realm.subject()).bind(&id).execute(db).await?;
+    crate::db::query(&format!("DELETE FROM {} WHERE user_id = ?", realm.sessions_table())).bind(&id).execute(db).await?;
+    Ok(true)
+}
+
+/// Checks a two-step code and uses it up (each code, and each recovery code, works once).
+async fn use_code(st: &AppState, realm: Realm, u: &LoginRow, sealed: &str, code: &str) -> AppResult<bool> {
+    let code: String = code.chars().filter(|c| !c.is_whitespace() && *c != '-').collect::<String>().to_uppercase();
+    if code.len() == 6 {
+        let secret = crate::infra::crypt::open_text(sealed);
+        let Some(step) = super::two_step::step_of(&secret, &code, chrono::Utc::now().timestamp()) else { return Ok(false) };
+        let tbl = realm.users_table();
+        return Ok(crate::db::query(&format!("UPDATE {tbl} SET totp_last_step = ? WHERE id = ? AND totp_last_step < ?"))
+            .bind(step).bind(&u.id).bind(step).execute(&st.db).await?.rows_affected() == 1);
+    }
+    Ok(crate::db::query("UPDATE recovery_codes SET used_at = ? WHERE realm = ? AND user_id = ? AND code_hash = ? AND used_at IS NULL")
+        .bind(now()).bind(realm.subject()).bind(&u.id).bind(sha256_hex(code.as_bytes())).execute(&st.db).await?.rows_affected() == 1)
 }
 
 async fn login_impl(st: &AppState, realm: Realm, jar: CookieJar, body: LoginBody) -> AppResult<(CookieJar, Json<Value>)> {
-    let (id, tenant_id, email) = verify_login(st, realm, &body.email, &body.password).await?;
+    let device = jar.get(realm.device_cookie()).map(|c| c.value().to_string());
+    let ok = match verify_login(st, realm, &body.email, &body.password, body.otp.as_deref(), device.as_deref()).await? {
+        Login::Ok(ok) => ok,
+        Login::NeedCode => return Ok((jar, Json(json!({ "ok": false, "two_step": "code" })))),
+        Login::Setup { secret, email } => {
+            let qr = qrcode::QrCode::new(super::two_step::uri(&email, &secret).as_bytes())
+                .map_err(|e| AppError::Internal(anyhow::anyhow!("qr: {e}")))?
+                .render::<qrcode::render::svg::Color>().min_dimensions(200, 200).quiet_zone(true).build();
+            return Ok((jar, Json(json!({ "ok": false, "two_step": "setup", "secret": secret, "qr_svg": qr }))));
+        }
+    };
     if realm == Realm::User {
         // Checked after the password, so the pages don't tell a stranger which kind an email is.
-        let role: String = crate::db::query_scalar("SELECT role FROM users WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
+        let role: String = crate::db::query_scalar("SELECT role FROM users WHERE id = ?").bind(&ok.id).fetch_one(&st.db).await?;
         if role == "garage" && !body.garage { return Err(AppError::Unauthorized(GARAGE_PAGE_ONLY.into())); }
         if role != "garage" && body.garage { return Err(AppError::Unauthorized(STAFF_PAGE_ONLY.into())); }
     }
-    let token = create_session(st, realm, &id, tenant_id.as_deref()).await?;
-    audit::log(&st.db, tenant_id.as_deref(), realm.subject(), Some(&id), Some(&email), "auth.login", None, None).await;
-    Ok((jar.add(session_cookie(st, realm, token)), Json(json!({ "ok": true }))))
+    let token = create_session(st, realm, &ok.id, ok.tenant.as_deref()).await?;
+    audit::log(&st.db, ok.tenant.as_deref(), realm.subject(), Some(&ok.id), Some(&ok.email), "auth.login", None, None).await;
+    let mut known = Cookie::new(realm.device_cookie(), ok.device);
+    known.set_http_only(true);
+    known.set_same_site(SameSite::Strict);
+    known.set_path("/api");
+    known.set_secure(st.cfg.secure_cookies);
+    known.set_max_age(time::Duration::days(DEVICE_DAYS));
+    Ok((jar.add(known).add(session_cookie(st, realm, token)), Json(json!({ "ok": true, "recovery_codes": ok.recovery }))))
 }
 
 /// Checks an email + password with every sign-in rule (company domain, lockout after failed
-/// attempts, inactive accounts and companies, expired guests). Used by the web and the mobile app.
-/// Returns (user id, company id, email).
-pub async fn verify_login(st: &AppState, realm: Realm, email_in: &str, password: &str) -> AppResult<(String, Option<String>, String)> {
-    let body = LoginBody { email: email_in.to_string(), password: password.to_string(), garage: false };
-    let email = normalize_email(&body.email);
+/// attempts, two-step codes, inactive accounts and companies, expired guests). Used by the web and
+/// the mobile app. `device`: the mark from an earlier sign-in on this browser or phone, which has
+/// its own count of wrong passwords, so a stranger can't lock the owner out.
+pub async fn verify_login(st: &AppState, realm: Realm, email_in: &str, password: &str, otp: Option<&str>, device: Option<&str>) -> AppResult<Login> {
+    let wrong = || AppError::Unauthorized(BAD_LOGIN.into());
+    let email = normalize_email(email_in);
     if !valid_email(&email) {
         return Err(bad("Enter your company email address."));
     }
     let row: Option<LoginRow> = match realm {
         Realm::User => crate::db::query_as(
-            "SELECT u.id, u.tenant_id, u.email, u.password_hash, u.status, u.failed_logins, u.locked_until,
+            "SELECT u.id, u.tenant_id, u.email, u.password_hash, u.status, u.locked_until, u.role, u.totp_secret, u.totp_pending,
                     u.guest_expires_at, t.status AS tenant_status, t.email_domain,
                     CASE WHEN u.role = 'garage' AND u.garage_id IS NOT NULL THEN 1 ELSE 0 END::bigint AS outside
              FROM users u JOIN tenants t ON t.id = u.tenant_id WHERE u.email = ?",
         ),
         Realm::Platform => crate::db::query_as(
-            "SELECT id, NULL AS tenant_id, email, password_hash, status, failed_logins, locked_until,
+            "SELECT id, NULL AS tenant_id, email, password_hash, status, locked_until, 'platform' AS role, totp_secret, totp_pending,
                     NULL AS guest_expires_at, 'active' AS tenant_status, NULL AS email_domain, 0::bigint AS outside
              FROM platform_users WHERE email = ?",
         ),
@@ -414,38 +486,34 @@ pub async fn verify_login(st: &AppState, realm: Realm, email_in: &str, password:
 
     let Some(u) = row else {
         dummy_verify();
-        return Err(AppError::Unauthorized(BAD_LOGIN.into()));
+        return Err(wrong());
     };
-    if let Some(l) = &u.locked_until {
-        if !is_past(l) {
-            dummy_verify();
-            return Err(AppError::Unauthorized(BAD_LOGIN.into()));
-        }
+    // A browser or phone this person signed in on before?
+    let known: Option<(String, Option<String>)> = match device {
+        Some(d) => crate::db::query_as("SELECT token_hash, locked_until FROM known_devices WHERE token_hash = ? AND realm = ? AND user_id = ?")
+            .bind(sha256_hex(d.as_bytes())).bind(realm.subject()).bind(&u.id).fetch_optional(&st.db).await?,
+        None => None,
+    };
+    let locked = match &known { Some((_, l)) => l, None => &u.locked_until };
+    if locked.as_deref().is_some_and(|l| !is_past(l)) {
+        dummy_verify();
+        return Err(wrong());
     }
     // Company users must sign in with their company email domain.
     if realm == Realm::User && u.outside == 0 && email_domain(&u.email) != u.email_domain {
         dummy_verify();
-        return Err(AppError::Unauthorized(BAD_LOGIN.into()));
+        return Err(wrong());
     }
     let ok = match &u.password_hash {
-        Some(h) => verify_password(&body.password, h),
+        Some(h) => verify_password(password, h),
         None => {
             dummy_verify();
             false
         }
     };
-    let tbl = realm.users_table();
     if !ok {
-        let fails = u.failed_logins + 1;
-        let lock = (fails >= MAX_FAILED).then(|| in_future(Duration::minutes(15)));
-        crate::db::query(&format!("UPDATE {tbl} SET failed_logins = ?, locked_until = ? WHERE id = ?"))
-            .bind(if lock.is_some() { 0 } else { fails })
-            .bind(lock)
-            .bind(&u.id)
-            .execute(&st.db)
-            .await?;
-        audit::log(&st.db, u.tenant_id.as_deref(), realm.subject(), Some(&u.id), Some(&u.email), "auth.login_failed", None, None).await;
-        return Err(AppError::Unauthorized(BAD_LOGIN.into()));
+        count_failure(st, realm, &u, known.as_ref().map(|k| k.0.as_str())).await?;
+        return Err(wrong());
     }
     let guest_expired = u.guest_expires_at.as_deref().map(is_past).unwrap_or(false);
     if u.status != "active" || u.tenant_status.as_deref() != Some("active") || guest_expired {
@@ -453,12 +521,85 @@ pub async fn verify_login(st: &AppState, realm: Realm, email_in: &str, password:
             "This account is not active. Contact your company admin.".into(),
         ));
     }
-    crate::db::query(&format!("UPDATE {tbl} SET failed_logins = 0, locked_until = NULL, last_login = ? WHERE id = ?"))
-        .bind(now())
-        .bind(&u.id)
-        .execute(&st.db)
-        .await?;
-    Ok((u.id, u.tenant_id, u.email))
+
+    // Two-step sign-in. Wrong codes count like wrong passwords, and the count is not cleared until
+    // the code is right too.
+    let tbl = realm.users_table();
+    let otp = otp.map(str::trim).filter(|o| !o.is_empty());
+    let mut recovery = None;
+    let needed = st.cfg.two_step && (realm == Realm::Platform || ["company_admin", "finance"].contains(&u.role.as_str()));
+    if let Some(sealed) = u.totp_secret.as_deref().filter(|_| st.cfg.two_step) {
+        let Some(code) = otp else { return Ok(Login::NeedCode) };
+        if !use_code(st, realm, &u, sealed, code).await? {
+            count_failure(st, realm, &u, known.as_ref().map(|k| k.0.as_str())).await?;
+            return Err(AppError::Unauthorized(BAD_CODE.into()));
+        }
+    } else if needed {
+        match (otp, u.totp_pending.as_deref()) {
+            (Some(code), Some(sealed)) if code.chars().filter(char::is_ascii_digit).count() == 6 => {
+                if !use_code(st, realm, &u, sealed, code).await? {
+                    count_failure(st, realm, &u, known.as_ref().map(|k| k.0.as_str())).await?;
+                    return Err(AppError::Unauthorized(BAD_CODE.into()));
+                }
+                let mut tx = st.db.begin().await?;
+                let set = crate::db::query(&format!("UPDATE {tbl} SET totp_secret = totp_pending, totp_pending = NULL WHERE id = ? AND totp_secret IS NULL AND totp_pending = ?"))
+                    .bind(&u.id).bind(sealed).execute(&mut *tx).await?.rows_affected();
+                if set != 1 { return Err(AppError::Unauthorized(BAD_CODE.into())); }
+                crate::db::query("DELETE FROM recovery_codes WHERE realm = ? AND user_id = ?").bind(realm.subject()).bind(&u.id).execute(&mut *tx).await?;
+                let codes: Vec<String> = (0..8).map(|_| crate::routes::account::mobile::new_code()).collect();
+                for c in &codes {
+                    crate::db::query("INSERT INTO recovery_codes (realm, user_id, code_hash, created_at) VALUES (?,?,?,?)")
+                        .bind(realm.subject()).bind(&u.id).bind(sha256_hex(c.replace('-', "").as_bytes())).bind(now()).execute(&mut *tx).await?;
+                }
+                tx.commit().await?;
+                audit::log(&st.db, u.tenant_id.as_deref(), realm.subject(), Some(&u.id), Some(&u.email), "auth.two_step_on", None, None).await;
+                recovery = Some(codes);
+            }
+            _ => {
+                // The same secret is shown again until it is confirmed, so a reload doesn't break the QR code.
+                let mut secret = u.totp_pending.as_deref().map(crate::infra::crypt::open_text).unwrap_or_default();
+                if secret.is_empty() {
+                    secret = super::two_step::new_secret();
+                    crate::db::query(&format!("UPDATE {tbl} SET totp_pending = ?, totp_last_step = 0 WHERE id = ?"))
+                        .bind(crate::infra::crypt::seal_text(&secret)).bind(&u.id).execute(&st.db).await?;
+                }
+                return Ok(Login::Setup { secret, email: u.email });
+            }
+        }
+    }
+
+    // In. This browser or phone is known from now on.
+    let device = match (known, device) {
+        (Some((hash, _)), Some(d)) => {
+            crate::db::query("UPDATE known_devices SET failed = 0, locked_until = NULL, last_used = ? WHERE token_hash = ?").bind(now()).bind(&hash).execute(&st.db).await?;
+            crate::db::query(&format!("UPDATE {tbl} SET last_login = ? WHERE id = ?")).bind(now()).bind(&u.id).execute(&st.db).await?;
+            d.to_string()
+        }
+        _ => {
+            crate::db::query(&format!("UPDATE {tbl} SET failed_logins = 0, locked_until = NULL, last_login = ? WHERE id = ?")).bind(now()).bind(&u.id).execute(&st.db).await?;
+            crate::db::query("DELETE FROM known_devices WHERE realm = ? AND user_id = ? AND last_used < ?").bind(realm.subject()).bind(&u.id).bind(in_future(Duration::days(-DEVICE_DAYS))).execute(&st.db).await?;
+            let d = random_token();
+            crate::db::query("INSERT INTO known_devices (token_hash, realm, user_id, created_at, last_used) VALUES (?,?,?,?,?)")
+                .bind(sha256_hex(d.as_bytes())).bind(realm.subject()).bind(&u.id).bind(now()).bind(now()).execute(&st.db).await?;
+            d
+        }
+    };
+    Ok(Login::Ok(LoginOk { id: u.id, tenant: u.tenant_id, email: u.email, device, recovery }))
+}
+
+const BAD_CODE: &str = "That code isn't right, or was already used. Wait for the next code in your authenticator app and try again.";
+
+/// One more wrong password or code; the fifth locks for 15 minutes. Counted in one step, so many
+/// guesses sent at the same moment are all counted.
+async fn count_failure(st: &AppState, realm: Realm, u: &LoginRow, known: Option<&str>) -> AppResult<()> {
+    let (tbl, col, key, id) = match known {
+        Some(hash) => ("known_devices", "failed", "token_hash", hash),
+        None => (realm.users_table(), "failed_logins", "id", u.id.as_str()),
+    };
+    crate::db::query(&format!("UPDATE {tbl} SET locked_until = CASE WHEN {col} + 1 >= ? THEN ? ELSE locked_until END, {col} = CASE WHEN {col} + 1 >= ? THEN 0 ELSE {col} + 1 END WHERE {key} = ?"))
+        .bind(MAX_FAILED).bind(in_future(Duration::minutes(15))).bind(MAX_FAILED).bind(id).execute(&st.db).await?;
+    audit::log(&st.db, u.tenant_id.as_deref(), realm.subject(), Some(&u.id), Some(&u.email), "auth.login_failed", None, None).await;
+    Ok(())
 }
 
 async fn request_link_impl(st: &AppState, realm: Realm, body: EmailBody) -> AppResult<Json<Value>> {
@@ -554,6 +695,8 @@ async fn set_password_impl(st: &AppState, realm: Realm, body: SetPwBody) -> AppR
     .bind(&sid)
     .execute(&mut *tx)
     .await?;
+    // Browsers and phones used before must earn their place again after a reset.
+    crate::db::query("DELETE FROM known_devices WHERE realm = ? AND user_id = ?").bind(realm.subject()).bind(&sid).execute(&mut *tx).await?;
     // Sign out every existing session for this account.
     crate::db::query(&format!("DELETE FROM {} WHERE user_id = ?", realm.sessions_table()))
         .bind(&sid)

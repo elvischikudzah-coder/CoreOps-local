@@ -137,7 +137,7 @@ fn client_ip(req: &Request) -> Option<IpAddr> {
 }
 
 fn budget_for(path: &str, method: &axum::http::Method) -> (&'static str, Budget) {
-    if path.ends_with("/auth/login") || path.ends_with("/auth/request-link") || path.ends_with("/auth/set-password") || path.contains("/auth/app-code") {
+    if path.ends_with("/auth/login") || path == "/api/mobile/login" || path == "/api/mobile/signin" || path == "/api/device/enroll" || path.ends_with("/auth/request-link") || path.ends_with("/auth/set-password") || path.contains("/auth/app-code") {
         ("sign-in", SIGN_IN)
     } else if method == axum::http::Method::POST && (path.starts_with("/api/receipts") || path.starts_with("/api/ocr/documents") || path.contains("/photo") || path.contains("/documents")) {
         ("upload", UPLOAD)
@@ -242,7 +242,7 @@ pub async fn layer(State(st): State<AppState>, req: Request, next: Next) -> Resp
         (Verdict::Ok, _) => {}
     }
     let res = next.run(req).await;
-    if kind == "sign-in" && path.ends_with("/auth/login") && matches!(res.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::BAD_REQUEST)
+    if kind == "sign-in" && (path.ends_with("/auth/login") || path.starts_with("/api/mobile/")) && matches!(res.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::BAD_REQUEST)
         && failed_sign_in(ip) {
         remember_block(&st, ip, "too many failed sign-ins").await;
     }

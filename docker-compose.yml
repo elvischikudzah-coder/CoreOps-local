@@ -72,6 +72,9 @@ services:
       # The key that seals stored receipts, photos and saved secrets (AES-256-GCM). Keep a copy
       # somewhere safe: without it the stored files can't be opened.
       VANTORA_DATA_KEY: ${VANTORA_DATA_KEY:-}
+      # Company Admins, Finance and operators also sign in with a code from an authenticator app.
+      # Lost phone and recovery codes: docker compose exec app /app/backend/vantora-api --reset-two-step <email>
+      TWO_STEP: ${TWO_STEP:-on}
       TRUST_PROXY: ${TRUST_PROXY:-true} # visitor addresses from the Cloudflare link (only believed from our own containers)
       SUPERADMIN_EMAIL: ${SUPERADMIN_EMAIL:-superadmin@vantora.local}
       SEED_DEMO: ${SEED_DEMO:-false}

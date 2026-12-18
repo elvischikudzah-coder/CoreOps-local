@@ -136,7 +136,38 @@ async fn link_from_app(State(st): State<AppState>, u: AuthUser, Json(b): Json<En
         "SELECT id, asset_id FROM device_invites WHERE tenant_id = ? AND user_id = ? AND used_at IS NULL AND cancelled_at IS NULL ORDER BY created_at DESC LIMIT 1")
         .bind(&u.tenant_id).bind(&u.id).fetch_optional(&st.db).await?;
     let Some((id, asset)) = inv else { return Ok(Json(json!({"invited": false}))) };
-    link_phone(&st, &u.tenant_id, &b, "Invite", Some(Invite { id, user: u.id.clone(), asset })).await
+    // The phone says which phone it is, and that can't be checked. So here a serial number or IMEI
+    // only ever matches this person's own phone (or the one IT picked), never someone else's.
+    let (serial, imei) = (clean_id(&b.serial), clean_id(&b.imei));
+    let taken: i64 = crate::db::query_scalar(
+        "SELECT (SELECT COUNT(*) FROM devices d LEFT JOIN it_assets a ON a.id = d.asset_id
+                  WHERE d.tenant_id = ? AND d.state != 'Retired' AND ((? IS NOT NULL AND upper(d.serial) = upper(?)) OR (? IS NOT NULL AND d.imei = ?))
+                    AND (a.id IS NULL OR a.assigned_to IS DISTINCT FROM ?) AND a.id IS DISTINCT FROM ?)
+              + (SELECT COUNT(*) FROM it_assets a WHERE a.tenant_id = ? AND ? IS NOT NULL AND upper(a.serial) = upper(?)
+                    AND a.assigned_to IS DISTINCT FROM ? AND a.id IS DISTINCT FROM ?)")
+        .bind(&u.tenant_id).bind(&serial).bind(&serial).bind(&imei).bind(&imei).bind(&u.id).bind(&asset)
+        .bind(&u.tenant_id).bind(&serial).bind(&serial).bind(&u.id).bind(&asset).fetch_one(&st.db).await?;
+    if taken > 0 {
+        // Cancelled, so it doesn't come back at every start of the app; IT decides what to do.
+        crate::db::query("UPDATE device_invites SET cancelled_at = ? WHERE id = ?").bind(now()).bind(&id).execute(&st.db).await?;
+        u.audit(&st, "device.link_refused", serial.as_deref(), Some("the phone reported another phone's serial number or IMEI")).await;
+        let it = notify::people_with(&st.db, &u.tenant_id, "ops.devices", "manage").await;
+        notify::send(&st, &u.tenant_id, &it, &Note {
+            kind: "device.link_refused", title: format!("Phone not linked for {}", u.name),
+            body: "It reported the serial number or IMEI of a phone that belongs to someone else or isn't assigned. Check the phone, then use Add phone again and pick the registered phone.".into(),
+            link: Some("/it-assets/phones".into()), dedupe: None,
+        }).await;
+        return Ok(Json(json!({"invited": false})));
+    }
+    // Used up in one step, so one "Add phone" can't link two phones sent at the same moment.
+    let claimed = crate::db::query("UPDATE device_invites SET used_at = ? WHERE id = ? AND used_at IS NULL AND cancelled_at IS NULL").bind(now()).bind(&id).execute(&st.db).await?.rows_affected();
+    if claimed != 1 { return Ok(Json(json!({"invited": false}))); }
+    let linked = link_phone(&st, &u.tenant_id, &b, "Invite", Some(Invite { id: id.clone(), user: u.id.clone(), asset })).await;
+    if linked.is_err() {
+        // Something went wrong on our side: the phone may try again.
+        crate::db::query("UPDATE device_invites SET used_at = NULL WHERE id = ? AND device_id IS NULL").bind(&id).execute(&st.db).await?;
+    }
+    linked
 }
 
 async fn link_phone(st: &AppState, t: &str, b: &EnrollBody, method: &str, invite: Option<Invite>) -> AppResult<Json<Value>> {

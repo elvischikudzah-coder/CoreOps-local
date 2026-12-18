@@ -156,12 +156,19 @@ async fn signin(State(st): State<AppState>, Json(b): Json<SigninBody>) -> AppRes
 }
 
 #[derive(Deserialize)]
-struct LoginBody { email: Option<String>, password: Option<String>, device_name: Option<String> }
+struct LoginBody { email: Option<String>, password: Option<String>, device_name: Option<String>,
+    /// Two-step code (authenticator app, or a recovery code), and the "known device" mark from an earlier sign-in.
+    otp: Option<String>, device: Option<String> }
 
 /// The app: sign in with company email and password (same rules as the web: company domain,
 /// lockout after failed attempts, inactive accounts). Returns an app session token.
 async fn login(State(st): State<AppState>, Json(b): Json<LoginBody>) -> AppResult<Json<Value>> {
-    let (user, tenant, email) = crate::auth::verify_login(&st, crate::auth::Realm::User, &req_str(&b.email, "Email")?, b.password.as_deref().unwrap_or("")).await?;
+    let ok = match crate::auth::verify_login(&st, crate::auth::Realm::User, &req_str(&b.email, "Email")?, b.password.as_deref().unwrap_or(""), b.otp.as_deref(), b.device.as_deref()).await? {
+        crate::auth::Login::Ok(ok) => ok,
+        crate::auth::Login::NeedCode => return Ok(Json(json!({"two_step": "code"}))),
+        crate::auth::Login::Setup { .. } => return Err(bad("Your account needs two-step sign-in. Sign in to Vantora on a computer once to set it up, then sign in here.")),
+    };
+    let (user, tenant, email) = (ok.id, ok.tenant, ok.email);
     let tenant = tenant.ok_or_else(|| bad("This account can't sign in. Ask your Company Admin."))?;
     let (name, role, company, must_change): (String, String, String, bool) = crate::db::query_as(
         "SELECT u.name, u.role, t.name, COALESCE(u.must_change_password, 0) <> 0 FROM users u JOIN tenants t ON t.id = u.tenant_id WHERE u.id = ?")
@@ -173,7 +180,7 @@ async fn login(State(st): State<AppState>, Json(b): Json<LoginBody>) -> AppResul
         .bind(format!("Vantora app · {device}")).bind(now()).execute(&st.db).await?;
     crate::db::query("UPDATE users SET last_login = ? WHERE id = ?").bind(now()).bind(&user).execute(&st.db).await?;
     crate::audit::log(&st.db, Some(&tenant), "user", Some(&user), Some(&email), "mobile.signed_in", Some(&device), Some("password")).await;
-    Ok(Json(json!({"token": format!("app_{token}"), "user": {"id": user, "name": name, "email": email, "role": role}, "company": company, "must_change_password": must_change})))
+    Ok(Json(json!({"token": format!("app_{token}"), "user": {"id": user, "name": name, "email": email, "role": role}, "company": company, "must_change_password": must_change, "device": ok.device})))
 }
 
 /// The app signs out: its session ends on the server too.

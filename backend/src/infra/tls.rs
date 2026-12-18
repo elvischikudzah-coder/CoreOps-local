@@ -2,8 +2,10 @@
 //!
 //! * The CA is made once and kept in TLS_DIR (default DATA_DIR/tls): `ca.crt` (public: the phone
 //!   and Windows apps carry a copy and trust it) and `ca.key` (secret, never leaves the server).
-//!   It is **name-constrained**: it can only vouch for private network addresses (10.x, 172.16–31.x,
-//!   192.168.x, 127.x) and `localhost`, so even a stolen CA key can't impersonate a real website.
+//!   It is **name-constrained**: the only host name it may vouch for is `localhost`, so a stolen CA
+//!   key can't impersonate a website by name in software that enforces the rule (the apps do).
+//!   Addresses are deliberately not constrained: the apps' TLS library (BoringSSL, in Flutter)
+//!   refuses every certificate from a CA that has IP address constraints.
 //! * The server certificate is issued again at every start, for this PC's addresses (APP_URL,
 //!   PHONE_URL, CONSOLE_URL and TLS_HOSTS), so it follows a new Wi-Fi address by itself.
 //! * The app port then speaks HTTPS. A browser that comes with plain http is sent to https. Plain
@@ -11,7 +13,7 @@
 //!   (inside the container) and our own Cloudflare link container, which adds its own HTTPS.
 
 use std::{
-    net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    net::{IpAddr, Ipv4Addr},
     path::Path,
     sync::Arc,
     time::Duration,
@@ -24,7 +26,7 @@ use hyper_util::{
     service::TowerToHyperService,
 };
 use rcgen::{
-    BasicConstraints, CertificateParams, CidrSubnet, DistinguishedName, DnType, ExtendedKeyUsagePurpose, GeneralSubtree, IsCa, Issuer, KeyPair,
+    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, GeneralSubtree, IsCa, Issuer, KeyPair,
     KeyUsagePurpose, NameConstraints, SanType,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -64,18 +66,13 @@ fn private(ip: IpAddr) -> bool {
 fn ca_params() -> CertificateParams {
     let mut p = CertificateParams::default();
     let mut dn = DistinguishedName::new();
-    dn.push(DnType::CommonName, "Vantora local CA");
+    dn.push(DnType::CommonName, "Vantora office CA");
     dn.push(DnType::OrganizationName, "Vantora");
     p.distinguished_name = dn;
     p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     p.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign, KeyUsagePurpose::DigitalSignature];
     p.name_constraints = Some(NameConstraints {
         permitted_subtrees: vec![
-            GeneralSubtree::IpAddress(CidrSubnet::V4([10, 0, 0, 0], [255, 0, 0, 0])),
-            GeneralSubtree::IpAddress(CidrSubnet::V4([172, 16, 0, 0], [255, 240, 0, 0])),
-            GeneralSubtree::IpAddress(CidrSubnet::V4([192, 168, 0, 0], [255, 255, 0, 0])),
-            GeneralSubtree::IpAddress(CidrSubnet::V4([127, 0, 0, 0], [255, 0, 0, 0])),
-            GeneralSubtree::IpAddress(CidrSubnet::V6(Ipv6Addr::LOCALHOST.octets(), [0xff; 16])),
             GeneralSubtree::DnsName("localhost".into()),
         ],
         excluded_subtrees: vec![],
@@ -86,10 +83,21 @@ fn ca_params() -> CertificateParams {
     p
 }
 
+/// The old CA's 192.168.0.0/16 constraint, as it is written in the certificate.
+fn has_ip_constraints(der: &[u8]) -> bool {
+    der.windows(10).any(|w| w == [0x87, 8, 192, 168, 0, 0, 255, 255, 0, 0])
+}
+
 /// Loads the CA from `dir` (making it the first time) and issues a server certificate for `sans`.
 pub fn load_or_create(dir: &Path, sans: Vec<SanType>) -> anyhow::Result<Tls> {
     std::fs::create_dir_all(dir)?;
     let (crt, key) = (dir.join("ca.crt"), dir.join("ca.key"));
+    // The first CA had IP address constraints, which the apps can't read: set it aside, make a new one.
+    if crt.exists() && has_ip_constraints(&pem_der(&std::fs::read_to_string(&crt)?)?) {
+        std::fs::rename(&crt, dir.join("ca-old.crt"))?;
+        if key.exists() { std::fs::rename(&key, dir.join("ca-old.key"))?; }
+        tracing::warn!("HTTPS: replaced the certificate authority; the phone and Windows apps need the new one.");
+    }
     if !crt.exists() || !key.exists() {
         let k = KeyPair::generate()?;
         let c = ca_params().self_signed(&k)?;
@@ -190,6 +198,28 @@ mod tests {
         assert!(s.contains(&SanType::IpAddress("192.168.1.80".parse().unwrap())));
         assert!(!s.iter().any(|x| matches!(x, SanType::IpAddress(ip) if ip.to_string() == "8.8.8.8")), "a public address is never covered");
         assert_eq!(s.len(), 3, "{s:?}");
+    }
+
+    /// Flutter's TLS library refuses every certificate of a CA with IP address constraints, so the
+    /// phone and Windows apps could not connect at all.
+    #[test]
+    fn the_ca_is_readable_by_the_apps_and_an_old_one_is_replaced() {
+        let only_names = |p: &CertificateParams| p.name_constraints.as_ref().unwrap().permitted_subtrees.iter().all(|s| matches!(s, GeneralSubtree::DnsName(n) if n == "localhost"));
+        assert!(only_names(&ca_params()));
+
+        let dir = std::env::temp_dir().join(format!("vantora-tls-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut old = ca_params();
+        old.name_constraints.as_mut().unwrap().permitted_subtrees.push(GeneralSubtree::IpAddress(rcgen::CidrSubnet::V4([192, 168, 0, 0], [255, 255, 0, 0])));
+        let k = KeyPair::generate().unwrap();
+        let pem = old.self_signed(&k).unwrap().pem();
+        std::fs::write(dir.join("ca.crt"), &pem).unwrap();
+        std::fs::write(dir.join("ca.key"), k.serialize_pem()).unwrap();
+        let new = load_or_create(&dir, hosts_from(&[])).unwrap();
+        assert_ne!(new.ca_pem, pem);
+        assert!(!has_ip_constraints(&pem_der(&new.ca_pem).unwrap()));
+        assert_eq!(load_or_create(&dir, hosts_from(&[])).unwrap().ca_pem, new.ca_pem, "replaced once only");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]

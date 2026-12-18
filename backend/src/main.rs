@@ -208,6 +208,7 @@ async fn main() -> anyhow::Result<()> {
         web_dir: PathBuf::from(env("WEB_DIR", "../web/dist")),
         data_dir: data_dir.clone(),
         email,
+        two_step: env("TWO_STEP", "on") != "off",
         secure_cookies: https, // with HTTPS on, the sign-in cookie never travels over plain http
         google_maps_key: std::env::var("GOOGLE_MAPS_API_KEY").ok().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()),
         ocr: routes::receipts::ocr::detect_tools(),
@@ -258,6 +259,17 @@ async fn main() -> anyhow::Result<()> {
         }
         audit::log(&pool, Some(&tenant), "system", None, None, "user.created", Some(&email), Some(&format!("role={role} (maintenance)"))).await;
         println!("created {email} ({role})");
+        return Ok(());
+    }
+    // Maintenance: `--reset-two-step <email>` — the person lost their authenticator and recovery codes.
+    // They set up a new one at their next sign-in.
+    if let Some(i) = args.iter().position(|a| a == "--reset-two-step") {
+        let email = util::normalize_email(args.get(i + 1).map(String::as_str).unwrap_or(""));
+        let mut done = false;
+        for realm in [auth::Realm::User, auth::Realm::Platform] { done |= auth::reset_two_step(&pool, realm, &email).await.map_err(|e| anyhow::anyhow!("{e:?}"))?; }
+        if !done { anyhow::bail!("no account with that email"); }
+        audit::log(&pool, None, "system", None, None, "auth.two_step_reset", Some(&email), Some("maintenance")).await;
+        println!("two-step sign-in reset for {email}");
         return Ok(());
     }
     if std::env::args().any(|a| a == "--restore-access") {
