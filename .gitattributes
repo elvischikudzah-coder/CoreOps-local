@@ -1,0 +1,4 @@
+# These run inside Linux containers: always Unix line endings, also when checked out on Windows.
+ci/**/*.sh text eol=lf
+ci/*.sh text eol=lf
+.forgejo/**/*.yml text eol=lf

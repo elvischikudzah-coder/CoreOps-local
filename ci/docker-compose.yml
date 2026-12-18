@@ -1,0 +1,82 @@
+# Vantora's own CI/CD: Forgejo (free and open source) with two runners, all on this computer.
+# Start it with `sh ci/setup.sh`. How it works: docs/CI.md.
+name: vantora-ci
+
+services:
+  # Git server and Actions page: http://localhost:3300 (this computer only).
+  forgejo:
+    image: code.forgejo.org/forgejo/forgejo:15-rootless # long-term support version
+    restart: unless-stopped
+    environment:
+      FORGEJO__security__INSTALL_LOCK: "true"
+      FORGEJO__server__ROOT_URL: http://localhost:3300/
+      FORGEJO__server__DISABLE_SSH: "true"
+      FORGEJO__server__START_SSH_SERVER: "false"
+      FORGEJO__server__OFFLINE_MODE: "true"
+      FORGEJO__database__DB_TYPE: sqlite3
+      FORGEJO__service__DISABLE_REGISTRATION: "true"
+      FORGEJO__service__REQUIRE_SIGNIN_VIEW: "true"
+      FORGEJO__openid__ENABLE_OPENID_SIGNIN: "false"
+      FORGEJO__openid__ENABLE_OPENID_SIGNUP: "false"
+      FORGEJO__repository__DEFAULT_PRIVATE: "private"
+      FORGEJO__actions__ENABLED: "true"
+      FORGEJO__actions__LOG_RETENTION_DAYS: "60"
+    volumes:
+      - forgejo-data:/var/lib/gitea
+      - forgejo-config:/etc/gitea
+    ports:
+      - "127.0.0.1:3300:3000"
+    networks: [ci]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3000/api/healthz >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # Runs the checks, each in its own throwaway container. The checks get neither .env nor Docker.
+  checks:
+    image: code.forgejo.org/forgejo/runner:13.3.0
+    restart: unless-stopped
+    user: "0:0" # Docker's socket belongs to root
+    depends_on:
+      forgejo: { condition: service_healthy }
+    environment:
+      RUNNER_SECRET: ${CHECKS_RUNNER_SECRET:?run ci/setup.sh first}
+      DOCKER_HOST: unix:///var/run/docker.sock
+    working_dir: /data
+    command: ["sh", "/runner/start.sh", "checks"]
+    volumes:
+      - ./runner:/runner:ro
+      - checks-data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks: [ci]
+
+  # Puts a version live. Only jobs marked `runs-on: deploy` run here; it can read .env and use Docker.
+  deploy:
+    build: ./deploy-runner
+    image: vantora-ci-deploy:1
+    restart: unless-stopped
+    depends_on:
+      forgejo: { condition: service_healthy }
+    environment:
+      RUNNER_SECRET: ${DEPLOY_RUNNER_SECRET:?run ci/setup.sh first}
+    working_dir: /data
+    command: ["sh", "/runner/start.sh", "deploy"]
+    volumes:
+      - ./runner:/runner:ro
+      - deploy-data:/data
+      - db-backups:/backups
+      - ..:/project:ro # for .env only; the code that goes live comes from Git
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks: [ci]
+
+networks:
+  ci:
+    name: vantora-ci
+
+volumes:
+  forgejo-data:
+  forgejo-config:
+  checks-data:
+  deploy-data:
+  db-backups:

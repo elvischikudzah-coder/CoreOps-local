@@ -1,0 +1,13 @@
+log: { level: info }
+runner:
+  file: /data/.runner
+  capacity: 2 # backend and web at the same time
+  timeout: 1h
+  labels: ["checks:docker://vantora-ci:1"]
+cache: { enabled: false } # downloads are kept in the volumes below instead
+container:
+  network: vantora-ci
+  options: --memory=5g --cpus=6
+  valid_volumes: [vantora-ci-cargo, vantora-ci-target, vantora-ci-npm]
+  docker_host: "-" # checks can't control Docker
+  force_pull: false
